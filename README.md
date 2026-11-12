@@ -594,6 +594,7 @@ docker compose up -d
 | `PUID` | `1000` | User ID for file permissions |
 | `PGID` | `1000` | Group ID for file permissions |
 | `TZ` | `UTC` | Timezone (e.g., `Europe/Budapest`) |
+| `BAZARR_PROVIDER_HUB_CATALOG_URL` | unset | Reads the official provider catalog from a fork, such as `https://github.com/<owner>/bazarr-provider-catalog/blob/beta/catalog.json`, to try provider fixes before they reach the upstream catalog. The fork takes the official catalog's place, its trust follows the fork's own `main` and `beta`, and its `catalog.json` is read unsigned. Leave unset for the upstream catalog. |
 
 For a root-started container, explicitly configured supplementary groups, such
 as Compose `group_add`, are retained when dropping to `PUID` and `PGID`. Group

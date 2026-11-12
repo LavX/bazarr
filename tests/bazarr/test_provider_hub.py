@@ -10383,3 +10383,118 @@ def test_the_hub_takes_a_short_secret(tmp_path, monkeypatch, isolated_plugin_reg
     update_provider("examplehub", config={"api_key": "abc"})
 
     assert runtime_provider_configs()["examplehub"]["api_key"] == "abc"
+
+
+# A self-hosted build can point the official source at a fork of the catalog.
+
+_FORK_CATALOG_URL = "https://github.com/fork/bazarr-provider-catalog/blob/beta/catalog.json"
+_FORK_CATALOG_REPO = "fork/bazarr-provider-catalog"
+
+
+@pytest.mark.parametrize("value, expected", [
+    (None, None),
+    ("", None),
+    ("   ", None),
+    (_FORK_CATALOG_URL, _FORK_CATALOG_URL),
+    (f"  {_FORK_CATALOG_URL}  ", _FORK_CATALOG_URL),
+    ("http://github.com/fork/bazarr-provider-catalog/blob/beta/catalog.json", None),
+    ("https://gitlab.com/fork/bazarr-provider-catalog/blob/beta/catalog.json", None),
+    ("https://github.com/fork/bazarr-provider-catalog", None),
+    ("https://github.com/fork/bazarr-provider-catalog/tree/beta/catalog.json", None),
+    # A branch with a "/" cannot be told apart from a folder, so it is refused rather than half read.
+    ("https://github.com/fork/bazarr-provider-catalog/blob/feat/season-packs/catalog.json", None),
+    ("https://github.com/fork/bazarr-provider-catalog/blob/beta/other.json", None),
+])
+def test_the_official_catalog_url_comes_from_the_environment(value, expected):
+    from provider_hub.state import (
+        DEFAULT_OFFICIAL_CATALOG_URL,
+        OFFICIAL_CATALOG_URL_ENV,
+        _catalog_repo,
+        _official_catalog_url,
+    )
+
+    environ = {} if value is None else {OFFICIAL_CATALOG_URL_ENV: value}
+    # Anything but a GitHub file URL keeps the upstream catalog, so a typo never stops Bazarr+.
+    assert _official_catalog_url(environ) == (expected or DEFAULT_OFFICIAL_CATALOG_URL)
+    assert _catalog_repo(_FORK_CATALOG_URL) == _FORK_CATALOG_REPO
+    assert _catalog_repo(DEFAULT_OFFICIAL_CATALOG_URL) == "LavX/bazarr-provider-catalog"
+
+
+def test_a_forked_official_catalog_is_fetched_and_trusted_from_the_fork(tmp_path, monkeypatch):
+    from provider_hub.service import refresh_catalog
+    from provider_hub.state import load_state
+
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_URL", _FORK_CATALOG_URL)
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_REPO", _FORK_CATALOG_REPO)
+    monkeypatch.setattr("provider_hub.service.OFFICIAL_CATALOG_REPO", _FORK_CATALOG_REPO)
+    monkeypatch.setattr("provider_hub.service.OFFICIAL_CATALOG_IS_FORK", True)
+    # Trust is checked against the fork's own branches, so GitHub answers for the fork.
+    monkeypatch.setitem(globals(), "_OFFICIAL_REPO_API", f"https://api.github.com/repos/{_FORK_CATALOG_REPO}")
+    # The fork's manifests still name the upstream repository, as the catalog SDK requires.
+    github = _FakeGitHub(monkeypatch, providers=[_official_manifest("examplehub", commit=_BETA)])
+    calls = []
+
+    def get(url, timeout, **kwargs):
+        calls.append(url)
+        return github.get(url, timeout, **kwargs)
+
+    monkeypatch.setattr("provider_hub.service.requests.get", get)
+    from_fork = _official_manifest("forkhub", commit=_BETA)
+    from_fork["source"]["repo"] = _FORK_CATALOG_REPO
+    from_elsewhere = _official_manifest("upstreamhub", commit=_BETA)
+    _hub_state(tmp_path, monkeypatch, installations={
+        **_installed(from_fork, trusted=True, source_bound=True, source_id="official"),
+        **_installed(from_elsewhere, trusted=True, source_bound=True, source_id="official"),
+    })
+
+    refresh_catalog()
+
+    state = load_state()
+    official = state["catalog_sources"]["official"]
+    assert (official["url"], official["trusted"], official["resolved_commit"]) == (_FORK_CATALOG_URL, True, _BETA)
+    assert f"https://github.com/{_FORK_CATALOG_REPO}/info/refs?service=git-upload-pack" in calls
+    assert f"https://raw.githubusercontent.com/{_FORK_CATALOG_REPO}/{_BETA}/catalog.json" in calls
+    assert not any("LavX" in url for url in calls)
+    entry = next(item for item in state["catalog_entries"].values() if item["provider_id"] == "examplehub")
+    # Its bundle is fetched from the fork, where the commit lives, and it is trusted.
+    assert entry["trusted"] is True
+    assert entry["manifest"]["source"]["repo"] == _FORK_CATALOG_REPO
+    assert state["installations"]["forkhub"]["trusted"] is True
+    # An install whose code names another repository is still not trusted.
+    assert state["installations"]["upstreamhub"]["trusted"] is False
+
+
+@pytest.mark.parametrize("latched", [False, True])
+def test_a_forked_official_catalog_is_read_as_it_is_and_not_through_the_inherited_signed_feed(
+        tmp_path, monkeypatch, service_kind, latched):
+    """A fork carries the upstream signed files as they were when it synced. Read through them, the fork's own
+    catalog would be hidden behind the upstream one, so on a fork the signed feed is not read at all, even on a
+    channel the host has already accepted a signed catalog for."""
+    from signed_feed_helpers import HEAD, SignedWorld
+    from provider_hub import catalog_feed
+    from provider_hub.service import refresh_catalog
+    from provider_hub.state import load_state, save_state
+
+    world = SignedWorld(monkeypatch)
+    world.publish(channel="beta", providers=[_official_manifest("upstreamhub", commit=HEAD)])
+    world.legacy(providers=[_official_manifest("forkhub", commit=HEAD)], plugins=[service_manifest("forkplugin")])
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+    state = load_state()
+    state["catalog_sources"]["official"]["dev_ref"] = "beta"
+    save_state(state)
+    if latched:
+        refresh_catalog()
+        assert catalog_feed.stored_record(load_state(), "beta").latched
+    monkeypatch.setattr("provider_hub.service.OFFICIAL_CATALOG_IS_FORK", True)
+    world.requests.clear()
+
+    refresh_catalog()
+
+    state = load_state()
+    official = state["catalog_sources"]["official"]
+    assert official["last_error"] is None
+    assert official["catalog_signature"] == catalog_feed.SIGNATURE_LEGACY
+    assert not [url for url in world.requests if "/signed/" in url]
+    listed = {(entry["provider_id"], entry["catalog_list"]) for entry in state["catalog_entries"].values()}
+    # The fork's own catalog, its plugins list included; nothing from the signed upstream body.
+    assert listed == {("forkhub", "providers"), ("forkplugin", "plugins")}
