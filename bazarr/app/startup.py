@@ -35,9 +35,16 @@ def prepare_database_and_plugins(app) -> bool:
     if pending_google_release is not None:
         try:
             # The boot activation pass can finish an update deferred by the first hook.
-            start_google_from_seed(activated_release=pending_google_release)
+            if start_google_from_seed(activated_release=pending_google_release):
+                pending_google_release = None
         except Exception:  # pragma: no cover - the engine must not prevent startup
             logger.exception("Unable to select the activated seeded Google Translate engine")
+    try:
+        if getattr(settings.translator, "runtime_v2", False) is True:
+            from subtitles.tools.translate.runtime.legacy_migration import start_legacy_migration
+            start_legacy_migration(defer_google=pending_google_release is not None)
+    except Exception:  # pragma: no cover - keep the legacy fallback available after a failed import
+        logger.error("Unable to import the legacy translator settings; the import will retry at startup")
     try:
         # A removal staged in the last run is finished by now: clear what the removed translators left.
         if getattr(settings.translator, "runtime_v2", False) is True:

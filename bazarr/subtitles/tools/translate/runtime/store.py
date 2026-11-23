@@ -361,9 +361,12 @@ class TranslatorStore:
         The pointers that named it are saved first. If that write fails nothing has been deleted, and if
         the delete fails afterwards the only loss is a pointer that was reset anyway.
         """
-        self._require_instance(instance_id)
+        instance = self._require_instance(instance_id)
         change = self.release_pointers({instance_id}, why="removed")
         self._delete_instance_rows(instance_id)
+        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
+            from .legacy_migration import retire_legacy_credentials
+            retire_legacy_credentials(self, engine_id=instance_id)
         return change
 
     def _delete_instance_rows(self, instance_id: int) -> None:
@@ -728,11 +731,12 @@ class TranslatorStore:
     def apply_plugin_update(self, plugin_id: str, new_schema: Callable[[str, Any], DestinationSchema],
                             new_settings: Callable[[str, Any], Mapping[str, Any] | None] | None = None,
                             plugin_version: str | None = None, settings_version: int | None = None,
-                            skip: Iterable[Owner] = ()) -> list[Owner]:
+                            skip: Iterable[Owner] = (), awaiting: Iterable[Owner] = ()) -> list[Owner]:
         """Record an activated update: store migrated settings and mark owners whose secrets no longer apply.
 
         Owners in ``skip`` are left exactly as they were (the caller found their settings do not fit the new
         release and holds them back separately).
+        Owners in ``awaiting`` still need a credential after the release becomes active.
 
         Returns the owners now awaiting their secrets. Secrets stay stored under the destinations they
         were entered with, so a rollback finds them.
@@ -742,6 +746,7 @@ class TranslatorStore:
         # committed, so a secret moved here is masked in the very next log line.
         with self.transaction():
             skipped = set(skip)
+            missing = set(awaiting)
             for kind, row in self._owners_of_plugin(plugin_id):
                 if (kind, row.id) in skipped:
                     continue
@@ -759,8 +764,12 @@ class TranslatorStore:
                     row.plugin_version = plugin_version
                 if settings_version is not None:
                     row.settings_version = settings_version
-                if self._refresh_awaiting((kind, row.id), effective_destinations(new_schema(kind, row),
-                                                                                  self.settings_of(row))):
+                owner = kind, row.id
+                if owner in missing:
+                    row.awaiting_secrets = 1
+                    waiting.append(owner)
+                elif self._refresh_awaiting(owner, effective_destinations(new_schema(kind, row),
+                                                                         self.settings_of(row))):
                     waiting.append((kind, row.id))
         return waiting
 

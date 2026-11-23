@@ -2042,7 +2042,7 @@ def test_refused_first_activation_preserves_owner_settings_for_a_retired_provide
     assert getattr(settings, provider_id) == saved_section and provider_id not in removed
 
 
-@pytest.mark.parametrize("boot", ["same", "next", "same-with-choice"])
+@pytest.mark.parametrize("boot", ["same", "next", "same-with-choice", "cleared", "fallback-only"])
 def test_deferred_google_activation_finishes_default_selection_on_that_boot(
     boot, tmp_path, monkeypatch, keys, register_seed_translator, hub, google_startup,
 ):
@@ -2052,6 +2052,7 @@ def test_deferred_google_activation_finishes_default_selection_on_that_boot(
     from provider_hub import startup as hub_startup
     from provider_hub.state import mutate_state
     from subtitles.tools.translate import runtime
+    from subtitles.tools.translate.runtime.legacy_migration import TableTranslatorLegacyMigration
 
     _no_network(monkeypatch, hub)
     _build_runtime_snapshot(tmp_path / "old-image", monkeypatch, keys,
@@ -2059,7 +2060,8 @@ def test_deferred_google_activation_finishes_default_selection_on_that_boot(
     start, store = google_startup
     assert start()
     store.set_engine(None)
-    mutate_state(lambda state: state.pop("google_seed_selected", None))
+    if boot != "cleared":
+        mutate_state(lambda state: state.pop("google_seed_selected", None))
     new_image = _build_runtime_snapshot(tmp_path / "new-image", monkeypatch, keys,
                                         google_fields={"version": "1.1.0", "permissions": ["data_dir"]})
     workers_ready = [False]
@@ -2073,10 +2075,12 @@ def test_deferred_google_activation_finishes_default_selection_on_that_boot(
     monkeypatch.setattr(settings.general, "enabled_providers", [])
     monkeypatch.setattr(settings.general, "disabled_providers", [])
     real_start = hub_startup.start_after_migrations
-    other_engine = store.create_instance("example_engine") if boot == "same-with-choice" else None
+    other_engine = store.create_instance("example_engine") if boot in ("same-with-choice", "fallback-only") else None
+    if boot == "fallback-only":
+        store.set_fallback(other_engine.id)
 
     def finish_boot():
-        if other_engine is not None:
+        if boot == "same-with-choice":
             store.set_engine(other_engine.id)
         workers_ready[0] = True
         return real_start()
@@ -2089,10 +2093,18 @@ def test_deferred_google_activation_finishes_default_selection_on_that_boot(
         assert hub.load_state()["installations"]["google_translate"]["state"] == "staged"
         assert store.pointers() == (None, None)
         assert not hub.load_state().get("google_seed_selected")
+        assert store.session.get(TableTranslatorLegacyMigration, 1) is None
         workers_ready[0] = True
     assert prepare_database_and_plugins(object())
+    assert store.session.get(TableTranslatorLegacyMigration, 1) is not None
     active = hub.load_state()["installations"]["google_translate"]
-    assert active["state"] == "active" and active["active_version"] == "1.1.0"
+    assert active["state"] == "active"
+    if boot in ("cleared", "fallback-only"):
+        assert active["active_version"] == "1.0.0"
+        assert store.pointers() == (None, other_engine.id if other_engine is not None else None)
+        assert bool(hub.load_state().get("google_seed_selected")) == (boot == "cleared")
+        return
+    assert active["active_version"] == "1.1.0"
     assert Path(active["active_path"]).is_relative_to(new_image)
     google, = store.list_instances("google_translate")
     if other_engine is None:
@@ -2101,3 +2113,9 @@ def test_deferred_google_activation_finishes_default_selection_on_that_boot(
     else:
         assert store.pointers() == (other_engine.id, None)
         assert "google_seed_selected" not in hub.load_state()
+    if boot == "same":
+        receipt = store.session.get(TableTranslatorLegacyMigration, 1).receipt
+        assert prepare_database_and_plugins(object())
+        assert store.pointers() == (google.id, None)
+        assert store.session.get(TableTranslatorLegacyMigration, 1, populate_existing=True).receipt == receipt
+        assert hub.load_state()["installations"]["google_translate"]["activated_at"] == active["activated_at"]

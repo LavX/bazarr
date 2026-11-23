@@ -118,6 +118,12 @@ class TranslatorKind(Kind):
             logger.warning("Could not clear the folders of translator %s", plugin_id, exc_info=True)
 
     def after_removed(self, plugin_id: str, keep_data: bool = False) -> None:
+        try:
+            from subtitles.tools.translate.runtime.legacy_migration import retire_legacy_credentials
+
+            retire_legacy_credentials(_store(), plugin_id=plugin_id)
+        except Exception:
+            logger.error("Could not retire the legacy translator credentials after removal")
         if keep_data:
             # The engine instances, their connections and secrets stay, and so do the plugin's folders, marked so
             # that no sweep takes them for leftovers. Installing the plugin again picks them up.

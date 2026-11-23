@@ -41,6 +41,32 @@ def pending_google_seed_release():
     return _verified_google_seed_release(staged=True)
 
 
+def may_select_google_default(store) -> bool:
+    """Honor a prior seed selection, a user choice, and explicit removal or disabling."""
+    from provider_hub.kinds import TRANSLATOR, kind_of
+    from provider_hub.seed import GOOGLE_PLUGIN_ID
+    from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, load_state_strict
+
+    from .legacy_migration import google_default_settled
+
+    if store.pointers() != (None, None):
+        return False
+    state = load_state_strict()
+    if state.get(_GOOGLE_SEED_SELECTED) or google_default_settled(store):
+        return False
+    source = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID) or {}
+    if source.get("dev_ref") or source.get("enabled") is False:
+        return False
+    row = (state.get("installations") or {}).get(GOOGLE_PLUGIN_ID)
+    if row and (row.get("state") == "removed" or row.get("enabled") is False
+                or row.get("blocked") or row.get("revoked") or not row.get("trusted")
+                or kind_of(row) != TRANSLATOR or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
+                or (row.get("origin") or "catalog") != "catalog"):
+        return False
+    instances = store.list_instances(GOOGLE_PLUGIN_ID)
+    return not instances or any(instance.enabled for instance in instances)
+
+
 def start_google_from_seed(*, activated_release=None) -> bool:
     """Initialize the legacy Google default, or finish selection after exact activation.
 
@@ -65,12 +91,8 @@ def start_google_from_seed(*, activated_release=None) -> bool:
         if selected is None or selected.plugin_id != GOOGLE_PLUGIN_ID or not selected.enabled:
             return False
     else:
-        if load_state_strict().get(_GOOGLE_SEED_SELECTED):
-            return False
-        if getattr(settings.translator, "translator_type", None) != GOOGLE_PLUGIN_ID:
-            return False
-        google_instances = store.list_instances(GOOGLE_PLUGIN_ID)
-        if google_instances and not any(instance.enabled for instance in google_instances):
+        if (getattr(settings.translator, "translator_type", None) != GOOGLE_PLUGIN_ID
+                or not may_select_google_default(store)):
             return False
 
     if activated_release is not None:
@@ -79,12 +101,15 @@ def start_google_from_seed(*, activated_release=None) -> bool:
     elif not activate_google_seed():
         return False
     if selected_id is None:
-        for instance in store.list_instances(GOOGLE_PLUGIN_ID):
-            if store.instance_configured(instance):
-                store.set_engine(instance.id)
-                break
-        else:
-            return False
+        with store._pointer_cycle():
+            if not may_select_google_default(store):
+                return False
+            for instance in store.list_instances(GOOGLE_PLUGIN_ID):
+                if store.instance_configured(instance):
+                    store.set_engine(instance.id)
+                    break
+            else:
+                return False
     if not load_state_strict().get(_GOOGLE_SEED_SELECTED):
         mutate_state(lambda state: state.update({_GOOGLE_SEED_SELECTED: True}))
     return True

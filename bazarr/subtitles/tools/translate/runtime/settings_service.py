@@ -821,6 +821,10 @@ class TranslatorSettingsService:
                 raise StaleRevisionError("The back end changed since it was loaded.",
                                          revision=error.revision) from error
             self._write_secrets(owner, validated, clear, effective_destinations(schema, after))
+        changed_secrets = set(validated.secrets) | set(clear)
+        if changed_secrets and instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
+            from .legacy_migration import retire_legacy_credentials
+            retire_legacy_credentials(self._store, connection_id=connection_id, fields=changed_secrets)
         return {"connection": self.connection_view(instance, self._connection(connection_id)), "notices": []}
 
     def delete_connection(self, connection_id: int, expected_revision: Any = None) -> None:
@@ -834,6 +838,10 @@ class TranslatorSettingsService:
         except StoreStale as error:
             raise StaleRevisionError("The back end changed since it was loaded.",
                                      revision=error.revision) from error
+        instance = self._instance(connection.instance_id)
+        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
+            from .legacy_migration import retire_legacy_credentials
+            retire_legacy_credentials(self._store, connection_id=connection_id)
 
     @staticmethod
     def _revision_arg(value: Any) -> Any:

@@ -1353,8 +1353,11 @@ if hasattr(settings.translator, 'gemini_key'):
         settings.translator.gemini_keys = [legacy_key]
     del settings.translator.gemini_key
 
-migrate_retired_openrouter_model(settings)
-migrate_retired_gemini_model(settings)
+# G1 imports the mapped model into the new connection without rewriting the
+# fallback snapshot. The legacy runtime still needs its retired-model fixes.
+if settings.translator.runtime_v2 is not True:
+    migrate_retired_openrouter_model(settings)
+    migrate_retired_gemini_model(settings)
 
 # save updated settings to file. The boot write is what carries the
 # encryption migration to disk, so while a plaintext credential remains
