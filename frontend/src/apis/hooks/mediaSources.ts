@@ -12,6 +12,7 @@ import {
   invalidateSportsSource,
   type SourceDetailScope,
 } from "@/apis/queries/sourceDetails";
+import { invalidateSourceHistory } from "@/apis/queries/sourceHistory";
 import api from "@/apis/raw";
 import { withInlineErrors } from "@/apis/raw/inlineWrites";
 import type {
@@ -95,6 +96,7 @@ export function useWriteMediaSource({
     onSuccess: async (_, { sportsScope }) => {
       await Promise.all([
         client.invalidateQueries({ queryKey: mediaSourcesKey, exact: true }),
+        invalidateSourceHistory(client),
         ...(sportsScope ? [invalidateSportsSource(client, sportsScope)] : []),
       ]);
     },
@@ -158,6 +160,7 @@ export function useRemoveMediaSource() {
               }),
             ]
           : []),
+        invalidateSourceHistory(client),
       ]);
     },
   });
@@ -182,7 +185,7 @@ export function mediaSourceErrorMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
-function isSourceKey(value: string | null): value is MediaSourceKey {
+export function isSourceKey(value: string | null): value is MediaSourceKey {
   return (
     value === "source:removed" ||
     (value !== null &&

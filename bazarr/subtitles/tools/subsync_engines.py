@@ -343,19 +343,21 @@ def validate_subtitle_versions(snapshots, *, strict_metadata=False):
 def write_subtitle_file(video_path, destination, content, written_paths=None,
                         on_publish=None, publication_guard=None, after_write=None, ownership_index=None,
                         rollback_new_on_guard_error=False, invalidate_outputs=True, *,
-                        mode=None, capture_version=False):
-    """Write one saver output atomically and optionally return the published file version."""
+                        mode=None, capture_version=False, on_version=None):
+    """Write one saver output atomically and optionally capture its published file version."""
     version = None
 
     def record_version(written):
         nonlocal version
         version = written
+        if on_version is not None:
+            on_version(written)
 
     with staged_subtitle_write(video_path, destination, on_publish=on_publish,
                               publication_guard=publication_guard, after_write=after_write,
                               invalidate_outputs=invalidate_outputs,
                               rollback_new_on_guard_error=rollback_new_on_guard_error,
-                              mode=mode, on_version=record_version if capture_version else None,
+                              mode=mode, on_version=record_version if capture_version or on_version is not None else None,
                               after_publish=(lambda: written_paths.append(destination))
                               if written_paths is not None else None,
                               **({'ownership_index': ownership_index} if ownership_index is not None else {})
@@ -422,22 +424,28 @@ def _normalized_media_stem(path):
     return unicodedata.normalize('NFC', os.path.splitext(os.path.basename(path))[0].lower())
 
 
-def _subtitle_path_claims(path, destination):
+def _subtitle_path_claims(path, destination, *, stems=None, resolve=None):
     """Pair one media name with its own sidecar destinations."""
+    stem = _normalized_media_stem(path)
+    if stems is not None and stem not in stems:
+        return
+    if resolve is None:
+        def resolve(folder):
+            return os.path.normcase(os.path.realpath(folder))
+
     mode, custom = destination
     parent = os.path.dirname(path)
     folders = {parent}
     if custom and mode in ('absolute', 'relative'):
         folders.add(custom if mode == 'absolute' else os.path.join(parent, custom))
-    stem = _normalized_media_stem(path)
     for folder in folders:
-        yield os.path.normcase(os.path.realpath(folder)), stem, path
+        yield resolve(folder), stem, path
 
 
-def _subtitle_owner_claims(path, canonical, destination):
+def _subtitle_owner_claims(path, canonical, destination, *, stems=None, resolve=None):
     """Track admitted and resolved names when checking for competing owners."""
     for media_path in {os.fspath(path), canonical}:
-        yield from _subtitle_path_claims(media_path, destination)
+        yield from _subtitle_path_claims(media_path, destination, stems=stems, resolve=resolve)
 
 
 class SyncOutputOwnerIndex:
@@ -470,15 +478,10 @@ class SyncOutputOwnerIndex:
         return tuple(rows)
 
     @staticmethod
-    def _map_registry_rows(registry_rows, *, mappings=None, destination=None):
-        from app.config import settings
-        from utilities.helper import get_subtitle_destination_folder
+    def _mapped_registry_paths(registry_rows, mappings=None):
         from utilities.path_mappings import path_mappings
         from utilities.path_mappings import _apply_mapping, apply_sports_mapping, read_arr_mappings, read_sports_mappings
 
-        owners = {}
-        if destination is None:
-            destination = settings.general.subfolder, get_subtitle_destination_folder()
         sports_fallback = [list(pair) for pair in mappings[2]] if mappings is not None else None
         for media_type, rows in registry_rows:
             for row in rows:
@@ -496,7 +499,15 @@ class SyncOutputOwnerIndex:
                                                  reverse=False)
                 else:
                     mapped_path = path_mappings.path_replace_instance(row.path, row.arr_instance_id, media_type)
-                SyncOutputOwnerIndex._record_owner(owners, mapped_path, destination)
+                yield mapped_path
+
+    @staticmethod
+    def _map_registry_rows(registry_rows, *, mappings=None, destination=None):
+        if destination is None:
+            destination = SyncOutputOwnerIndex.subtitle_destination()
+        owners = {}
+        for path in SyncOutputOwnerIndex._mapped_registry_paths(registry_rows, mappings):
+            SyncOutputOwnerIndex._record_owner(owners, path, destination)
         return owners
 
     @staticmethod
@@ -521,6 +532,15 @@ class SyncOutputOwnerIndex:
 
     def conflicting_stems(self, video, subtitle_path):
         return {_normalized_media_stem(video), _normalized_media_stem(subtitle_path)}
+
+    def matching_stems(self, video_path, directory, subtitle_path, destination, *, resolve=None):
+        subtitle_stem = _normalized_media_stem(subtitle_path)
+        stems = set()
+        # Resolved names reserve conflicts. Only the selected admitted name can authorize a write.
+        for folder, media_stem, media_path in _subtitle_path_claims(video_path, destination, resolve=resolve):
+            if folder == directory and (subtitle_stem == media_stem or subtitle_stem.startswith(media_stem + '.')):
+                stems.update(self.conflicting_stems(media_path, subtitle_path))
+        return stems
 
     def is_unique(self, video, directory, conflicting_stems):
         if not self._loaded:
@@ -573,13 +593,7 @@ def _clear_local_owner_stems(video_path, canonical, directory, subtitle_path, ow
     if not str(video_path).lower().endswith(VIDEO_EXTENSIONS) or not os.path.isfile(video_path):
         return set()
     destination = ownership_index.subtitle_destination()
-    subtitle_stem = _normalized_media_stem(subtitle_path)
-    stems = set()
-    # Resolved names reserve conflicts, but only the selected admitted name
-    # and its parent can authorize a mutation for this video.
-    for folder, media_stem, media_path in _subtitle_path_claims(video_path, destination):
-        if folder == directory and (subtitle_stem == media_stem or subtitle_stem.startswith(media_stem + '.')):
-            stems.update(ownership_index.conflicting_stems(media_path, subtitle_path))
+    stems = ownership_index.matching_stems(video_path, directory, subtitle_path, destination)
     if stems and _local_video_stems_are_clear(video_path, canonical, directory, stems, destination):
         return stems
     return set()
@@ -657,7 +671,8 @@ def plan_sync_output_cleanup(video_path, source_path, ownership_index=None, *, i
     return tuple((output, version) for output, version in candidates.items() if output.name in owned)
 
 
-def quarantine_sync_outputs(video_path, source_path, ownership_index=None, *, prepared=None):
+def quarantine_sync_outputs(video_path, source_path, ownership_index=None, *, prepared=None,
+                            output_is_current=None):
     """Preserve proven generated siblings under names no subtitle scan accepts."""
     directory = os.path.dirname(source_path)
     with subtitle_write_lock(video_path, directory) as state:
@@ -666,7 +681,8 @@ def quarantine_sync_outputs(video_path, source_path, ownership_index=None, *, pr
             fd, quarantine = tempfile.mkstemp(prefix=f'.bazarr-sync-obsolete-{output.name[:40]}-', suffix='.bak', dir=directory)
             os.close(fd)
             try:
-                if (not local_subtitle_owner_is_clear(video_path, output, ownership_index)
+                if ((output_is_current is not None and not output_is_current(output))
+                        or not local_subtitle_owner_is_clear(video_path, output, ownership_index)
                         or regular_subtitle_version(output) != version):
                     os.unlink(quarantine)
                     continue
@@ -678,13 +694,12 @@ def quarantine_sync_outputs(video_path, source_path, ownership_index=None, *, pr
             state.changed(output)
 
 
-def quarantine_sync_outputs_after_mutation(video_path, source_path, ownership_index=None, *, prepared=None):
+def quarantine_sync_outputs_after_mutation(video_path, source_path, ownership_index=None, *, prepared=None,
+                                           output_is_current=None):
     """Report cleanup failure separately from an already completed file change."""
     try:
-        if prepared is None:
-            quarantine_sync_outputs(video_path, source_path, ownership_index)
-        else:
-            quarantine_sync_outputs(video_path, source_path, ownership_index, prepared=prepared)
+        quarantine_sync_outputs(video_path, source_path, ownership_index, prepared=prepared,
+                                output_is_current=output_is_current)
     except OSError as exc:
         logging.error(
             'BAZARR subtitle change completed for %s, but obsolete generated subtitle cleanup failed (%s). '

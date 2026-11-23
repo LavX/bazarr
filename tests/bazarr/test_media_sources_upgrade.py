@@ -3,7 +3,7 @@ import json
 import os
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -229,18 +229,37 @@ def test_item_upgrade_route_uses_only_the_scoped_source_candidate(
         assert [event.subtitle_path for event in world.published] == [str(originals[selected.item_id])]
 
 
-@pytest.mark.parametrize('initial_variant', ['en', 'en:hi'])
-def test_scheduled_job_replaces_source_file_and_preserves_original_history(world, monkeypatch, initial_variant):
+@pytest.mark.parametrize(('initial_variant', 'alias_folder'), [
+    ('en', None), ('en:hi', None), ('en', 'relative'), ('en:hi', 'absolute'),
+])
+def test_scheduled_job_replaces_source_file_and_preserves_original_history(
+        world, monkeypatch, initial_variant, alias_folder):
     from app.config import settings
     from media_sources import repository
+    from media_sources.context import resolve_item
     from media_sources.history import get_upgradable_source_subtitles
     from media_sources.indexer import index_item
     from subtitles import upgrade
     from subtitles.tools.subsync_engines import regular_subtitle_version
 
-    context = pipeline._movie(world)
-    target = Path(context.path).with_suffix('.en.srt')
-    original = target if initial_variant == 'en' else Path(context.path).with_suffix('.en.hi.srt')
+    if alias_folder is None:
+        context = pipeline._movie(world)
+        folder = Path(context.path).parent
+    else:
+        actual = video(world.tmp_path / 'recordings' / 'Canonical.mkv')
+        alias = world.root / 'Film.mkv'
+        alias.symlink_to(actual)
+        item_id = add_item(world.db, world.source_id, world.library_id, alias, title='Film')
+        context = resolve_item(item_id)
+        if alias_folder == 'relative':
+            folder = world.root / 'Subs'
+            folder.mkdir()
+            monkeypatch.setattr(settings.general, 'subfolder', 'relative')
+            monkeypatch.setattr(settings.general, 'subfolder_custom', 'Subs')
+        else:
+            folder = pipeline._custom_folder(world, monkeypatch, world.tmp_path)
+    target = folder / Path(context.path).with_suffix('.en.srt').name
+    original = target if initial_variant == 'en' else target.with_suffix('.hi.srt')
     original.write_bytes(b'Old subtitle')
     index_item(context.item_id)
     history_id = _history(world.db, world.source_id, context.item_id, Path(context.path), original,
@@ -268,6 +287,161 @@ def test_scheduled_job_replaces_source_file_and_preserves_original_history(world
     assert repository.get_item(context.item_id).missing_subtitles == '[]'
 
 
+@pytest.mark.parametrize('followup', ['foreign replacement', 'automatic overwrite sync', 'unverifiable overwrite'])
+def test_scheduled_upgrade_history_tracks_only_its_own_published_version(world, monkeypatch, followup):
+    from api.sources.items import item_history
+    from app.config import settings
+    from media_sources import repository
+    from media_sources.history import current_source_release_version
+    from media_sources.indexer import index_item
+    from subtitles import processing, sync, upgrade
+    from subtitles.tools import subsync_engines, subsyncer
+
+    context = pipeline._movie(world)
+    media = Path(context.path)
+    target = media.with_suffix('.en.srt')
+    target.write_bytes(b'Old subtitle')
+    index_item(context.item_id)
+    original_id = _history(world.db, world.source_id, context.item_id, media, target)
+    monkeypatch.setattr(upgrade, 'get_providers', lambda: ['fake'])
+    monkeypatch.setattr(upgrade, 'jobs_queue', Mock())
+    pipeline._download(monkeypatch)
+    expected = []
+    if followup != 'automatic overwrite sync':
+        unrelated = media.with_suffix('.unrelated.tmp')
+        unrelated.write_bytes(b'Foreign writer subtitle')
+        replace = subsync_engines._replace_subtitle_file
+        identify = subsync_engines.regular_subtitle_version
+
+        def replace_then_check_version(staged_path, destination, *, capture_version):
+            if followup == 'unverifiable overwrite' and expected:
+                def lose_installed_file(path, **kwargs):
+                    if Path(path) == target:
+                        target.unlink()
+                    return identify(path, **kwargs)
+
+                with monkeypatch.context() as stat:
+                    stat.setattr(subsync_engines, 'regular_subtitle_version', lose_installed_file)
+                    return replace(staged_path, destination, capture_version=capture_version)
+            version = replace(staged_path, destination, capture_version=capture_version)
+            expected.append(version)
+            if followup == 'foreign replacement':
+                unrelated.replace(target)
+            return version
+
+        monkeypatch.setattr(subsync_engines, '_replace_subtitle_file', replace_then_check_version)
+    if followup != 'foreign replacement':
+        def align(self, engine, output_path, video_path, no_fix_framerate):
+            assert engine == 'alass' and video_path == context.path
+            output_path.write_bytes(pipeline.CONTENT.replace(b'Downloaded', b'Synchronized'))
+            return {'offset_seconds': 1.5, 'framerate_scale_factor': 1.0, 'quality_of_fit': 0.9}
+
+        monkeypatch.setattr(processing, '_defaul_sync_checker', lambda subtitle: True)
+        monkeypatch.setattr(sync, '_report_progress', lambda *a, **k: None)
+        monkeypatch.setattr(subsyncer.SubSyncer, '_run_external_engine', align)
+        monkeypatch.setattr(settings.subsync, 'output_mode', 'overwrite')
+        monkeypatch.setattr(settings.subsync, 'enabled_engines', ['alass'])
+
+    upgrade.upgrade_source_subtitles(job_id=10)
+
+    history = repository.History.c
+    row = world.db.execute(sa.select(history).where(history.action == 3)).one()
+    assert row.upgradedFromId == original_id
+    version = subsync_engines.regular_subtitle_version(target)
+    current_proof = current_source_release_version(
+        context, str(target), 'en', row.id, row.provider, row.subs_id, world.db)
+    if followup == 'foreign replacement':
+        assert target.read_bytes() == b'Foreign writer subtitle'
+        assert len(expected) == 1 and expected[0] != version
+        assert row.published_file_version == list(expected[0])
+        assert current_proof is None
+    else:
+        item = repository.get_item(context.item_id, world.db)
+        listed = item_history(world.db, item, include_embedded=False, include_upgradable=False, start=0, length=-1)
+        if followup == 'unverifiable overwrite':
+            assert not target.exists() and current_proof is None
+            assert row.published_file_version == list(expected[0])
+            assert [entry['action'] for entry in listed['data']] == [5, 3, 1]
+        else:
+            assert b'Synchronized' in target.read_bytes()
+            assert row.published_file_version == list(version) and current_proof == version
+            assert [entry['action'] for entry in listed['data']] == [3, 5, 1]
+
+
+def test_scheduled_upgrade_keeps_its_score_after_postprocessing(world, monkeypatch):
+    from app.config import settings
+    from media_sources import repository
+    from media_sources.indexer import index_item
+    from media_sources.translation import _source_hold
+    from subtitles import processing, upgrade
+
+    context = pipeline._movie(world)
+    media = Path(context.path)
+    subtitle = media.with_suffix('.en.srt')
+    subtitle.write_bytes(b'Old subtitle')
+    index_item(context.item_id)
+    history_id = _history(world.db, world.source_id, context.item_id, media, subtitle,
+                          timestamp=datetime.now() - timedelta(days=1))
+    monkeypatch.setattr(settings.general, 'use_postprocessing', True)
+    monkeypatch.setattr(settings.general, 'postprocessing_cmd', 'rewrite-fixture')
+    monkeypatch.setattr(settings.general, 'use_postprocessing_threshold_movie', False)
+    monkeypatch.setattr(settings.translator, 'min_source_score', 100)
+    monkeypatch.setattr(settings.translator, 'min_source_wait_minutes', 0)
+    monkeypatch.setattr(upgrade, 'get_providers', lambda: ['fake'])
+    monkeypatch.setattr(upgrade, 'jobs_queue', Mock())
+    pipeline._download(monkeypatch)
+
+    def rewrite(command, path, *, subtitle_path, **kwargs):
+        assert command == ['rewrite-fixture'] and path == str(media)
+        assert subtitle_path == str(subtitle)
+        when = datetime.now()
+        # Emulate a command finishing several seconds after the publication transaction.
+        world.db.execute(sa.update(repository.History).where(repository.History.c.action == 3).values(
+            timestamp=when - timedelta(seconds=10)))
+        subtitle.write_bytes(pipeline.CONTENT + b'\n')
+        written = (when - timedelta(seconds=1)).timestamp()
+        os.utime(subtitle, (written, written))
+        assert _source_hold(context, str(subtitle), target=world.db) is None
+
+    monkeypatch.setattr(processing, 'postprocessing', rewrite)
+    upgrade.upgrade_source_subtitles(job_id=10)
+
+    assert subtitle.read_bytes() == pipeline.CONTENT + b'\n'
+    assert record_rows(world.db) == [(history_id, 1, None), (history_id + 1, 3, history_id)]
+    assert _source_hold(context, str(subtitle), target=world.db) == 'score'
+
+
+def test_concurrent_source_upgrade_skips_the_same_completed_history_entry(world, monkeypatch):
+    from media_sources.indexer import index_item
+    from subtitles import download, upgrade
+
+    source = pipeline._movie(world)
+    media = Path(source.path)
+    destination = media.with_suffix('.en.srt')
+    destination.write_bytes(b'Old subtitle')
+    index_item(source.item_id)
+    first = _history(world.db, world.source_id, source.item_id, media, destination)
+    monkeypatch.setattr(upgrade, 'get_providers', lambda: ['fake'])
+    monkeypatch.setattr(upgrade, 'jobs_queue', Mock())
+    asked = pipeline._download(monkeypatch)
+    choose = download.download_best_subtitles
+    attempts = []
+
+    def complete_another_search(videos, languages, min_score, **kwargs):
+        attempts.append(min_score)
+        monkeypatch.setattr(download, 'download_best_subtitles', choose)
+        upgrade.upgrade_source_subtitles(job_id=11)
+        return choose(videos, languages, min_score, **kwargs)
+
+    monkeypatch.setattr(download, 'download_best_subtitles', complete_another_search)
+    upgrade.upgrade_source_subtitles(job_id=10)
+
+    assert attempts == [61] and asked['min_score'] == 61
+    assert record_rows(world.db) == [(first, 1, None), (first + 1, 3, first)]
+    assert destination.read_bytes() == pipeline.CONTENT
+    assert [event.subtitle_path for event in world.published] == [str(destination)]
+
+
 def record_rows(db):
     from media_sources import repository
 
@@ -275,10 +449,35 @@ def record_rows(db):
     return db.execute(sa.select(table.id, table.action, table.upgradedFromId).order_by(table.id)).all()
 
 
+def _change_after_ownership_preparation(monkeypatch, change):
+    from media_sources.indexer import SourcePublicationOwnerIndex
+
+    publication = SourcePublicationOwnerIndex.publication
+
+    @contextmanager
+    def changed_publication(self, source, prepare=None, **kwargs):
+        changed = False
+
+        def changed_prepare():
+            nonlocal changed
+            prepared = prepare() if prepare is not None else None
+            if not changed:
+                change(source)
+                changed = True
+            return prepared
+
+        with publication(self, source, changed_prepare, **kwargs) as guarded:
+            yield guarded
+
+    monkeypatch.setattr(SourcePublicationOwnerIndex, 'publication', changed_publication)
+
+
 @pytest.mark.parametrize(('failure_step', 'same_name'), [
     ('remove old', False), ('publish new', False), ('commit guard', False), ('commit guard', True),
+    ('insert history', False), ('insert history', True),
 ])
 def test_failed_source_replacement_leaves_upgrade_retryable(world, monkeypatch, failure_step, same_name):
+    from media_sources import repository
     from media_sources.history import get_upgradable_source_subtitles
     from media_sources.indexer import index_item
     from subtitles import download, upgrade
@@ -326,6 +525,11 @@ def test_failed_source_replacement_leaves_upgrade_retryable(world, monkeypatch, 
             assert not world.published
             raise sa.exc.OperationalError('COMMIT', None, OSError('Lost the connection during commit'))
 
+    def fail_history_insert(connection, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().lower().startswith(f'insert into {repository.History.name.lower()}'):
+            failures.append('insert history')
+            raise sa.exc.OperationalError(statement, None, OSError('Unable to record the upgrade'))
+
     with monkeypatch.context() as failure:
         if failure_step == 'remove old':
             failure.setattr(download.os, 'remove', fail_original_removal)
@@ -343,11 +547,18 @@ def test_failed_source_replacement_leaves_upgrade_retryable(world, monkeypatch, 
         engine = world.db.get_bind()
         if failure_step == 'commit guard':
             sa.event.listen(engine, 'commit', fail_guard_commit)
+        elif failure_step == 'insert history':
+            sa.event.listen(engine, 'before_cursor_execute', fail_history_insert)
         try:
-            upgrade.upgrade_source_subtitles(job_id=10)
+            expected = (pytest.raises(download.SourceUpgradeHistoryFailed, match='Unable to .* the upgraded subtitle')
+                        if failure_step in ('insert history', 'commit guard') else nullcontext())
+            with expected:
+                upgrade.upgrade_source_subtitles(job_id=10)
         finally:
             if failure_step == 'commit guard':
                 sa.event.remove(engine, 'commit', fail_guard_commit)
+            elif failure_step == 'insert history':
+                sa.event.remove(engine, 'before_cursor_execute', fail_history_insert)
 
     assert failures == [failure_step]
     if failure_step == 'commit guard':
@@ -363,12 +574,104 @@ def test_failed_source_replacement_leaves_upgrade_retryable(world, monkeypatch, 
     assert get_upgradable_source_subtitles() == {first: None}
 
     upgrade.upgrade_source_subtitles(job_id=11)
-    assert record_rows(world.db) == [(first, 1, None), (first + 1, 3, first)]
+    original_row, replacement_row = record_rows(world.db)
+    assert original_row == (first, 1, None)
+    assert replacement_row[0] > first
+    assert replacement_row[1:] == (3, first)
     assert destination.read_bytes() == pipeline.CONTENT
     if not same_name:
         assert not original.exists()
     assert all(not path.exists() for path in siblings)
     assert sorted(path.read_bytes() for path in media.parent.glob('.bazarr-sync-obsolete-*')) == sorted(siblings.values())
+
+
+@pytest.mark.parametrize('lock_history', [False, True])
+def test_postgres_upgrade_keeps_replacement_after_a_lost_commit_acknowledgement(world, backend, monkeypatch,
+                                                                             lock_history):
+    if backend != 'postgresql':
+        pytest.skip('PostgreSQL commit acknowledgement is under test')
+
+    from media_sources import repository
+    from media_sources.indexer import index_item
+    from subtitles import download, upgrade
+
+    context = pipeline._movie(world)
+    media = Path(context.path)
+    original = media.with_suffix('.en.hi.srt')
+    destination = media.with_suffix('.en.srt')
+    original.write_bytes(b'Old subtitle')
+    index_item(context.item_id)
+    first = _history(world.db, world.source_id, context.item_id, media, original, language='en:hi')
+    monkeypatch.setattr(upgrade, 'get_providers', lambda: ['fake'])
+    monkeypatch.setattr(upgrade, 'jobs_queue', Mock())
+    pipeline._download(monkeypatch)
+    commits = []
+    recoveries = []
+    blocker = None
+    engine = world.db.get_bind()
+
+    def lose_acknowledgement(connection):
+        nonlocal blocker
+        if commits or not destination.exists():
+            return
+        row_id = connection.scalar(sa.select(repository.History.c.id).where(repository.History.c.action == 3))
+        if row_id is None:
+            return
+        # Commit the real database transaction, then surface a disconnect to the application's caller.
+        connection.connection.dbapi_connection.commit()
+        commits.append(row_id)
+        if lock_history:
+            blocker = engine.connect().execution_options(isolation_level='READ COMMITTED')
+            blocker.exec_driver_sql("SET LOCAL lock_timeout = '2s'")
+            blocker.exec_driver_sql(f'LOCK TABLE {repository.History.name} IN ACCESS EXCLUSIVE MODE')
+        connection.invalidate()
+        raise sa.exc.OperationalError('COMMIT', None, OSError('Lost commit acknowledgement'),
+                                      connection_invalidated=True)
+
+    def observe_recovery(connection, cursor, statement, parameters, context, executemany):
+        if statement == "SET LOCAL statement_timeout = '2s'":
+            assert commits and destination.read_bytes() == pipeline.CONTENT
+            assert [path.read_bytes() for path in media.parent.glob('.bazarr-replaced-*')] == [b'Old subtitle']
+            recoveries.append(connection)
+
+    sa.event.listen(engine, 'commit', lose_acknowledgement)
+    sa.event.listen(engine, 'before_cursor_execute', observe_recovery)
+    try:
+        expected = (pytest.raises(download.SourceUpgradeHistoryFailed, match='could not be confirmed')
+                    if lock_history else nullcontext())
+        with expected as failure:
+            upgrade.upgrade_source_subtitles(job_id=10)
+        if lock_history:
+            assert failure.value.reason == 'history_unverified' and failure.value.retryable is False
+    finally:
+        sa.event.remove(engine, 'commit', lose_acknowledgement)
+        sa.event.remove(engine, 'before_cursor_execute', observe_recovery)
+        if blocker is not None:
+            blocker.close()
+
+    assert len(commits) == 1
+    assert len(recoveries) == 1
+    assert record_rows(world.db) == [(first, 1, None), (commits[0], 3, first)]
+    assert not original.exists()
+    assert destination.read_bytes() == pipeline.CONTENT
+    assert [event.subtitle_path for event in world.published] == [str(destination), str(original)]
+    backups = [path.read_bytes() for path in media.parent.glob('.bazarr-replaced-*')]
+    assert backups == ([b'Old subtitle'] if lock_history else [])
+
+
+def test_postgres_upgrade_history_recovery_has_a_statement_deadline(world, backend):
+    if backend != 'postgresql':
+        pytest.skip('PostgreSQL lock and statement timeouts are under test')
+
+    from media_sources import repository
+    from media_sources.history import source_upgrade_history_committed
+
+    with world.db.get_bind().connect().execution_options(isolation_level='READ COMMITTED') as blocker:
+        with blocker.begin():
+            blocker.exec_driver_sql(f'LOCK TABLE {repository.History.name} IN ACCESS EXCLUSIVE MODE')
+            with pytest.raises(sa.exc.DBAPIError) as failure:
+                source_upgrade_history_committed(1, 1, '/fixture/movie.mkv', '/fixture/movie.en.srt')
+            assert failure.value.orig.pgcode == '57014'
 
 
 def test_postgres_shared_upgrade_blocks_normal_arr_insert_through_publication(world, backend, monkeypatch):
@@ -567,18 +870,29 @@ def test_source_upgrade_leaves_another_videos_generated_name_alone(world, monkey
 
 @pytest.mark.parametrize('change', [
     'destination owner', 'previous owner', 'generated owner', 'symlink retarget', 'unrelated video',
+    'registered destination alias', 'registered previous alias', 'registered generated alias',
+    'registered unrelated alias', 'registered directory alias', 'registered alias loop',
     'previous edit', 'generated edit',
 ])
-def test_source_upgrade_checks_local_ownership_and_versions_at_publication(world, monkeypatch, change):
+def test_source_upgrade_rechecks_ownership_and_versions_at_publication(world, monkeypatch, change):
+    from app.config import settings
+    from app.database import TableArrInstances, TableMovies
     from media_sources import indexer
     from subtitles import upgrade
     from subtitles.tools.subsync_engines import engine_output_path
 
     context = pipeline._movie(world)
     media = Path(context.path)
-    folder = pipeline._custom_folder(world, monkeypatch, world.tmp_path)
+    directory_alias = change == 'registered directory alias'
+    if directory_alias:
+        folder = media.parent / '../subtitles'
+        folder.mkdir()
+        monkeypatch.setattr(settings.general, 'subfolder', 'relative')
+        monkeypatch.setattr(settings.general, 'subfolder_custom', '../subtitles')
+    else:
+        folder = pipeline._custom_folder(world, monkeypatch, world.tmp_path)
     destination = folder / media.with_suffix('.en.srt').name
-    same_name = change != 'previous owner'
+    same_name = change not in ('previous owner', 'registered previous alias')
     original = destination if same_name else folder / media.with_suffix('.en.hi.srt').name
     generated = engine_output_path(original, 'ffsubsync')
     original.write_bytes(b'Old subtitle')
@@ -595,36 +909,70 @@ def test_source_upgrade_checks_local_ownership_and_versions_at_publication(world
         unrelated = video(world.tmp_path / 'Other' / 'Unrelated.mkv')
         competing = video(unrelated.with_name(destination.with_suffix('.mkv').name))
         alias.symlink_to(unrelated)
+    elif change.startswith('registered '):
+        unrelated = video(world.tmp_path / 'Arr' / 'Unrelated.mkv')
+        if directory_alias:
+            filename = destination.with_suffix('.mkv').name
+            # Both directories lead to the same canonical video. Retargeting
+            # changes the alias name's claim in the relative subtitle folder.
+            previous = world.tmp_path / 'Separate' / 'Movies'
+            previous.mkdir(parents=True)
+            competing = unrelated.parent
+            for directory in (previous, competing):
+                (directory / filename).symlink_to(unrelated)
+            alias = previous.with_name('Alias')
+            alias.symlink_to(previous, target_is_directory=True)
+            mapped_folder = alias
+        else:
+            alias = unrelated.with_name('Alias.mkv')
+            claim = {'registered destination alias': destination, 'registered previous alias': original,
+                     'registered generated alias': generated, 'registered unrelated alias': Path('Another.srt')}
+            competing = (alias.name if change == 'registered alias loop'
+                         else video(unrelated.with_name(claim[change].with_suffix('.mkv').name)))
+            alias.symlink_to(unrelated.name)
+            mapped_folder = alias.parent
+            filename = alias.name
+        world.db.execute(sa.insert(TableArrInstances).values(
+            id=42, kind='radarr', name='Cinema', stable_key='cinema', port=9800, enabled=1,
+            path_mappings=json.dumps([['/movies', str(mapped_folder)]])))
+        world.db.execute(sa.insert(TableMovies).values(
+            id=73, arr_instance_id=42, radarrId=9000, title='Other', path=f'/movies/{filename}', tmdbId='73'))
 
     publish = indexer.source_item_publication
     reached = []
 
+    def apply_change(source):
+        reached.append(source.item_id)
+        if change == 'destination owner':
+            video(media.with_name(destination.with_suffix('.mkv').name))
+        elif change == 'previous owner':
+            video(media.with_name(original.with_suffix('.mkv').name))
+        elif change == 'generated owner':
+            video(media.with_name(generated.with_suffix('.mkv').name))
+        elif change == 'symlink retarget' or change.startswith('registered '):
+            alias.unlink()
+            alias.symlink_to(competing, target_is_directory=directory_alias)
+        elif change == 'unrelated video':
+            video(media.with_name('Unrelated.mkv'))
+        elif change == 'previous edit':
+            original.write_bytes(b'Edited original subtitle')
+        else:
+            generated.write_bytes(b'Edited generated subtitle')
+
     @contextmanager
     def change_after_prepare(source, **kwargs):
         with publish(source, **kwargs) as guarded:
-            reached.append(source.item_id)
-            if change == 'destination owner':
-                video(media.with_name(destination.with_suffix('.mkv').name))
-            elif change == 'previous owner':
-                video(media.with_name(original.with_suffix('.mkv').name))
-            elif change == 'generated owner':
-                video(media.with_name(generated.with_suffix('.mkv').name))
-            elif change == 'symlink retarget':
-                alias.unlink()
-                alias.symlink_to(competing)
-            elif change == 'unrelated video':
-                video(media.with_name('Unrelated.mkv'))
-            elif change == 'previous edit':
-                original.write_bytes(b'Edited original subtitle')
-            else:
-                generated.write_bytes(b'Edited generated subtitle')
+            apply_change(source)
             yield guarded
 
-    monkeypatch.setattr(indexer, 'source_item_publication', change_after_prepare)
+    if change == 'symlink retarget' or change.startswith('registered '):
+        _change_after_ownership_preparation(monkeypatch, apply_change)
+    else:
+        monkeypatch.setattr(indexer, 'source_item_publication', change_after_prepare)
     upgrade.upgrade_source_subtitles(job_id=10)
 
     assert reached == [context.item_id]
-    if change == 'unrelated video':
+    if change in ('unrelated video', 'registered unrelated alias'):
         assert record_rows(world.db) == [(first, 1, None), (first + 1, 3, first)]
         assert destination.read_bytes() == pipeline.CONTENT
         assert not generated.exists()
@@ -637,6 +985,171 @@ def test_source_upgrade_checks_local_ownership_and_versions_at_publication(world
         assert not destination.exists()
     assert not world.published
     assert not list(folder.glob('.bazarr-sync-obsolete-*'))
+
+
+@pytest.mark.parametrize(('registry', 'change'), [
+    ('source', 'regular video becomes alias'),
+    ('global Radarr mapping', 'regular video becomes alias'),
+    ('global Radarr mapping', 'regular video becomes alias within timestamp tick'),
+    ('source', 'relative subtitle folder retarget'),
+    ('global Radarr mapping', 'relative subtitle folder retarget through mapped symlink parent'),
+])
+@pytest.mark.parametrize('outcome', ['competing', 'unrelated', 'rollback'])
+def test_source_upgrade_rechecks_registered_filesystem_claims_after_writer_admission(
+        world, monkeypatch, registry, change, outcome):
+    from app import config
+    from app.config import settings
+    from app.database import TableArrInstances, TableMovies
+    from media_sources import indexer, repository
+    from subtitles import download, upgrade
+    from subtitles.tools.subsync_engines import engine_output_path
+    from utilities.path_mappings import path_mappings
+
+    context = pipeline._movie(world, 'Film.mkv')
+    media = Path(context.path)
+    relative = change.startswith('relative subtitle folder retarget')
+    mapped_parent = relative and registry == 'global Radarr mapping'
+    coarse_timestamps = change.endswith('within timestamp tick')
+    competing = outcome == 'competing'
+    if relative:
+        folder = media.parent / 'Subs'
+        folder.mkdir()
+        monkeypatch.setattr(settings.general, 'subfolder', 'relative')
+        monkeypatch.setattr(settings.general, 'subfolder_custom', 'Subs')
+    else:
+        folder = pipeline._custom_folder(world, monkeypatch, world.tmp_path)
+    original = folder / media.with_suffix('.en.srt').name
+    generated = engine_output_path(original, 'ffsubsync')
+    original.write_bytes(b'Old subtitle')
+    generated.write_bytes(b'Old generated subtitle')
+
+    other_source, other_library, other_root = add_source(
+        world.db, world.tmp_path, name='Other', folder='Other')
+    mapped_root = other_root
+    if relative:
+        registered = other_root / 'Film.en.mkv'
+        if mapped_parent:
+            canonical = video(other_root / 'Canonical.mkv')
+            registered.symlink_to(canonical.name)
+            aliases = world.tmp_path / 'Aliases'
+            aliases.mkdir()
+            nested = world.tmp_path / 'Nested'
+            nested.mkdir()
+            (aliases / 'jump').symlink_to(nested, target_is_directory=True)
+            mapped_root = aliases / 'jump' / '..' / other_root.name
+            assert (mapped_root / registered.name).samefile(canonical)
+        else:
+            video(registered)
+        old_folder = world.tmp_path / 'Previous subtitles'
+        old_folder.mkdir()
+        alias = other_root / 'Subs'
+        alias.symlink_to(old_folder, target_is_directory=True)
+        target = folder if competing else world.tmp_path / 'Unrelated subtitles'
+        target.mkdir(exist_ok=True)
+    else:
+        registered = video(other_root / 'Alias.mkv')
+        alias = registered
+        target = video(other_root / ('Film.en.mkv' if competing else 'Unrelated.mkv'))
+        if coarse_timestamps:
+            directory_stat = other_root.stat()
+
+            def stat_with_coarse_timestamps(path, *args, **kwargs):
+                if os.fspath(path) == str(other_root):
+                    return directory_stat
+                return os.stat(path, *args, **kwargs)
+
+            monkeypatch.setattr(indexer, 'os', Mock(wraps=os, path=os.path, stat=stat_with_coarse_timestamps))
+    if registry == 'source':
+        registered_id = add_item(world.db, other_source, other_library, registered)
+    else:
+        monkeypatch.setattr(settings.general, 'use_radarr', True)
+        monkeypatch.setattr(settings.general, 'path_mappings_movie', [])
+        monkeypatch.setattr(path_mappings, 'path_mapping_series', [])
+        monkeypatch.setattr(path_mappings, 'path_mapping_movies', [])
+        monkeypatch.setattr(config, 'write_config', lambda: True)
+        monkeypatch.setattr(config, 'validate_log_regex', lambda: None)
+        monkeypatch.setattr(settings.validators, 'validate', lambda: None)
+        # Connections saves global Radarr mappings as repeated form values.
+        config.save_settings([('settings-general-path_mappings_movie', [f'/movies,{mapped_root}'])])
+        expected_mapping = [['/movies', str(mapped_root)]]
+        assert settings.general.path_mappings_movie == expected_mapping
+        assert path_mappings.path_mapping_movies == expected_mapping
+        world.db.execute(sa.insert(TableArrInstances).values(
+            id=42, kind='radarr', name='Cinema', stable_key='cinema', port=9800, enabled=1,
+            path_mappings=None))
+        stored_path = f'/movies/{registered.name}'
+        world.db.execute(sa.insert(TableMovies).values(
+            id=73, arr_instance_id=42, radarrId=9000, title='Other', path=stored_path, tmdbId='73'))
+        mapped_path = Path(path_mappings.path_replace_instance(stored_path, 42, 'movie'))
+        assert mapped_path == mapped_root / registered.name
+        assert mapped_path.samefile(registered)
+    registered_realpath = registered.resolve()
+    indexer.index_item(context.item_id)
+    first = _history(world.db, world.source_id, context.item_id, media, original)
+    monkeypatch.setattr(upgrade, 'get_providers', lambda: ['fake'])
+    monkeypatch.setattr(upgrade, 'jobs_queue', Mock())
+    pipeline._download(monkeypatch)
+    reached, rollbacks = [], []
+    publish = indexer.source_item_publication
+
+    @contextmanager
+    def change_after_admission(source, **kwargs):
+        with publish(source, **kwargs) as guarded:
+            current, connection = guarded
+            assert current is not None and connection.in_transaction() and kwargs['shared']
+            reached.append(source.item_id)
+            before = indexer.os.stat(other_root)
+            alias.unlink()
+            alias.symlink_to(target, target_is_directory=relative)
+            if not relative:
+                os.utime(other_root, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+                after = indexer.os.stat(other_root)
+                assert (after.st_mtime_ns == before.st_mtime_ns) == coarse_timestamps
+                if coarse_timestamps:
+                    assert after.st_ctime_ns == before.st_ctime_ns
+            yield guarded
+
+    def discard_at_commit(_connection):
+        if not rollbacks and original.read_bytes() == pipeline.CONTENT:
+            assert not generated.exists()
+            rollbacks.append(True)
+            raise sa.exc.OperationalError('COMMIT', None, OSError('Lost the connection during commit'))
+
+    monkeypatch.setattr(indexer, 'source_item_publication', change_after_admission)
+    engine = world.db.get_bind()
+    if outcome == 'rollback':
+        sa.event.listen(engine, 'commit', discard_at_commit)
+    try:
+        expected = (pytest.raises(download.SourceUpgradeHistoryFailed, match='Unable to commit the upgraded subtitle')
+                    if outcome == 'rollback' else nullcontext())
+        with expected as failure:
+            upgrade.upgrade_source_subtitles(job_id=10)
+        if outcome == 'rollback':
+            assert failure.value.reason == 'save_failed'
+    finally:
+        if outcome == 'rollback':
+            sa.event.remove(engine, 'commit', discard_at_commit)
+
+    assert reached == [context.item_id]
+    assert rollbacks == ([True] if outcome == 'rollback' else [])
+    if relative:
+        assert registered.resolve() == registered_realpath
+    if registry == 'source':
+        assert repository.get_item(registered_id).path == str(registered)
+    else:
+        assert world.db.scalar(sa.select(TableMovies.path).where(TableMovies.id == 73)) == stored_path
+        assert world.db.scalar(sa.select(TableArrInstances.path_mappings).where(TableArrInstances.id == 42)) is None
+    if outcome != 'unrelated':
+        assert record_rows(world.db) == [(first, 1, None)]
+        assert original.read_bytes() == b'Old subtitle'
+        assert generated.read_bytes() == b'Old generated subtitle'
+        assert not world.published
+        assert not list(folder.glob('.bazarr-sync-obsolete-*'))
+    else:
+        assert record_rows(world.db) == [(first, 1, None), (first + 1, 3, first)]
+        assert original.read_bytes() == pipeline.CONTENT
+        assert not generated.exists()
+        assert [event.subtitle_path for event in world.published] == [str(original)]
 
 
 def test_source_upgrade_rejects_subtitle_folder_change_after_saver_selected_destination(world, monkeypatch):

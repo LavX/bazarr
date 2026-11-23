@@ -1,4 +1,5 @@
 import { isArray, isEmpty, isNumber } from "lodash";
+import { mediaSourcesKey } from "@/apis/hooks/mediaSources";
 import queryClient from "@/apis/queries";
 import { scheduleEpisodesHistoryRefresh } from "@/apis/queries/episodeHistory";
 import { QueryKeys } from "@/apis/queries/keys";
@@ -6,6 +7,10 @@ import {
   invalidateSourceSportsReleaseActivity,
   invalidateSportsSource,
 } from "@/apis/queries/sourceDetails";
+import {
+  invalidateSourceHistory,
+  scheduleSourceHistoryRefresh,
+} from "@/apis/queries/sourceHistory";
 import { invalidateSourceSubtitleDocuments } from "@/apis/queries/sourceSubtitleDocument";
 import {
   scheduleSubtitleScoresRefresh,
@@ -407,11 +412,29 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
       any: () => {
         invalidateSourceWanted();
         invalidateSourceLibrary();
+        void queryClient.invalidateQueries({
+          queryKey: mediaSourcesKey,
+          exact: true,
+        });
+        scheduleSourceHistoryRefresh(queryClient);
       },
     },
     {
       key: "source-group",
       any: invalidateSourceLibrary,
+    },
+    {
+      key: "source-removed",
+      update: (items) => {
+        void queryClient.invalidateQueries({
+          queryKey: mediaSourcesKey,
+          exact: true,
+        });
+        void invalidateSourceHistory(
+          queryClient,
+          items.flatMap((item) => item.kinds),
+        );
+      },
     },
     {
       key: "reset-episode-wanted",
@@ -441,6 +464,14 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
       key: "jobs",
       update: (items) => {
         const keys = [QueryKeys.System, QueryKeys.Jobs];
+
+        if (
+          items.some((payload) =>
+            ["completed", "failed", "cancelled"].includes(payload.status),
+          )
+        ) {
+          scheduleSourceHistoryRefresh(queryClient);
+        }
 
         items.forEach((payload) => {
           // A job event names the backend run it came from. One from a run the

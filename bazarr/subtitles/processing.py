@@ -324,10 +324,41 @@ def _postprocessing_config(media_type, arr_instance_id):
     return use_pp, cmd, use_threshold, threshold
 
 
+def describe_subtitle_download(subtitle, media_type, video_path, subtitles_path, max_score, *,
+                               is_upgrade=False, is_manual=False, source_indexed=False, published_file_version=None):
+    """Describe a selected subtitle without running postprocessing."""
+    language_code3 = _get_download_code3(subtitle)
+    downloaded_language = language_from_alpha3(language_code3)
+    if subtitle.language.hi:
+        modifier_string = " HI"
+    elif subtitle.language.forced:
+        modifier_string = " forced"
+    else:
+        modifier_string = ""
+    if is_upgrade:
+        action = "upgraded"
+    elif is_manual:
+        action = "manually downloaded"
+    else:
+        action = "downloaded"
+
+    percent_score = round(subtitle.score * 100 / max_score, 2)
+    ai_label = " AI-translated" if getattr(subtitle, "ai_translated", False) is True else ""
+    message = (f"{downloaded_language}{modifier_string}{ai_label} subtitles {action} from {subtitle.provider_name} "
+               f"with a score of {percent_score}%.")
+    return ProcessSubtitlesResult(
+        message=message, reversed_path=video_path, downloaded_language_code2=alpha2_from_alpha3(language_code3),
+        downloaded_provider=subtitle.provider_name, score=subtitle.score, forced=subtitle.language.forced,
+        subtitle_id=subtitle.id, reversed_subtitles_path=subtitles_path, hearing_impaired=subtitle.language.hi,
+        matched=list(subtitle.matches or []), not_matched=_get_not_matched(subtitle, media_type),
+        ai_translated=getattr(subtitle, 'ai_translated', False) is True, source_indexed=source_indexed,
+        published_file_version=published_file_version)
+
+
 def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_upgrade=False, is_manual=False,
                      job_id=None, arr_instance_id=None, *,
                      context=None, validate=None, cancel=None, publication_guard=None, auto_translate=True,
-                     source=None, published_file_version=None) -> ProcessSubtitlesResult | None:
+                     source=None, published_file_version=None, source_upgrade_history_id=None) -> ProcessSubtitlesResult | None:
     if media_type == 'sports' and (context is None or validate is None or publication_guard is None):
         raise ValueError('Sports processing requires its owned publication guard')
     if context is not None and media_type != 'sports':
@@ -340,41 +371,19 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
     uploader = subtitle.uploader
     release_info = subtitle.release_info
     downloaded_language_code3 = _get_download_code3(subtitle)
-
     downloaded_language = language_from_alpha3(downloaded_language_code3)
     downloaded_language_code2 = alpha2_from_alpha3(downloaded_language_code3)
     audio_language_code2 = alpha2_from_language(audio_language)
     audio_language_code3 = alpha3_from_language(audio_language)
     downloaded_path = subtitle.storage_path
     subtitle_id = subtitle.id
-    if subtitle.language.hi:
-        modifier_string = " HI"
-    elif subtitle.language.forced:
-        modifier_string = " forced"
-    else:
-        modifier_string = ""
-    logging.debug(f'BAZARR Subtitles file saved to disk: {downloaded_path}')  # noqa: G004
-    if is_upgrade:
-        action = "upgraded"
-    elif is_manual:
-        action = "manually downloaded"
-    else:
-        action = "downloaded"
-
     percent_score = round(subtitle.score * 100 / max_score, 2)
-    ai_label = " AI-translated" if getattr(subtitle, "ai_translated", False) is True else ""
-    message = (f"{downloaded_language}{modifier_string}{ai_label} subtitles {action} from {downloaded_provider} with a score of "
-               f"{percent_score}%.")
+    logging.debug(f'BAZARR Subtitles file saved to disk: {downloaded_path}')  # noqa: G004
 
     def processed_result(video_path, subtitles_path, *, source_indexed=False):
-        return ProcessSubtitlesResult(message=message, reversed_path=video_path,
-                                      downloaded_language_code2=downloaded_language_code2,
-                                      downloaded_provider=downloaded_provider, score=subtitle.score,
-                                      forced=subtitle.language.forced, subtitle_id=subtitle_id,
-                                      reversed_subtitles_path=subtitles_path, hearing_impaired=subtitle.language.hi,
-                                      matched=list(subtitle.matches or []), not_matched=_get_not_matched(subtitle, media_type),
-                                      ai_translated=getattr(subtitle, 'ai_translated', False) is True,
-                                      source_indexed=source_indexed, published_file_version=published_file_version)
+        return describe_subtitle_download(subtitle, media_type, video_path, subtitles_path, max_score,
+                                          is_upgrade=is_upgrade, is_manual=is_manual, source_indexed=source_indexed,
+                                          published_file_version=published_file_version)
 
     sync_checker = _defaul_sync_checker
     logging.debug("Sync checker: %s", sync_checker)
@@ -401,6 +410,8 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
         if published_file_version is not None and sync_checker(subtitle) is True:
             from .sync import sync_subtitles
 
+            original_version = published_file_version
+
             def carry_overwrite_version(version):
                 nonlocal published_file_version
                 published_file_version = version
@@ -411,6 +422,16 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
                            track_job_progress=job_id is not None, publication_operation='download',
                            source=current_source, expected_source_version=published_file_version,
                            on_overwrite_version=carry_overwrite_version)
+            if (source_upgrade_history_id is not None and published_file_version is not None
+                    and published_file_version != original_version):
+                from media_sources.history import refresh_source_upgrade_history
+
+                # Sync emits its own History event before returning. Keep the acquisition as the
+                # latest file proof only while the exact verified overwrite still exists.
+                with subtitle_write_locks(path, downloaded_path):
+                    if regular_subtitle_version(downloaded_path) == published_file_version:
+                        refresh_source_upgrade_history(current_source, downloaded_path, source_upgrade_history_id,
+                                                       published_file_version=published_file_version)
     elif media_type == 'sports':
         # A subtitle write does not change Sportarr's video inventory, so
         # Sportarr is not asked to rescan. The save that called this reports
@@ -523,7 +544,14 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
                         with observe_subtitle_change(publication_type, path, downloaded_path, 'download',
                                                      owner_instance_id,
                                                      **({'source': current_source} if source is not None else {})):
+                            previous = regular_subtitle_version(downloaded_path) if source_upgrade_history_id else None
                             postprocessing(command, path, subtitle_path=downloaded_path, lock_paths=lock_paths)
+                            if previous is not None:
+                                current = regular_subtitle_version(downloaded_path)
+                                if current is not None and current != previous:
+                                    from media_sources.history import refresh_source_upgrade_history
+
+                                    refresh_source_upgrade_history(current_source, downloaded_path, source_upgrade_history_id)
                             set_chmod(subtitles_path=downloaded_path)
         elif command is not None:
             logging.debug(f"BAZARR post-processing skipped because subtitles score isn't below this "  # noqa: G004

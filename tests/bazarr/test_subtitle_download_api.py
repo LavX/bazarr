@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from flask_restx.reqparse import Argument
 
 from tests.bazarr import _module_isolation
 
@@ -67,7 +68,7 @@ _fake_flask_restx = MagicMock()
 _fake_flask_restx.Namespace = _FakeNamespace
 _fake_flask_restx.Resource = _FakeResource
 _fake_flask_restx.fields = MagicMock(Raw=_FakeField, Integer=_FakeField, String=_FakeField)
-_fake_flask_restx.reqparse = MagicMock()
+_fake_flask_restx.reqparse = MagicMock(Argument=Argument)
 
 _api_utils_mock = MagicMock()
 _api_utils_mock.authenticate = lambda fn: fn
@@ -101,7 +102,6 @@ _patches = {
     'subtitles.upgrade': MagicMock(),
     'subtitles.download': MagicMock(),
     'subtitles.tools.delete': MagicMock(),
-    'subtitles.tools.combine': MagicMock(),
     'subtitles.tools.combine.main': MagicMock(),
     'init': MagicMock(startTime=0),
     'flask': MagicMock(),
