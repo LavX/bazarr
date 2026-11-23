@@ -5,6 +5,7 @@ import json
 import os
 import re
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -443,6 +444,47 @@ def test_a_generated_source_sync_output_can_be_promoted(toolbox, monkeypatch):
     rows = toolbox.db.execute(sa.select(repository.History.c.action, repository.History.c.subtitles_path)
                               .order_by(repository.History.c.id)).all()
     assert rows == [(5, str(generated)), (5, str(path))]
+
+
+@pytest.mark.parametrize('chmod_enabled', [False, True])
+def test_explicit_source_sync_keeps_the_role_of_a_single_language_upload(toolbox, monkeypatch, chmod_enabled):
+    from app.config import settings
+    from app.database import TableLanguagesProfiles, update_profile_id_list
+    from media_sources import repository
+    from subtitles import upload
+    from subtitles.tools import subsyncer
+
+    monkeypatch.setattr(settings.general, 'single_language', True)
+    monkeypatch.setattr(settings.general, 'chmod_enabled', chmod_enabled)
+    monkeypatch.setattr(settings.general, 'chmod', '640')
+    monkeypatch.setattr(upload, 'jobs_queue', toolbox.jobs)
+    monkeypatch.setattr(upload, 'sync_subtitles', Mock())
+    profile = [{'id': 1, 'language': 'en', 'hi': 'True', 'forced': 'False'}]
+    toolbox.db.execute(sa.update(TableLanguagesProfiles).values(items=json.dumps(profile)))
+    update_profile_id_list.invalidate()
+    source = pipeline._movie(toolbox.world)
+    path = Path(source.path).with_suffix('.srt')
+    uploaded = toolbox.client.post(f'/api/sources/items/{source.item_id}/subtitles', headers=HEADERS, data={
+        'language': 'en', 'hi': 'True', 'file': (BytesIO(SRT.encode()), 'caption.srt'),
+    })
+    _run(toolbox, uploaded)
+    assert path.read_text() == SRT
+    before = ast.literal_eval(repository.get_item(source.item_id).subtitles)
+    assert [entry[0] for entry in before if entry[1]] == ['en:hi']
+
+    def align(self, engine, output_path, video_path, no_fix_framerate):
+        output_path.write_text(SYNCED)
+        return {'offset_seconds': 0.25}
+
+    monkeypatch.setattr(subsyncer.SubSyncer, '_run_external_engine', align)
+    _run(toolbox, _request(toolbox, source, path, 'sync', hi='True', output_mode='overwrite', enabled_engines='alass'))
+
+    assert path.read_text() == SYNCED
+    if chmod_enabled and os.name != 'nt':
+        assert path.stat().st_mode & 0o777 == 0o640
+    indexed = repository.get_item(source.item_id)
+    assert [entry[0] for entry in ast.literal_eval(indexed.subtitles) if entry[1]] == ['en:hi']
+    assert ast.literal_eval(indexed.missing_subtitles) == []
 
 
 @pytest.mark.parametrize('completion', ['overwrite', 'cancelled', 'generated file changed', 'generated edited during engine'])

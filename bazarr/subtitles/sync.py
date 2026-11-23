@@ -3,6 +3,7 @@
 
 import logging
 import gc
+from contextlib import nullcontext
 from media_servers.events import publication_callback
 
 from app.config import settings
@@ -27,6 +28,7 @@ from subtitles.tools.subsync_engines import (
     REASON_DESTINATION_CHANGED,
     REASON_DESTINATION_AMBIGUOUS,
     is_sync_engine_output,
+    regular_subtitle_version,
     subtitle_source_version,
     subtitle_write_locks,
     normalize_enabled_engines,
@@ -302,15 +304,28 @@ def _refresh_current_sports_outputs(context, signature, result, versions):
     _index_sports_outputs(context)
 
 
-def _finish_source_tool_sync(subsync, completed, source, srt_lang, hi, forced):
+def _finish_source_tool_sync(subsync, completed, source_tool, srt_lang, hi, forced, overwrite_version):
     from api.subtitles.subtitles import postprocess_subtitles
     from media_sources.indexer import index_and_notify_item
 
+    source = source_tool.source
+    sidecar = source_tool.sidecar
+    indexed_entry = None
     for output in completed.successful_results:
+        path = output.output_path
         subsync._log_sync_history(output, completed.output_mode, srt_lang, hi, forced, source=source)
-        postprocess_subtitles(output.output_path, source.path, 'source', None, source.item_id,
-                              source=source, reindex=False)
-    index_and_notify_item(source)
+        tracked_version = overwrite_version if path == sidecar.path else None
+        guard = subtitle_write_locks(source.path, path) if tracked_version is not None else nullcontext()
+        with guard:
+            if tracked_version is not None and regular_subtitle_version(path) != tracked_version:
+                continue
+            postprocess_subtitles(path, source.path, 'source', None, source.item_id, source=source, reindex=False)
+            if tracked_version is not None:
+                version = regular_subtitle_version(path)
+                # chmod can change ctime. The installed file and content must still match the published revision.
+                if version is not None and version[:4] == tracked_version[:4]:
+                    indexed_entry = [sidecar.language, path, version[2], version]
+    index_and_notify_item(source, uploaded_entry=indexed_entry)
 
 
 def _index_sports_outputs(context):
@@ -475,6 +490,7 @@ def sync_subtitles(video_path,
         if not use_subsync_threshold or (use_subsync_threshold and percent_score <= float(subsync_threshold)):
             subsync = SubSyncer()
             published_versions = {}
+            overwrite_version = None
             notify_publication = publication_callback(
                 'sports' if context is not None else source.publication_type if source is not None
                 else 'episode' if sonarr_episode_id is not None else 'movie',
@@ -515,6 +531,12 @@ def sync_subtitles(video_path,
             if source_tool is not None:
                 sync_kwargs.update(write_history=False, validate=source_tool.validate,
                                    path_publication_guard=source_tool.publication)
+                if source_tool.sidecar.versioned_role:
+                    def track_overwrite(version):
+                        nonlocal overwrite_version
+                        overwrite_version = version
+
+                    sync_kwargs['on_overwrite_version'] = track_overwrite
             if context is not None:
                 from sportarr.subtitles import candidate_signature
                 sports_signature = candidate_signature(context)
@@ -574,7 +596,8 @@ def sync_subtitles(video_path,
                     try:
                         completed = sync_result or getattr(subsync, 'sync_result', None)
                         if source_tool is not None and completed and completed.success:
-                            _finish_source_tool_sync(subsync, completed, source, srt_lang, hi, forced)
+                            _finish_source_tool_sync(subsync, completed, source_tool, srt_lang, hi, forced,
+                                                     overwrite_version)
                         if (context is not None and not callback and not sports_refresh_attempted
                                 and completed and completed.success):
                             try:
