@@ -9,7 +9,7 @@ import os
 import threading
 from dataclasses import replace
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.database import get_audio_profile_languages, get_profiles_list
 from app.get_providers import get_providers
@@ -17,9 +17,9 @@ from app.jobs_queue import JobFailed, jobs_queue
 from subtitles.indexer.missing_refresh import queue_missing_subtitles_recalculation
 
 from . import identity, paths, repository
-from .analysis import index_matches_file, local_content_stamp, local_stat, source_search_probes
-from .context import SourceItemGone, resolve_item, resolve_same_item
-from .db import source_transaction
+from .analysis import indexed_local_content_stamp, index_matches_file, local_content_stamp, local_stat, source_search_probes
+from .context import SourceItemGone, resolve_item, resolve_same_item, source_item_publication
+from .db import postgres_lock_unavailable, source_transaction
 from .history import history_log_source
 from .indexer import index_and_notify_item, index_item
 from .kinds import UnknownSourceKind, get_kind
@@ -524,7 +524,7 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
                        target_language=None, expected_source_id=None):
     """Search only stored missing languages, after rechecking eligibility and the current Arr path."""
     from .shadows import path_stage_shadow
-    from .translation import stored_missing_language_candidates
+    from .translation import wanted_missing_language_candidates
     from .wanted import arr_claim_blocks_wanted, notify_wanted_changes, wanted_items
     from .db import handle
     from subtitles.adaptive_searching import is_search_active, updateFailedAttempts
@@ -537,7 +537,7 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
     item = session.execute(wanted_items(*items.c).where(*same_row)).first()
     if item is None:
         return
-    stamp = local_content_stamp(item.path)
+    stamp = indexed_local_content_stamp(item)
     if stamp is None or (expected_source is not None and (
             expected_source.item_id, expected_source.path, expected_source.source_id,
             expected_source.library_id, expected_source.wanted_file_stamp
@@ -553,7 +553,7 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
     if not context.same_item(item) or context.path != item.path or not context.profile_id:
         return
 
-    candidates = stored_missing_language_candidates(item)
+    candidates = wanted_missing_language_candidates(item, context.profile_id)
     if target_language is not None:
         candidates = [entry for entry in candidates if _language_code(*entry) == target_language]
     wanted_source = replace(context, wanted_file_stamp=stamp)
@@ -568,28 +568,45 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
     current = session.execute(wanted_items(*items.c, profile_id=context.profile_id).where(*same_row)).first()
     if current is None or current.path != context.path or current.library_id != context.library_id:
         return
-    languages = [entry for entry in languages if entry in stored_missing_language_candidates(current)]
+    if indexed_local_content_stamp(current) != stamp:
+        return
+    still_missing = wanted_missing_language_candidates(current, context.profile_id)
+    languages = [entry for entry in languages if entry in still_missing]
     if not languages:
         return
+    deferred = set()
     with source_search_probes(item_id):
         downloaded = _download_source_subtitles(wanted_source, current, languages, job_id,
-                                                translation_gate=translation_gate, wanted_stamp=stamp)
+                                                translation_gate=translation_gate, wanted_stamp=stamp,
+                                                wanted_deferred=deferred)
     failed = {_language_code(*entry) for entry in languages} - set(downloaded)
-    if failed and local_content_stamp(context.path) == stamp and not arr_claim_blocks_wanted(wanted_source):
-        with source_transaction() as connection:
-            current = repository.get_item(item_id, connection, for_update=True)
-            if (current is None or not context.same_item(current) or current.path != context.path
-                    or current.arr_shadow or current.server_missing or not current.monitored):
+    if deferred:
+        from subtitles.download import _get_language_obj
+
+        failed -= {_language_code(*entry) for entry in languages if deferred & _get_language_obj(entry)}
+    if not failed or local_content_stamp(context.path) != stamp or arr_claim_blocks_wanted(wanted_source):
+        return
+    try:
+        with source_item_publication(wanted_source) as (owner, connection):
+            if owner is None or owner.profile_id != context.profile_id:
                 return
-            failed &= {_language_code(*entry) for entry in stored_missing_language_candidates(current)}
+            current = connection.execute(wanted_items(*items.c, profile_id=context.profile_id).where(*same_row)).first()
+            if current is None:
+                return
+            failed &= {_language_code(*entry) for entry in wanted_missing_language_candidates(current, context.profile_id)}
             if failed:
                 attempts = current.failed_attempts or '[]'
                 for language in sorted(failed):
                     attempts = updateFailedAttempts(language, attempts)
                 repository.set_failed_attempts(item_id, attempts, connection)
+    except OperationalError as error:
+        # A busy profile or owner is not a failed provider search under the current policy.
+        if not postgres_lock_unavailable(error):
+            raise
 
 
-def _download_source_subtitles(context, item, languages, job_id, *, translation_gate=True, wanted_stamp=None):
+def _download_source_subtitles(context, item, languages, job_id, *, translation_gate=True, wanted_stamp=None,
+                               wanted_deferred=None):
     audio_languages = get_audio_profile_languages(item.audio_language)
     audio_language = audio_languages[0]['name'] if audio_languages else 'None'
     # For an episode the title the providers get is the show's.
@@ -603,7 +620,8 @@ def _download_source_subtitles(context, item, languages, job_id, *, translation_
         for result in generate_subtitles(context.path, languages, audio_language, str(context.scene_name), title,
                                          context.media_type, context.profile_id, check_if_still_required=True,
                                          job_id=job_id, source=context,
-                                         **({'source_wanted_stamp': wanted_stamp} if wanted_stamp is not None else {}),
+                                         **({'source_wanted_stamp': wanted_stamp, 'source_wanted_deferred': wanted_deferred}
+                                            if wanted_stamp is not None else {}),
                                          **({} if translation_gate else {'auto_translate': False})):
             if not result:
                 continue

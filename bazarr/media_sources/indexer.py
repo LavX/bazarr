@@ -47,7 +47,7 @@ from . import repository
 from .analysis import (cached_metadata, failed_probe_values, index_matches_file, local_stat, probe_item,
                        read_metadata, streams)
 from .context import resolve_same_item, source_item_publication
-from .db import handle, source_transaction
+from .db import handle, postgres_lock_unavailable, source_transaction
 
 
 class SourceOutputOwnerIndex(SyncOutputOwnerIndex):
@@ -108,6 +108,10 @@ class SourcePublicationOwnersChanged(SubtitleDestinationChanged):
     """The prepared shared ownership could not be pinned for publication."""
 
 
+class SourcePublicationBusy(SourcePublicationOwnersChanged):
+    """The registry lock remained busy after bounded publication retries."""
+
+
 class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
     """Source writes in shared subtitle folders must account for all media stored there."""
 
@@ -154,13 +158,21 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
         return self._source_owner_paths(target), self._registry_rows(target)
 
     def _load_owners(self):
-        source_paths, registry_rows = self._registry_snapshot()
-        self._prepared_owners = source_paths, registry_rows
+        self._prepared_owners = self._registry_snapshot()
+        return self._map_owners(self._prepared_owners)
+
+    def _map_owners(self, snapshot):
+        source_paths, registry_rows = snapshot
         destination, mappings = self._publication_settings or self._settings_snapshot()
         owners = self._map_source_owners(source_paths, destination)
         for key, paths in self._map_registry_rows(registry_rows, mappings=mappings, destination=destination).items():
             owners.setdefault(key, set()).update(paths)
         return owners
+
+    def refresh_mapped_owners(self):
+        """Resolve current filesystem claims from the rows pinned by publication."""
+        if self._prepared_owners is not None:
+            self._owners = self._map_owners(self._prepared_owners)
 
     def subtitle_destination(self):
         if self._publication_settings is not None:
@@ -184,7 +196,8 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
         return directory != media_directory
 
     @contextmanager
-    def publication(self, source, prepare=None, *, destination=None, cleanup_outputs=False, release=None):
+    def publication(self, source, prepare=None, *, destination=None, cleanup_outputs=False, release=None,
+                    guard_registry=False):
         """Keep slow ownership and subtitle discovery outside the writer transaction."""
         for _ in range(2):
             self._loaded = False
@@ -213,7 +226,8 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
                     options = {'release': release} if release is not None else {}
                     settings_guard = self._settings_guard() if pin_settings else nullcontext()
                     with (settings_guard,
-                          source_item_publication(source, shared=shared, **options) as (current, connection),
+                          source_item_publication(source, shared=shared or guard_registry, **options) as (
+                              current, connection),
                           self._keyed_settings_guard(not pin_settings)):
                         if shared and current is not None and self._prepared_owners != self._registry_snapshot(connection):
                             break
@@ -233,11 +247,10 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
                             quarantine_sync_outputs_after_mutation(current.path, destination, self, prepared=outputs)
                         return
                 except sa.exc.OperationalError as error:
-                    sqlstate = getattr(error.orig, 'sqlstate', None) or getattr(error.orig, 'pgcode', None)
-                    if publishing or sqlstate != '55P03':
+                    if publishing or not postgres_lock_unavailable(error):
                         raise
             else:
-                raise SourcePublicationOwnersChanged('The shared subtitle owners are being updated')
+                raise SourcePublicationBusy('The shared subtitle owners are being updated')
         raise SourcePublicationOwnersChanged('The shared subtitle owners changed while preparing publication')
 
 
