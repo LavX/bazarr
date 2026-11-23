@@ -101,18 +101,22 @@ def _source_translation_identity(source, source_srt_file):
 
 
 def _source_retry_scope(source, source_srt_file):
-    return 'source', _source_translation_identity(source, source_srt_file)
+    namespace = 'source-wanted' if source.wanted_file_stamp is not None else 'source'
+    return namespace, _source_translation_identity(source, source_srt_file)
 
 
 def _job_source_key(video_path, source_srt_file, embedded_source, source=None, source_video_version=None):
     """What the runtime keys a translation job by as its source: the file, or the embedded track it is read from."""
     if source is not None:
-        identity = _source_translation_identity(source, source_srt_file)
+        namespace, identity = _source_retry_scope(source, source_srt_file)
+        if source.wanted_file_stamp is not None:
+            # Wanted jobs must retain their publication and fallback rules when the same subtitle is queued manually.
+            namespace += ':' + ':'.join(str(value) for value in source.wanted_file_stamp)
         if source_video_version is not None:
             recording = ",".join(map(str, source_video_version))
-            return f"source:video:{recording}:{identity}"
-        # Older queued jobs still use this key when dispatch retires them.
-        return f"source:{identity}"
+            namespace += f":video:{recording}"
+        # Older queued jobs still use the unversioned namespace when dispatch retires them.
+        return f"{namespace}:{identity}"
     if embedded_source:
         return (f"{video_path}#embedded:{embedded_source.get('language') or ''}:"
                 f"{'hi' if embedded_source.get('hi') else ''}:{'forced' if embedded_source.get('forced') else ''}")
@@ -227,10 +231,16 @@ def _report_runtime_skip(job_id, from_lang, to_lang, why):
         jobs_queue.update_job_name(job_id=job_id, new_job_name=f'Skipped: {from_lang.upper()} → {to_lang.upper()} ({why})')
 
 
-def _search_providers_instead(media_type, radarr_id, sonarr_episode_id, arr_instance_id, source=None):
+def _search_providers_instead(media_type, radarr_id, sonarr_episode_id, arr_instance_id, source=None,
+                              source_target=None):
     """A translation that cannot run falls back to the normal provider search for the same item."""
     try:
-        if source is not None:
+        if source is not None and source.wanted_file_stamp is not None:
+            from media_sources.service import search_wanted_fallback
+
+            if source_target is not None:
+                search_wanted_fallback(source, source_target)
+        elif source is not None:
             from media_sources.service import search_source_item
             search_source_item(source.item_id, translation_gate=False, expected_source=source)
         elif media_type == 'episode' and sonarr_episode_id:
@@ -243,6 +253,10 @@ def _search_providers_instead(media_type, radarr_id, sonarr_episode_id, arr_inst
         raise
     except Exception:
         logging.exception('BAZARR the provider search that replaces a translation failed')
+
+
+def _source_provider_target(to_lang, forced, hi):
+    return f'{to_lang}:forced' if forced else f'{to_lang}:hi' if hi else to_lang
 
 
 def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, forced, hi,
@@ -392,7 +406,8 @@ def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, fo
                                                  to_lang, forced, hi, expected_destination_versions)
             if expected_destination_versions and not runtime_on and not translation_available().available:
                 _report_runtime_skip(job_id, from_lang, to_lang, 'translation unavailable')
-                _search_providers_instead(media_type, None, None, None, source=source)
+                _search_providers_instead(media_type, None, None, None, source=source,
+                                          source_target=_source_provider_target(to_lang, forced, hi))
                 return None
         validate_translation_params(video_path, source_srt_file, from_lang, to_lang)
         lang_obj, orig_to_lang = convert_language_codes(to_lang, forced, hi)
@@ -537,7 +552,8 @@ def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, fo
             enqueue.cancel_waiting_for(job_id, source_key, to_lang, forced, hi, str(error))
         _report_runtime_skip(job_id, from_lang, to_lang, str(error))
         if expected_destination_versions and isinstance(error, SourceTranslationInputAmbiguous):
-            _search_providers_instead(media_type, None, None, None, source=source)
+            _search_providers_instead(media_type, None, None, None, source=source,
+                                          source_target=_source_provider_target(to_lang, forced, hi))
         return None
     except JobCancelled:
         raise
@@ -549,7 +565,8 @@ def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, fo
             logging.info('BAZARR translation skipped, the gate closed while it waited: %s', e)
             _report_runtime_skip(job_id, from_lang, to_lang, 'translation unavailable')
             _search_providers_instead(media_type, radarr_id, sonarr_episode_id, arr_instance_id,
-                                      **({'source': source} if source is not None else {}))
+                                      **({'source': source, 'source_target': _source_provider_target(to_lang, forced, hi)}
+                                         if source is not None else {}))
             return None
         if quiet == 'declined':
             # Every engine asked declined the job; the provider search result stays in place. The item is held

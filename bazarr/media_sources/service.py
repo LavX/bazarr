@@ -7,6 +7,7 @@ by the caller that did the work, never inside ``process_subtitle``.
 import logging
 import os
 import threading
+from dataclasses import replace
 
 from sqlalchemy.exc import IntegrityError
 
@@ -16,7 +17,7 @@ from app.jobs_queue import JobFailed, jobs_queue
 from subtitles.indexer.missing_refresh import queue_missing_subtitles_recalculation
 
 from . import identity, paths, repository
-from .analysis import index_matches_file, local_stat, source_search_probes
+from .analysis import indexed_local_content_stamp, index_matches_file, local_content_stamp, local_stat, source_search_probes
 from .context import SourceItemGone, resolve_item, resolve_same_item
 from .db import source_transaction
 from .history import history_log_source
@@ -463,27 +464,128 @@ def _search_source_item(item_id, job_id, *, translation_gate, expected_source):
         if refreshed is None or item.path != context.path:
             raise JobFailed('The source file moved while the search was starting. Try again.', reason='conflict')
         context = refreshed
-    from .translation import missing_language_candidates, queue_missing_translations
+    from .translation import missing_language_candidates
 
-    languages = missing_language_candidates(context)
-    covered = set()
-    if translation_gate and languages:
-        try:
-            covered = queue_missing_translations(context)
-        except Exception:
-            logging.exception('BAZARR could not queue a translation for source item %s', item_id)
-        else:
-            languages = [entry for entry in languages if _language_code(*entry) not in covered]
+    candidates = missing_language_candidates(context)
+    languages = _search_languages(context, candidates, translation_gate=translation_gate)
     jobs_queue.update_job_progress(job_id=job_id, progress_max=len(languages), progress_message=context.title)
     if not languages:
         jobs_queue.update_job_progress(job_id=job_id, progress_value='max',
-                                       progress_message='Subtitles found or queued' if covered else 'Nothing is missing')
+                                       progress_message='Subtitles found or queued' if candidates else 'Nothing is missing')
         return None
     if not get_providers():
         logging.info("BAZARR All providers are throttled")
         jobs_queue.update_job_progress(job_id=job_id, progress_value='max', progress_message='All providers throttled')
         return None
 
+    downloaded = _download_source_subtitles(context, item, languages, job_id, translation_gate=translation_gate)
+    jobs_queue.update_job_progress(
+        job_id=job_id, progress_value='max',
+        progress_message=f"{len(downloaded)} subtitle(s) downloaded" if downloaded else 'No subtitles found')
+    return None
+
+
+def _search_languages(context, languages, *, translation_gate, automatic=False):
+    if translation_gate and languages:
+        from .translation import queue_missing_translations
+
+        try:
+            covered = queue_missing_translations(context, **({'wanted': True} if automatic else {}))
+        except Exception:
+            logging.exception('BAZARR could not queue a translation for source item %s', context.item_id)
+        else:
+            languages = [entry for entry in languages if _language_code(*entry) not in covered]
+    return languages
+
+
+def search_wanted_fallback(source, target_language, job_id=None):
+    """Resume one rejected translation's target under the scheduled search rules."""
+    if not job_id:
+        return jobs_queue.add_job_from_function(f"Searching subtitles for {source.title}", is_progress=True,
+                                                return_existing=True)
+    return search_wanted_item(source.item_id, source.created_at, job_id, translation_gate=False,
+                              expected_source=source, target_language=target_language)
+
+
+def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, expected_source=None,
+                       target_language=None):
+    """Search only stored missing languages, after rechecking eligibility and the current Arr path."""
+    from .shadows import path_stage_shadow
+    from .translation import wanted_missing_language_candidates
+    from .wanted import arr_claim_blocks_wanted, notify_wanted_changes, wanted_items
+    from .db import handle
+    from subtitles.adaptive_searching import is_search_active, updateFailedAttempts
+
+    items = repository.Items
+    same_row = (items.c.id == item_id, items.c.created_at == created_at)
+    session = handle()
+    item = session.execute(wanted_items(*items.c).where(*same_row)).first()
+    if item is None:
+        return
+    stamp = indexed_local_content_stamp(item)
+    if stamp is None or (expected_source is not None and (
+            expected_source.item_id, expected_source.path, expected_source.source_id,
+            expected_source.library_id, expected_source.wanted_file_stamp
+    ) != (item_id, item.path, item.source_id, item.library_id, stamp)):
+        return
+    if path_stage_shadow(item_id):
+        notify_wanted_changes(item.kind)
+        return
+    try:
+        context = resolve_item(item_id)
+    except SourceItemGone:
+        return
+    if not context.same_item(item) or context.path != item.path or not context.profile_id:
+        return
+
+    candidates = wanted_missing_language_candidates(item, context.profile_id)
+    if target_language is not None:
+        candidates = [entry for entry in candidates if _language_code(*entry) == target_language]
+    wanted_source = replace(context, wanted_file_stamp=stamp)
+    languages = [
+        entry for entry in _search_languages(wanted_source, candidates, translation_gate=translation_gate, automatic=True)
+        if is_search_active(_language_code(*entry), item.failed_attempts or '[]')
+    ]
+    if not languages or not get_providers():
+        return
+
+    # Settings, indexing and scanning can change eligibility while the translation gate runs.
+    current = session.execute(wanted_items(*items.c, profile_id=context.profile_id).where(*same_row)).first()
+    if current is None or current.path != context.path or current.library_id != context.library_id:
+        return
+    if indexed_local_content_stamp(current) != stamp:
+        return
+    still_missing = wanted_missing_language_candidates(current, context.profile_id)
+    languages = [entry for entry in languages if entry in still_missing]
+    if not languages:
+        return
+    deferred = set()
+    with source_search_probes(item_id):
+        downloaded = _download_source_subtitles(wanted_source, current, languages, job_id,
+                                                translation_gate=translation_gate, wanted_stamp=stamp,
+                                                wanted_deferred=deferred)
+    failed = {_language_code(*entry) for entry in languages} - set(downloaded)
+    if deferred:
+        from subtitles.download import _get_language_obj
+
+        failed -= {_language_code(*entry) for entry in languages if deferred & _get_language_obj(entry)}
+    if failed and local_content_stamp(context.path) == stamp and not arr_claim_blocks_wanted(wanted_source):
+        with source_transaction() as connection:
+            current = connection.execute(wanted_items(*items.c, profile_id=context.profile_id).where(
+                *same_row, items.c.source_id == context.source_id, items.c.library_id == context.library_id,
+                items.c.path == context.path).with_for_update(of=items)).first()
+            if current is None:
+                return
+            failed &= {_language_code(*entry) for entry in wanted_missing_language_candidates(current, context.profile_id)}
+            if failed:
+                attempts = current.failed_attempts or '[]'
+                for language in sorted(failed):
+                    attempts = updateFailedAttempts(language, attempts)
+                repository.set_failed_attempts(item_id, attempts, connection)
+
+
+def _download_source_subtitles(context, item, languages, job_id, *, translation_gate=True, wanted_stamp=None,
+                               wanted_deferred=None):
     audio_languages = get_audio_profile_languages(item.audio_language)
     audio_language = audio_languages[0]['name'] if audio_languages else 'None'
     # For an episode the title the providers get is the show's.
@@ -492,17 +594,19 @@ def _search_source_item(item_id, job_id, *, translation_gate, expected_source):
     from subtitles.download import generate_subtitles
     from app.notifier import send_notifications_source
 
-    downloaded = 0
+    downloaded = []
     try:
         for result in generate_subtitles(context.path, languages, audio_language, str(context.scene_name), title,
                                          context.media_type, context.profile_id, check_if_still_required=True,
                                          job_id=job_id, source=context,
+                                         **({'source_wanted_stamp': wanted_stamp, 'source_wanted_deferred': wanted_deferred}
+                                            if wanted_stamp is not None else {}),
                                          **({} if translation_gate else {'auto_translate': False})):
             if not result:
                 continue
             with source_transaction() as connection:
                 history_log_source(1, context, result, target=connection)
-            downloaded += 1
+            downloaded.append(result.language_code)
             current = resolve_same_item(context)
             if current is None:
                 continue
@@ -512,10 +616,7 @@ def _search_source_item(item_id, job_id, *, translation_gate, expected_source):
             try:
                 send_notifications_source(current, result.message)
             except Exception:
-                logging.exception('BAZARR could not send a notification for source item %s', item_id)
+                logging.exception('BAZARR could not send a notification for source item %s', context.item_id)
     except OSError as error:
         raise JobFailed(f'Unable to save the subtitles file: {error}', reason='save_failed') from error
-    jobs_queue.update_job_progress(
-        job_id=job_id, progress_value='max',
-        progress_message=f"{downloaded} subtitle(s) downloaded" if downloaded else 'No subtitles found')
-    return None
+    return downloaded

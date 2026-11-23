@@ -1,7 +1,7 @@
 # coding=utf-8
 """The one object the shared pipeline is given for a source item."""
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Optional
 
@@ -45,6 +45,7 @@ class SourceItemContext:
     created_at: Optional[datetime] = None
     source_created_at: Optional[datetime] = None
     source_name: Optional[str] = None
+    wanted_file_stamp: Optional[tuple] = None
     pinned_file_identity: Optional[tuple[int, int]] = None  # device and inode from an explicit Discover copy
 
     def same_item(self, current):
@@ -139,7 +140,8 @@ def _same_context(source, current):
     if not source.same_item(current) or (source.source_id, source.library_id, source.path, source.kind) != (
             current.source_id, current.library_id, current.path, current.kind):
         return None
-    return current
+    return replace(current, wanted_file_stamp=source.wanted_file_stamp,
+                   pinned_file_identity=source.pinned_file_identity)
 
 
 @contextmanager

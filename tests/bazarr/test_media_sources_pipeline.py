@@ -2603,15 +2603,18 @@ def test_automatic_source_translation_checks_queued_video_version(world, monkeyp
 @pytest.mark.parametrize(
     "old_state", ["queued", "legacy-unsigned", "legacy-pinned", "legacy-current", "awaiting-retry", "legacy-recovered",
                   "retry-during-replacement", "legacy-removed", "planning-retry", "backend-setup-retry",
-                  "engine-failure-hold", "repeat-during-retry"])
+                  "engine-failure-hold", "repeat-during-retry", "wanted-planning-retry", "wanted-backend-setup-retry",
+                  "wanted-engine-failure-hold", "wanted-awaiting-retry", "wanted-legacy-stale-retry"])
 def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
         world, monkeypatch, isolated_jobs, old_state):
+    from dataclasses import replace
     import json
 
     from app import database
     from app.config import settings
     from app.database import TableLanguagesProfiles, TableTranslatorJob, update_profile_id_list
     from media_sources import repository
+    from media_sources.analysis import local_content_stamp
     from media_sources.context import resolve_item
     from media_sources.indexer import index_item
     from media_sources.translation import queue_missing_translations
@@ -2633,7 +2636,11 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
     monkeypatch.setattr(runtime, "_tables_present", False)
     monkeypatch.setattr(runtime, "_absent_until", 0.0)
 
+    scheduled = old_state.startswith("wanted-")
+    old_state = old_state.removeprefix("wanted-")
     source = _movie(world)
+    if scheduled:
+        source = replace(source, wanted_file_stamp=local_content_stamp(source.path))
     path = Path(source.path)
     subtitle = path.with_suffix(".en.srt")
     result = path.with_suffix(".hu.srt")
@@ -2644,9 +2651,9 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
         env.ai_engine()
         monkeypatch.setattr(gate, "translation_gate", lambda: gate.evaluate(env.store, env.holds, env.workers))
         monkeypatch.setattr(runtime_service, "Dispatcher", env.dispatcher)
-        assert queue_missing_translations(source) == {"hu"}
+        assert queue_missing_translations(source, wanted=scheduled) == {"hu"}
         (older,) = isolated_jobs.jobs_pending_queue
-        assert queue_missing_translations(source) == {"hu"}
+        assert queue_missing_translations(source, wanted=scheduled) == {"hu"}
         assert list(isolated_jobs.jobs_pending_queue) == [older]
         older_id = world.db.execute(sa.select(TableTranslatorJob.id)).scalar_one()
         if old_state.startswith("legacy-"):
@@ -2655,7 +2662,7 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
         if old_state == "legacy-unsigned":
             older.kwargs.pop("source_video_version")
         if old_state in ("legacy-pinned", "legacy-current"):
-            assert queue_missing_translations(source) == {"hu"}
+            assert queue_missing_translations(source, wanted=scheduled) == {"hu"}
             assert world.db.execute(sa.select(TableTranslatorJob.id)).scalars().all() == [older_id]
         if old_state == "repeat-during-retry":
             from threading import Event, Thread
@@ -2749,7 +2756,7 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
                 assert older.retryable is not True
                 assert TranslationJobs(world.db).get(older_id).state == "awaiting_retry"
                 assert translation_recently_failed(*hold_key, **hold_owner)
-                assert queue_missing_translations(source) == set()
+                assert queue_missing_translations(source, wanted=scheduled) == set()
                 assert not isolated_jobs.jobs_pending_queue
                 assert not result.exists()
                 assert len(env.requests()) == 1
@@ -2771,7 +2778,7 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
                 assert older.error["reason"] == "internal"
                 assert not env.requests()
                 assert TranslationJobs(world.db).get(older_id).state == "awaiting_retry"
-                assert queue_missing_translations(source) == {"hu"}
+                assert queue_missing_translations(source, wanted=scheduled) == {"hu"}
                 (retry,) = isolated_jobs.jobs_pending_queue
                 assert retry.job_id != older.job_id
                 older = retry
@@ -2780,7 +2787,7 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
             assert world.db.execute(sa.select(TableTranslatorJob.id, TableTranslatorJob.state)).all() == [
                 (older_id, "completed")]
             return
-        waits_for_retry = old_state in ("awaiting-retry", "legacy-recovered")
+        waits_for_retry = old_state in ("awaiting-retry", "legacy-recovered", "legacy-stale-retry")
         removed = old_state == "legacy-removed"
         if removed:
             assert isolated_jobs.remove_job_from_pending_queue(job_id=older.job_id)
@@ -2794,6 +2801,11 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
             assert jobs.get(older_id).queue_job_id is None
             unrelated_id = jobs.request(jobs.get(older_id).source_path, "hu:hi").job_id
             assert jobs.await_retry(unrelated_id, "interrupted")
+            if scheduled:
+                manual = main._job_source_key(source.path, subtitle, None, replace(source, wanted_file_stamp=None),
+                                              older.kwargs["source_video_version"])
+                manual_id = jobs.request(manual, "hu").job_id
+                assert jobs.await_retry(manual_id, "interrupted")
 
         dispatched = old_state == "retry-during-replacement"
         if dispatched:
@@ -2822,8 +2834,10 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
         elif old_state != "legacy-recovered":
             _replace_and_scan_movie(world, source)
         current = resolve_item(source.item_id)
+        if scheduled:
+            current = replace(current, wanted_file_stamp=local_content_stamp(current.path))
         assert current.same_item(source) and current.path == source.path
-        assert queue_missing_translations(current) == {"hu"}
+        assert queue_missing_translations(current, wanted=scheduled) == {"hu"}
         *earlier, newer = isolated_jobs.jobs_pending_queue
         assert earlier == ([] if waits_for_retry or dispatched or removed else [older])
         assert newer.job_id != older.job_id
@@ -2831,7 +2845,7 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
         assert newer.kwargs["source_video_version"] == subtitle_source_version(path)
         assert (newer.kwargs["source_video_version"] == older.kwargs.get("source_video_version")) is (
             old_state == "legacy-recovered")
-        assert queue_missing_translations(current) == {"hu"}
+        assert queue_missing_translations(current, wanted=scheduled) == {"hu"}
         assert list(isolated_jobs.jobs_pending_queue) == [*earlier, newer]
         newer_id = world.db.execute(sa.select(TableTranslatorJob.id).where(
             TableTranslatorJob.queue_job_id == newer.job_id)).scalar_one()
@@ -2843,7 +2857,7 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
             stale_request = {key: value for key, value in older.kwargs.items() if key != "job_id"}
             assert main.translate_subtitles_file(**stale_request) is None
             assert jobs.get(newer_id).state == "awaiting_retry"
-            assert queue_missing_translations(current) == {"hu"}
+            assert queue_missing_translations(current, wanted=scheduled) == {"hu"}
             (newer,) = isolated_jobs.jobs_pending_queue
             assert jobs.get(newer_id).queue_job_id == newer.job_id
         if not waits_for_retry and not removed:
@@ -2858,6 +2872,8 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
         expected = {older_id: "cancelled", newer_id: "completed"}
         if waits_for_retry:
             expected[unrelated_id] = "awaiting_retry"
+            if scheduled:
+                expected[manual_id] = "awaiting_retry"
         assert jobs == expected
         assert world.db.execute(sa.select(repository.History.c.action)).scalars().all() == [6]
         assert [event.operation for event in world.published] == ["translate"]
@@ -3381,14 +3397,16 @@ def test_source_provider_fallback_does_not_search_a_reused_item(world, monkeypat
     providers.assert_not_called()
 
 
-@pytest.mark.parametrize("collide_after_enqueue", [False, True], ids=["preflight", "at-dispatch"])
+@pytest.mark.parametrize(("collide_after_enqueue", "automatic"), [
+    (False, False), (True, False), (True, True),
+], ids=["preflight", "at-dispatch", "wanted-at-dispatch"])
 def test_ambiguous_translation_input_leaves_provider_search_available(
-        world, monkeypatch, isolated_jobs, collide_after_enqueue):
+        world, monkeypatch, isolated_jobs, collide_after_enqueue, automatic):
     import json
 
     from app.config import settings
     from app.database import TableLanguagesProfiles, TableMovies, update_profile_id_list
-    from media_sources import service
+    from media_sources import service, wanted
     from media_sources.indexer import index_item
     from subtitles.tools.combine import main as combine
     from subtitles.tools.translate import main
@@ -3419,7 +3437,11 @@ def test_ambiguous_translation_input_leaves_provider_search_available(
     if not collide_after_enqueue:
         add_conflict()
     _download(monkeypatch, FakeSubtitle(Language("hun")))
-    service.search_source_item(context.item_id)
+    if automatic:
+        monkeypatch.setattr(wanted, "jobs_queue", isolated_jobs)
+        wanted.wanted_search_missing_subtitles_sources(kind="movie")
+    else:
+        service.search_source_item(context.item_id)
     assert isolated_jobs._run_job(isolated_jobs._reserve_next_job())
     if collide_after_enqueue:
         (translation_job,) = isolated_jobs.jobs_pending_queue
@@ -3427,8 +3449,13 @@ def test_ambiguous_translation_input_leaves_provider_search_available(
         add_conflict()
         assert isolated_jobs._run_job(isolated_jobs._reserve_next_job())
         (fallback_job,) = isolated_jobs.jobs_pending_queue
-        assert fallback_job.func == "search_source_item"
-        assert fallback_job.kwargs["translation_gate"] is False
+        if automatic:
+            assert fallback_job.func == "search_wanted_fallback"
+            assert fallback_job.kwargs["target_language"] == "hu"
+            assert fallback_job.kwargs["source"].wanted_file_stamp is not None
+        else:
+            assert fallback_job.func == "search_source_item"
+            assert fallback_job.kwargs["translation_gate"] is False
         assert isolated_jobs._run_job(isolated_jobs._reserve_next_job())
     assert not isolated_jobs.jobs_pending_queue
     factory.assert_not_called()

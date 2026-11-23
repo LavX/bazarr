@@ -107,6 +107,10 @@ class SourcePublicationOwnersChanged(SubtitleDestinationChanged):
     """The prepared shared ownership could not be pinned for publication."""
 
 
+class SourcePublicationBusy(SourcePublicationOwnersChanged):
+    """The registry lock remained busy after bounded publication retries."""
+
+
 class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
     """Source writes in shared subtitle folders must account for all media stored there."""
 
@@ -142,13 +146,21 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
         return self._source_owner_paths(target), self._registry_rows(target)
 
     def _load_owners(self):
-        source_paths, registry_rows = self._registry_snapshot()
-        self._prepared_owners = source_paths, registry_rows
+        self._prepared_owners = self._registry_snapshot()
+        return self._map_owners(self._prepared_owners)
+
+    def _map_owners(self, snapshot):
+        source_paths, registry_rows = snapshot
         destination, mappings = self._publication_settings or self._settings_snapshot()
         owners = self._map_source_owners(source_paths, destination)
         for key, paths in self._map_registry_rows(registry_rows, mappings=mappings, destination=destination).items():
             owners.setdefault(key, set()).update(paths)
         return owners
+
+    def refresh_mapped_owners(self):
+        """Resolve current filesystem claims from the rows pinned by publication."""
+        if self._prepared_owners is not None:
+            self._owners = self._map_owners(self._prepared_owners)
 
     def subtitle_destination(self):
         if self._publication_settings is not None:
@@ -172,7 +184,7 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
         return directory != media_directory
 
     @contextmanager
-    def publication(self, source, prepare=None, *, destination=None, cleanup_outputs=False):
+    def publication(self, source, prepare=None, *, destination=None, cleanup_outputs=False, guard_registry=False):
         """Keep slow ownership and subtitle discovery outside the writer transaction."""
         for _ in range(2):
             self._loaded = False
@@ -193,7 +205,8 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
                     sleep(delay)
                 publishing = False
                 try:
-                    with self._settings_guard(), source_item_publication(source, shared=shared) as (current, connection):
+                    with (self._settings_guard(),
+                          source_item_publication(source, shared=shared or guard_registry) as (current, connection)):
                         if self._publication_settings != self._settings_snapshot():
                             break
                         if shared and current is not None and self._prepared_owners != self._registry_snapshot(connection):
@@ -216,7 +229,7 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
                     if publishing or sqlstate != '55P03':
                         raise
             else:
-                raise SourcePublicationOwnersChanged('The shared subtitle owners are being updated')
+                raise SourcePublicationBusy('The shared subtitle owners are being updated')
         raise SourcePublicationOwnersChanged('The shared subtitle owners changed while preparing publication')
 
 
@@ -362,14 +375,13 @@ def compute_missing_subtitles(profile, cutoff_items, subtitles, failed_attempts=
 
     result = []
     for item in missing:
-        if is_search_given_up(item['language'], failed_attempts):
-            continue
         code = item['language']
         if item['forced'] == 'True':
             code += ':forced'
         elif item['hi'] == 'True':
             code += ':hi'
-        result.append(code)
+        if not is_search_given_up(code, failed_attempts):
+            result.append(code)
     return result
 
 
