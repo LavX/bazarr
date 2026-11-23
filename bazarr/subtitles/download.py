@@ -208,19 +208,22 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                       previous_subtitles_to_delete or path):
                                 written_paths = []
                                 published_versions = {}
-                                writer = partial(write_subtitle_file, path, written_paths=written_paths,
-                                                 on_publish=publish)
+                                writer_options = {'write_subtitle': partial(
+                                    write_subtitle_file, path, written_paths=written_paths, on_publish=publish)}
                                 owner_kwargs = {}
                                 if source is not None:
-                                    # This provider call requested one language and returns at most one accepted release.
                                     writer = partial(_write_source_download, path, source=source,
                                                      language=source_language, recheck_missing=check_if_still_required,
                                                      is_upgrade=is_upgrade, written_paths=written_paths,
                                                      on_publish=publish, wanted_stamp=source_wanted_stamp,
                                                      wanted_profile=wanted_profile, video_version=video_version,
                                                      published_versions=published_versions, mode=chmod or None,
-                                                     release=(source.kind, subtitles[0].provider_name, subtitles[0].id),
                                                      wanted_deferred=source_wanted_deferred)
+
+                                    def writer_for(subtitle):
+                                        return partial(writer, release=(source.kind, subtitle.provider_name, subtitle.id))
+
+                                    writer_options = {'write_subtitle_for': writer_for}
                                     if is_upgrade:
                                         from media_sources.indexer import SourcePublicationOwnerIndex
 
@@ -232,7 +235,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                                  chmod=chmod if source is None else None,
                                                                  formats=subtitle_formats,
                                                                  path_decoder=force_unicode,
-                                                                 write_subtitle=writer)
+                                                                 **writer_options)
                                 if is_upgrade and previous_subtitles_to_delete and written_paths and (
                                         os.path.normcase(os.path.realpath(previous_subtitles_to_delete)) not in
                                         {os.path.normcase(os.path.realpath(written)) for written in written_paths}):
