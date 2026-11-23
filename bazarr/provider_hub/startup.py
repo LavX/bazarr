@@ -14,6 +14,13 @@ def start_after_migrations() -> bool:
 
     registration_ok = True
     try:
+        from provider_hub.service import stage_enabled_providers_from_seed
+        seeded = stage_enabled_providers_from_seed()
+        if seeded:
+            logger.info("Prepared seeded Provider Hub providers on startup: %s", seeded)
+    except Exception:  # pragma: no cover - hub failures must not prevent startup
+        logger.exception("Unable to stage seeded Provider Hub providers on startup")
+    try:
         from provider_hub.service import autoinstall_enabled_builtins
         auto_staged = autoinstall_enabled_builtins()
         if auto_staged:
@@ -61,6 +68,7 @@ def start_after_migrations() -> bool:
     try:
         from provider_hub.kinds import SUBTITLE_PROVIDER, kind_of
         from provider_hub.registry import registration_incomplete, settings_cleanup_plan
+        from provider_hub.seed import signed_provider_ids
         from provider_hub.state import load_state_strict
 
         installations = load_state_strict().get("installations", {})
@@ -69,7 +77,10 @@ def start_after_migrations() -> bool:
             if isinstance(row, dict) and kind_of(row) == SUBTITLE_PROVIDER
             and row.get("state") in ("staged", "failed") and not row.get("active_version")
         }
-        registration_incomplete_ids = registration_incomplete() | awaiting_activation
+        registration_incomplete_ids = (
+            registration_incomplete() | awaiting_activation
+            | (signed_provider_ids() & (set(enabled_providers) | set(disabled_providers)) - set(existing_providers))
+        )
     except Exception:  # pragma: no cover - hub failures must not prevent startup
         registration_ok = False
         logger.exception("Unable to read which Provider Hub providers failed to register")

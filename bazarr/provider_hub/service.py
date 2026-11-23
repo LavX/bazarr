@@ -1290,6 +1290,74 @@ def _latest_official_catalog_manifest(state: dict[str, Any], provider_id: str) -
     return entry["manifest"] if entry else None
 
 
+def _startup_enabled_providers() -> list[str]:
+    from app.config import settings
+
+    disabled = set(getattr(settings.general, "disabled_providers", None) or [])
+    return list(dict.fromkeys(item for item in provider_kind.bazarr_enabled_providers() if item not in disabled))
+
+
+def stage_enabled_providers_from_seed() -> list[str]:
+    """Stage enabled subtitle providers directly from the verified image runtime."""
+    if seed.startup_disabled():
+        return []
+    candidates = _startup_enabled_providers()
+    if not candidates:
+        return []
+    signed_ids = seed.signed_provider_ids()
+    if not signed_ids:
+        return []
+
+    state = load_state_strict()
+    source_id = OFFICIAL_CATALOG_SOURCE_ID
+    official = (state.get("catalog_sources") or {}).get(source_id) or {}
+    if not official or official.get("dev_ref") or official.get("enabled") is False:
+        return []
+    registration = releases.catalog_registration(state, source_id)
+    kind = get_kind(SUBTITLE_PROVIDER)
+    staged = []
+    for provider_id in candidates:
+        if provider_id not in signed_ids:
+            continue
+        existing = (state.get("installations") or {}).get(provider_id)
+        if existing is not None and (
+            not isinstance(existing, dict) or kind_of(existing) != SUBTITLE_PROVIDER
+            or existing.get("state") not in ("active", "failed")
+            or existing.get("pending_restart") or not existing.get("trusted")
+            or existing.get("source_id") != source_id or existing.get("origin") != "catalog"
+        ):
+            continue
+        if isinstance(state, releases.StateDocument) and existing and existing.get("active_version"):
+            active = _release_slots(state, provider_id).get(releases.ACTIVE)
+            if not _active_release_owned(state, existing, active):
+                continue
+        kept = (state.get("kept_data") or {}).get(provider_id)
+        if kept is not None and not _owned_kept_data(state, kept, source_id, SUBTITLE_PROVIDER, "catalog"):
+            continue
+
+        config = _running_release_candidate(existing, kind)
+        chosen = seed.select_release(provider_hub_dir(), provider_id, config_candidate=config, require_signed=True)
+        if chosen is None or not chosen.seeded:
+            continue
+        paths = str(chosen.bundle), str(chosen.interpreter)
+        if config is not None and config[1:] == paths:
+            continue
+        try:
+            validated = kind.validate_manifest(chosen.manifest.raw, trusted=True)
+            _stage_validated(
+                validated, True, "catalog", source_id, None,
+                catalog_list=CATALOG_LIST_PROVIDERS, ready_release=chosen,
+                expected_registration=registration, expected_installation=existing,
+                defer_active_data_copy=True, enable_on_install=False,
+            )
+        except (ProviderHubInstallError, ManifestValidationError) as error:
+            logging.getLogger(__name__).warning("Could not stage the seeded provider %s: %s",
+                                                provider_id, refusal_text(error))
+        else:
+            staged.append(provider_id)
+    return staged
+
+
 def autoinstall_enabled_builtins() -> list[str]:
     """Stage-install official-catalog versions of enabled providers not yet installed.
 
@@ -1301,10 +1369,8 @@ def autoinstall_enabled_builtins() -> list[str]:
     never raises, never enables/disables/uninstalls anything.
     """
     import logging
-    import os
-
     logger = logging.getLogger(__name__)
-    if os.environ.get("BAZARR_DISABLE_PROVIDER_AUTOINSTALL"):
+    if seed.startup_disabled():
         return []
 
     # Opt-in (default off): replacing built-in providers with their catalog versions at
@@ -1327,7 +1393,7 @@ def autoinstall_enabled_builtins() -> list[str]:
             for provider_id, row in (state.get("installations") or {}).items()
             if isinstance(row, dict) and row.get("state") != "failed"
         }
-        enabled = provider_kind.bazarr_enabled_providers()
+        enabled = _startup_enabled_providers()
     except Exception:
         logger.exception("Provider Hub startup auto-install: could not load state; skipping")
         return []
@@ -4098,6 +4164,7 @@ def _stage_validated(
     ready_release: seed.Release | None = None,
     expected_installation: Any = _ANY_INSTALLATION,
     defer_active_data_copy: bool = False,
+    enable_on_install: bool = True,
     expected_registration: Any = _UNSET,
 ) -> dict[str, Any]:
     """Shared install core: prepare the release, smoke-test, record.
@@ -4349,8 +4416,8 @@ def _stage_validated(
             installation = dict((load_state().get("installations") or {}).get(validated.provider_id) or installation)
         with datadir.release_lock:
             _discard_superseded_data(validated.provider_id, before_staging.get("row"), data_key)
-        missing_required = missing_required_fields(installation) if is_fresh else []
-        if is_fresh and not get_kind(validated.kind).on_installed(
+        missing_required = missing_required_fields(installation) if is_fresh and enable_on_install else []
+        if is_fresh and enable_on_install and not get_kind(validated.kind).on_installed(
                 validated.provider_id, missing_required=missing_required):
             # First install: opt the provider into Bazarr's enabled_providers so
             # the new plugin is search-eligible without a separate UI toggle.

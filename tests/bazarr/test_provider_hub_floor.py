@@ -1087,7 +1087,7 @@ def register_seed_translator():
 
 def _build_runtime_snapshot(
     tmp_path, monkeypatch, keys, *, tag="py3-none-any", bad_bytes=False, missing_provider_wheel=False,
-    google_fields=None, unsigned=False, revocations=None,
+    google_fields=None, unsigned=False, revocations=None, provider_files=None,
 ):
     from provider_hub import seed
     from plugin_platform_helpers import service_manifest
@@ -1125,13 +1125,17 @@ def _build_runtime_snapshot(
         provider_manifest["dependencies"]["requirements"] = [
             {"name": "missingfixture", "version": "1.0", "hashes": ["sha256:" + "0" * 64]}
         ]
-    providers = [{"manifest": provider_manifest}, {"manifest": _manifest(provider_id="exampleother")}]
+    if provider_files is None:
+        provider_files = {"examplehub": PROVIDER_FILE, "exampleother": PROVIDER_FILE}
+        providers = [{"manifest": provider_manifest}, {"manifest": _manifest(provider_id="exampleother")}]
+    else:
+        providers = [{"manifest": _manifest(provider_id=key, content=content)}
+                     for key, content in provider_files.items()]
     signed = (_signed_files(keys, providers=providers, plugins=[{"manifest": google}, {"manifest": _service_manifest()}],
                             revocations=revocations) if not unsigned else {})
     data = {
         "catalog.json": json.dumps({"schema_version": 1, "providers": providers}).encode(),
-        "providers/examplehub/provider.py": PROVIDER_FILE,
-        "providers/exampleother/provider.py": PROVIDER_FILE,
+        **{f"providers/{key}/provider.py": content for key, content in provider_files.items()},
         **signed,
         **{f"plugins/google_translate/{name}": content for name, content in plugin_files.items()},
     }

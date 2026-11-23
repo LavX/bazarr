@@ -58,6 +58,23 @@ class SeedError(ValueError):
     """The runtime seed cannot be built or verified."""
 
 
+def startup_disabled() -> bool:
+    """Whether to keep built-ins in preference to the image's providers."""
+    return bool(os.environ.get("BAZARR_DISABLE_PROVIDER_AUTOINSTALL"))
+
+
+def signed_provider_ids() -> frozenset[str]:
+    """Provider ids present in the verified floor, even if their runtime is unavailable."""
+    from .floor import _usable_floor
+
+    snapshot = _usable_floor()
+    signed = snapshot.signed_catalog() if snapshot is not None else None
+    return frozenset(
+        plugin_id for entry in (signed or {}).get("providers", [])
+        if isinstance(entry, dict) and (plugin_id := manifest_provider_id(entry.get("manifest")))
+    )
+
+
 @dataclass(frozen=True)
 class Release:
     manifest: ValidatedManifest
@@ -356,6 +373,7 @@ def _seed_release(snapshot, index: dict[str, Any], entry: dict[str, Any], raw: d
 def _seed_releases(
     plugin_id: str, revocations: tuple[revocation.Revocation, ...],
     exact_version: str | None = None, requested: dict[str, Any] | None = None,
+    *, require_signed: bool = False,
 ) -> Iterable[Release]:
     from .floor import FloorError, _usable_floor
 
@@ -365,6 +383,8 @@ def _seed_releases(
     try:
         index = _index(snapshot)
         signed = snapshot.signed_catalog()
+        if require_signed and signed is None:
+            return
         document = signed if signed is not None else snapshot.catalog()
         manifests = {
             raw["version"]: (raw, plugin)
@@ -420,6 +440,7 @@ def select_release(
     config_candidate: tuple[ValidatedManifest, str, str] | None = None,
     requested: dict[str, Any] | None = None,
     usable: Callable[[Release], bool] | None = None,
+    require_signed: bool = False,
 ) -> Release | None:
     """Choose the highest valid release, or resolve the exact requested manifest."""
 
@@ -444,7 +465,7 @@ def select_release(
                 logger.warning("The config release for %s is not usable: %s", plugin_id, error)
     if config is not None and usable is not None and not usable(config):
         config = None
-    seeded = _seed_releases(plugin_id, revocations, requested=requested)
+    seeded = _seed_releases(plugin_id, revocations, requested=requested, require_signed=require_signed)
     seed = next((release for release in seeded if usable is None or usable(release)), None)
     if config is not None and (seed is None or version_key(config.manifest.version) >= version_key(seed.manifest.version)):
         return config

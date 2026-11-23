@@ -1756,12 +1756,15 @@ class ProviderWorkerClient:
         for attempt in (0, 1):
             self._request_time_left(op, timeout)
             worker_started = process is None and self.start(**launch_options) is True
+            if op != "shutdown" and getattr(self, "_closed", False):
+                # A resident slot may be cancelled while its first process is launching.
+                if worker_started:
+                    self.cancel()
+                raise self._closed_worker_error("worker client is stopped", bound_selector=process is not None)
             remaining = self._request_time_left(op, timeout)
             if op == "health" and getattr(self, "request_deadline", None) is not None:
                 message["deadline_ms"] = int(remaining * 1000)
                 encoded = json.dumps(message, separators=(",", ":"), default=_json_default) + "\n"
-            if (source_media is not None or process is not None) and self._closed:
-                raise self._closed_worker_error("worker client is stopped", bound_selector=process is not None)
             provider_id = getattr(self, "provider_id", None)
             status_generation = runtime_status.generation(provider_id) if provider_id is not None else None
             status_configuration_generation = (
