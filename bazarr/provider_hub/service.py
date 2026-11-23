@@ -7,6 +7,7 @@ import copy
 import io
 import json
 import logging
+import os
 import re
 import shutil
 import tempfile
@@ -1363,17 +1364,18 @@ def stage_enabled_providers_from_seed() -> list[str]:
             or existing.get("source_id") != source_id or existing.get("origin") != "catalog"
         ):
             continue
+        active = _release_slots(state, provider_id).get(releases.ACTIVE)
         if isinstance(state, releases.StateDocument) and existing and existing.get("active_version"):
-            active = _release_slots(state, provider_id).get(releases.ACTIVE)
             if not _active_release_owned(state, existing, active):
-                continue
-            if _seed_rollback_held(existing, active, _PROVIDER_SEED_ROLLBACK):
                 continue
         kept = (state.get("kept_data") or {}).get(provider_id)
         if kept is not None and not _owned_kept_data(state, kept, source_id, SUBTITLE_PROVIDER, "catalog"):
             continue
 
         config = _running_release_candidate(existing, kind)
+        if (config is not None and _seed_rollback_held(existing, active, _PROVIDER_SEED_ROLLBACK)
+                and _saved_runtime_verifies(existing, config)):
+            continue
         chosen = seed.select_release(provider_hub_dir(), provider_id, config_candidate=config, require_signed=True)
         if chosen is None or not chosen.seeded:
             continue
@@ -4234,6 +4236,21 @@ def _running_release_candidate(installation, kind):
     return manifest, *paths
 
 
+def _saved_runtime_verifies(row, candidate) -> bool:
+    if candidate is None:
+        return False
+    manifest, bundle, interpreter = candidate
+    try:
+        paths = seed.resolve_paths(provider_hub_dir(), manifest.raw, bundle, interpreter,
+                                   require_signed=row.get(releases.ACTIVE_SIGNED_SEED) is True)
+        if paths is None or not paths[0].is_dir() or not paths[1].is_file() or not os.access(paths[1], os.X_OK):
+            return False
+        verify_bundle_tree(manifest, paths[0])
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def _stage_validated(
     validated,
     source_trusted: bool,
@@ -6041,9 +6058,9 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
             row.pop("needs_repair", None)
             row["activated_at"] = utcnow_iso()
             if reconcile_after_commit:
-                identity = _rollback_artifact_identity(row, staged_release,
-                                                       file_backed=not isinstance(state, releases.StateDocument))
-                row[_PENDING_ROLLBACK_HOOK] = {"identity": identity, "previous_manifest": previous_manifest}
+                hook_identity = _activation_identity(row, staged_release,
+                                                     file_backed=not isinstance(state, releases.StateDocument))
+                row[_PENDING_ROLLBACK_HOOK] = {"identity": hook_identity, "previous_manifest": previous_manifest}
                 if retained_owner_settings is not None:
                     row[_PENDING_ROLLBACK_HOOK]["settings_copy"] = retained_owner_settings
                 if provider_settings_copy is not None:
@@ -6052,12 +6069,12 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
                 row.pop(_PENDING_ROLLBACK_HOOK, None)
             if provider_id == seed.GOOGLE_PLUGIN_ID:
                 if rollback:
-                    row["google_seed_rollback"] = identity
+                    row["google_seed_rollback"] = _rollback_artifact_identity(row, staged_release)
                 else:
                     row.pop("google_seed_rollback", None)
             if kind_of(row) == SUBTITLE_PROVIDER:
                 if rollback:
-                    row[_PROVIDER_SEED_ROLLBACK] = identity
+                    row[_PROVIDER_SEED_ROLLBACK] = _rollback_artifact_identity(row, staged_release)
                 else:
                     row.pop(_PROVIDER_SEED_ROLLBACK, None)
             if (isinstance(state, releases.StateDocument) and staged_release is not None
@@ -6221,6 +6238,15 @@ def _rollback_artifact_identity(row, slot: releases.SlotIdentity | None, *, file
                            slot.bundle_digest, row.get("activated_at"), active))
 
 
+def _activation_identity(row, slot: releases.SlotIdentity | None, *, file_backed=False) -> str | None:
+    if slot is None:
+        return _rollback_artifact_identity(row, slot, file_backed=file_backed)
+    # A reinstall can reuse an equivalent active release row. Bind to the activated artifact and registration.
+    active = [row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS if key != "python_path"]
+    return _rollback_hash(("activation", slot.source_id, slot.origin, slot.catalog_registration, slot.bundle_digest,
+                           row.get("activated_at"), row.get(releases.ACTIVE_SIGNED_SEED) is True, active))
+
+
 def _seed_rollback_held(row, slot: releases.SlotIdentity | None, field: str) -> bool:
     marker = row.get(field)
     return bool(slot is not None and marker and (
@@ -6237,14 +6263,25 @@ def _finish_rollback_activation(state, provider_id: str, *, just_promoted=False)
         marker = row.get(_PENDING_ROLLBACK_HOOK)
         if not isinstance(marker, dict):
             return None
-        identity = _rollback_artifact_identity(row, _release_slots(document, provider_id).get(releases.ACTIVE),
-                                               file_backed=not isinstance(document, releases.StateDocument))
-        return row if identity and marker.get("identity") == identity else None
+        slot = _release_slots(document, provider_id).get(releases.ACTIVE)
+        file_backed = not isinstance(document, releases.StateDocument)
+        identity = _activation_identity(row, slot, file_backed=file_backed)
+        if identity and (marker.get("identity") == identity
+                         or (slot is not None and marker.get("identity") == _rollback_artifact_identity(row, slot))
+                         or (file_backed and marker.get("identity") is None)):
+            return row
+        return None
 
     row = pending_row(state)
     if row is None:
         return
     marker = row[_PENDING_ROLLBACK_HOOK]
+    legacy_identity = None
+    if marker.get("identity") is None:
+        kind = get_kind(kind_of(row))
+        if not _saved_runtime_verifies(row, _running_release_candidate(row, kind)):
+            return
+        legacy_identity = _activation_identity(row, None, file_backed=True)
     try:
         if marker.get("provider_settings_copy") is not None:
             plan = release_settings.unseal(marker["provider_settings_copy"], field="provider_settings_copy")
@@ -6268,6 +6305,8 @@ def _finish_rollback_activation(state, provider_id: str, *, just_promoted=False)
     def acknowledge(document):
         current = pending_row(document)
         if current is None or current[_PENDING_ROLLBACK_HOOK] != marker:
+            return
+        if legacy_identity is not None and _activation_identity(current, None, file_backed=True) != legacy_identity:
             return
         if completed:
             current.pop(_PENDING_ROLLBACK_HOOK)

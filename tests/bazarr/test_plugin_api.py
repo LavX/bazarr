@@ -884,10 +884,40 @@ def test_later_seed_startup_keeps_an_explicit_provider_rollback(client, rollback
     assert response.status_code == 200 and response.json["status"] == service.ACTIVATION_WAITING
     assert service.activate_staged_installations() == [plugin_id]
 
+    row = state.load_state()["installations"][plugin_id]
+    Path(row["python_path"]).chmod(0o700)
     assert service.stage_enabled_providers_from_seed() == []
     assert selected == [plugin_id]
-    row = state.load_state()["installations"][plugin_id]
     assert row["active_version"] == "1.0.0" and not row.get("staged_version")
+    Path(row["python_path"]).unlink()
+    assert service.stage_enabled_providers_from_seed() == []
+    assert selected == [plugin_id, plugin_id]
+
+
+def test_equivalent_translator_reinstall_reconciles_when_active_row_is_reused(rollback_store, monkeypatch):
+    from provider_hub import releases, service, state, state_store
+    from provider_hub.kinds.translator import TranslatorKind, register_translator_kind
+    from provider_hub.release_settings import PENDING_HOOK
+    from subtitles.tools.translate.runtime import plugin_update
+
+    plugin_id = "example_engine"
+    manifest = service_manifest(plugin_id, "1.0.0", kind="translator", kind_api="bazarr.translator.v1",
+                                entry_module="service", entry_class="Service", settings_version=1,
+                                settings={"fields": []})
+    register_translator_kind()
+    rollback_store(plugin_id, previous=manifest, current=dict(manifest), stage_current=True)
+    [active] = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    [staged] = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    assert active.id != staged.id
+    reconciled = []
+    monkeypatch.setattr(plugin_update, "capture_release_settings", lambda *_args: {})
+    monkeypatch.setattr(TranslatorKind, "on_activated", lambda _self, pid, *_args: reconciled.append(pid))
+
+    assert service.activate_staged_installations() == [plugin_id]
+    [current] = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    assert current.id == active.id
+    assert reconciled == [plugin_id]
+    assert PENDING_HOOK not in state.load_state()["installations"][plugin_id]
 
 
 @pytest.mark.parametrize("reason", ["staged", "source", "revoked", "files", "dependent", "supplier"])

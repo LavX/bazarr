@@ -5,6 +5,7 @@ translator kind registered, not through the store helper.
 """
 import json
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -113,7 +114,8 @@ def test_activating_a_release_that_drops_a_field_removes_it_from_what_is_stored(
     assert store.settings_of(store.get_instance(instance.id)) == {"label": "mine"}
 
 
-def test_failed_file_backed_reconciliation_holds_worker_until_retry(lifecycle, monkeypatch):
+@pytest.mark.parametrize("legacy_marker", [False, True])
+def test_failed_file_backed_reconciliation_holds_worker_until_retry(lifecycle, monkeypatch, legacy_marker):
     from provider_hub import service, state
     from provider_hub.kinds import TRANSLATOR, get_kind
     from provider_hub.release_settings import PENDING_HOOK
@@ -135,6 +137,18 @@ def test_failed_file_backed_reconciliation_holds_worker_until_retry(lifecycle, m
     assert not lifecycle.default_active(PLUGIN)
 
     monkeypatch.setattr(kind, "on_activated", on_activated)
+    if legacy_marker:
+        document = state.load_state()
+        active = document["installations"][PLUGIN]
+        active[PENDING_HOOK]["identity"] = None
+        state.save_state(document)
+        service.resume_rollback_activations()
+        assert not lifecycle.default_active(PLUGIN)
+        Path(active["active_path"]).mkdir(parents=True, exist_ok=True)
+        interpreter = Path(active["python_path"])
+        interpreter.parent.mkdir(parents=True, exist_ok=True)
+        interpreter.touch()
+        interpreter.chmod(0o700)
     service.resume_rollback_activations()
     assert PENDING_HOOK not in state.load_state()["installations"][PLUGIN]
     assert lifecycle.default_active(PLUGIN)
