@@ -126,7 +126,9 @@ class LegacyDrain:
 
             self._holds.pause_plugin_for_drain(OFFICIAL_ENGINE_PLUGIN_ID)
             activity = self._sidecar.activity(POLL_SECONDS)
-            if not self._enabled() or activity not in (Activity.IDLE, Activity.UNREACHABLE):
+            # An idle queue can release the hold during a watch pass. A sidecar
+            # that still answers cannot be confirmed as stopped for good.
+            if not self._enabled() or activity is not Activity.UNREACHABLE:
                 return False
             confirmed = False
 
@@ -134,8 +136,7 @@ class LegacyDrain:
                 nonlocal confirmed
                 if state.get("notice") == notice:
                     _clear_notice(state)
-                    if activity is Activity.UNREACHABLE:
-                        state["confirmed"] = True
+                    state["confirmed"] = True
                     confirmed = True
 
             self._receipt(stop)

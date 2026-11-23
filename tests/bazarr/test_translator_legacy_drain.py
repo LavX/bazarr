@@ -524,6 +524,99 @@ def test_selected_pinned_and_dispatch_races_use_the_same_hold(drain_db, sidecar,
         holds.resume_plugin_after_drain("ai_translator")
 
 
+@pytest.mark.parametrize("path", ["selected", "pinned", "worker_submission"])
+def test_drain_holds_ai_serving_plugin_under_another_engine(drain_db, sidecar, monkeypatch, path):
+    from flask import Blueprint
+    from flask_restx import Api
+
+    from api.translation import translation
+    from app.config import settings
+    from subtitles.tools.translate import runtime
+    from subtitles.tools.translate.runtime import dispatch, store
+    from subtitles.tools.translate.runtime.settings_service import InstalledPlugin, TranslatorSettingsService
+    from translator_dispatch_helpers import MemoryPointers, make_spec, manifest, tables
+
+    for table in tables():
+        table.create(drain_db.get_bind())
+    pointers = MemoryPointers()
+    manifests = {pid: manifest(pid) for pid in ("second_engine", "ai_translator")}
+    st = store.TranslatorStore(drain_db, pointers=pointers, plugin_active=manifests.__contains__)
+    owner = st.create_instance("second_engine", settings={"credit_line": "unchanged"})
+    unrelated = st.create_instance("second_engine")
+    pointers.engine = owner.id
+    service = TranslatorSettingsService(st, plugin_lookup=lambda pid: InstalledPlugin(
+        pid, pid, "1.0.0", True, manifests[pid]))
+    monkeypatch.setattr(translation, "get_service", lambda: service)
+    monkeypatch.setattr(runtime, "runtime_v2_enabled", lambda: True)
+    key = uuid4().hex
+    monkeypatch.setattr(settings.auth, "apikey", key)
+    app = Flask(__name__)
+    api_bp = Blueprint("translation", __name__, url_prefix="/api")
+    Api(api_bp).add_namespace(translation.api_ns_translation, path="/")
+    app.register_blueprint(api_bp)
+    client = app.test_client()
+    endpoint = f"/api/translation/engines/{owner.id}/connections"
+
+    def create_connection(**routing):
+        response = client.post(endpoint, headers={"X-API-KEY": key}, json={
+            "backend_type": "openrouter", "values": {"model": "test-model"}, **routing,
+        })
+        assert response.status_code == 201, response.json
+        return response.json["connection"]
+
+    connection = create_connection(plugin_id="ai_translator")
+    assert (connection["instance_id"], connection["plugin_id"], connection["usable"]) == (
+        owner.id, "ai_translator", True)
+
+    submitted = []
+
+    class Worker:
+        def submit(self, plugin_id, *_args, **_kwargs):
+            submitted.append(plugin_id)
+            result = {"lines": [{"position": 0, "text": "Bonjour"}]}
+            return SimpleNamespace(wait=lambda _timeout: SimpleNamespace(result=result))
+
+    worker = Worker()
+    drain, holds = make_drain(drain_db, sidecar)
+    runner = dispatch.Dispatcher(drain_db, store=st, workers=worker, holds=holds,
+                                 plugins=lambda pid: dispatch.PluginInfo(pid, pid, "1.0.0", pid, manifests[pid]))
+    monkeypatch.setattr(dispatch, "_maintained_at", None)
+    job_id = add_job(sidecar, "processing" if path != "worker_submission" else "completed")
+    drain.check()
+
+    def make_job(**kwargs):
+        return make_spec(lines=["Hello"], **kwargs)
+
+    if path == "worker_submission":
+        original_secrets = runner._secrets
+
+        def sidecar_becomes_busy(*args):
+            sidecar.jobs[job_id]["status"] = "processing"
+            drain.check()
+            return original_secrets(*args)
+
+        monkeypatch.setattr(runner, "_secrets", sidecar_becomes_busy)
+    elif path == "selected":
+        assert gate.evaluate(st, holds, worker).cause == gate.SIDECAR_DRAIN
+    else:
+        create_connection()
+        assert gate.evaluate(st, holds, worker).available
+        assert gate.pinned_gate(connection["id"], st, holds, worker).cause == gate.SIDECAR_DRAIN
+
+    pin = connection["id"] if path == "pinned" else None
+    with pytest.raises(dispatch.GateClosed, match="old translator"):
+        runner.run(make_job(pinned_connection_id=pin))
+    assert submitted == []
+
+    if path != "pinned":
+        pointers.engine = unrelated.id
+    assert gate.evaluate(st, holds, worker).available
+    result = runner.run(make_job(source_key="/tmp/other-engine.en.srt"))
+    assert result.lines == ["Bonjour"]
+    assert submitted == ["second_engine"]
+    assert st.settings_of(st.get_instance(owner.id)) == {"credit_line": "unchanged"}
+
+
 def test_notice_action_requires_auth_and_current_generation(drain_db, sidecar, monkeypatch):
     from flask import Blueprint
     from flask_restx import Api
@@ -555,7 +648,7 @@ def test_notice_action_requires_auth_and_current_generation(drain_db, sidecar, m
     assert holds.paused(1, "ai_translator")
 
     sidecar.available = True
-    add_job(sidecar, "processing")
+    running = add_job(sidecar, "processing")
     for status, invalid_counts, error in [(200, False, None), (401, False, None), (200, True, None),
                                           (200, False, requests.ReadTimeout())]:
         sidecar.status, sidecar.invalid_counts, sidecar.error = status, invalid_counts, error
@@ -563,8 +656,21 @@ def test_notice_action_requires_auth_and_current_generation(drain_db, sidecar, m
         assert holds.paused(1, "ai_translator")
         assert legacy_drain.announcement()["action_token"] == notice
 
+    sidecar.error = None
+    sidecar.jobs[running]["status"] = "completed"
+    assert client.post(endpoint, data={"notice": notice}, headers=headers).status_code == 409
+    assert holds.paused(1, "ai_translator")
+    assert legacy_drain.announcement()["action_token"] == notice
+    drain.check()
+    assert legacy_drain.announcement() is None
+    assert not holds.paused(1, "ai_translator")
+
+    sidecar.jobs[running]["status"] = "processing"
+    drain.check()
+    next_notice = legacy_drain.announcement()["action_token"]
+    assert next_notice != notice
     sidecar.available = False
-    assert client.post(endpoint, data={"notice": notice}, headers=headers).status_code == 204
+    assert client.post(endpoint, data={"notice": next_notice}, headers=headers).status_code == 204
     assert legacy_drain.announcement() is None
     assert not holds.paused(1, "ai_translator")
     monkeypatch.setattr(settings.translator, "runtime_v2", False)

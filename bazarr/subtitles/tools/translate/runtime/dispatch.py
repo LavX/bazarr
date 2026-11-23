@@ -416,7 +416,7 @@ class Dispatcher:
             instance = store.get_instance(connection.instance_id, fresh=True) if connection is not None else None
             if connection is None or instance is None:
                 raise GateClosed("The back end that was picked no longer exists", gate_module.ENGINE_MISSING)
-            state = gate_module.engine_state(store, instance, self.holds, self.workers)
+            state = gate_module.engine_state(store, instance, self.holds, self.workers, connection=connection)
             if not state.available:
                 raise GateClosed(state.reason, state.cause)
             if not store.connection_usable(connection):
@@ -491,8 +491,8 @@ class Dispatcher:
             return output
         raise Declined(state.declines)  # pragma: no cover - the loop returns or raises
 
-    def _check_drain(self, instance) -> None:
-        if self.holds.paused(instance.id, instance.plugin_id):
+    def _check_drain(self, instance, serving_plugin_id=None) -> None:
+        if self.holds.paused(instance.id, instance.plugin_id, serving_plugin_id=serving_plugin_id):
             raise GateClosed(gate_module.REASONS[gate_module.SIDECAR_DRAIN], gate_module.SIDECAR_DRAIN)
 
     # ------------------------------------------------------------------------------------------ endings
@@ -646,6 +646,9 @@ class Dispatcher:
         usable = [item for item in connections if store.connection_usable(item)]
         if not usable:
             raise AttemptFailure(fail.NO_USABLE_CONNECTION, fail.MESSAGES[fail.NO_USABLE_CONNECTION])
+        usable = [item for item in usable if not self.holds.paused(instance.id, item.plugin_id)]
+        if not usable:
+            raise GateClosed(gate_module.REASONS[gate_module.SIDECAR_DRAIN], gate_module.SIDECAR_DRAIN)
         open_ones, soonest = [], None
         for item in usable:
             waiting = self.windows.waiting(item.id)
@@ -755,7 +758,7 @@ class Dispatcher:
 
         try:
             with self.holds.drain_admission():
-                self._check_drain(instance)
+                self._check_drain(instance, serving_id)
                 handle = self.workers.submit(serving_id, request, secrets, context=context, on_progress=on_progress)
         except GateClosed:
             raise
