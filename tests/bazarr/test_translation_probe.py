@@ -159,8 +159,8 @@ def test_the_test_sends_the_snapshot_it_cut_and_never_reads_the_connection_again
     saved = []
     original = service._store.secrets_for_request
 
-    def cut_then_save(owner, destinations):
-        granted = original(owner, destinations)
+    def cut_then_save(owner, destinations, *, fields=None):
+        granted = original(owner, destinations, fields=fields)
         if owner[0] == "connection" and not saved:
             saved.append(True)
             current = service._store.get_connection(app_service.connection_id, fresh=True)
