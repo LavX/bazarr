@@ -1,20 +1,32 @@
 # coding=utf-8
-"""Read and cancel jobs through the legacy translator's authenticated jobs API."""
+"""Inspect the legacy translator and cancel only jobs the API can safely spare if they started."""
 from __future__ import annotations
 
+import json
 import re
 import time
 from datetime import datetime
+from enum import Enum, auto
 from threading import Event, Thread
 from urllib.parse import urlsplit
 
 import requests
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from ..services.auth import get_translator_auth_headers
 
 _REQUEST_SECONDS = 5
 _MAX_BODY = 8 * 1024 * 1024
 _JOB_ID = re.compile(r"[a-zA-Z0-9_-]{1,128}")
+# These published versions guarantee that onlyQueued retains started and finished jobs.
+_QUEUED_ONLY_VERSIONS = ("2.1.0", "2.1.1")
+
+
+class Activity(Enum):
+    IDLE = auto()
+    BUSY = auto()
+    UNREACHABLE = auto()
+    UNVERIFIED = auto()
 
 
 class LegacySidecar:
@@ -48,27 +60,29 @@ class LegacySidecar:
                     session.mount("http://", adapter)
                     session.mount("https://", adapter)
 
-                    def send(method, suffix="", *, params=None):
+                    def send(path, *, method="GET", params=None):
                         timeout = deadline - time.monotonic()
                         if timeout <= 0:
                             raise TimeoutError
-                        with session.request(method, f"{base}/api/v1/jobs{suffix}", params=params, headers=headers,
+                        with session.request(method, f"{base}/api/v1/{path}", params=params, headers=headers,
                                              timeout=timeout, allow_redirects=False, stream=True) as response:
-                            if method == "DELETE":
-                                return None
-                            if response.status_code != 200:
+                            if method == "DELETE" or response.status_code != 200:
                                 return None
                             body = bytearray()
                             for chunk in response.iter_content(chunk_size=65536):
                                 body.extend(chunk)
                                 if len(body) > _MAX_BODY or time.monotonic() >= deadline:
                                     return None
-                            import json
-
                             data = json.loads(body)
                             return data if isinstance(data, dict) else None
 
                     answer = operation(send)
+            except requests.ConnectionError as error:
+                # A refused connection or failed name lookup is different from
+                # an HTTP error, TLS failure, dropped reply or stalled response.
+                cause = error.args[0] if error.args else None
+                if isinstance(cause, MaxRetryError) and isinstance(cause.reason, NewConnectionError):
+                    answer = Activity.UNREACHABLE
             except (OSError, ValueError, AttributeError, requests.RequestException):
                 # The URL, headers, response and exception can all contain credentials.
                 pass
@@ -84,46 +98,43 @@ class LegacySidecar:
         self._request_thread = None
         return answer
 
-    def active(self, seconds: float) -> bool | None:
-        """Use authoritative counts, including jobs beyond the returned list."""
+    def activity(self, seconds: float) -> Activity:
+        """Use the authenticated global counts, which include private UI jobs."""
         def inspect(send):
-            data = send("GET", params={"status": "processing", "limit": 1})
-            if data is None:
-                return None
-            counts = [data.get(status) for status in ("queued", "processing")]
+            data = send("config")
+            queue = data.get("queueStatus") if data is not None else None
+            if not isinstance(queue, dict):
+                return Activity.UNVERIFIED
+            counts = [queue.get(status) for status in ("queued", "processing")]
             if all(type(count) is int and count >= 0 for count in counts):
-                return bool(sum(counts))
-            return None
+                return Activity.BUSY if any(counts) else Activity.IDLE
+            return Activity.UNVERIFIED
 
-        return self._bounded(inspect, seconds)
+        return self._bounded(inspect, seconds) or Activity.UNVERIFIED
 
-    def cancel_before(self, cutoff: datetime, seconds: float, attempted: set) -> None:
+    def cancel_queued_before(self, cutoff: datetime, seconds: float) -> None:
         def cancel(send):
-            for status in ("queued", "processing"):
-                data = send("GET", params={"status": status, "limit": 1000})
-                if not data or not isinstance(data.get("jobs"), list):
-                    continue
-                for row in data["jobs"]:
-                    job_id = row.get("jobId") if isinstance(row, dict) else None
-                    if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id) or (job_id, status) in attempted:
-                        continue
-                    if not _eligible(row, job_id, status, cutoff):
-                        continue
-                    # The processing endpoint also deletes terminal jobs. Refresh
-                    # the row as close to the cancellation as the API permits.
-                    if status == "processing":
-                        current = send("GET", f"/{job_id}")
-                        if not current or not _eligible(current, job_id, status, cutoff):
-                            continue
-                    params = {"onlyQueued": "true"} if status == "queued" else None
-                    send("DELETE", f"/{job_id}", params=params)
-                    attempted.add((job_id, status))
+            data = send("jobs", params={"status": "queued", "limit": 1000})
+            if not data or not isinstance(data.get("jobs"), list):
+                return
+            eligible = [row["jobId"] for row in data["jobs"] if _eligible(row, cutoff)]
+            if not eligible:
+                return
+            status = send("status")
+            if (not status or status.get("service") != "ai-subtitle-translator"
+                    or status.get("version") not in _QUEUED_ONLY_VERSIONS):
+                return
+            for job_id in eligible:
+                send(f"jobs/{job_id}", method="DELETE", params={"onlyQueued": "true"})
 
         self._bounded(cancel, seconds)
 
 
-def _eligible(row, job_id, status, cutoff):
-    if row.get("jobId") != job_id or row.get("status") != status:
+def _eligible(row, cutoff):
+    if not isinstance(row, dict) or row.get("status") != "queued":
+        return False
+    job_id = row.get("jobId")
+    if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
         return False
     try:
         created = datetime.fromisoformat(row["createdAt"])

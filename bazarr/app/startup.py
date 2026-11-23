@@ -6,6 +6,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+LEGACY_TRANSLATOR_DRAIN_JOB_ID = "legacy_translator_drain"
+
 
 def prepare_database_and_plugins(app, *, legacy_drain_scheduler=None) -> bool:
     """Upgrade the schema before starting workers and return registration status."""

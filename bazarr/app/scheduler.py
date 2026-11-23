@@ -39,6 +39,7 @@ from .config import settings
 from .database import database
 from .get_args import args
 from .event_handler import event_stream
+from .startup import LEGACY_TRANSLATOR_DRAIN_JOB_ID
 
 if not args.no_update:
     from .check_update import check_if_new_update, check_releases
@@ -471,6 +472,8 @@ class Scheduler:
 
     def __randomize_interval_task(self):
         for job in self.aps_scheduler.get_jobs():
+            if job.id == LEGACY_TRANSLATOR_DRAIN_JOB_ID:
+                continue
             if isinstance(job.trigger, IntervalTrigger):
                 # do not randomize the Never jobs
                 if job.trigger.interval.total_seconds() > ONE_YEAR_IN_SECONDS:
@@ -483,7 +486,9 @@ class Scheduler:
 
     def __no_task(self):
         for job in self.aps_scheduler.get_jobs():
-            self.aps_scheduler.modify_job(job.id, next_run_time=None)
+            # The drain is an admission check, even when background tasks are disabled.
+            if job.id != LEGACY_TRANSLATOR_DRAIN_JOB_ID:
+                self.aps_scheduler.modify_job(job.id, next_run_time=None)
 
 
 scheduler = Scheduler()

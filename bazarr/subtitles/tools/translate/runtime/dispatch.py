@@ -87,6 +87,7 @@ class JobSpec:
     # request made is on the record, not in the spec. A request that carries no pick and finds a record that has one
     # (the editor, which makes its record here) clears the pick, because a pick belongs to the request that made it.
     pin_from_job: bool = False
+    queue_job_id: int | None = None
     # Raises JobCancelled when the person stopped the job.
     check_cancel: Callable[[], None] = lambda: None
     # progress(done, total, message): shown on the job in the queue.
@@ -305,12 +306,17 @@ class Dispatcher:
         history = HistoryStore(self.session, clock=self.clock)
         ledger = UsageLedger(self.session, clock=self.clock)
         with self.holds.drain_admission():
-            pin = spec.pinned_connection_id
-            if pin is None and spec.pin_from_job and self.holds.has_drain_pauses():
-                pending = jobs.active_for(spec.source_key, spec.target_key)
-                pin = pending.pinned_connection_id if pending is not None else None
-            if gate_module.drain_blocks(self.store, self.holds, pin):
-                raise GateClosed(gate_module.REASONS[gate_module.SIDECAR_DRAIN], gate_module.SIDECAR_DRAIN)
+            if self.holds.has_drain_pauses():
+                pending = jobs.active_for(spec.source_key, spec.target_key) if spec.pin_from_job else None
+                pin = spec.pinned_connection_id
+                if pin is None and pending is not None:
+                    pin = pending.pinned_connection_id
+                if gate_module.drain_blocks(self.store, self.holds, pin):
+                    reason = gate_module.REASONS[gate_module.SIDECAR_DRAIN]
+                    if (pending is not None and pending.state == QUEUED
+                            and pending.queue_job_id in (None, spec.queue_job_id)):
+                        jobs.await_retry(pending.id, fail.GATE_CLOSED, reason, queued_only=True)
+                    raise GateClosed(reason, gate_module.SIDECAR_DRAIN)
             row = self._ensure_job(jobs, spec)
         if row is None:
             return DispatchOutcome("skipped")

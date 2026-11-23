@@ -11,8 +11,10 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
+from app.startup import LEGACY_TRANSLATOR_DRAIN_JOB_ID as JOB_ID
+
 from .gate import HOLDS
-from .legacy_sidecar import LegacySidecar
+from .legacy_sidecar import Activity, LegacySidecar
 from .store import OFFICIAL_ENGINE_PLUGIN_ID
 from .transaction import write_transaction
 
@@ -21,12 +23,21 @@ logger = logging.getLogger(__name__)
 DRAIN_SECONDS = 10 * 60
 WATCH_SECONDS = 5 * 60
 POLL_SECONDS = 5
-JOB_ID = "legacy_translator_drain"
 NOTICE_ACTION = "confirm_legacy_translator_stopped"
 # A separate record keeps the original cutoff even if a settings migration is
 # deferred or its owned engine is subsequently deleted.
 _RECEIPT_ID = 2
 _RECEIPT_LOCK = 0x7472616E7364726E
+
+
+def _require_notice(state):
+    state.pop("confirmed", None)
+    state.setdefault("notice", uuid4().hex)
+
+
+def _clear_notice(state):
+    state.pop("confirmed", None)
+    state.pop("notice", None)
 
 
 class LegacyDrain:
@@ -42,7 +53,6 @@ class LegacyDrain:
         self._lock = RLock()
         self._boot = None
         self._deadline = None
-        self._attempted = set()
 
     def _receipt(self, change):
         from app.database import TableTranslatorLegacyMigration
@@ -78,37 +88,30 @@ class LegacyDrain:
             now = self._monotonic()
             # A fast pass that was delayed past the bound becomes a normal watch pass.
             fast = self._deadline is not None and now < self._deadline
-            if not fast:
-                self._attempted = set()
             deadline = min(now + POLL_SECONDS, self._deadline) if fast else now + POLL_SECONDS
-            active = self._sidecar.active(deadline - now)
+            activity = self._sidecar.activity(deadline - now)
             if not self._enabled():
                 return None
-            if active is True:
-                def pause(record):
-                    record.pop("confirmed", None)
-                    record.setdefault("notice", uuid4().hex)
-
-                # Remember a busy answer before a cancellation, outage or restart.
-                state = self._receipt(pause)
+            if activity is Activity.BUSY:
+                # Remember a busy answer before cancellation, outage or restart.
+                state = self._receipt(_require_notice)
                 if self._deadline is None:
                     self._deadline = now + DRAIN_SECONDS
-                self._sidecar.cancel_before(datetime.fromisoformat(state["cutoff"]),
-                                            deadline - self._monotonic(), self._attempted)
+                self._sidecar.cancel_queued_before(datetime.fromisoformat(state["cutoff"]),
+                                                   deadline - self._monotonic())
                 next_delay = min(POLL_SECONDS, self._deadline - self._monotonic() - POLL_SECONDS)
                 return next_delay if next_delay > 0 else None
 
-            if active is False:
-                self._receipt(lambda record: record.pop("notice", None))
-                self._deadline = None
-            elif state.get("notice") or (self._section.translator_type == "openrouter" and not state.get("confirmed")):
-                self._receipt(lambda record: record.setdefault("notice", uuid4().hex))
-                # The next reachable, busy answer starts a fast drain if we have
-                # never seen a busy sidecar, or the prior window is still active.
+            if activity is Activity.IDLE:
+                self._receipt(_clear_notice)
+            elif activity is Activity.UNVERIFIED:
+                self._receipt(_require_notice)
                 return None
-            else:
-                self._deadline = None
+            elif state.get("notice") or (self._section.translator_type == "openrouter" and not state.get("confirmed")):
+                self._receipt(_require_notice)
+                return None
 
+            self._deadline = None
             if self._enabled():
                 self._holds.resume_plugin_after_drain(OFFICIAL_ENGINE_PLUGIN_ID)
             return None
@@ -116,15 +119,23 @@ class LegacyDrain:
     def confirm(self, notice: str) -> bool:
         """Record an explicit stopped-for-good answer for the current pause."""
         with self._lock:
-            if not self._enabled() or self._boot is None:
+            if not notice or not self._enabled() or self._boot is None:
+                return False
+            if self._receipt(lambda _state: None).get("notice") != notice:
+                return False
+
+            self._holds.pause_plugin_for_drain(OFFICIAL_ENGINE_PLUGIN_ID)
+            activity = self._sidecar.activity(POLL_SECONDS)
+            if not self._enabled() or activity not in (Activity.IDLE, Activity.UNREACHABLE):
                 return False
             confirmed = False
 
             def stop(state):
                 nonlocal confirmed
                 if state.get("notice") == notice:
-                    state.pop("notice")
-                    state["confirmed"] = True
+                    _clear_notice(state)
+                    if activity is Activity.UNREACHABLE:
+                        state["confirmed"] = True
                     confirmed = True
 
             self._receipt(stop)
@@ -187,7 +198,8 @@ def announcement():
     return {
         "text": "AI translation is paused\n\nWait for the old translator to finish, or stop and remove the "
                 "sidecar container and its published port 8765 from Compose. Confirm only after it is stopped "
-                "for good. Bazarr keeps checking and only attempts to cancel jobs created before the first upgrade.",
+                "for good. Bazarr keeps checking for queued or running work. It can cancel only API jobs "
+                "that are still queued and were created before the first upgrade.",
         "dismissible": False, "enabled": True, "timestamp": None, "action": NOTICE_ACTION, "action_token": notice,
     }
 

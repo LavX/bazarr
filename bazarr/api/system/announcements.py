@@ -51,5 +51,6 @@ class LegacyTranslatorStopped(Resource):
         if not isinstance(notice, str) or len(notice) != 32:
             return {"message": "The current translator notice is required."}, 400
         if not confirm_stopped(notice):
-            return {"message": "The translator notice changed or could not be saved. Refresh and try again."}, 409
+            return {"message": "The old translator may still be active or the notice may have changed. "
+                               "Check that the old translator is stopped, then refresh and try again."}, 409
         return '', 204
