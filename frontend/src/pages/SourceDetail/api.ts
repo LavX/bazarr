@@ -8,11 +8,16 @@ import {
 } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { refreshWhenJobFinishes } from "@/apis/hooks/jobWatch";
-import { mediaSourcesKey, useMediaSources } from "@/apis/hooks/mediaSources";
+import {
+  mediaSourcesKey,
+  refreshAfterSourceScan,
+  useMediaSources,
+} from "@/apis/hooks/mediaSources";
 import queryClient from "@/apis/queries";
 import { QueryKeys } from "@/apis/queries/keys";
 import {
   invalidateSourceDetails,
+  invalidateSourceLibraryViews,
   sourceDetailKeys,
 } from "@/apis/queries/sourceDetails";
 import { expireSourceSubtitleDocument } from "@/apis/queries/sourceSubtitleDocument";
@@ -488,9 +493,8 @@ export function useRefreshSourceDetails() {
   const client = useQueryClient();
   return async () => {
     await Promise.all([
-      invalidateSourceDetails(client),
-      client.invalidateQueries({ queryKey: [QueryKeys.Series, "library"] }),
-      client.invalidateQueries({ queryKey: [QueryKeys.Movies, "library"] }),
+      invalidateSourceDetails(client, "sports"),
+      invalidateSourceLibraryViews(client),
       client.invalidateQueries({ queryKey: [QueryKeys.Sports] }),
       client.invalidateQueries({
         queryKey: [QueryKeys.System, QueryKeys.Badges],
@@ -543,11 +547,16 @@ export function useSourceScan() {
   const client = useQueryClient();
   const refresh = useRefreshSourceDetails();
   return useMutation({
-    mutationFn: (item: Pick<SourceGroup, "source_id" | "library_id">) =>
+    mutationFn: (
+      item: Pick<SourceGroup | SourceItem, "source_id" | "library_id" | "kind">,
+    ) =>
       withInlineErrors(() =>
         sourceDetailApi.scanLibrary(item.source_id, item.library_id),
       ),
-    onSuccess: (job) => refreshWhenJobFinishes(client, job.job_id, refresh),
+    onSuccess: (job, item) =>
+      item.kind === "league" || item.kind === "sports_event"
+        ? refreshAfterSourceScan(client, job.job_id)
+        : refreshWhenJobFinishes(client, job.job_id, refresh),
   });
 }
 

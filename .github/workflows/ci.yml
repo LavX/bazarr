@@ -949,7 +949,8 @@ jobs:
     needs: [changes, frontend-build]
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The translator and media-source integration files can exceed 25 minutes together.
+    timeout-minutes: 35
     strategy: *python-matrix
     services: *postgres
     steps:
@@ -1039,6 +1040,9 @@ jobs:
             tests/bazarr/test_media_sources_history.py \
             tests/bazarr/test_media_sources_sports.py \
             tests/bazarr/test_media_sources_api.py \
+            tests/bazarr/test_media_server_item_pages.py \
+            tests/bazarr/test_media_server_sources.py \
+            tests/bazarr/test_media_source_search_eligibility.py \
             tests/bazarr/test_media_sources_no_change.py \
             tests/bazarr/test_source_library_pages.py \
             tests/bazarr/test_postgres_driver_pin.py ; do

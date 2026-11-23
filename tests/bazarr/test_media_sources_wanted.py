@@ -633,8 +633,10 @@ def test_automatic_search_leaves_a_subtitle_that_arrived_during_provider_search(
 
 
 @pytest.mark.parametrize('kind', ['movie', 'episode'])
-@pytest.mark.parametrize('exclude_at,multiple', [('provider', False), ('publication', False), ('automatic', False),
-                                                  ('provider', True), ('publication', True)])
+@pytest.mark.parametrize('exclude_at,multiple', [
+    ('provider', False), ('publication', False), ('automatic', False),
+    ('provider', True), ('publication', True),
+])
 def test_wanted_rechecks_a_release_excluded_on_another_source_item(
         world, everything_uses_the_test_database, monkeypatch, kind, exclude_at, multiple):
     from flask import Flask

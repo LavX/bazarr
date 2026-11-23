@@ -10,7 +10,7 @@ from flask_restx import Namespace, Resource, fields, inputs, marshal, reqparse
 from subliminal_patch.core import SUBTITLE_EXTENSIONS
 from werkzeug.datastructures import FileStorage
 
-from media_sources import identify, overrides, repository, service
+from media_sources import identify, identity, overrides, repository, service
 from media_sources.api_rows import postprocess_source
 from media_sources.db import handle
 from media_sources.history import exclude_source_history_release, source_subtitle_summary
@@ -48,12 +48,13 @@ def _listing(text):
 
 
 def item_to_dict(item):
-    """One item as the API shows it. Paths are the Bazarr-visible ones, as stored."""
+    """One item as the API shows it, with its last mapped path if it no longer claims a file."""
     subtitles = [entry[:3] if isinstance(entry, (list, tuple)) and len(entry) == 4 and entry[1]
                  and isinstance(entry[3], (list, tuple)) else entry for entry in _listing(item.subtitles)]
     return {
         'id': item.id, 'source_id': item.source_id, 'library_id': item.library_id, 'group_id': item.group_id,
-        'kind': item.kind, 'path': item.path, 'title': item.title, 'parsed_title': item.parsed_title,
+        'kind': item.kind, 'path': identity.last_mapped_path(item.path), 'title': item.title,
+        'parsed_title': item.parsed_title,
         'year': item.year, 'season': item.season, 'episode': item.episode,
         'episode_title': item.episode_title, 'part_number': item.part_number, 'part_name': item.part_name,
         'identity_source': item.identity_source, 'identity_state': item.identity_state,
@@ -64,6 +65,7 @@ def item_to_dict(item):
         'shadowed_by': item.shadow_owner, 'server_missing': bool(item.server_missing),
         'audio_language': _listing(item.audio_language),
         'file_size': item.file_size, 'scene_name': item.scene_name,
+        **({'external_id': item.external_id} if item.external_id is not None else {}),
         'subtitles': subtitles, 'missing_subtitles': _listing(item.missing_subtitles),
         'indexed_at': item.indexed_at.isoformat() if item.indexed_at else None,
         **({'event_date': item.event_date, 'round': item.episode, 'part_number': item.part_number or None,

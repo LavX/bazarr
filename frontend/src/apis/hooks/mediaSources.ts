@@ -9,14 +9,16 @@ import {
 import { isAxiosError } from "axios";
 import { QueryKeys } from "@/apis/queries/keys";
 import {
+  invalidateSourceLibraryViews,
   invalidateSportsSource,
-  type SourceDetailScope,
+  type SportsSourceScope,
 } from "@/apis/queries/sourceDetails";
 import { invalidateSourceHistory } from "@/apis/queries/sourceHistory";
 import api from "@/apis/raw";
 import { withInlineErrors } from "@/apis/raw/inlineWrites";
 import type {
   MediaSource,
+  ServerRootMapping,
   SourceContentKind,
   SourceLibrary,
 } from "@/apis/raw/mediaSources";
@@ -26,11 +28,104 @@ import { useSystemSettings } from "./system";
 
 export const mediaSourcesKey = [QueryKeys.System, "media-sources"] as const;
 
+export function serverSourceLibraryChoicesKey(instanceId: string) {
+  return [...mediaSourcesKey, "server-libraries", instanceId] as const;
+}
+
+const mediaSourcesQuery = {
+  queryKey: mediaSourcesKey,
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    withInlineErrors(() => api.mediaSources.list(signal)),
+};
+
 export function useMediaSources() {
+  return useQuery(mediaSourcesQuery);
+}
+
+export function useServerSourceLibraryChoices(
+  instanceId: string,
+  enabled: boolean,
+) {
   return useQuery({
-    queryKey: mediaSourcesKey,
+    queryKey: serverSourceLibraryChoicesKey(instanceId),
     queryFn: ({ signal }) =>
-      withInlineErrors(() => api.mediaSources.list(signal)),
+      withInlineErrors(() =>
+        api.mediaSources.serverLibraries(instanceId, signal),
+      ),
+    enabled,
+    placeholderData: undefined,
+    staleTime: 0,
+  });
+}
+
+export function usePreviewServerSourceRoots() {
+  return useMutation({
+    mutationFn: ({
+      sourceId,
+      libraryId,
+      roots,
+    }: {
+      sourceId: number;
+      libraryId: number;
+      roots: ServerRootMapping[];
+    }) =>
+      withInlineErrors(() =>
+        api.mediaSources.previewServerRoots(sourceId, libraryId, roots),
+      ),
+  });
+}
+
+export function useValidateServerSourceRoots(
+  {
+    instanceId,
+    locator,
+    roots,
+    contentKind,
+    sourceId,
+    libraryId,
+  }: {
+    instanceId: string;
+    locator: string;
+    roots: ServerRootMapping[];
+    contentKind: SourceContentKind;
+    sourceId?: number;
+    libraryId?: number;
+  },
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: [
+      ...mediaSourcesKey,
+      "validate-server-roots",
+      instanceId,
+      sourceId,
+      libraryId,
+      locator,
+      contentKind,
+      roots,
+    ],
+    queryFn: ({ signal }) =>
+      withInlineErrors(async () => {
+        if (sourceId !== undefined && libraryId !== undefined) {
+          await api.mediaSources.previewServerRoots(
+            sourceId,
+            libraryId,
+            roots,
+            signal,
+          );
+        } else {
+          await api.mediaSources.validateServerRoots(
+            roots,
+            contentKind,
+            signal,
+          );
+        }
+        return true;
+      }),
+    enabled,
+    placeholderData: undefined,
+    staleTime: 0,
+    retry: false,
   });
 }
 
@@ -74,6 +169,103 @@ function sourceOwnsSports(
   return sports.retained_source_ids?.includes(source.id) ?? false;
 }
 
+export async function refreshMediaSources(
+  client: QueryClient,
+  sports?: SportsSourceScope,
+) {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: mediaSourcesKey, exact: true }),
+    ...(sports ? [invalidateSportsSource(client, sports)] : []),
+  ]);
+}
+
+export function refreshAfterSourceScan(
+  client: QueryClient,
+  jobId: number | null,
+) {
+  // The job does not report a former owner when a scan takes over a file.
+  // A handover can affect any standalone library, including other media kinds.
+  return refreshWhenJobFinishes(client, jobId, async () => {
+    await Promise.all([
+      refreshMediaSources(client, {}),
+      invalidateSourceLibraryViews(client),
+    ]);
+  });
+}
+
+function sportsRemovalScope(
+  client: QueryClient,
+  source: MediaSource,
+  library?: SourceLibrary,
+): SportsSourceScope | undefined {
+  // A source can own retained activity after its last sports library is gone.
+  const ownsSports = library
+    ? library.content_kind === "sports"
+    : sourceOwnsSports(client, source, true);
+  return ownsSports
+    ? {
+        owner: { sourceId: source.id, libraryId: library?.id },
+        includeRemoved: !library,
+      }
+    : undefined;
+}
+
+export async function linkedServerRemovalScope(
+  client: QueryClient,
+  instanceId: string,
+): Promise<SportsSourceScope> {
+  // Capture the linked source before the connection DELETE cascades its row.
+  const list = await client
+    .fetchQuery({ ...mediaSourcesQuery, staleTime: 0, retry: false })
+    .catch(() => undefined);
+  const source = list?.data.find(
+    (row) => row.media_server_instance_id === instanceId,
+  );
+  // The 204 carries no owner. A failed or incomplete read needs the wider scope.
+  return {
+    owner: source ? { sourceId: source.id } : undefined,
+    includeRemoved: true,
+  };
+}
+
+export function useUpdateServerSourceRoots() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      sourceId,
+      libraryId,
+      roots,
+      confirmedRemoved,
+    }: {
+      sourceId: number;
+      libraryId: number;
+      roots: ServerRootMapping[];
+      confirmedRemoved: number;
+    }) =>
+      (
+        await withInlineErrors(() =>
+          api.mediaSources.updateServerRoots(
+            sourceId,
+            libraryId,
+            roots,
+            confirmedRemoved,
+          ),
+        )
+      ).data,
+    onSuccess: async (updated, { sourceId }) => {
+      const scope =
+        updated.content_kind === "sports"
+          ? { owner: { sourceId, libraryId: updated.id } }
+          : undefined;
+      // A root edit can remove indexed items immediately and discover new ones in its scan.
+      await refreshMediaSources(client, scope);
+      if (typeof updated.job_id === "number") {
+        refreshAfterSourceScan(client, updated.job_id);
+      }
+    },
+  });
+}
+
 export function useWriteMediaSource({
   source,
   library,
@@ -91,13 +283,12 @@ export function useWriteMediaSource({
       write,
     }: {
       write: () => Promise<unknown>;
-      sportsScope?: SourceDetailScope;
+      sportsScope?: SportsSourceScope;
     }) => withInlineErrors(write),
     onSuccess: async (_, { sportsScope }) => {
       await Promise.all([
-        client.invalidateQueries({ queryKey: mediaSourcesKey, exact: true }),
+        refreshMediaSources(client, sportsScope),
         invalidateSourceHistory(client),
-        ...(sportsScope ? [invalidateSportsSource(client, sportsScope)] : []),
       ]);
     },
   });
@@ -112,7 +303,7 @@ export function useWriteMediaSource({
       write,
       sportsScope:
         source && sportsSource && refreshSports
-          ? { sourceId: source.id, libraryId: library?.id }
+          ? { owner: { sourceId: source.id, libraryId: library?.id } }
           : undefined,
     };
   };
@@ -145,21 +336,8 @@ export function useRemoveMediaSource() {
           : api.mediaSources.remove(source.id),
       ),
     onSuccess: async (_, { source, library }) => {
-      // A source can own retained activity after its last sports library is gone.
-      const refreshSports = library
-        ? library.content_kind === "sports"
-        : sourceOwnsSports(client, source, true);
       await Promise.all([
-        client.invalidateQueries({ queryKey: mediaSourcesKey, exact: true }),
-        ...(refreshSports
-          ? [
-              invalidateSportsSource(client, {
-                sourceId: source.id,
-                libraryId: library?.id,
-                removed: !library,
-              }),
-            ]
-          : []),
+        refreshMediaSources(client, sportsRemovalScope(client, source, library)),
         invalidateSourceHistory(client),
       ]);
     },
@@ -169,12 +347,9 @@ export function useRemoveMediaSource() {
 export function useScanMediaSource() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: number) =>
-      withInlineErrors(() => api.mediaSources.scan(id)),
-    onSuccess: (jobId) =>
-      refreshWhenJobFinishes(client, jobId, () =>
-        client.invalidateQueries({ queryKey: mediaSourcesKey, exact: true }),
-      ),
+    mutationFn: (source: MediaSource) =>
+      withInlineErrors(() => api.mediaSources.scan(source.id)),
+    onSuccess: (jobId) => refreshAfterSourceScan(client, jobId),
   });
 }
 

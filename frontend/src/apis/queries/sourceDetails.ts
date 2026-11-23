@@ -42,6 +42,11 @@ export async function invalidateSourceSportsReleaseActivity(
   await client.invalidateQueries(queries);
 }
 
+export interface SportsSourceScope {
+  owner?: SourceDetailScope;
+  includeRemoved?: boolean;
+}
+
 function matchesOwner(data: unknown, scope: SourceDetailScope) {
   if (typeof data !== "object" || data === null || !("source_id" in data))
     return undefined;
@@ -59,14 +64,16 @@ function isSportsDetail(key: QueryKey) {
 
 export async function invalidateSourceDetails(
   client: QueryClient,
-  scope?: SourceDetailScope,
+  scope?: SourceDetailScope | "sports" | "non-sports",
 ) {
   const filters = {
     queryKey: sourceDetailKeys.root,
     predicate: scope
       ? (query: { queryKey: QueryKey; state: { data: unknown } }) => {
           const key = query.queryKey;
+          if (scope === "non-sports") return !isSportsDetail(key);
           if (!isSportsDetail(key)) return false;
+          if (scope === "sports") return true;
           const data = query.state.data;
           if (Array.isArray(data)) {
             const owners = data.map((row) => matchesOwner(row, scope));
@@ -94,9 +101,24 @@ export async function invalidateSourceDetails(
   await client.invalidateQueries(filters);
 }
 
+export async function invalidateSourceLibraryViews(client: QueryClient) {
+  const views = [
+    [QueryKeys.Series, "library"],
+    [QueryKeys.Movies, "library"],
+    [QueryKeys.Series, QueryKeys.Wanted],
+    [QueryKeys.Movies, QueryKeys.Wanted],
+    [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.History],
+    [QueryKeys.Movies, QueryKeys.History],
+  ];
+  await Promise.all([
+    invalidateSourceDetails(client, "non-sports"),
+    ...views.map((queryKey) => client.invalidateQueries({ queryKey })),
+  ]);
+}
+
 export async function invalidateSportsSource(
   client: QueryClient,
-  scope: SourceDetailScope & { removed?: boolean },
+  { owner, includeRemoved = false }: SportsSourceScope,
 ) {
   const sports = {
     queryKey: [QueryKeys.Sports],
@@ -106,17 +128,19 @@ export async function invalidateSportsSource(
         typeof filters !== "object" ||
         filters === null ||
         !("includeSources" in filters) ||
-        filters.includeSources !== true ||
-        ("owner" in filters && filters.owner !== undefined)
+        filters.includeSources !== true
       )
         return false;
+      // Activity routes with a legacy Arr owner are Arr-only even with sources=1.
+      if ("owner" in filters && typeof filters.owner === "number") return false;
       const keys = "sourceKeys" in filters ? filters.sourceKeys : undefined;
-      return (
-        !Array.isArray(keys) ||
-        keys.length === 0 ||
-        keys.includes(`source:${scope.sourceId}`) ||
-        (scope.removed === true && keys.includes("source:removed"))
-      );
+      if (!Array.isArray(keys) || keys.length === 0) return true;
+      return keys.some((key: unknown) => {
+        if (key === "source:removed") return includeRemoved;
+        return owner
+          ? key === `source:${owner.sourceId}`
+          : typeof key === "string" && key.startsWith("source:");
+      });
     },
   };
   const badges = {
@@ -130,6 +154,6 @@ export async function invalidateSportsSource(
   await Promise.all([
     client.invalidateQueries(sports),
     client.invalidateQueries(badges),
-    invalidateSourceDetails(client, scope),
+    invalidateSourceDetails(client, owner ?? "sports"),
   ]);
 }

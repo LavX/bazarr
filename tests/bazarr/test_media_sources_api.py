@@ -21,7 +21,7 @@ def api(source_db, monkeypatch, tmp_path, languages_loaded):
     queued = []
     for module in (scanner, service):
         monkeypatch.setattr(module.jobs_queue, "add_job_from_function",
-                            lambda name, is_progress, queued=queued: queued.append(name) or 33)
+                            lambda name, is_progress, return_existing=False, queued=queued: queued.append(name) or 33)
     # The scheduled tasks are rebuilt after every change that alters what is enabled; here that is only counted.
     refreshes = []
     monkeypatch.setattr(service, "refresh_tasks", lambda: refreshes.append(True))
@@ -68,7 +68,7 @@ def test_a_source_is_created_with_its_library_and_root(api, content_kind):
     ({"name": " "}, "A name is required"),
     ({"name": None}, "A name is required"),
     ({"library": None}, "A library is required"),
-    ({"kind": "jellyfin"}, "No media source kind"),
+    ({"kind": "jellyfin"}, "A saved media server connection is required"),
     ({"kind": "plex"}, "No media source kind"),
     ({"library": {"path": "relative", "content_kind": "movie"}}, "must be absolute"),
     ({"library": {"path": "/definitely/not/there", "content_kind": "movie"}}, "does not exist"),
@@ -634,7 +634,7 @@ def test_editing_the_roots_of_a_server_library_deletes_only_what_is_out_of_scope
     narrow = api.movies / "Only"
     narrow.mkdir()
     deleted = service.change_library_roots(created["id"], library_id, [
-        {"server_path": "/server/only", "local_path": str(narrow)}])
+        {"server_path": "/server/only", "local_path": str(narrow)}], confirmed_removed=2)
 
     # Both files that are still on disk are out of scope and deleted; the one whose path is gone is left alone,
     # so that a mount that moved can have its rows re-pathed by the next scan.

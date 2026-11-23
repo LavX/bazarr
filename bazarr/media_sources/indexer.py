@@ -110,7 +110,9 @@ class SourceOutputOwnerIndex(SyncOutputOwnerIndex):
             destination = settings.general.subfolder, get_subtitle_destination_folder()
         owners = {}
         for path in paths:
-            SyncOutputOwnerIndex._record_owner(owners, path, destination)
+            # Scanner placeholders such as displaced:<id>:<path> do not own subtitle filenames.
+            if os.path.isabs(path):
+                SyncOutputOwnerIndex._record_owner(owners, path, destination)
         return owners
 
 
@@ -594,7 +596,7 @@ def _can_borrow_language(key):
 
 
 def index_item(item_id, target=None, ownership_index=None, *, keep_index_on_probe_failure=False, expected_path=None,
-               expected_source=None, uploaded_entry=None):
+               expected_source=None, write_transaction=None, uploaded_entry=None):
     """Analyze a source file and return its subtitle listing, or None if the index is unavailable."""
     item = repository.get_item(item_id, target)
     if item is None:
@@ -654,7 +656,7 @@ def index_item(item_id, target=None, ownership_index=None, *, keep_index_on_prob
             logging.warning('BAZARR source file changed while reading its subtitles: %s', item.path)
             return None
 
-        with source_transaction(target) as connection:
+        with (write_transaction or source_transaction)(target) as connection:
             current = repository.get_item(item_id, connection, for_update=True)
             if current is None or _file_version(current) != _file_version(item):
                 logging.warning('BAZARR source item %s changed during indexing', item_id)
