@@ -839,7 +839,11 @@ describe("Translation page", () => {
         second,
         engine({
           connections: [
-            connection(1, { awaiting_secrets: true, usable: false }),
+            connection(1, {
+              awaiting_secrets: true,
+              usable: false,
+              secrets: { api_key: { configured: true, stale: true } },
+            }),
             connection(2),
           ],
         }),
@@ -869,6 +873,17 @@ describe("Translation page", () => {
   const withBackEnds = (...connections: TranslationConnection[]) => {
     state = { ...state, instances: [second, engine({ connections })] };
   };
+
+  it("asks for a missing key without claiming the back end changed address", async () => {
+    withBackEnds(connection(1, { awaiting_secrets: true, usable: false }));
+    await showPage();
+    expect(
+      within(row("OpenAI compatible, model-1")).getByText("Needs a key"),
+    ).toBeVisible();
+    const editor = await openEditor("OpenAI compatible, model-1");
+    expect(within(editor).getByText("Enter a key")).toBeVisible();
+    expect(screen.queryByText(/address changed/)).toBeNull();
+  });
 
   it("marks a back end an update turned off, and says above the list what to do", async () => {
     withBackEnds(connection(1), heldBackEnd(2));

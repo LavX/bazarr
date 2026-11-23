@@ -70,6 +70,8 @@ def world(tmp_path, monkeypatch, migration_store):
     def publish(*, version="1.0.0", sequence=100, wheels=True, permission="network", omit_batch=False):
         fields = {backend: [dict(field) for field in _schema(backend).fields] for backend in cached_install.LEGACY_ORIGINS}
         fields["gemini"][0]["required"] = fields["openrouter"][0]["required"] = True
+        parallel = next(field for field in fields["openrouter"] if field["key"] == "parallel_batches")
+        parallel.update(min=1, max=8)
         if omit_batch:
             fields["gemini"].pop()
         backends = {backend: {"label": backend, "endpoints": [origin], "fields": fields[backend]}
@@ -218,6 +220,56 @@ def test_dormant_consent_survives_revision_bump_caused_by_its_own_activation(wor
     assert world.store.pointers()[0] == world.store.list_instances("google_translate")[0].id
 
 
+@pytest.mark.parametrize("staged", [False, True])
+def test_cleared_legacy_key_blocks_reviewed_install_but_keeps_withdrawal(world, monkeypatch, staged):
+    from app.config import settings
+
+    offer, payloads = world.publish()
+    world.cache(offer, payloads)
+    world.boot("google_translate")
+    gemini = world.rows()[1]["gemini"]
+    assert review(world, gemini, offer).status_code == 204
+    authorization = record()["request"]
+    if staged:
+        with monkeypatch.context() as interruption:
+            interruption.setattr(service, "_boot_data_workers_ready", lambda *a: (False, None))
+            world.boot()
+        assert installation()["state"] == "staged"
+
+    def actions():
+        return {row["backend_type"]: row for row in install_view(world)["connections"]}
+
+    assert actions()["gemini"]["pending"]
+    keys = settings.translator.gemini_keys
+    settings.translator.gemini_keys = []
+    blocked = actions()
+    assert blocked["gemini"]["revision"] == gemini.revision
+    assert record()["request"] == authorization
+    assert not blocked["gemini"]["pending"]
+    assert not blocked["gemini"]["can_install"]
+    assert blocked["gemini"]["can_decline"]
+    assert blocked["openrouter"]["can_install"] and not blocked["openrouter"]["pending"]
+    if staged:
+        assert install_view(world)["staged_eligible"] is False
+    assert review(world, gemini, offer).status_code >= 400
+    world.boot()
+    assert (installation()["state"] if installation() else None) == ("failed" if staged else None)
+    assert all(not row.enabled for row in world.rows()[1].values())
+
+    assert decline(world, gemini).status_code == 204
+    settings.translator.gemini_keys = keys
+    ready = actions()["gemini"]
+    assert ready["can_install"] and not ready["pending"]
+    if record().get("next_attempt"):
+        world.now[0] = record()["next_attempt"]
+    world.boot()
+    assert all(not row.enabled for row in world.rows()[1].values())
+    assert review(world, gemini, offer).status_code == 204
+    world.boot()
+    assert installation()["state"] == "active"
+    assert world.rows()[1]["gemini"].enabled and not world.rows()[1]["openrouter"].enabled
+
+
 def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world):
     from app.config import settings
     from app.database import Base
@@ -241,7 +293,7 @@ def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world):
     assert HOLDS.awaiting_install(instance.id)
     assert record()["attempts"] == 1
     settings.translator.openrouter_model = "fixture/latest-model"
-    settings.translator.openrouter_parallel_batches = 11
+    settings.translator.openrouter_parallel_batches = 8
     settings.translator.openrouter_temperature = 0.2
     assert settings.translator.gemini_keys
     settings.translator.gemini_keys = []
@@ -268,7 +320,7 @@ def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world):
     assert world.store.pointers() == (instance.id, None)
     assert not HOLDS.awaiting_install(instance.id)
     assert openrouter.enabled and not openrouter.awaiting_secrets
-    assert (openrouter.model, world.store.settings_of(openrouter)["parallel_batches"]) == ("fixture/latest-model", 11)
+    assert (openrouter.model, world.store.settings_of(openrouter)["parallel_batches"]) == ("fixture/latest-model", 8)
     assert world.store.settings_of(openrouter)["temperature"] == 0.8
     assert world.store.secrets_for_request((CONNECTION, openrouter.id),
                                            frozenset({cached_install.LEGACY_ORIGINS["openrouter"]}))
@@ -283,7 +335,7 @@ def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world):
     with WorkerPool() as pool:
         dispatcher = Dispatcher(world.store.session, workers=PoolWorkers(pool, definitions.definition_for))
         result = dispatcher.run(make_spec(lines=["fixture subtitle line"]))
-        assert result.lines == ["fixture/latest-model | 11 | 0.8"]
+        assert result.lines == ["fixture/latest-model | 8 | 0.8"]
         result.complete()
 
 

@@ -170,6 +170,10 @@ def _request_for(request, row):
             and all(connection.get(key) == value for key, value in _owner(row).items()))
 
 
+def _request_matches(request, row, offer):
+    return request == {"connection": _stamp(row), **_identity(offer)}
+
+
 def _declined(record, row):
     owner = _owner(row)
     return owner == record.get("declined") or owner in record.get("declined_connections", [])
@@ -198,16 +202,23 @@ def view(store, instance):
     request = record.get("request")
     retry_at = _retry_at(record, _now())
     offer = candidate(state)
-    return {"offer": offer.view() if offer else None, "retry_at": retry_at, "connections": [
-        {"id": row.id, "revision": row.revision, "backend_type": row.backend_type,
-         "pending": _request_for(request, row) and request.get("connection") == _stamp(row)
-         and (offer is None or request == {"connection": _stamp(row), **_identity(offer)}),
-         "can_decline": (_request_for(request, row)
-                         or (staged is not None and _request_for(staged["migration_install"], row))
-                         or selected_migration_connection(store, instance, row)) and not _declined(record, row),
-         "can_install": offer is not None and _draft_fits(store, row, offer.entry["manifest"])}
-        for row in rows
-    ]}
+    staged_owner = _stage_owner(state, staged, store, offer) if staged is not None else None
+    connections = []
+    for row in rows:
+        can_install = offer is not None and _draft_fits(store, row, offer.entry["manifest"])
+        declined = _declined(record, row)
+        # A request can still be withdrawn after its draft or release stops qualifying.
+        connections.append({
+            "id": row.id, "revision": row.revision, "backend_type": row.backend_type,
+            "pending": (can_install and not declined and _request_matches(request, row, offer)
+                        and (staged is None or (staged_owner == row and staged["migration_install"]["explicit"]))),
+            "can_decline": (not declined and (_request_for(request, row)
+                            or (staged is not None and _request_for(staged["migration_install"], row))
+                            or selected_migration_connection(store, instance, row))),
+            "can_install": can_install,
+        })
+    return {"offer": offer.view() if offer else None, "retry_at": retry_at, "connections": connections,
+            "staged_eligible": staged_owner is not None if staged is not None else None}
 
 
 def request_install(store, row, instance, digest):
@@ -247,7 +258,7 @@ def request_install(store, row, instance, digest):
     mutate_state(save)
 
 
-def _stage_owner(state, installation, store, *, lock=False):
+def _stage_owner(state, installation, store, offer, *, lock=False):
     """Return the still-authorized owner of this exact migration stage."""
     from . import runtime_v2_flag
 
@@ -258,7 +269,6 @@ def _stage_owner(state, installation, store, *, lock=False):
             or installation.get("enabled") is False or installation.get("active_version")
             or installation.get("blocked") or installation.get("revoked")):
         return None
-    offer = candidate(state)
     if offer is None or offer.entry["manifest"] != installation.get("staged_manifest"):
         return None
     connection = authorization.get("connection")
@@ -289,7 +299,8 @@ def authorized_stage(state, installation):
     from . import runtime_v2_enabled
     from .store import TranslatorStore
 
-    return runtime_v2_enabled() and _stage_owner(state, installation, TranslatorStore(database)) is not None
+    return (runtime_v2_enabled()
+            and _stage_owner(state, installation, TranslatorStore(database), candidate(state)) is not None)
 
 
 def apply_activation(state, installation, store, manifest):
@@ -297,7 +308,7 @@ def apply_activation(state, installation, store, manifest):
     from .host_fields import host_of
     from .plugin_update import bring_up_to_date
 
-    row = _stage_owner(state, installation, store, lock=True)
+    row = _stage_owner(state, installation, store, candidate(state), lock=True)
     if row is None:
         raise service.ProviderHubInstallError("The cached translator release or its migration authorization changed.")
     explicit = installation["migration_install"]["explicit"]
@@ -397,7 +408,7 @@ def retry_at_boot(store):
         return
     offer = candidate(load_state_strict())
     explicit = reviewed is not None
-    if (offer is None or (explicit and request != {"connection": _stamp(row), **_identity(offer)})
+    if (offer is None or (explicit and not _request_matches(request, row, offer))
             or (not explicit and not offer.automatic) or not _draft_fits(store, row, offer.entry["manifest"])):
         return
     HOLDS.hold_for_install(row.instance_id)

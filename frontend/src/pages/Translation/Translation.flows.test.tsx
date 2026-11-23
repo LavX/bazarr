@@ -145,8 +145,9 @@ const editNames = () =>
     .getAllByRole("button", { name: /^Edit / })
     .map((item) => item.getAttribute("aria-label"));
 
-it("reviews a failed install and cancels it after it is staged", async () => {
+it("lets a staged install be skipped after its key is cleared", async () => {
   const retryAt = 2_000_000_000;
+  let staged = false;
   state.instances = [
     {
       ...engine(),
@@ -159,6 +160,7 @@ it("reviews a failed install and cancels it after it is staged", async () => {
       schema: null,
       legacy_install: {
         retry_at: retryAt,
+        staged_eligible: null,
         offer: {
           plugin_id: "ai_translator",
           name: "AI Subtitle Translator",
@@ -180,6 +182,19 @@ it("reviews a failed install and cancels it after it is staged", async () => {
   ];
   server.use(
     consentHandler(),
+    http.get("/api/plugins/installations", () =>
+      HttpResponse.json({
+        data: [
+          {
+            provider_id: "ai_translator",
+            kind: "translator",
+            state: staged ? "staged" : "failed",
+            staged_version: staged ? "2.2.0" : null,
+            needs_restart: staged,
+          },
+        ],
+      }),
+    ),
     http.post(
       "/api/translation/connections/21/install",
       async ({ request }) => {
@@ -190,7 +205,8 @@ it("reviews a failed install and cancels it after it is staged", async () => {
           pending: true,
           can_decline: true,
         };
-        state.instances[0].awaiting_restart = "install";
+        install.staged_eligible = true;
+        staged = true;
         return new HttpResponse(null, { status: 204 });
       },
     ),
@@ -200,10 +216,11 @@ it("reviews a failed install and cancels it after it is staged", async () => {
         "legacy-install",
         new URL(request.url).searchParams.get("expected_revision"),
       );
-      const item = state.instances[0];
-      item.awaiting_restart = undefined;
-      item.legacy_install!.connections[0] = {
-        ...item.legacy_install!.connections[0],
+      const install = state.instances[0].legacy_install!;
+      staged = false;
+      install.staged_eligible = null;
+      install.connections[0] = {
+        ...install.connections[0],
         pending: false,
         can_decline: false,
       };
@@ -232,17 +249,60 @@ it("reviews a failed install and cancels it after it is staged", async () => {
       body: { expected_revision: 3, consent: plainSummary.digest },
     },
   ]);
-  await user.click(
+  await queryClient.invalidateQueries({
+    queryKey: [QueryKeys.Plugins, "installations"],
+  });
+  expect(
+    await screen.findByRole("button", { name: "Restart Bazarr now" }),
+  ).toBeVisible();
+
+  expect(
     screen.getByRole("button", { name: "Cancel install for Gemini" }),
+  ).toBeVisible();
+  const install = state.instances[0].legacy_install!;
+  install.staged_eligible = false;
+  install.connections[0] = {
+    ...install.connections[0],
+    pending: false,
+    can_install: false,
+  };
+  await queryClient.invalidateQueries({
+    queryKey: [QueryKeys.Translation, "state"],
+  });
+  expect(
+    await screen.findByRole("link", { name: "AI Translator settings" }),
+  ).toHaveAttribute("href", "/settings/translator");
+  expect(screen.queryByText(/Install approved/)).toBeNull();
+  expect(screen.queryByText("Pending restart")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Restart Bazarr now" }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Review install for Gemini" }),
+  ).toBeNull();
+  await user.click(
+    screen.getByRole("button", {
+      name: "Skip install for Gemini",
+    }),
   );
+  await waitFor(() =>
+    expect(calls[1]).toEqual({
+      method: "delete",
+      path: "legacy-install",
+      body: "3",
+    }),
+  );
+  state.instances[0].legacy_install!.connections[0].can_install = true;
+  await queryClient.invalidateQueries({
+    queryKey: [QueryKeys.Translation, "state"],
+  });
   expect(
     await screen.findByRole("button", { name: "Review install for Gemini" }),
   ).toBeInTheDocument();
-  expect(calls[1]).toEqual({
-    method: "delete",
-    path: "legacy-install",
-    body: "3",
-  });
+  expect(screen.queryByText(/Install approved/)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Restart Bazarr now" }),
+  ).toBeNull();
 });
 
 describe("Translation page, first run that fails half way", () => {

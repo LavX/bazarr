@@ -77,6 +77,8 @@ export interface TranslationEngine {
   legacy_install?: {
     offer: TranslationAvailableEngine | null;
     retry_at?: number | null;
+    /** Whether a staged migration can still activate. Null when none is staged. */
+    staged_eligible: boolean | null;
     connections: {
       id: number;
       revision: number;

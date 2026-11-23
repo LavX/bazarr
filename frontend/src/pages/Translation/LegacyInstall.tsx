@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { Alert, Button, Group, Stack, Text } from "@mantine/core";
 import { useFreshState } from "@/apis/hooks/translation";
 import api from "@/apis/raw";
@@ -68,6 +69,13 @@ export default function LegacyInstall({ install }: { install: Install }) {
                   Review install for {name}
                 </Button>
               )
+            )}
+            {offer && !row.can_install && (
+              <Text size="sm">
+                Check this back end&apos;s settings and key in{" "}
+                <Link to="/settings/translator">AI Translator settings</Link>{" "}
+                before installing.
+              </Text>
             )}
             {row.can_decline && (
               <Button

@@ -25,7 +25,13 @@ import type {
 import AttentionNotice from "./AttentionNotice";
 import ConflictNotice from "./ConflictNotice";
 import ConsentModal from "./ConsentModal";
-import { backendHold, backendLabel, heldBack, StartingPoint } from "./model";
+import {
+  backendHold,
+  backendLabel,
+  hasStaleKey,
+  heldBack,
+  StartingPoint,
+} from "./model";
 import { useDraftRevision } from "./useDraftRevision";
 import { useGuardedSave } from "./useGuardedSave";
 import styles from "./Translation.module.scss";
@@ -203,6 +209,7 @@ const BackendEditor: FunctionComponent<BackendEditorProps> = ({
     : (start?.label ?? definition?.label ?? "back end");
   // Turned off by a plugin update: what to check, or that there is nothing left to check.
   const hold = connection ? backendHold(engine, connection) : null;
+  const staleKey = connection ? hasStaleKey(connection) : false;
 
   return (
     <div className={styles.editor}>
@@ -226,11 +233,14 @@ const BackendEditor: FunctionComponent<BackendEditorProps> = ({
             another in its place.
           </AttentionNotice>
         )}
-        {/* The key is the reason only when the server marked it: a changed address, never a held-back back end. */}
         {connection?.awaiting_secrets && !heldBack(connection) && (
-          <Alert color="yellow" title="Enter the key again">
-            This back end&apos;s address changed, so its saved key no longer
-            applies and was not sent to the new address.
+          <Alert
+            color="yellow"
+            title={staleKey ? "Enter the key again" : "Enter a key"}
+          >
+            {staleKey
+              ? "This back end's address changed, so its saved key no longer applies and was not sent to the new address."
+              : "This back end needs a credential. Enter its key and save."}
           </Alert>
         )}
         <PluginSettingsForm

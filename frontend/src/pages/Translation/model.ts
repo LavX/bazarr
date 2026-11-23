@@ -154,6 +154,9 @@ export interface Status {
   next: string;
 }
 
+export const hasStaleKey = (owner: Pick<TranslationConnection, "secrets">) =>
+  Object.values(owner.secrets).some((entry) => entry.stale === true);
+
 /**
  * Off, and flagged for the person to look at, with no saved key that the flag could be about. A plugin
  * update leaves an engine or a back end like this when what it has saved no longer fits the new
@@ -166,10 +169,7 @@ export const heldBack = (
     TranslationEngine | TranslationConnection,
     "enabled" | "awaiting_secrets" | "secrets"
   >,
-) =>
-  !owner.enabled &&
-  owner.awaiting_secrets &&
-  !Object.values(owner.secrets).some((entry) => entry.stale === true);
+) => !owner.enabled && owner.awaiting_secrets && !hasStaleKey(owner);
 
 /**
  * What stands between a held-back back end and its switch: settings to check and save, or a type the
@@ -264,14 +264,21 @@ export function engineStatus(engine: TranslationEngine): Status {
       };
     }
     if (!engine.connections.some(working)) {
-      const waiting = engine.connections.some(
+      const waiting = engine.connections.filter(
         (item) => item.enabled && item.awaiting_secrets,
       );
-      if (waiting) {
+      if (waiting.length > 0) {
         return {
           tone: "warning",
-          label: "Needs its key again",
-          next: "A back end's address changed. Open it and enter its key again.",
+          ...(waiting.some(hasStaleKey)
+            ? {
+                label: "Needs its key again",
+                next: "A back end's address changed. Open it and enter its key again.",
+              }
+            : {
+                label: "Needs a key",
+                next: "A back end needs a credential. Open it and enter its key.",
+              }),
         };
       }
       // None is on, and some are off for a reason the person did not choose: that comes before "turn
@@ -432,7 +439,7 @@ export function keyState(item: TranslationConnection): string {
   const entries = Object.values(item.secrets);
   // A held-back back end is flagged for its settings: its key is as it was.
   if (item.awaiting_secrets && !heldBack(item)) {
-    return "Key needed again";
+    return hasStaleKey(item) ? "Key needed again" : "Key needed";
   }
   const set = entries.find((entry) => entry.configured && !entry.stale);
   if (!set) {
