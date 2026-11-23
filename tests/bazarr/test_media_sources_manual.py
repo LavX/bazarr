@@ -467,6 +467,52 @@ def test_episode_upload_and_plain_delete(client, arr_library, writes, isolated_j
     assert arr_library.scalar(sa.select(sa.func.count()).select_from(repository.Blacklist)) == 0
 
 
+@pytest.mark.parametrize('exclude', [False, True])
+def test_source_removal_preserves_a_subtitle_uploaded_while_waiting_for_the_writer(
+        client, arr_library, writes, isolated_jobs, tmp_path, monkeypatch, exclude):
+    from media_sources import indexer, repository
+    from subtitles.tools import delete
+
+    source = _item(arr_library, tmp_path, 'movie')
+    item_url = f'/api/sources/items/{source.item_id}'
+    sidecar = Path(source.path).with_suffix('.en.srt')
+    sidecar.write_bytes(pipeline.CONTENT)
+    indexer.index_item(source.item_id)
+    replacement = pipeline.CONTENT.replace(b'Downloaded', b'Replacement uploaded during removal')
+    lock = delete.subtitle_write_locks
+    uploaded = False
+
+    @contextmanager
+    def wait_for_writer(*paths):
+        nonlocal uploaded
+        if not uploaded:
+            response = client.post(f'{item_url}/subtitles', headers=HEADERS, data={
+                'file': (BytesIO(replacement), 'replacement.srt'), 'language': 'en',
+            })
+            assert response.status_code == 202
+            job = isolated_jobs._reserve_next_job()
+            assert job.job_id == response.get_json()['job_id']
+            assert isolated_jobs._run_job(job), job.error
+            uploaded = True
+        with lock(*paths):
+            yield
+
+    monkeypatch.setattr(delete, 'subtitle_write_locks', wait_for_writer)
+    payload = {'subtitles_path': str(sidecar), 'language': 'en'}
+    if exclude:
+        payload.update(provider='fake', subs_id='earlier-release')
+        response = client.post(f'{item_url}/blacklist', headers=HEADERS, json=payload)
+    else:
+        response = client.delete(f'{item_url}/subtitles', headers=HEADERS, json=payload)
+
+    assert uploaded
+    assert response.status_code == 409
+    assert sidecar.read_bytes() == replacement
+    assert arr_library.execute(sa.select(repository.History.c.action)).scalars().all() == [4]
+    assert arr_library.execute(sa.select(repository.Blacklist.c.id)).scalars().all() == []
+    assert [event.operation for event in writes] == ['upload']
+
+
 @pytest.mark.parametrize('action', ['download', 'upload'])
 def test_manual_generated_sibling_cleanup_holds_refreshed_ownership(
         client, arr_library, writes, isolated_jobs, tmp_path, monkeypatch, action):

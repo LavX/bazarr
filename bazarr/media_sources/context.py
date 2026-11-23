@@ -161,7 +161,11 @@ def source_item_publication(source, *, shared=False, release=None):
                                     'table_sports_events, arr_instances IN SHARE MODE NOWAIT'))
         if item is not None and postgres:
             # Keep the enabled owner and library stable through the final eligibility check and file writes.
-            for table, row_id in ((repository.Sources, item.source_id), (repository.Libraries, item.library_id)):
+            owners = [(repository.Sources, item.source_id), (repository.Libraries, item.library_id)]
+            # Wanted can inherit its profile from a group even when the subtitle is saved beside the video.
+            if source.wanted_file_stamp is not None and item.group_id is not None:
+                owners.append((repository.Groups, item.group_id))
+            for table, row_id in owners:
                 connection.execute(select(table.c.id).where(table.c.id == row_id).with_for_update(read=True, nowait=True))
         current = _same_context(source, _context_for_item(item, connection)) if item is not None else None
         yield current, connection

@@ -40,7 +40,8 @@ class SourceMissingLanguagesUnavailable(OSError):
 def generate_subtitles(path, languages, audio_language, sceneName, title, media_type, profile_id,
                        forced_minimum_score=None, is_upgrade=False, check_if_still_required=False,
                        previous_subtitles_to_delete=None, job_id=None, fallback_allowed=False,
-                       arr_instance_id=None, source=None, auto_translate=True, source_wanted_stamp=None):
+                       arr_instance_id=None, source=None, auto_translate=True, source_wanted_stamp=None,
+                       source_wanted_deferred=None):
     if not languages:
         return None
 
@@ -207,9 +208,8 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                       previous_subtitles_to_delete or path):
                                 written_paths = []
                                 published_versions = {}
-                                writer = partial(write_subtitle_file, path, written_paths=written_paths,
-                                                 on_publish=publish)
-                                writer_arg = 'write_subtitle'
+                                writer_options = {'write_subtitle': partial(
+                                    write_subtitle_file, path, written_paths=written_paths, on_publish=publish)}
                                 owner_kwargs = {}
                                 if source is not None:
                                     writer = partial(_write_source_download, path, source=source,
@@ -217,8 +217,14 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                      is_upgrade=is_upgrade, written_paths=written_paths,
                                                      on_publish=publish, wanted_stamp=source_wanted_stamp,
                                                      wanted_profile=wanted_profile, video_version=video_version,
-                                                     published_versions=published_versions, mode=chmod or None)
-                                    writer_arg = 'write_selected_subtitle'
+                                                     published_versions=published_versions, mode=chmod or None,
+                                                     wanted_deferred=source_wanted_deferred)
+
+                                    def writer_for(subtitle):
+                                        return partial(writer, release=(source.kind, str(subtitle.provider_name),
+                                                                        str(subtitle.id)))
+
+                                    writer_options = {'write_subtitle_for': writer_for}
                                     if is_upgrade:
                                         from media_sources.indexer import SourcePublicationOwnerIndex
 
@@ -230,7 +236,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                                  chmod=chmod if source is None else None,
                                                                  formats=subtitle_formats,
                                                                  path_decoder=force_unicode,
-                                                                 **{writer_arg: writer})
+                                                                 **writer_options)
                                 if is_upgrade and previous_subtitles_to_delete and written_paths and (
                                         os.path.normcase(os.path.realpath(previous_subtitles_to_delete)) not in
                                         {os.path.normcase(os.path.realpath(written)) for written in written_paths}):
@@ -337,29 +343,32 @@ def _wanted_source_can_publish(source, language, stamp, profile, *, target=None)
     from media_sources import repository
     from media_sources.analysis import local_content_stamp
     from media_sources.db import handle
-    from media_sources.translation import stored_missing_language_candidates
+    from media_sources.translation import wanted_missing_language_candidates
     from media_sources.wanted import arr_claim_blocks_wanted, wanted_items
 
     if local_content_stamp(source.path) != stamp or get_profiles_list(profile_id=source.profile_id) != profile:
         return False
     items = repository.Items.c
-    live = handle(target).execute(wanted_items(items.missing_subtitles, kind=source.kind, profile_id=source.profile_id).where(
-        items.id == source.item_id, items.created_at == source.created_at, items.path == source.path,
-        items.source_id == source.source_id, items.library_id == source.library_id)).first()
-    if live is None or language not in _get_language_obj(languages=stored_missing_language_candidates(live)):
+    live = handle(target).execute(wanted_items(
+        items.missing_subtitles, items.failed_attempts, items.subtitles, items.audio_language,
+        kind=source.kind, profile_id=source.profile_id).where(
+            items.id == source.item_id, items.created_at == source.created_at, items.path == source.path,
+            items.source_id == source.source_id, items.library_id == source.library_id)).first()
+    if live is None or language not in _get_language_obj(
+            languages=wanted_missing_language_candidates(live, source.profile_id, profile=profile)):
         return False
     return not arr_claim_blocks_wanted(source, target=target)
 
 
 def check_missing_languages_source(source, *, stored=False, external_subtitles=None, target=None):
     from media_sources import repository
-    from media_sources.translation import missing_language_candidates, stored_missing_language_candidates
+    from media_sources.translation import missing_language_candidates, wanted_missing_language_candidates
 
     if stored:
         item = repository.get_item(source.item_id, target)
         if item is None or not source.same_item(item) or item.path != source.path:
             return set()
-        candidates = stored_missing_language_candidates(item)
+        candidates = wanted_missing_language_candidates(item, source.profile_id)
     else:
         candidates = missing_language_candidates(source, external_subtitles=external_subtitles, target=target)
     return _get_language_obj(languages=candidates)
@@ -367,16 +376,13 @@ def check_missing_languages_source(source, *, stored=False, external_subtitles=N
 
 def _write_source_download(video_path, destination, content, *, source, language, recheck_missing, is_upgrade,
                            written_paths, on_publish, wanted_stamp=None, wanted_profile=None, video_version=None,
-                           published_versions=None, mode=None, selected_subtitle=None):
+                           published_versions=None, mode=None, release=None, wanted_deferred=None):
     """Publish the actual provider-selected file only while its destination is still eligible."""
     from media_sources import repository
-    from media_sources.indexer import SourcePublicationOwnerIndex
+    from media_sources.indexer import SourcePublicationBusy, SourcePublicationOwnerIndex
     from media_sources.translation import prepare_source_sidecars
 
     ownership_index = SourcePublicationOwnerIndex()
-    release = None
-    if selected_subtitle is not None:
-        release = source.kind, str(selected_subtitle.provider_name), str(selected_subtitle.id)
 
     def prepare():
         if wanted_stamp is not None and not _wanted_source_can_publish(source, language, wanted_stamp, wanted_profile):
@@ -395,9 +401,9 @@ def _write_source_download(video_path, destination, content, *, source, language
 
     @contextmanager
     def publication():
-        with ownership_index.publication(source, prepare, destination=destination, cleanup_outputs=True,
-                                         release=release) as (
-                current, connection, external_subtitles):
+        with ownership_index.publication(
+                source, prepare, destination=destination, cleanup_outputs=True, release=release,
+                guard_registry=wanted_stamp is not None) as (current, connection, external_subtitles):
             if current is None or current.path != video_path:
                 raise SubtitleDestinationChanged('The source item moved or was removed')
             if video_version is not None and subtitle_source_version(video_path) != video_version:
@@ -419,6 +425,8 @@ def _write_source_download(video_path, destination, content, *, source, language
                                       on_publish=on_publish, publication_guard=publication, invalidate_outputs=False,
                                       mode=mode, capture_version=published_versions is not None)
     except SubtitleDestinationChanged as error:
+        if wanted_deferred is not None and isinstance(error, SourcePublicationBusy):
+            wanted_deferred.add(language)
         logging.info('BAZARR skipped saving a subtitle for source item %s: %s', source.item_id, error)
         return False
     if published_versions is not None:

@@ -206,9 +206,10 @@ def _delete_source_subtitle(source, subtitle_path, language_code, language_name,
     from media_sources.indexer import SourcePublicationOwnerIndex, index_and_notify_item
     from media_sources.manual import manual_source_publication
     from subtitles.tools.delete_ownership import SubtitleDeletionError
-    from subtitles.tools.subsync_engines import SubtitleDestinationChanged
+    from subtitles.tools.subsync_engines import SubtitleDestinationChanged, regular_subtitle_version
 
     ownership_index = SourcePublicationOwnerIndex()
+    selected_version = regular_subtitle_version(subtitle_path)
     with subtitle_write_locks(source.path, subtitle_path):
         def require_indexed(item):
             try:
@@ -229,6 +230,8 @@ def _delete_source_subtitle(source, subtitle_path, language_code, language_name,
             with manual_source_publication(source, subtitle_path, ownership_index, release=release) as (
                     current, connection):
                 require_indexed(repository.get_item(current.item_id, connection))
+                if regular_subtitle_version(subtitle_path) != selected_version:
+                    raise SubtitleDeletionError('The subtitle changed before it could be deleted.', 409)
                 removed = _delete_subtitle_file(
                     current.path, subtitle_path,
                     publication_callback(current.publication_type, current.path, 'delete', source=current),
