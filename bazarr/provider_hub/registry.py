@@ -785,7 +785,9 @@ def register_active_provider_classes(installations=None) -> list[str]:
             if replaced is not None and not issubclass(replaced, HubProxyProvider):
                 # A built-in provider this plugin takes the id of: kept, so detaching the plugin restores it.
                 _SHADOWED_BUILT_INS[manifest.provider_id] = replaced
-            provider_registry.register(manifest.provider_id, provider_cls)
+            preserve_backoff = signed_seed and (
+                replaced is None or not issubclass(replaced, HubProxyProvider) or replaced.signed_seed)
+            provider_registry.register(manifest.provider_id, provider_cls, preserve_backoff=preserve_backoff)
             _REGISTERED_PROVIDER_HUB_IDS.add(manifest.provider_id)
             _WITHDRAWN_PROVIDER_IDS.discard(manifest.provider_id)
         _note_registration(provider_id, True)
@@ -803,7 +805,7 @@ def _suspend_signed_seed(provider_id: str) -> None:
     current = provider_registry[provider_id]
     if not getattr(current, "signed_seed", False):
         return
-    if unregister_provider_class(provider_id).removed:
+    if unregister_provider_class(provider_id, preserve_backoff=True).removed:
         retire_provider_instances(provider_id, grace=0)
         release_provider_id(provider_id, preserve_backoff=True)
 
@@ -818,7 +820,7 @@ class Unregistered:
     restored_built_in: bool = False
 
 
-def unregister_provider_class(provider_id: str) -> Unregistered:
+def unregister_provider_class(provider_id: str, *, preserve_backoff: bool = False) -> Unregistered:
     """Take a plugin's class out of the provider registry. Searches that start afterwards do not see it.
 
     A plugin that took over a built-in provider's id gives it back: the class it replaced was saved when it
@@ -835,9 +837,9 @@ def unregister_provider_class(provider_id: str) -> Unregistered:
 
         _REGISTERED_PROVIDER_HUB_IDS.discard(provider_id)
         if built_in is not None:
-            provider_registry.register(provider_id, built_in)
+            provider_registry.register(provider_id, built_in, preserve_backoff=preserve_backoff)
         else:
-            provider_registry.unregister(provider_id, expected=current)
+            provider_registry.unregister(provider_id, expected=current, preserve_backoff=preserve_backoff)
             _WITHDRAWN_PROVIDER_IDS.add(provider_id)
         return Unregistered(removed=True, restored_built_in=built_in is not None)
 

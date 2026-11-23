@@ -2,6 +2,7 @@
 from __future__ import absolute_import
 from collections import OrderedDict
 import threading
+from weakref import WeakKeyDictionary
 
 import subliminal
 import babelfish
@@ -18,6 +19,7 @@ class ProviderRegistry(object):
         # nothing). Counted here, under the lock, at the moment the class changes, and by nothing else: a settings
         # save never moves it. A configuration read is stamped with it (see ``subliminal_patch.core.ConfigSnapshot``).
         self._ownership = {}
+        self._backoff_owners = {}
 
     def __contains__(self, item):
         return item in self._providers
@@ -63,6 +65,20 @@ class ProviderRegistry(object):
         with self.lock:
             return self._providers.get(name), self._ownership.get(name, 0)
 
+    def _handover_backoff(self, name, old, preserve_backoff):
+        if not preserve_backoff:
+            self._backoff_owners.pop(name, None)
+        elif old is not None:
+            owners = self._backoff_owners.setdefault(name, WeakKeyDictionary())
+            owners.setdefault(old, self._ownership.get(name, 0))
+
+    def shares_backoff(self, name, owner):
+        """Whether a previous owner still shares the current upstream's limits."""
+        cls, generation = owner
+        with self.lock:
+            first = self._backoff_owners.get(name, {}).get(cls) if cls is not None else None
+            return first is not None and first <= generation <= self._ownership.get(name, 0)
+
     def ownership_generation(self, name):
         with self.lock:
             return self._ownership.get(name, 0)
@@ -71,12 +87,15 @@ class ProviderRegistry(object):
         with self.lock:
             return dict(self._ownership)
 
-    def register(self, name, cls):
+    def register(self, name, cls, *, preserve_backoff=False):
         with self.lock:
-            self._note_handover(name, self._providers.get(name), cls)
+            current = self._providers.get(name)
+            if current is not cls:
+                self._handover_backoff(name, current, preserve_backoff)
+            self._note_handover(name, current, cls)
             self._providers[name] = cls
 
-    def unregister(self, name, expected=None):
+    def unregister(self, name, expected=None, *, preserve_backoff=False):
         """Take ``name`` out of the registry and return the class that was there, or None.
 
         With ``expected``, only that class is removed: a name that has since been registered to another class
@@ -85,6 +104,7 @@ class ProviderRegistry(object):
             current = self._providers.get(name)
             if current is None or (expected is not None and current is not expected):
                 return None
+            self._handover_backoff(name, current, preserve_backoff)
             self._note_handover(name, current, None)
             del self._providers[name]
             return current

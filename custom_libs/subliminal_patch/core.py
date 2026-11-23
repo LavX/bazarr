@@ -30,9 +30,10 @@ from subliminal import refiner_manager
 from concurrent.futures import as_completed
 
 from .extensions import provider_registry
-from .exceptions import APIThrottled, MustGetBlacklisted, SubtitleCandidateRejected
+from .exceptions import (APIThrottled, ForbiddenError, IPAddressBlocked, MustGetBlacklisted,
+                         SearchLimitReached, SubtitleCandidateRejected, TooManyRequests)
 from .score import compute_score, MAX_SCORES
-from subliminal.exceptions import GuessingError
+from subliminal.exceptions import DownloadLimitExceeded, GuessingError
 from subliminal.video import VIDEO_EXTENSIONS, Video, Episode, Movie
 from subliminal.core import ProviderPool, ThreadPoolExecutor, check_video
 
@@ -78,8 +79,7 @@ class ProviderSearchResult:
 
 
 def provider_search_failure(provider, error):
-    from subliminal.exceptions import AuthenticationError, ConfigurationError, ServiceUnavailable, DownloadLimitExceeded
-    from .exceptions import TooManyRequests
+    from subliminal.exceptions import AuthenticationError, ConfigurationError, ServiceUnavailable
 
     # Worker envelopes retain provider exception names even when the legacy
     # transport deliberately leaves the exception as a generic WorkerError.
@@ -513,6 +513,23 @@ def _provider_owner(name, instance=None):
 
 def _matches_provider_owner(name, owner):
     return owner is None or provider_registry.owner(name) == owner
+
+
+_UPSTREAM_LIMITS = (APIThrottled, TooManyRequests, DownloadLimitExceeded, SearchLimitReached,
+                    IPAddressBlocked, ForbiddenError)
+_UPSTREAM_LIMIT_NAMES = {cls.__name__ for cls in _UPSTREAM_LIMITS} | {"RateLimited", "CloudflareBlockedError"}
+
+
+def owns_provider_backoff(registry, name, owner, error):
+    if owner is None or registry.owner(name) == owner:
+        return True
+    # A catalog default and its built-in fallback still answer to the same upstream.
+    remote = getattr(error, "remote_class_name", None) if getattr(error, "code", None) == "provider" else None
+    retry_after = getattr(error, "retry_after", None)
+    limit = (isinstance(error, _UPSTREAM_LIMITS)
+             or (isinstance(remote, str) and remote in _UPSTREAM_LIMIT_NAMES)
+             or (isinstance(retry_after, (int, float)) and retry_after > 0))
+    return limit and registry.shares_backoff(name, owner)
 
 
 def _adapt_throttle_callback(callback):
@@ -998,7 +1015,7 @@ class SZProviderPool(ProviderPool):
         the provider, dropping a torn-down instance) would be skipped. The
         call is never retried; see _adapt_throttle_callback.
         """
-        if not _matches_provider_owner(name, provider_owner):
+        if not owns_provider_backoff(provider_registry, name, provider_owner, error):
             logger.info('Provider %r reported %s after changing ownership', name, type(error).__name__)
             return False
         if provider_owner is not None:

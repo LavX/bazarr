@@ -67,22 +67,29 @@ def start_after_migrations() -> bool:
     # cannot be read, nothing is dropped at all.
     try:
         from provider_hub.kinds import SUBTITLE_PROVIDER, kind_of
+        from provider_hub.migration import OFFICIAL_CATALOG_PROVIDER_IDS, RETIRED_BUILT_IN_PROVIDER_IDS
         from provider_hub.registry import registration_incomplete, settings_cleanup_plan
         from provider_hub.seed import signed_provider_ids
-        from provider_hub.state import load_state_strict
+        from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, load_state_strict
 
-        installations = load_state_strict().get("installations", {})
+        state = load_state_strict()
+        installations = state.get("installations", {})
         awaiting_activation = {
             provider_id for provider_id, row in installations.items()
             if isinstance(row, dict) and kind_of(row) == SUBTITLE_PROVIDER
             and row.get("state") in ("staged", "failed") and not row.get("active_version")
         }
         floor_ids = signed_provider_ids()
+        if floor_ids is None:
+            # Keep known catalog choices when the image catalog cannot be verified.
+            # A retired id still needs a verified floor or an installation of its own.
+            official = state["catalog_sources"].get(OFFICIAL_CATALOG_SOURCE_ID) or {}
+            published = official.get("provider_ids") if official.get("trusted") and not official.get("dev_ref") else ()
+            cached_ids = {item for item in published if isinstance(item, str)} if isinstance(published, list) else set()
+            floor_ids = (OFFICIAL_CATALOG_PROVIDER_IDS | cached_ids) - RETIRED_BUILT_IN_PROVIDER_IDS
         configured = set(enabled_providers) | set(disabled_providers)
-        # An unavailable floor cannot tell us that an unregistered choice is stale.
-        unresolved = configured if floor_ids is None else configured & floor_ids
         registration_incomplete_ids = registration_incomplete() | awaiting_activation | (
-            unresolved - set(existing_providers))
+            (configured & floor_ids) - set(existing_providers))
     except Exception:  # pragma: no cover - hub failures must not prevent startup
         registration_ok = False
         logger.exception("Unable to read which Provider Hub providers failed to register")
@@ -90,7 +97,6 @@ def start_after_migrations() -> bool:
         if registration_incomplete_ids:
             logger.warning("Provider Hub providers kept in the settings, their registration was refused: %s",
                             ", ".join(sorted(registration_incomplete_ids)))
-        from provider_hub.migration import RETIRED_BUILT_IN_PROVIDER_IDS
         settings.general.enabled_providers, settings.general.disabled_providers, stale_provider_sections = \
             settings_cleanup_plan(existing_providers, enabled_providers, disabled_providers,
                                   RETIRED_BUILT_IN_PROVIDER_IDS, lambda provider_id: hasattr(settings, provider_id),

@@ -5694,10 +5694,13 @@ def activate_release(provider_id: str, *, at_boot: bool = False) -> Activation:
         live = False
     if not at_boot and not live:
         return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version)
-    if installation.get(releases.STAGED_SIGNED_SEED) is True and (
-            seed.startup_disabled() or seed.signed_provider_ids() is None):
-        return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version,
-                          "Catalog-default activation is waiting for the verified image catalog")
+    if installation.get(releases.STAGED_SIGNED_SEED) is True:
+        if provider_id not in _startup_enabled_providers():
+            return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version,
+                              "Catalog-default activation is waiting for the provider to be enabled")
+        if seed.startup_disabled() or seed.signed_provider_ids() is None:
+            return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version,
+                              "Catalog-default activation is waiting for the verified image catalog")
     if (not at_boot and installation.get("data_worker_cleanup_pending")
             and _has_removable_data(provider_id, installation) and not _previous_workers_stopped()):
         message = _wait_for_data_activation(provider_id, installation)
