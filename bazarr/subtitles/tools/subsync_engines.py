@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import stat
 import shutil
 import tempfile
@@ -92,16 +93,16 @@ def _replace_subtitle_file(staged_path, destination, *, capture_version):
     return None
 
 
-def read_regular_subtitle(path, expected_version, *, max_bytes=None):
+def read_regular_subtitle(path, expected_version, *, max_bytes=None, strict_metadata=False):
     """Read the same ordinary file the caller approved, without waiting on a stream."""
-    if expected_version is None or regular_subtitle_version(path) != expected_version:
+    if expected_version is None or regular_subtitle_version(path, strict=strict_metadata) != expected_version:
         raise SubtitleSourceChanged('The subtitle input is no longer an approved regular file')
     flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0)
     descriptor = os.open(path, flags)
     try:
         opened = os.fstat(descriptor)
         if (not stat.S_ISREG(opened.st_mode) or _subtitle_file_version(opened) != expected_version
-                or regular_subtitle_version(path) != expected_version):
+                or regular_subtitle_version(path, strict=strict_metadata) != expected_version):
             raise SubtitleSourceChanged('The subtitle input changed before it was opened')
         with open(descriptor, 'rb', closefd=False) as handle:
             return handle.read() if max_bytes is None else handle.read(max_bytes)
@@ -141,10 +142,12 @@ class SubtitlePublication:
     def destination_owned(self, path):
         return self.owns_destinations and not os.path.islink(path)
 
-    def destination_unchanged(self, path):
+    def destination_unchanged(self, path, *, version=None):
+        """Compare the original destination with an observed version or the file on disk."""
         expected = self.destinations.get(str(path))
         return (self.state is not None and self.destination_owned(path) and expected is not None
-                and expected == (self.state.revision(path), subtitle_source_version(path)))
+                and expected == (self.state.revision(path),
+                                 subtitle_source_version(path) if version is None else version))
 
     def release(self):
         self.state = None
@@ -307,11 +310,12 @@ def capture_subtitle_versions(video_path, paths, cancel=None):
         ) for path in paths)
 
 
-def validate_subtitle_versions(snapshots):
+def validate_subtitle_versions(snapshots, *, strict_metadata=False):
     for snapshot in snapshots:
         if (os.path.islink(snapshot.path)
                 or snapshot.state.revision(snapshot.path) != snapshot.revision
-                or subtitle_source_version(snapshot.path) != snapshot.version):
+                or (regular_subtitle_version(snapshot.path, strict=True) if strict_metadata
+                    else subtitle_source_version(snapshot.path)) != snapshot.version):
             raise SubtitleSourceChanged('Queued subtitle input or destination changed')
 
 
@@ -1049,6 +1053,10 @@ def is_sync_engine_output(path):
     return sync_engine_from_output_path(path) is not None
 
 
+def is_sync_stream_reference(reference):
+    return isinstance(reference, str) and re.fullmatch(r'[as]:[0-9]+', reference) is not None
+
+
 def is_sync_engine_language_key(language):
     if not isinstance(language, str):
         return False
@@ -1076,7 +1084,8 @@ class SubsyncEngineRunner:
 
     def run(self, srt_path, output_mode, enabled_engines, execute_engine, force_sync=False,
             source_version=None, before_publish=None, publication_lock=None, after_publish=None,
-            on_publish=None, publication_guard=None, destination_guard=None, *, on_overwrite_version=None):
+            on_publish=None, publication_guard=None, path_publication_guard=None, destination_guard=None,
+            *, on_overwrite_version=None):
         output_mode = normalize_output_mode(output_mode)
         result = self.result = SyncRunResult(source_path=srt_path, output_mode=output_mode)
 
@@ -1145,8 +1154,11 @@ class SubsyncEngineRunner:
                 destination = srt_path if output_mode == OUTPUT_MODE_OVERWRITE else final_engine_output_path
                 written = None
                 with publication_lock or nullcontext() as state:
-                    with (publication_guard() if publication_guard is not None else nullcontext(),
-                          destination_guard(destination) if destination_guard is not None else nullcontext()):
+                    if path_publication_guard is not None:
+                        guard = path_publication_guard(str(destination))
+                    else:
+                        guard = publication_guard() if publication_guard is not None else nullcontext()
+                    with guard, destination_guard(destination) if destination_guard is not None else nullcontext():
                         if before_publish:
                             before_publish()
                         if source_version is not None and not source_is_unchanged(srt_path, source_version):

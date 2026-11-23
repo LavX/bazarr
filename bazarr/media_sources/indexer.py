@@ -50,6 +50,13 @@ from .context import resolve_same_item, source_item_publication
 from .db import handle, source_transaction
 
 
+def source_subtitle_directories(path):
+    """Directories scanned for sidecars, relative to the source item's stored video path."""
+    media_directory = os.path.dirname(path)
+    target = get_target_folder(path, create=False) or media_directory
+    return tuple(dict.fromkeys((media_directory, target)))
+
+
 class SourceOutputOwnerIndex(SyncOutputOwnerIndex):
     """Who owns a generated subtitle in a shared subtitle folder, answered from the source tables only.
 
@@ -196,8 +203,8 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
         return directory != media_directory
 
     @contextmanager
-    def publication(self, source, prepare=None, *, destination=None, cleanup_outputs=False, release=None,
-                    guard_registry=False):
+    def publication(self, source, prepare=None, *, destination=None, cleanup_outputs=False, cleanup_matches=None,
+                    release=None, guard_registry=False):
         """Keep slow ownership and subtitle discovery outside the writer transaction."""
         for _ in range(2):
             self._loaded = False
@@ -213,7 +220,9 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
                 shared = self._needs_registry_guard(source, destination, self._publication_settings[0][1])
             prepared = prepare() if prepare is not None else None
             outputs = (plan_sync_output_cleanup(source.path, destination, self, include_combined=True)
-                       if cleanup_outputs else ())
+                       if cleanup_outputs or cleanup_matches is not None else ())
+            if cleanup_matches is not None:
+                outputs = tuple((path, version) for path, version in outputs if cleanup_matches(path, version=version))
             if shared and self._prepared_owners is None:
                 raise SourcePublicationOwnersChanged('The shared subtitle owners could not be verified')
             # A scanner with the conflicting lock finishes outside this transaction.
@@ -264,9 +273,8 @@ def list_external_subtitles(path, previous=None, ownership_index=None, *, public
     """
     if ownership_index is None:
         ownership_index = SourceOutputOwnerIndex()
-    media_directory, filename = os.path.split(path)
-    target = get_target_folder(path, create=False) or media_directory
-    directories = dict.fromkeys((media_directory, target))
+    filename = os.path.basename(path)
+    directories = source_subtitle_directories(path)
     excluded = {os.path.normcase(os.path.abspath(subtitle_path)) for subtitle_path in written_paths}
     indexed, rejected_paths = {}, set()
     for entry in previous or []:
