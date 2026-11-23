@@ -9,9 +9,11 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.database import get_audio_profile_languages, get_profile_cutoff, get_profiles_list
+from subtitles.adaptive_searching import is_search_given_up
 from subtitles.indexer.entries import entry_codec
 from subtitles.language_profiles import build_translate_from_map
-from subtitles.tools.subsync_engines import capture_subtitle_versions, sync_output_owner_is_unique
+from subtitles.tools.subsync_engines import (capture_subtitle_versions, subtitle_source_version,
+                                            sync_output_owner_is_unique)
 from subtitles.wanted.utils import SOURCE_HISTORY_ACTIONS, source_history_for_wait, source_wait_elapsed
 
 from . import repository
@@ -93,7 +95,7 @@ def prepare_source_sidecars(source, ownership_index, written_paths):
         publication=True, written_paths=written_paths)
 
 
-def _current_missing(item, profile_id, profile, *, external_subtitles=None):
+def _current_missing(item, profile_id, profile, *, external_subtitles=None, indexed_only=False):
     # Profile saves queue an index refresh. While that work waits, evaluate the live
     # policy against the indexed tracks instead of trusting its old missing list.
     from .indexer import compute_missing_subtitles
@@ -103,7 +105,7 @@ def _current_missing(item, profile_id, profile, *, external_subtitles=None):
     indexed = ast.literal_eval(item.subtitles or '[]')
     listing = [entry for entry in indexed if not entry[1] and not ignored.get(entry_codec(entry))]
     if external_subtitles is None:
-        listing.extend(entry for entry in indexed if entry[1] and os.path.isfile(entry[1]))
+        listing.extend(entry for entry in indexed if entry[1] and (indexed_only or os.path.isfile(entry[1])))
     else:
         listing.extend(external_subtitles)
     audio_codes = {entry['code2'] for entry in get_audio_profile_languages(item.audio_language)}
@@ -116,8 +118,24 @@ def _language_candidates(codes):
             for code in codes if code is not None]
 
 
-def stored_missing_language_candidates(item):
-    return _language_candidates(ast.literal_eval(item.missing_subtitles or '[]'))
+def _stored_missing_codes(item):
+    attempts = item.failed_attempts or '[]'
+    return [code for code in ast.literal_eval(item.missing_subtitles or '[]') if not is_search_given_up(code, attempts)]
+
+
+def _wanted_missing_codes(item, profile_id, profile):
+    # A settings save can change the profile before its queued missing refresh runs. The index still caps Wanted.
+    indexed = _stored_missing_codes(item)
+    if not indexed:
+        return []
+    current = set(_current_missing(item, profile_id, profile, indexed_only=True))
+    return [code for code in indexed if code in current]
+
+
+def wanted_missing_language_candidates(item, profile_id, *, profile=None):
+    if profile is None:
+        profile = get_profiles_list(profile_id=profile_id)
+    return _language_candidates(_wanted_missing_codes(item, profile_id, profile))
 
 
 def missing_language_candidates(source, *, external_subtitles=None, target=None):
@@ -181,6 +199,9 @@ def queue_missing_translations(source, *, downloaded_path=None, downloaded_langu
     source = live_source(source)
     if source is None or not source.profile_id:
         return set()
+    source_video_version = subtitle_source_version(source.path)
+    if source_video_version is None:
+        return set()
     item = _active_item(source)
     if item is None or not translation_available().available:
         return set()
@@ -188,7 +209,7 @@ def queue_missing_translations(source, *, downloaded_path=None, downloaded_langu
     rules = build_translate_from_map(profile)
     if not rules:
         return set()
-    missing = set(ast.literal_eval(item.missing_subtitles or '[]') if wanted
+    missing = set(_wanted_missing_codes(item, source.profile_id, profile) if wanted
                   else _current_missing(item, source.profile_id, profile))
     owners = SourcePublicationOwnerIndex()
     covered = set()
@@ -230,7 +251,7 @@ def queue_missing_translations(source, *, downloaded_path=None, downloaded_langu
             video_path=source.path, source_srt_file=subtitle_path, from_lang=from_lang, to_lang=to_lang,
             forced=forced, hi=hi, media_type='episode' if source.kind == 'episode' else 'movies',
             sonarr_series_id=None, sonarr_episode_id=None, radarr_id=None, metadata=None,
-            source=source, expected_destination_versions=versions)
+            source=source, expected_destination_versions=versions, source_video_version=source_video_version)
         if job_id:
             covered.add(target)
     return covered

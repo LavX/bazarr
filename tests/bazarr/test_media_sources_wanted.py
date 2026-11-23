@@ -273,13 +273,11 @@ def test_sportarr_claim_matches_the_local_filesystem(
 def test_wanted_checks_translation_before_asking_providers(world, isolated_jobs, monkeypatch, state):
     from app.config import settings
     from app.database import TableLanguagesProfiles, update_profile_id_list
-    from media_sources import repository, translation, wanted
+    from media_sources import indexer, repository, wanted
     from subtitles import download
     from subtitles.tools.translate import availability, failure_record
 
     monkeypatch.setattr(wanted, 'jobs_queue', isolated_jobs)
-    index_computation = Mock(side_effect=AssertionError('Wanted must use indexed missing subtitles'))
-    monkeypatch.setattr(translation, '_current_missing', index_computation)
     monkeypatch.setattr(settings.translator, 'runtime_v2', False)
     monkeypatch.setattr(availability, 'translation_available', lambda: SimpleNamespace(available=True))
     monkeypatch.setattr(settings.translator, 'min_source_wait_minutes', 10 if state == 'waiting' else 0)
@@ -295,6 +293,8 @@ def test_wanted_checks_translation_before_asking_providers(world, isolated_jobs,
     update_profile_id_list.invalidate()
     repository.update_item(context.item_id, world.db, subtitles=str([['en', str(source_subtitle), 100]]),
                            missing_subtitles="['hu']")
+    sidecar_scan = Mock(side_effect=AssertionError('Wanted must use indexed subtitle tracks'))
+    monkeypatch.setattr(indexer, 'list_external_subtitles', sidecar_scan)
     if state in ('translated', 'moved translation'):
         recorded_video = Path(context.path)
         if state == 'moved translation':
@@ -327,7 +327,7 @@ def test_wanted_checks_translation_before_asking_providers(world, isolated_jobs,
             assert len(isolated_jobs.jobs_pending_queue) == 1
         else:
             assert not pending
-        index_computation.assert_not_called()
+        sidecar_scan.assert_not_called()
         assert providers.call_count == (1 if state in ('recent failure', 'low score') else 0)
     finally:
         failure_record.clear_failed_translation(*failure_args, source_created_at=context.created_at)
@@ -364,14 +364,16 @@ def test_adaptive_search_and_provider_throttle_use_existing_attempts(world, monk
     ('en:hi', 'en:forced', 'en'),
     ('en:forced', 'en', 'en:hi'),
 ])
-def test_wanted_adaptive_attempts_keep_subtitle_variants_independent(world, monkeypatch, expired, waiting, ready):
+@pytest.mark.parametrize('recalculate', [True, False])
+def test_wanted_adaptive_attempts_keep_subtitle_variants_independent(
+        world, monkeypatch, expired, waiting, ready, recalculate):
     from app.config import settings
     from media_sources import indexer, repository, wanted
     from subtitles import download
 
     now = datetime.now()
     attempts = [
-        [expired, (now - timedelta(days=60)).timestamp()], [expired, now.timestamp()],
+        [expired, (now - timedelta(days=60)).timestamp()], [expired, (now - timedelta(days=9)).timestamp()],
         [waiting, (now - timedelta(days=14)).timestamp()], [waiting, now.timestamp()],
     ]
     monkeypatch.setattr(settings.general, 'adaptive_searching', True)
@@ -382,9 +384,13 @@ def test_wanted_adaptive_attempts_keep_subtitle_variants_independent(world, monk
         ('en', 'False', 'False'), ('en', 'False', 'True'), ('en', 'True', 'False'),
     ], profile_id=2)
     item = pipeline._movie(world)
-    repository.update_item(item.item_id, world.db, profile_id=profile, failed_attempts=str(attempts))
+    repository.update_item(item.item_id, world.db, profile_id=profile)
     indexer.recalculate_missing_subtitles(library_id=world.library_id)
-    assert set(ast.literal_eval(repository.get_item(item.item_id).missing_subtitles)) == {waiting, ready}
+    repository.update_item(item.item_id, world.db, failed_attempts=str(attempts))
+    if recalculate:
+        indexer.recalculate_missing_subtitles(library_id=world.library_id)
+    stored = {waiting, ready} if recalculate else {waiting, ready, expired}
+    assert set(ast.literal_eval(repository.get_item(item.item_id).missing_subtitles)) == stored
 
     providers = Mock(return_value=[])
     monkeypatch.setattr(download, 'generate_subtitles', providers)
@@ -397,6 +403,162 @@ def test_wanted_adaptive_attempts_keep_subtitle_variants_independent(world, monk
     recorded = ast.literal_eval(repository.get_item(item.item_id).failed_attempts)
     assert [row for row in recorded if row[0] != ready] == sorted(attempts, key=lambda row: row[0])
     assert sum(code == ready for code, _ in recorded) == 1
+
+
+def test_wanted_waits_for_the_index_of_a_replaced_recording(world, monkeypatch):
+    from media_sources import indexer, wanted
+    from subtitles import download
+
+    item = pipeline._movie(world)
+    path = Path(item.path)
+    replacement = path.with_name('Replacement.mkv')
+    replacement.write_bytes(path.read_bytes() + b'new recording')
+    replacement.replace(path)
+    providers = Mock(return_value=[])
+    monkeypatch.setattr(download, 'generate_subtitles', providers)
+
+    wanted.wanted_search_missing_subtitles_sources(kind='movie', job_id=1)
+    providers.assert_not_called()
+
+    assert indexer.index_item(item.item_id) is not None
+    wanted.wanted_search_missing_subtitles_sources(kind='movie', job_id=2)
+    providers.assert_called_once()
+
+
+@pytest.mark.parametrize('change', ['language', 'cutoff'])
+def test_wanted_respects_profile_saved_before_missing_index_refresh(world, monkeypatch, change):
+    from flask import Flask
+    from subzero.language import Language
+
+    from api import api_bp
+    from api.system import settings as settings_api
+    from app.config import settings
+    from app.database import get_profiles_list
+    from media_sources import indexer, repository, wanted
+
+    item = pipeline._movie(world)
+    video_path = Path(item.path)
+    profile = get_profiles_list(world.profile)
+    english = dict(profile['items'][0])
+    hungarian = dict(english, id=2, language='hu')
+    if change == 'cutoff':
+        video_path.with_suffix('.hu.srt').write_bytes(pipeline.CONTENT)
+        assert indexer.index_item(item.item_id) is not None
+        profile = dict(profile, items=[hungarian, english], cutoff=hungarian['id'])
+    else:
+        profile = dict(profile, items=[hungarian])
+    assert ast.literal_eval(repository.get_item(item.item_id).missing_subtitles) == ['en']
+
+    queued_refresh = Mock(return_value='missing-refresh')
+    monkeypatch.setattr(settings_api, 'database', world.db)
+    monkeypatch.setattr(settings_api, 'save_settings', Mock())
+    monkeypatch.setattr(settings_api, 'queue_missing_subtitles_recalculation', queued_refresh)
+    monkeypatch.setitem(settings.auth, 'apikey', HEADERS['X-API-KEY'])
+    app = Flask(__name__)
+    app.register_blueprint(api_bp)
+    response = app.test_client().post('/api/system/settings', headers=HEADERS,
+                                      data={'languages-profiles': json.dumps([profile])})
+    assert response.status_code == 204
+    queued_refresh.assert_called_once_with()
+    assert ast.literal_eval(repository.get_item(item.item_id).missing_subtitles) == ['en']
+
+    provider = pipeline._download(monkeypatch)
+    wanted.wanted_search_missing_subtitles_sources(kind='movie', job_id=1)
+
+    assert not video_path.with_suffix('.en.srt').exists()
+    assert not provider
+    assert world.db.scalar(sa.select(sa.func.count()).select_from(repository.History)) == 0
+    assert repository.get_item(item.item_id).failed_attempts is None
+
+    if change == 'language':
+        assert indexer.index_item(item.item_id) is not None
+        pipeline._download(monkeypatch, pipeline.FakeSubtitle(Language('hun')))
+        wanted.wanted_search_missing_subtitles_sources(kind='movie', job_id=2)
+        assert video_path.with_suffix('.hu.srt').read_bytes() == pipeline.CONTENT
+
+
+def test_wanted_adjacent_subtitle_publication_blocks_arr_admission(world, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    from threading import Event
+
+    from media_sources import wanted
+    from media_sources.db import source_transaction
+    from subtitles import download
+
+    if world.db.get_bind().dialect.name != 'postgresql':
+        pytest.skip('SQLite already serializes registry writers')
+    item = pipeline._movie(world)
+    pipeline._download(monkeypatch)
+    insertion = pipeline._legacy_owner_insert(world, 'radarr', Path(item.path))
+    started = Event()
+    writes = []
+    can_publish = download._wanted_source_can_publish
+
+    def admit():
+        started.set()
+        with source_transaction() as connection:
+            connection.exec_driver_sql("SET LOCAL lock_timeout = '3s'")
+            connection.execute(insertion)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        def check(*args, target=None, **kwargs):
+            allowed = can_publish(*args, target=target, **kwargs)
+            if allowed and target is not None:
+                writes.append(pool.submit(admit))
+                assert started.wait(2)
+                with pytest.raises(TimeoutError):
+                    writes[-1].result(timeout=0.15)
+            return allowed
+
+        monkeypatch.setattr(download, '_wanted_source_can_publish', check)
+        wanted.wanted_search_missing_subtitles_sources(kind='movie', job_id=1)
+        (writer,) = writes
+        writer.result(timeout=4)
+
+    assert Path(item.path).with_suffix('.en.srt').read_bytes() == pipeline.CONTENT
+
+
+def test_registry_contention_does_not_age_a_wanted_provider_result(world, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from app.config import settings
+    from media_sources import repository, wanted
+    from media_sources.db import source_transaction
+
+    if world.db.get_bind().dialect.name != 'postgresql':
+        pytest.skip('Registry table lock contention is PostgreSQL-specific')
+    item = pipeline._movie(world)
+    target = Path(item.path).with_suffix('.en.srt')
+    pipeline._download(monkeypatch)
+    monkeypatch.setattr(settings.general, 'adaptive_searching_max_age', '4w')
+    now = datetime.now()
+    attempts = str([['en', (now - timedelta(days=29)).timestamp()],
+                    ['en', (now - timedelta(days=28)).timestamp()]])
+    repository.update_item(item.item_id, world.db, failed_attempts=attempts)
+    other = video(world.tmp_path / 'Unrelated.mkv')
+    insertion = pipeline._legacy_owner_insert(world, 'radarr', other)
+    entered, release = Event(), Event()
+
+    def update_registry():
+        with source_transaction() as connection:
+            connection.execute(insertion)
+            entered.set()
+            assert release.wait(12)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        writer = pool.submit(update_registry)
+        try:
+            assert entered.wait(2)
+            wanted.wanted_search_missing_subtitles_sources(kind='movie', job_id=1)
+            assert not target.exists()
+            assert repository.get_item(item.item_id).failed_attempts == attempts
+        finally:
+            release.set()
+            writer.result(timeout=4)
+
+    wanted.wanted_search_missing_subtitles_sources(kind='movie', job_id=2)
+    assert target.read_bytes() == pipeline.CONTENT
 
 
 def test_search_all_queues_both_jobs_and_source_job_saves_through_shared_pipeline(
@@ -414,6 +576,7 @@ def test_search_all_queues_both_jobs_and_source_job_saves_through_shared_pipelin
     monkeypatch.setattr('media_sources.indexer.get_language_set', lambda: {Language('eng')})
     monkeypatch.setattr(download, '_get_pool', lambda *args, **kwargs: SimpleNamespace(
         providers=['fake'], discarded_providers=[]))
+    monkeypatch.setattr(download.subliminal, 'region', Mock())
     monkeypatch.setattr(processing, '_defaul_sync_checker', lambda subtitle: False)
     monkeypatch.setattr(processing, 'call_external_webhook', Mock())
     monkeypatch.setattr(sync, '_resolve_subsync_overrides', lambda *args, **kwargs: (True, False, 0, None, '60'))
@@ -470,15 +633,20 @@ def test_automatic_search_leaves_a_subtitle_that_arrived_during_provider_search(
 
 
 @pytest.mark.parametrize('kind', ['movie', 'episode'])
-@pytest.mark.parametrize('exclude_at', ['provider', 'publication', 'automatic'])
+@pytest.mark.parametrize('exclude_at,multiple', [
+    ('provider', False), ('publication', False), ('automatic', False),
+    ('provider', True), ('publication', True),
+])
 def test_wanted_rechecks_a_release_excluded_on_another_source_item(
-        world, everything_uses_the_test_database, monkeypatch, kind, exclude_at):
+        world, everything_uses_the_test_database, monkeypatch, kind, exclude_at, multiple):
     from flask import Flask
     from api import api_bp
     from app.config import settings
+    from app.database import TableLanguagesProfiles, update_profile_id_list
     from media_sources import indexer, repository, wanted
     from media_source_helpers import add_group
     from media_sources.context import resolve_item
+    from subzero.language import Language
     from subtitles import download
 
     context = pipeline._episode(world) if kind == 'episode' else pipeline._movie(world)
@@ -496,12 +664,21 @@ def test_wanted_rechecks_a_release_excluded_on_another_source_item(
     sidecar.write_bytes(pipeline.CONTENT)
     indexer.index_item(other_id)
     assert repository.get_item(other_id).missing_subtitles == '[]'
+    if multiple:
+        world.db.execute(sa.update(TableLanguagesProfiles).values(items=json.dumps([
+            {'id': 1, 'language': 'en', 'forced': 'True', 'hi': 'False'},
+        ])))
+        update_profile_id_list.invalidate()
+        indexer.index_item(context.item_id)
     other = resolve_item(other_id)
     monkeypatch.setitem(settings.auth, 'apikey', 'synthetic-bazarr-key')
     monkeypatch.setattr('subtitles.tools.delete.call_external_webhook', Mock())
     app = Flask(__name__)
     app.register_blueprint(api_bp)
-    candidate = pipeline.FakeSubtitle()
+    candidate = pipeline.FakeSubtitle(Language('eng', forced=multiple))
+    regular = pipeline.FakeSubtitle()
+    regular.id = 'regular-release'
+    candidates = [regular, candidate] if multiple else [candidate]
     releases = []
 
     def exclude():
@@ -518,16 +695,18 @@ def test_wanted_rechecks_a_release_excluded_on_another_source_item(
     def observe_publication(source, **kwargs):
         if source.item_id == context.item_id:
             releases.append(kwargs.get('release'))
-            if exclude_at == 'publication':
+            if exclude_at == 'publication' and len(releases) == 1:
                 exclude()
         with publication(source, **kwargs) as result:
             yield result
 
     def download_best(videos, **kwargs):
         (found,) = videos
+        if found.original_path != context.path:
+            return {}
         if exclude_at in ('provider', 'automatic'):
             exclude()
-        return {found: [candidate]}
+        return {found: candidates}
 
     monkeypatch.setattr(indexer, 'source_item_publication', observe_publication)
     monkeypatch.setattr(download, 'download_best_subtitles', download_best)
@@ -536,11 +715,13 @@ def test_wanted_rechecks_a_release_excluded_on_another_source_item(
     else:
         wanted.wanted_search_missing_subtitles_sources(kind=kind, job_id=1)
 
-    assert not Path(context.path).with_suffix('.en.srt').exists()
-    assert releases == [(context.kind, candidate.provider_name, candidate.id)]
+    assert not Path(context.path).with_suffix('.en.forced.srt').exists()
+    assert Path(context.path).with_suffix('.en.srt').exists() == multiple
+    assert releases == [(context.kind, subtitle.provider_name, subtitle.id) for subtitle in candidates]
     assert world.db.execute(sa.select(repository.Blacklist.c.item_id)).scalars().all() == [other.item_id]
-    assert world.db.execute(sa.select(repository.History.c.action)).scalars().all() == [0]
-    assert [event.operation for event in world.published] == ['delete']
+    assert world.db.execute(sa.select(repository.History.c.action).order_by(repository.History.c.id)).scalars().all() == (
+        [0, 1] if multiple else [0])
+    assert [event.operation for event in world.published] == (['delete', 'download'] if multiple else ['delete'])
 
 
 def test_keyed_wanted_publication_keeps_the_subtitle_folder_stable(world, monkeypatch):
@@ -859,8 +1040,106 @@ def test_single_language_upload_keeps_its_role_after_queued_sync_overwrites_it(w
         ['en:hi', str(destination), len(aligned)]]
 
 
-@pytest.mark.parametrize('change', ['file removed', 'video replaced', 'profile edited', 'arr claimed',
-                                   'arr claimed after preparation'])
+@pytest.mark.parametrize('boundary', ['episode publication', 'movie attempt'])
+def test_wanted_serializes_effective_profile_changes_at_mutation(world, monkeypatch, boundary):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from time import monotonic, sleep
+
+    from flask import Flask
+
+    from api import api_bp
+    from app.config import settings
+    from media_sources import repository, service, wanted
+    from media_sources.context import resolve_item
+    from subtitles import adaptive_searching, download
+    from subtitles.tools import subsync_engines
+
+    engine = world.db.get_bind()
+    if engine.dialect.name != 'postgresql':
+        pytest.skip('SQLite serializes these writes at transaction entry')
+
+    episode = boundary == 'episode publication'
+    item = pipeline._episode(world) if episode else pipeline._movie(world)
+    profile_id = add_profile(world.db, [('hu', 'False', 'False')], profile_id=2)
+    monkeypatch.setitem(settings.auth, 'apikey', HEADERS['X-API-KEY'])
+    queued_refresh = Mock()
+    monkeypatch.setattr(service, 'queue_missing_subtitles_recalculation', queued_refresh)
+    app = Flask(__name__)
+    app.register_blueprint(api_bp)
+    if episode:
+        table = repository.Groups.name
+        url = f'/api/sources/groups/{item.group_id}'
+    else:
+        table = repository.Libraries.name
+        url = f'/api/system/media-sources/{item.source_id}/libraries/{item.library_id}'
+
+    started = Event()
+    writer_pid = []
+    expected_order = []
+    with ThreadPoolExecutor(max_workers=1) as browser:
+        def change_profile():
+            return app.test_client().patch(url, headers=HEADERS, json={'profile_id': profile_id}).status_code
+
+        def observe_statement(_connection, cursor, statement, _parameters, _context, _many):
+            if statement.lstrip().lower().startswith(f'update {table.lower()}'):
+                writer_pid.append(cursor.connection.get_backend_pid())
+                started.set()
+
+        def request_profile_at_mutation():
+            edit = browser.submit(change_profile)
+            observed = False
+            if started.wait(3):
+                until = monotonic() + 3
+                with engine.connect() as observer:
+                    while not edit.done() and monotonic() < until:
+                        if observer.exec_driver_sql('SELECT pg_blocking_pids(%s)', (writer_pid[0],)).scalar():
+                            observed = True
+                            break
+                        sleep(0.01)
+            expected_order.append((edit, observed))
+
+        if episode:
+            pipeline._download(monkeypatch)
+            destination = Path(item.path).with_suffix('.en.srt')
+            replace = subsync_engines.os.replace
+
+            def publish(staged, installed):
+                if Path(installed) == destination:
+                    request_profile_at_mutation()
+                return replace(staged, installed)
+
+            monkeypatch.setattr(subsync_engines.os, 'replace', publish)
+        else:
+            monkeypatch.setattr(download, 'download_best_subtitles', Mock(return_value={}))
+            update = adaptive_searching.updateFailedAttempts
+
+            def attempt(language, attempts):
+                request_profile_at_mutation()
+                return update(language, attempts)
+
+            monkeypatch.setattr(adaptive_searching, 'updateFailedAttempts', attempt)
+
+        sa.event.listen(engine, 'before_cursor_execute', observe_statement)
+        try:
+            wanted.wanted_search_missing_subtitles_sources(kind=item.kind, job_id=1)
+            ((edit, waited_for_mutation),) = expected_order
+            assert edit.result(timeout=5) == 200
+        finally:
+            sa.event.remove(engine, 'before_cursor_execute', observe_statement)
+
+    assert waited_for_mutation
+    assert resolve_item(item.item_id).profile_id == profile_id
+    queued_refresh.assert_called_once()
+    if episode:
+        assert destination.read_bytes() == pipeline.CONTENT
+    else:
+        attempts = ast.literal_eval(repository.get_item(item.item_id).failed_attempts)
+        assert [code for code, _ in attempts] == ['en']
+
+
+@pytest.mark.parametrize('change', ['file removed', 'video replaced', 'profile edited', 'library profile changed',
+                                   'arr claimed', 'arr claimed after preparation'])
 def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch, change):
     from app.config import settings
     from app.database import TableArrInstances, TableLanguagesProfiles, TableMovies, update_profile_id_list
@@ -869,6 +1148,26 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch,
 
     context = pipeline._movie(world)
     video_path = Path(context.path)
+    if change == 'library profile changed':
+        from flask import Flask
+
+        from api import api_bp
+        from media_sources import service
+
+        other_profile = add_profile(world.db, [('hu', 'False', 'False')], profile_id=2)
+        monkeypatch.setitem(settings.auth, 'apikey', HEADERS['X-API-KEY'])
+        app = Flask(__name__)
+        app.register_blueprint(api_bp)
+        browser = app.test_client()
+        queued_refresh = Mock()
+        monkeypatch.setattr(service, 'queue_missing_subtitles_recalculation', queued_refresh)
+        profile_changes = []
+
+        def change_profile():
+            url = f'/api/system/media-sources/{context.source_id}/libraries/{context.library_id}'
+            response = browser.patch(url, headers=HEADERS, json={'profile_id': other_profile})
+            profile_changes.append(response.status_code)
+
     def claim_media():
         monkeypatch.setattr(settings.general, 'use_radarr', True)
         world.db.execute(sa.insert(TableArrInstances).values(
@@ -896,6 +1195,8 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch,
             profile = json.dumps([{'id': 1, 'language': 'hu', 'forced': 'False', 'hi': 'False'}])
             world.db.execute(sa.update(TableLanguagesProfiles).values(items=profile))
             update_profile_id_list.invalidate()
+        elif change == 'library profile changed':
+            change_profile()
         elif change == 'arr claimed':
             claim_media()
         return {found: [pipeline.FakeSubtitle()]}
@@ -907,8 +1208,12 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch,
     assert world.db.execute(sa.select(repository.History.c.id)).all() == []
     refreshed = repository.get_item(context.item_id)
     assert bool(refreshed.arr_shadow) == change.startswith('arr claimed')
-    if change != 'profile edited':
-        assert refreshed.failed_attempts is None
+    assert refreshed.failed_attempts is None
+    if change == 'library profile changed':
+        assert profile_changes == [200]
+        queued_refresh.assert_called_once_with(source_scope={'library_id': context.library_id})
+        assert repository.get_library(context.library_id).profile_id == other_profile
+        assert ast.literal_eval(refreshed.missing_subtitles) == ['en']
 
 
 def test_explicit_api_opt_in_controls_search_all_but_not_the_source_schedule(
@@ -1013,8 +1318,11 @@ def test_runtime_keeps_manual_and_wanted_translation_reservations_separate(world
                                                None, None, None, None, source=context)
         assert manual is not None and manual != automatic.job_id
         assert [job.job_id for job in isolated_jobs.jobs_pending_queue] == [automatic.job_id, manual]
-        key = main._job_source_key(context.path, subtitle, None, automatic.kwargs['source'])
-        manual_key = main._job_source_key(context.path, subtitle, None, context)
+        manual_job = isolated_jobs.jobs_pending_queue[-1]
+        key = main._job_source_key(context.path, subtitle, None, automatic.kwargs['source'],
+                                   automatic.kwargs['source_video_version'])
+        manual_key = main._job_source_key(context.path, subtitle, None, context,
+                                          manual_job.kwargs['source_video_version'])
         target = target_key('hu', False, False)
         ledger = TranslationJobs(world.db)
         assert ledger.active_for(key, target).queue_job_id == automatic.job_id
@@ -1056,11 +1364,15 @@ def test_runtime_keeps_manual_and_wanted_translation_reservations_separate(world
         env.close()
 
 
-@pytest.mark.parametrize('change', ['translator unavailable', 'arr claimed', 'arr claimed during translation'])
+@pytest.mark.parametrize('change', [
+    'translator unavailable', 'arr claimed', 'arr claimed during translation', 'arr claimed after preparation',
+    'mapped input owner changed', 'mapped destination owner changed', 'published',
+])
 def test_translation_after_a_wanted_download_keeps_its_publication_scope(world, isolated_jobs, monkeypatch, change):
     from app.config import settings
     from app.database import TableArrInstances, TableLanguagesProfiles, TableMovies, update_profile_id_list
-    from media_sources import repository, wanted
+    from media_sources import indexer, repository, wanted
+    from subtitles.tools.subsync_engines import subtitle_source_version, sync_output_owner_is_unique
     from subtitles.tools.translate import main
 
     monkeypatch.setattr(wanted, 'jobs_queue', isolated_jobs)
@@ -1074,12 +1386,19 @@ def test_translation_after_a_wanted_download_keeps_its_publication_scope(world, 
     ]
     world.db.execute(sa.update(TableLanguagesProfiles).values(items=json.dumps(profile)))
     update_profile_id_list.invalidate()
-    context = pipeline._movie(world)
+    mapped_owner = change in ('mapped input owner changed', 'mapped destination owner changed')
+    if mapped_owner:
+        monkeypatch.setattr(settings.general, 'subfolder', 'relative')
+        monkeypatch.setattr(settings.general, 'subfolder_custom', '../Subs')
+    context = pipeline._movie(world, 'Film.mkv')
     media = Path(context.path)
+    folder = world.tmp_path / 'Subs' if mapped_owner else media.parent
+    original = folder / 'Film.en.srt'
+    destination = folder / 'Film.hu.srt'
     pipeline._download(monkeypatch)
     engine = Mock(side_effect=AssertionError('the translator should not run'))
-    during_translation = change == 'arr claimed during translation'
-    if not during_translation:
+    translates = change not in ('translator unavailable', 'arr claimed')
+    if not translates:
         monkeypatch.setattr(main.TranslatorFactory, 'create_translator', engine)
 
     def claim_media():
@@ -1094,37 +1413,97 @@ def test_translation_after_a_wanted_download_keeps_its_publication_scope(world, 
     (translation,) = isolated_jobs.jobs_pending_queue
     assert translation.func == 'translate_subtitles_file'
     assert translation.kwargs['source'].wanted_file_stamp is not None
+    assert Path(translation.kwargs['source_srt_file']).resolve() == original
+    input_version = subtitle_source_version(original)
+    generated = folder / 'Film.hu.ffsubsync.srt'
+    generated.write_bytes(pipeline.CONTENT)
+    cleanup = Mock(wraps=indexer.quarantine_sync_outputs_after_mutation)
+    monkeypatch.setattr(indexer, 'quarantine_sync_outputs_after_mutation', cleanup)
 
     if change == 'arr claimed':
         claim_media()
-    elif during_translation:
+    elif translates:
         from subtitles.tools.translate.services import google_translator
 
         transport = Mock()
         transport.return_value.translate.return_value = 'Translated cue'
         monkeypatch.setattr(google_translator, 'GoogleTranslator', transport)
         monkeypatch.setattr(google_translator, 'jobs_queue', isolated_jobs)
-        save = google_translator.pysubs2.SSAFile.save
+        if change == 'arr claimed during translation':
+            save = google_translator.pysubs2.SSAFile.save
 
-        def save_and_claim(subtitles, *args, **kwargs):
-            save(subtitles, *args, **kwargs)
-            claim_media()
+            def save_and_claim(subtitles, *args, **kwargs):
+                save(subtitles, *args, **kwargs)
+                claim_media()
 
-        monkeypatch.setattr(google_translator.pysubs2.SSAFile, 'save', save_and_claim)
+            monkeypatch.setattr(google_translator.pysubs2.SSAFile, 'save', save_and_claim)
+        elif change == 'arr claimed after preparation':
+            publication = indexer.source_item_publication
+
+            def claim_at_publication(source, **kwargs):
+                claim_media()
+                return publication(source, **kwargs)
+
+            monkeypatch.setattr(indexer, 'source_item_publication', claim_at_publication)
+        elif mapped_owner:
+            other = world.tmp_path / 'Other'
+            alias = other / 'Alias.mkv'
+            initial = video(other / 'Nested' / 'Other.mkv')
+            alias.symlink_to(initial)
+            owner = world.db.execute(sa.insert(TableArrInstances).values(
+                kind='radarr', name='Cinema', stable_key='cinema', port=9800, enabled=1,
+                path_mappings=json.dumps([['/cinema', str(other)]])).returning(TableArrInstances.id)).scalar_one()
+            world.db.execute(sa.insert(TableMovies).values(
+                arr_instance_id=owner, radarrId=9000, title='Other', path='/cinema/Alias.mkv', tmdbId='73'))
+            monkeypatch.setattr(settings.general, 'use_radarr', True)
+            publication = indexer.source_item_publication
+            registry = indexer.SourcePublicationOwnerIndex()._registry_snapshot()
+
+            def change_alias_at_publication(source, **kwargs):
+                alias.unlink()
+                collision = 'Film.hu.mkv' if change == 'mapped destination owner changed' else 'Film.en.mkv'
+                alias.symlink_to(video(world.tmp_path / 'Relocated' / collision))
+                owners = indexer.SourcePublicationOwnerIndex()
+                assert owners._registry_snapshot() == registry
+                assert subtitle_source_version(original) == input_version
+                if change == 'mapped destination owner changed':
+                    assert sync_output_owner_is_unique(context.path, original, owners)
+                    assert not sync_output_owner_is_unique(context.path, destination, owners)
+                return publication(source, **kwargs)
+
+            monkeypatch.setattr(indexer, 'source_item_publication', change_alias_at_publication)
     else:
         monkeypatch.setattr(main, 'translation_available', lambda: SimpleNamespace(available=False))
     assert isolated_jobs._run_job(isolated_jobs._reserve_next_job())
-    if during_translation:
+    if translates:
         transport.return_value.translate.assert_called()
     else:
         engine.assert_not_called()
-    assert not media.with_suffix('.hu.srt').exists()
-    assert media.with_suffix('.en.srt').exists()
-    assert world.db.execute(sa.select(repository.History.c.action)).scalars().all() == [1]
-    if change != 'translator unavailable':
-        assert repository.get_item(context.item_id).arr_shadow == 1
+    assert original.read_bytes() == pipeline.CONTENT
+    actions = world.db.execute(sa.select(repository.History.c.action).order_by(repository.History.c.id)).scalars().all()
+    if change == 'published':
+        assert b'Translated cue' in destination.read_bytes()
+        assert actions == [1, 6]
+        cleanup.assert_called_once()
+        assert not generated.exists()
+        assert not isolated_jobs.jobs_pending_queue
+        return
+
+    assert not destination.exists()
+    assert generated.read_bytes() == pipeline.CONTENT
+    cleanup.assert_not_called()
+    assert actions == [1]
+    item = repository.get_item(context.item_id)
+    if change.startswith('arr claimed'):
+        assert (item.arr_shadow, item.shadow_instance_id, item.shadow_arr_row_id, item.shadow_arr_path) == (
+            1, 42, 73, context.path)
         assert not isolated_jobs.jobs_pending_queue
     else:
+        assert item.arr_shadow == 0
+        if change == 'mapped destination owner changed':
+            assert subtitle_source_version(original) == input_version
+            assert not isolated_jobs.jobs_pending_queue
+            return
         (fallback,) = isolated_jobs.jobs_pending_queue
         assert fallback.func == 'search_wanted_fallback'
         assert fallback.kwargs['target_language'] == 'hu'
