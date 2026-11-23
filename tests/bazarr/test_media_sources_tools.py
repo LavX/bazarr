@@ -446,11 +446,11 @@ def test_a_generated_source_sync_output_can_be_promoted(toolbox, monkeypatch):
     assert rows == [(5, str(generated)), (5, str(path))]
 
 
-@pytest.mark.parametrize(('relative_folder', 'chmod_enabled', 'changed_after_sync'), [
-    (False, False, False), (True, True, False), (False, False, True),
+@pytest.mark.parametrize(('relative_folder', 'sync_mode', 'changed_after_sync'), [
+    (False, None, False), (True, '640', False), (False, None, True), (False, '000', False),
 ])
 def test_explicit_source_sync_keeps_the_role_of_a_single_language_upload(
-        toolbox, monkeypatch, relative_folder, chmod_enabled, changed_after_sync):
+        toolbox, monkeypatch, relative_folder, sync_mode, changed_after_sync):
     from app.config import settings
     from app.database import TableLanguagesProfiles, update_profile_id_list
     from media_sources import repository
@@ -459,7 +459,7 @@ def test_explicit_source_sync_keeps_the_role_of_a_single_language_upload(
     from subtitles.tools.subsync_engines import regular_subtitle_version
 
     monkeypatch.setattr(settings.general, 'single_language', True)
-    monkeypatch.setattr(settings.general, 'chmod_enabled', chmod_enabled)
+    monkeypatch.setattr(settings.general, 'chmod_enabled', sync_mode is not None)
     monkeypatch.setattr(settings.general, 'chmod', '640')
     if relative_folder:
         monkeypatch.setattr(settings.general, 'subfolder', 'relative')
@@ -483,6 +483,8 @@ def test_explicit_source_sync_keeps_the_role_of_a_single_language_upload(
     assert selected[0] == 'en:hi'
     if relative_folder:
         assert '/./captions/' in selected[1].replace(os.sep, '/')
+    if sync_mode is not None:
+        monkeypatch.setattr(settings.general, 'chmod', sync_mode)
 
     def align(self, engine, output_path, video_path, no_fix_framerate):
         output_path.write_text(SYNCED)
@@ -508,9 +510,12 @@ def test_explicit_source_sync_keeps_the_role_of_a_single_language_upload(
     _run(toolbox, _request(toolbox, source, selected[1], 'sync', hi='True', output_mode='overwrite',
                            enabled_engines='alass'))
 
+    if sync_mode is not None and os.name != 'nt':
+        if sync_mode == '000':
+            assert path.stat().st_mode & 0o400
+        else:
+            assert path.stat().st_mode & 0o777 == int(sync_mode, 8)
     assert path.read_text() == (replacement if changed_after_sync else SYNCED)
-    if chmod_enabled and os.name != 'nt':
-        assert path.stat().st_mode & 0o777 == 0o640
     indexed = repository.get_item(source.item_id)
     written_entries = [entry for entry in ast.literal_eval(indexed.subtitles) if entry[1]]
     if changed_after_sync:

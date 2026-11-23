@@ -307,7 +307,9 @@ def _refresh_current_sports_outputs(context, signature, result, versions):
 
 def _prepare_source_tool_overwrite(staged_path):
     if not sys.platform.startswith('win') and settings.general.chmod_enabled:
-        os.chmod(staged_path, int(settings.general.chmod, 8))
+        mode = int(settings.general.chmod, 8)
+        if mode:
+            os.chmod(staged_path, mode)
 
 
 def _finish_source_tool_sync(subsync, completed, source_tool, srt_lang, hi, forced, overwrite_version):
