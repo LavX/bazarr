@@ -298,11 +298,12 @@ def _digest(manifest: dict[str, Any] | None) -> str | None:
 class StateDocument(dict):
     """The state as the callers see it: a plain dict that also knows which retired and draining releases exist.
 
-    The extra is not part of the document and is never stored or written to state.json. What cleans up files
-    reads it, so the bundle and environment of the release a rollback would go back to are not taken away.
+    Release records attached to the snapshot are omitted from state.json. Cleanup reads the retained releases
+    to protect their files. Alias matching reads the active release for its original catalog binding.
     """
 
     retained_releases: tuple[dict[str, Any], ...] = ()
+    active_releases: dict[str, dict[str, Any]]
 
 
 def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument":
@@ -314,6 +315,7 @@ def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument"
     releases kept besides the active and staged ones attached.
     """
     document = StateDocument(data)
+    document.active_releases = {}
     installations = data.get("installations")
     listed = installations if isinstance(installations, dict) else {}
     # The previous and draining releases, and every release of a plugin the document does not list (what a
@@ -338,6 +340,8 @@ def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument"
             release = slots.get(state)
             if release is None:
                 continue
+            if state == ACTIVE:
+                document.active_releases[plugin_id] = release
             installation[keys[0]] = release["version"]
             data_field = "active_data_key" if state == ACTIVE else "staged_data_key"
             if data_key := _data_key(release):

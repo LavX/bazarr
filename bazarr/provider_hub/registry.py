@@ -433,28 +433,33 @@ class HubProxyProvider(Provider):
     @classmethod
     def _official_catalog_ids_allowed(cls):
         """Check the running release and its catalog at the point of an alias match."""
+        from . import catalog_feed
         from .capabilities import live_row
+        from .service import _official_active_commit, _official_commit_is_trusted
 
         try:
             state = load_state()
+            row = live_row(cls.provider_name, installations=state.get("installations") or {})
+            # An installation can retain the trust flags of an update that never ran.
+            if (row is None or row.get("state") != "active" or row.get("enabled") is False
+                    or row.get("trusted") is not True or row.get("origin") != "catalog"
+                    or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
+                    or row.get("active_version") != cls.manifest.version):
+                return False
+            manifest = row.get("manifest")
+            if not isinstance(manifest, dict) or str(manifest.get("bundle_sha256", "")).lower() != cls.release_key:
+                return False
+            commit = _official_active_commit(state, cls.provider_name, row)
+            if commit is None or commit != cls.manifest.source_commit.lower():
+                return False
+            source = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID)
+            return (isinstance(source, dict) and source.get("official") is True
+                    and source.get("enabled") is True and source.get("trusted") is True
+                    and _official_commit_is_trusted(state, source, commit)
+                    and catalog_feed.supply_refusal(state, source) is None)
         except Exception as error:
             logger.warning("Could not read Provider Hub ID provenance (%s)", type(error).__name__)
             return False
-        row = live_row(cls.provider_name, installations=state.get("installations") or {})
-        # A staged row can describe the incoming release's trust rather than the one still running.
-        if (row is None or row.get("state") != "active" or not row.get("active_version")
-                or row.get("enabled") is False or row.get("trusted") is not True
-                or row.get("origin") != "catalog" or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID):
-            return False
-        manifest = row.get("manifest")
-        if not isinstance(manifest, dict) or str(manifest.get("bundle_sha256", "")).lower() != cls.release_key:
-            return False
-        origin = manifest.get("source")
-        if not isinstance(origin, dict) or origin.get("repo") != OFFICIAL_CATALOG_REPO:
-            return False
-        source = state.get("catalog_sources", {}).get(OFFICIAL_CATALOG_SOURCE_ID)
-        return (isinstance(source, dict) and source.get("official") is True
-                and source.get("enabled") is True and source.get("trusted") is True)
 
     def list_subtitles(self, video, languages):
         timeout = self._request_timeout()

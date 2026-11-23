@@ -7,6 +7,8 @@ import pytest
 import sqlalchemy as sa
 from flask import Flask
 from flask_restx import Api
+from plugin_platform_helpers import provider_manifest_v1
+from signed_feed_helpers import HEAD, SignedWorld
 from subliminal.video import Episode, Movie
 from subzero.language import Language
 
@@ -18,11 +20,20 @@ RELEASE = "a" * 64
 
 @pytest.fixture(autouse=True)
 def local_hub_state(monkeypatch, tmp_path):
-    from provider_hub import state
+    from provider_hub import catalog_feed, state, state_store
 
-    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "hub.json"))
-    state.save_state(state.default_state())
-    return state
+    monkeypatch.delenv("BAZARR_PROVIDER_HUB_STATE", raising=False)
+    snapshot = tmp_path / "provider_hub" / "state.json"
+    monkeypatch.setattr(state, "state_file", lambda: snapshot)
+    monkeypatch.setattr(state_store, "legacy_state_path", lambda: snapshot)
+    monkeypatch.setattr(catalog_feed, "counter_file", lambda: tmp_path / "feed-counter.json")
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'hub.db'}", isolation_level="AUTOCOMMIT")
+    state_store.use_engine(engine)
+    try:
+        yield state
+    finally:
+        state_store.reset()
+        engine.dispose()
 
 
 def _candidate(provider, worker_id, **fields):
@@ -36,15 +47,16 @@ def _worker_proxy(monkeypatch, provider=PROVIDER, worker_ids=("501", "502"), *,
                   origin="catalog", source="official", trusted=True, candidates=None, languages=("eng",)):
     from provider_hub import registry, state
 
-    raw = {"bundle_sha256": RELEASE, "source": {"repo": state.OFFICIAL_CATALOG_REPO}}
+    raw = {"bundle_sha256": RELEASE, "source": {"repo": state.OFFICIAL_CATALOG_REPO, "commit": HEAD}}
     manifest = SimpleNamespace(
         provider_id=provider, languages=languages, raw=raw, supported_media=("movie", "episode"),
-        bundle_sha256=RELEASE,
+        bundle_sha256=RELEASE, version="1", source_commit=HEAD,
     )
     installation = SimpleNamespace(
         trusted=trusted, source_id=source, origin=origin, active_path=None, python_path=None,
     )
     document = state.load_state()
+    document["catalog_sources"]["official"].update(dev_ref=HEAD, resolved_commit=HEAD, catalog_channel=None)
     document["installations"][provider] = {
         **vars(installation), "manifest": raw, "state": "active", "active_version": "1",
         "source_bound": True, "enabled": True,
@@ -314,6 +326,7 @@ def test_subdl_legacy_individual_id_never_aliases(monkeypatch, register_proxy, w
     }}),
     ("source", {"trusted": False}),
     ("source", {"enabled": False}),
+    ("source", {"resolved_commit": "e" * 40}),
 ])
 def test_running_worker_rechecks_official_trust_at_match(
     monkeypatch, register_proxy, local_hub_state, section, changes,
@@ -341,6 +354,87 @@ def test_running_worker_rechecks_official_trust_at_match(
     assert [item.id for item in pool.list_subtitles_provider(PROVIDER, video, languages)] == [
         f"{PROVIDER}:501", f"{PROVIDER}:502",
     ]
+
+
+@pytest.mark.parametrize("active_loses_trust", [True, False])
+def test_dropped_signed_update_keeps_the_running_releases_own_alias_trust(
+    monkeypatch, register_proxy, active_loses_trust,
+):
+    from provider_hub import registry, sandbox, service, state, state_store
+    from provider_hub.legacy_subs_id import blacklist_from_rows
+    from subliminal_patch.core import SZProviderPool
+
+    # This synthetic worker uses no network and needs no platform sandbox probe.
+    monkeypatch.setattr(sandbox, "provider_profile_enabled", lambda: False)
+    world = SignedWorld(monkeypatch)
+    worker_code = b"""class ExampleProvider:
+    def search(self, video, languages, config):
+        return [{"id": item, "language": languages[0], "provider_payload": {}} for item in ("501", "502", "503")]
+"""
+    next_head, final_head = "e" * 40, "f" * 40
+    for commit, version, code in ((HEAD, "1.0.0", worker_code), (next_head, "2.0.0", worker_code + b"\n")):
+        manifest = provider_manifest_v1(PROVIDER, version, file_payloads={"provider.py": code},
+                                        source={"repo": state.OFFICIAL_CATALOG_REPO, "ref": "main"})
+        world.files[commit, "provider.py"] = code
+        world.publish(commit=commit, providers=[manifest], source_commit=commit,
+                      version=100 if commit == HEAD else 101)
+
+    def refresh():
+        service.refresh_catalog(source_ids={"official"})
+        assert state.load_state()["catalog_sources"]["official"]["last_error"] is None
+
+    refresh()
+    service.install_catalog_entry("official", PROVIDER, "1.0.0")
+    assert service.activate_staged_installations() == [PROVIDER]
+    installation, = state.active_installations()
+    proxy = registry._make_provider_class(registry.validate_manifest(installation.manifest), installation=installation)
+    register_proxy(proxy)
+    rows = blacklist_from_rows([(PROVIDER, "501", "en"), (PROVIDER, f"{PROVIDER}:503", "en")])
+    pool = SZProviderPool(providers=[PROVIDER], blacklist=rows)
+    video = Movie("/movie.mkv", "Movie")
+    languages = {Language("eng")}
+    worker = pool[PROVIDER]
+
+    def found():
+        return [item.id for item in pool.list_subtitles_provider(PROVIDER, video, languages)]
+
+    try:
+        assert found() == [f"{PROVIDER}:502"]
+        process = worker.worker_client.process
+        world.heads.update(main=next_head, beta=next_head)
+        if not active_loses_trust:
+            world.ancestors.add(HEAD)
+        refresh()
+        assert state.load_state()["installations"][PROVIDER]["trusted"] is not active_loses_trust
+        expected = [f"{PROVIDER}:501", f"{PROVIDER}:502"] if active_loses_trust else [f"{PROVIDER}:502"]
+        assert found() == expected
+
+        service.install_catalog_entry("official", PROVIDER, "2.0.0")
+        staged = state.load_state()["installations"][PROVIDER]
+        assert staged["trusted"] and staged["staged_version"] == "2.0.0"
+        assert found() == [f"{PROVIDER}:501", f"{PROVIDER}:502"]
+
+        world.heads.update(main=final_head, beta=final_head)
+        world.ancestors.add(next_head)
+        world.publish(commit=final_head, source_commit=final_head, version=102,
+                      revocations=[{"id": PROVIDER, "version": "2.0.0"}])
+        refresh()
+
+        assert [(release.version, release.state) for release in state_store.list_releases(PROVIDER)] == [
+            ("1.0.0", "active"), ("2.0.0", "failed"),
+        ]
+        assert pool[PROVIDER] is worker
+        assert found() == expected
+        assert worker.worker_client.process is process
+
+        if not active_loses_trust:
+            # A cache restored behind the signed counter cannot supply alias provenance.
+            document = state.load_state()
+            document["catalog_sources"]["official"]["catalog_signed_version"] = 101
+            state.save_state(document)
+            assert found() == [f"{PROVIDER}:501", f"{PROVIDER}:502"]
+    finally:
+        worker.terminate()
 
 
 @pytest.mark.parametrize("provenance", [

@@ -53,6 +53,7 @@ from .state import (
     OFFICIAL_CATALOG_SOURCE_ID,
     OFFICIAL_CATALOG_URL,
     ORIGIN_BUNDLED,
+    RELEASE_FLOOR_TRUST_REASON,
     catalog_source_for_entry,
     load_state,
     mutate_state,
@@ -987,6 +988,38 @@ class _OfficialAncestry:
         return False, "outside main and beta"
 
 
+def _official_active_commit(state: dict[str, Any], provider_id: str, row: dict[str, Any]) -> str | None:
+    """The catalog commit of the active release in this state snapshot."""
+    release = getattr(state, "active_releases", {}).get(provider_id)
+    if (release is None or release.get("origin") != "catalog"
+            or release.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
+            or release.get("version") != row.get("active_version")):
+        return None
+    manifest = row.get("manifest")
+    origin = manifest.get("source") if isinstance(manifest, dict) else None
+    if not isinstance(origin, dict) or origin.get("repo") != OFFICIAL_CATALOG_REPO:
+        return None
+    commit = origin.get("commit")
+    return commit.lower() if _is_commit_sha(commit) else None
+
+
+def _official_commit_is_trusted(state: dict[str, Any], source: dict[str, Any], commit: str) -> bool:
+    """Use the refresh's evidence for this commit, without consulting the network."""
+    cache = state.get("trust_cache") or {}
+    heads = cache.get("heads") or {}
+    answers = (cache.get("answers") or {}).get(commit) or {}
+    verdicts = [answers.get(branch) if _is_commit_sha(heads.get(branch)) else None for branch in _TRUSTED_BRANCHES]
+    if any(verdict is True for verdict in verdicts):
+        return True
+    if all(verdict in (False, "unknown") for verdict in verdicts):
+        return False
+    if source.get("catalog_signature") == catalog_feed.SIGNATURE_VERIFIED:
+        return source.get("catalog_signed_commit") == commit
+    if source.get("trust_reason") == RELEASE_FLOOR_TRUST_REASON:
+        return (source.get("floor_seed") or {}).get("commit") == commit
+    return source.get("resolved_commit") == commit
+
+
 def _catalog_source_error_message(error: Exception) -> str:
     failure = transport.classify_failure(error)
     if failure.kind in transport.UNREACHABLE_KINDS:
@@ -1883,7 +1916,7 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                         del entries[key]
             if source_ids is None or OFFICIAL_CATALOG_SOURCE_ID in source_ids:
                 _recheck_installed_trust(state, ancestry)
-                _hold_revoked_installations(state)
+                _hold_revoked_installations(state, ancestry)
             if _fallback_setting_on():
                 _store_transport(state)
             ok_sources = sources_count - len(failed_sources)
@@ -3718,7 +3751,7 @@ def _drop_revoked_staged(installations: dict[str, Any], revocations: tuple[revoc
     return changed
 
 
-def _hold_revoked_installations(state: dict[str, Any]) -> None:
+def _hold_revoked_installations(state: dict[str, Any], ancestry: _OfficialAncestry | None = None) -> None:
     """After a refresh: mark each installed release the list now revokes, release one it no longer does, and
     drop a staged release it names. Nothing else about the installations is judged here, and nothing is stopped
     here: a release of a kind that cannot stop live keeps running, with its settings and its place in the
@@ -3729,7 +3762,13 @@ def _hold_revoked_installations(state: dict[str, Any]) -> None:
     installations = state.setdefault("installations", {})
     revocations = _revocations(state)
     # A revoked staged release goes first, so the text and the restart cue are decided on what is left.
-    _drop_revoked_staged(installations, revocations)
+    if _drop_revoked_staged(installations, revocations) and ancestry is not None:
+        for provider_id, row in installations.items():
+            if isinstance(row, dict) and row.get(releases.FAIL_STAGED):
+                # The trust recheck saw the stage. Refresh the surviving release's own evidence for aliases.
+                commit = _official_active_commit(state, provider_id, row)
+                if commit:
+                    ancestry.check(commit)
     _mark_revoked_installations(installations, revocations)
 
 
