@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,6 +37,12 @@ from .dispatch import DispatchFailed, Dispatcher, JobSpec, LegacyDeclined, Legac
 from .jobs import line_digest, target_key
 
 logger = logging.getLogger(__name__)
+_SUBRIP_STYLE_MARKER = re.compile(r"\{\\([bius])([01])\}")
+
+
+def _subrip_style_tag(match: re.Match[str]) -> str:
+    tag, enabled = match.groups()
+    return f"<{tag}>" if enabled == "1" else f"</{tag}>"
 
 
 class TranslationRuntimeError(JobFailed):
@@ -166,6 +173,11 @@ class RuntimeTranslatorService:
         self._versions = capture_subtitle_versions(self.video_path, (self._source_real, self.dest_srt_file),
                                                    self.cancel)
         subs = pysubs2.load(self.source_srt_file, encoding="utf-8")
+        if subs.format == "srt":
+            # pysubs2 reads these SRT tags as SSA overrides. Put them back into SRT syntax
+            # before collecting text so the worker can restore them around its translation.
+            for cue in subs:
+                cue.text = _SUBRIP_STYLE_MARKER.sub(_subrip_style_tag, cue.text)
         lines = [x.plaintext for x in subs]
         if not lines:
             if self.sports_operation:
