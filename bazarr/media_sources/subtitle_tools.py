@@ -71,15 +71,19 @@ def tool_item(item_id, arr_instance_id=None):
     return source, item
 
 
-def indexed_subtitles(item):
+def _indexed_subtitle_entries(item):
     try:
         entries = ast.literal_eval(item.subtitles or '[]')
     except (ValueError, SyntaxError, TypeError):
         return []
     if not isinstance(entries, list):
         return []
-    return [(entry[0], entry[1]) for entry in entries if isinstance(entry, (tuple, list)) and len(entry) >= 2
+    return [entry for entry in entries if isinstance(entry, (tuple, list)) and len(entry) >= 2
             and isinstance(entry[0], str) and isinstance(entry[1], str) and entry[1]]
+
+
+def indexed_subtitles(item):
+    return [(entry[0], entry[1]) for entry in _indexed_subtitle_entries(item)]
 
 
 def _in_area(source, path):
@@ -103,6 +107,7 @@ class IndexedSidecar:
     language: str
     path: str
     version: tuple
+    versioned_role: bool = False
 
     def read(self, max_bytes=None):
         return read_regular_subtitle(self.path, self.version, max_bytes=max_bytes)
@@ -113,17 +118,18 @@ class IndexedSidecar:
 
 
 def indexed_sidecar(source, item, *, path=None, language=None):
-    found = [(code, listed) for code, listed in indexed_subtitles(item)
-             if ((path is None or _path_key(listed) == _path_key(path)) and (language is None or code == language))]
+    found = [entry for entry in _indexed_subtitle_entries(item)
+             if ((path is None or _path_key(entry[1]) == _path_key(path)) and (language is None or entry[0] == language))]
     if not found:
         raise SourceToolError('Subtitle is not listed for this source item', 404 if path is None else 403)
     owners = SourcePublicationOwnerIndex()
-    for code, listed in found:
+    for entry in found:
+        code, listed = entry[:2]
         if not _owned(source, listed, owners):
             continue
         version = regular_subtitle_version(listed)
         if version is not None:
-            return IndexedSidecar(code, listed, version)
+            return IndexedSidecar(code, listed, version, versioned_role=len(entry) == 4 and entry[3] == version)
     raise SourceToolError('The listed subtitle is unavailable or has ambiguous ownership', 409)
 
 

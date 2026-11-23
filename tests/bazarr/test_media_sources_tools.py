@@ -5,6 +5,7 @@ import json
 import os
 import re
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -632,6 +633,88 @@ def test_a_generated_source_sync_output_can_be_promoted(toolbox, monkeypatch):
     rows = toolbox.db.execute(sa.select(repository.History.c.action, repository.History.c.subtitles_path)
                               .order_by(repository.History.c.id)).all()
     assert rows == [(5, str(generated)), (5, str(path))]
+
+
+@pytest.mark.parametrize(('relative_folder', 'sync_mode', 'changed_after_sync'), [
+    (False, None, False), (True, '640', False), (False, None, True), (False, '000', False),
+])
+def test_explicit_source_sync_keeps_the_role_of_a_single_language_upload(
+        toolbox, monkeypatch, relative_folder, sync_mode, changed_after_sync):
+    from app.config import settings
+    from app.database import TableLanguagesProfiles, update_profile_id_list
+    from media_sources import repository
+    from subtitles import upload
+    from subtitles.tools import subsyncer
+    from subtitles.tools.subsync_engines import regular_subtitle_version
+
+    monkeypatch.setattr(settings.general, 'single_language', True)
+    monkeypatch.setattr(settings.general, 'chmod_enabled', sync_mode is not None)
+    monkeypatch.setattr(settings.general, 'chmod', '640')
+    if relative_folder:
+        monkeypatch.setattr(settings.general, 'subfolder', 'relative')
+        monkeypatch.setattr(settings.general, 'subfolder_custom', './captions')
+    monkeypatch.setattr(upload, 'jobs_queue', toolbox.jobs)
+    monkeypatch.setattr(upload, 'sync_subtitles', Mock())
+    profile = [{'id': 1, 'language': 'en', 'hi': 'True', 'forced': 'False'}]
+    toolbox.db.execute(sa.update(TableLanguagesProfiles).values(items=json.dumps(profile)))
+    update_profile_id_list.invalidate()
+    source = pipeline._movie(toolbox.world)
+    path = Path(source.path).with_suffix('.srt')
+    if relative_folder:
+        path = path.parent / 'captions' / path.name
+    uploaded = toolbox.client.post(f'/api/sources/items/{source.item_id}/subtitles', headers=HEADERS, data={
+        'language': 'en', 'hi': 'True', 'file': (BytesIO(SRT.encode()), 'caption.srt'),
+    })
+    _run(toolbox, uploaded)
+    assert path.read_text() == SRT
+    before = ast.literal_eval(repository.get_item(source.item_id).subtitles)
+    (selected,) = [entry for entry in before if entry[1]]
+    assert selected[0] == 'en:hi'
+    if relative_folder:
+        assert '/./captions/' in selected[1].replace(os.sep, '/')
+    if sync_mode is not None:
+        monkeypatch.setattr(settings.general, 'chmod', sync_mode)
+
+    def align(self, engine, output_path, video_path, no_fix_framerate):
+        output_path.write_text(SYNCED)
+        return {'offset_seconds': 0.25}
+
+    monkeypatch.setattr(subsyncer.SubSyncer, '_run_external_engine', align)
+    replacement = SYNCED.replace('Original', 'External')
+    if changed_after_sync:
+        sync = subsyncer.SubSyncer.sync
+
+        def edit_before_index(self, **kwargs):
+            result = sync(self, **kwargs)
+            assert path.read_text() == SYNCED
+            published = regular_subtitle_version(path)
+            times = path.stat()
+            path.write_text(replacement)
+            os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
+            assert regular_subtitle_version(path)[:4] == published[:4]
+            assert regular_subtitle_version(path) != published
+            return result
+
+        monkeypatch.setattr(subsyncer.SubSyncer, 'sync', edit_before_index)
+    _run(toolbox, _request(toolbox, source, selected[1], 'sync', hi='True', output_mode='overwrite',
+                           enabled_engines='alass'))
+
+    if sync_mode is not None and os.name != 'nt':
+        if sync_mode == '000':
+            assert path.stat().st_mode & 0o400
+        else:
+            assert path.stat().st_mode & 0o777 == int(sync_mode, 8)
+    assert path.read_text() == (replacement if changed_after_sync else SYNCED)
+    indexed = repository.get_item(source.item_id)
+    written_entries = [entry for entry in ast.literal_eval(indexed.subtitles) if entry[1]]
+    if changed_after_sync:
+        assert all(entry[0] != 'en:hi' for entry in written_entries)
+        assert 'en:hi' in ast.literal_eval(indexed.missing_subtitles)
+        return
+    (written,) = written_entries
+    assert written[0] == 'en:hi'
+    assert written[3] == regular_subtitle_version(path) and written[3] != selected[3]
+    assert ast.literal_eval(indexed.missing_subtitles) == []
 
 
 @pytest.mark.parametrize('completion', ['overwrite', 'cancelled', 'generated file changed', 'generated edited during engine'])

@@ -3,6 +3,8 @@
 
 import logging
 import gc
+import os
+import sys
 from media_servers.events import publication_callback
 
 from app.config import settings
@@ -15,6 +17,7 @@ from subtitles.tools.subsync_engines import (
     DEFAULT_ENABLED_ENGINES,
     ENGINE_LABELS,
     OUTPUT_MODE_KEEP_ALL,
+    OUTPUT_MODE_OVERWRITE,
     REASON_ENGINE_DECLINED,
     REASON_ENGINE_FAILED,
     REASON_FAILURE_THRESHOLD,
@@ -302,15 +305,34 @@ def _refresh_current_sports_outputs(context, signature, result, versions):
     _index_sports_outputs(context)
 
 
-def _finish_source_tool_sync(subsync, completed, source, srt_lang, hi, forced):
-    from api.subtitles.subtitles import postprocess_subtitles
-    from media_sources.indexer import index_and_notify_item
+def _prepare_source_tool_overwrite(staged_path):
+    if not sys.platform.startswith('win') and settings.general.chmod_enabled:
+        mode = int(settings.general.chmod, 8)
+        if mode:
+            os.chmod(staged_path, mode)
 
+
+def _finish_source_tool_sync(subsync, completed, source_tool, srt_lang, hi, forced, overwrite_version):
+    from api.subtitles.subtitles import postprocess_subtitles
+    from media_sources.indexer import index_and_notify_item, remember_single_language_upload
+
+    source = source_tool.source
+    sidecar = source_tool.sidecar
+    preserve_role = sidecar.versioned_role and completed.output_mode == OUTPUT_MODE_OVERWRITE
+    indexed_entry = None
     for output in completed.successful_results:
         subsync._log_sync_history(output, completed.output_mode, srt_lang, hi, forced, source=source)
-        postprocess_subtitles(output.output_path, source.path, 'source', None, source.item_id,
-                              source=source, reindex=False)
-    index_and_notify_item(source)
+        if not preserve_role:
+            postprocess_subtitles(output.output_path, source.path, 'source', None, source.item_id,
+                                  source=source, reindex=False)
+    if preserve_role and overwrite_version is not None:
+        indexed_entry = [sidecar.language, sidecar.path, overwrite_version[2], overwrite_version]
+        try:
+            with subtitle_write_locks(source.path, sidecar.path):
+                remember_single_language_upload(source, indexed_entry)
+        except Exception:
+            logging.warning('BAZARR could not retain the language of the synchronized subtitle', exc_info=True)
+    index_and_notify_item(source, uploaded_entry=indexed_entry)
 
 
 def _index_sports_outputs(context):
@@ -475,6 +497,7 @@ def sync_subtitles(video_path,
         if not use_subsync_threshold or (use_subsync_threshold and percent_score <= float(subsync_threshold)):
             subsync = SubSyncer()
             published_versions = {}
+            overwrite_version = None
             notify_publication = publication_callback(
                 'sports' if context is not None else source.publication_type if source is not None
                 else 'episode' if sonarr_episode_id is not None else 'movie',
@@ -515,6 +538,13 @@ def sync_subtitles(video_path,
             if source_tool is not None:
                 sync_kwargs.update(write_history=False, validate=source_tool.validate,
                                    path_publication_guard=source_tool.publication)
+                if source_tool.sidecar.versioned_role:
+                    def track_overwrite(version):
+                        nonlocal overwrite_version
+                        overwrite_version = version
+
+                    sync_kwargs.update(before_overwrite=_prepare_source_tool_overwrite,
+                                       on_overwrite_version=track_overwrite)
             if context is not None:
                 from sportarr.subtitles import candidate_signature
                 sports_signature = candidate_signature(context)
@@ -574,7 +604,8 @@ def sync_subtitles(video_path,
                     try:
                         completed = sync_result or getattr(subsync, 'sync_result', None)
                         if source_tool is not None and completed and completed.success:
-                            _finish_source_tool_sync(subsync, completed, source, srt_lang, hi, forced)
+                            _finish_source_tool_sync(subsync, completed, source_tool, srt_lang, hi, forced,
+                                                     overwrite_version)
                         if (context is not None and not callback and not sports_refresh_attempted
                                 and completed and completed.success):
                             try:
