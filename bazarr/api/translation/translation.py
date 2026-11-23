@@ -14,6 +14,7 @@ from subtitles.tools.translate.runtime.settings_service import (InvalidValuesErr
                                                                 TranslatorSettingsService)
 
 from ..utils import authenticate
+from ..password_confirm import require_password_confirmation
 from .guard import runtime_v2_only
 
 api_ns_translation = Namespace(
@@ -156,6 +157,25 @@ class TranslationConnection(Resource):
     def delete(self, connection_id):
         """Remove a connection and its secrets."""
         get_service().delete_connection(connection_id, request.args.get("expected_revision"))
+        return '', 204
+
+
+@api_ns_translation.route('translation/connections/<int:connection_id>/install')
+class TranslationLegacyInstall(Resource):
+    @runtime_v2_only
+    @authenticate
+    @require_password_confirmation
+    @refusal
+    def post(self, connection_id):
+        get_service().request_legacy_install(connection_id, _body())
+        return '', 204
+
+    @runtime_v2_only
+    @authenticate
+    @refusal
+    def delete(self, connection_id):
+        revision = TranslatorSettingsService._revision_arg(request.args.get("expected_revision"))
+        get_service().request_legacy_install(connection_id, {"expected_revision": revision}, decline=True)
         return '', 204
 
 

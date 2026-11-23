@@ -3777,6 +3777,7 @@ def _abandon_staged_release(state: dict[str, Any], plugin_id: str,
     installation["staged_path"] = None
     installation["staged_python_path"] = None
     installation["staged_manifest"] = None
+    installation.pop("migration_install", None)
     installation.pop("staged_supplied_by", None)
     _clear_staged_data(installation)
     # The restart a refresh asked for, to stop a revoked release, is still to come.
@@ -4100,6 +4101,9 @@ def _stage_validated(
     expected_installation: Any = _ANY_INSTALLATION,
     defer_active_data_copy: bool = False,
     expected_registration: Any = _UNSET,
+    stage_guard=None,
+    migration_install: dict | None = None,
+    review_pending: bool = False,
 ) -> dict[str, Any]:
     """Shared install core: prepare the release, smoke-test, record.
 
@@ -4136,6 +4140,8 @@ def _stage_validated(
 
     def check_catalog(state):
         _check_catalog_registration(state, source_id, expected_registration)
+        if stage_guard is not None:
+            stage_guard(state)
         current = (state.get("installations") or {}).get(validated.provider_id)
         if isinstance(current, dict) and current.get("translator_cleanup_pending"):
             raise ProviderHubInstallError("The translator removal is still being cleaned up. Retry the install.")
@@ -4306,6 +4312,10 @@ def _stage_validated(
                 source_id,
                 catalog_list,
             )
+            if review_pending:
+                installation["review_pending"] = True
+            if migration_install is not None:
+                installation["migration_install"] = migration_install
             if data_key:
                 installation["staged_data_key"] = data_key
                 installation["staged_data_from_active"] = data_from_active
@@ -4446,6 +4456,7 @@ def _discard_stopped_install(paths) -> None:
 def stage_install(
     manifest: dict[str, Any], install_timeout: float | None = None, checkpoint=None,
     source_id: str | None = None, catalog_list: str | None = None, *, expected_registration: Any = _UNSET,
+    stage_guard=None, migration_install: dict | None = None, review_pending: bool = False,
 ) -> dict[str, Any]:
     """Install ``manifest``, bound to the catalog entry Bazarr+ holds for it.
 
@@ -4507,6 +4518,9 @@ def stage_install(
             catalog_list=catalog_list,
             ready_release=ready_release,
             expected_registration=releases.catalog_registration(state, source_id),
+            stage_guard=stage_guard,
+            migration_install=migration_install,
+            review_pending=review_pending,
         )
     finally:
         _BUNDLE_MIRROR_CHANNEL.reset(token)
@@ -4873,6 +4887,8 @@ def check_install_consent(
 def install_catalog_entry(
     source_id: str, provider_id: str, version: str, checkpoint=None, entry_key: str | None = None,
     consent_digest: str | None = None, *, expected_registration: Any = _UNSET,
+    install_timeout: float | None = None, stage_guard=None, migration_install: dict | None = None,
+    review_pending: bool = False,
 ) -> dict[str, Any]:
     """Install the entry ``source_id`` lists for ``provider_id`` at ``version``.
 
@@ -4882,6 +4898,8 @@ def install_catalog_entry(
     """
     state = load_state()
     _check_catalog_registration(state, source_id, expected_registration)
+    if stage_guard is not None:
+        stage_guard(state)
     registration = releases.catalog_registration(state, source_id)
     registration_kwargs = {"expected_registration": registration} if registration is not None else {}
     _key, entry = _requested_entry(state, source_id, provider_id, version, entry_key=entry_key)
@@ -4897,9 +4915,18 @@ def install_catalog_entry(
         candidate = resolved or closure.Closure()
         if _closure_needs_consent(candidate) or _provider_replacement_delta(state, entry, candidate):
             raise ProviderHubConsentError(CONSENT_MISSING_REASON)
+    if stage_guard is not None:
+        # A guarded first-boot install is for one release, without staging a dependency first.
+        if resolved is None or len(resolved.members) != 1:
+            raise ProviderHubInstallError("This migration needs a standalone plugin release")
+        registration_kwargs.update(stage_guard=stage_guard, install_timeout=install_timeout,
+                                   migration_install=migration_install,
+                                   review_pending=review_pending)
     # The plugins it extends or needs are installed first, from the same source, by the same rules.
-    members = (_stage_closure_members(resolved, source_id, checkpoint, **registration_kwargs)
-               if resolved is not None else [])
+    members = (_stage_closure_members(
+        resolved, source_id, checkpoint,
+        **({"expected_registration": registration} if registration is not None else {}),
+    ) if resolved is not None and stage_guard is None else [])
     try:
         # An entry stored before the plugins list existed carries no list and came from providers.
         return stage_install(
@@ -5429,7 +5456,7 @@ def _same_staged_release(row: Any, expected: dict[str, Any]) -> bool:
             and all(row.get(key) == expected.get(key) for key in (
                 "staged_version", "staged_path", "staged_python_path", "staged_manifest", "staged_data_key",
                 "staged_supplied_by", "staged_data_rollback", "kind", "source_id", "origin", "catalog_list",
-                "trusted")))
+                "trusted", "migration_install")))
 
 
 def _staged_catalog_changed(state, row, stage) -> bool:
@@ -5651,6 +5678,13 @@ def activate_release(provider_id: str, *, at_boot: bool = False) -> Activation:
           or (installation.get("staged_data_rollback") and not _rollback_owner_recorded(staged_release))):
         refusal = "the staged release's catalog binding cannot be verified"
 
+    migration_install = installation.get("migration_install")
+    if migration_install is not None:
+        from subtitles.tools.translate.runtime.cached_install import authorized_stage
+
+        if not authorized_stage(state, installation, check_owner=True):
+            refusal = "the cached translator release or its migration authorization changed"
+
     with record_job(
         "activate",
         target_kind="provider",
@@ -5705,7 +5739,8 @@ def activate_release(provider_id: str, *, at_boot: bool = False) -> Activation:
             if (not _same_staged_release(row, installation)
                     or _release_slots(state, provider_id) != slots
                     or _staged_catalog_changed(state, row, staged_release)
-                    or revocation.lookup(_revocations(state), provider_id, target_version) is not None):
+                    or revocation.lookup(_revocations(state), provider_id, target_version) is not None
+                    or (migration_install is not None and not authorized_stage(state, row))):
                 # Replaced, removed, revoked or finished by someone else while it was being checked: theirs
                 # stands, and a revoked release is dropped by the next refresh.
                 return False
@@ -5718,6 +5753,7 @@ def activate_release(provider_id: str, *, at_boot: bool = False) -> Activation:
             row["staged_path"] = None
             row["staged_python_path"] = None
             row["staged_manifest"] = None
+            row.pop("migration_install", None)
             if data_key:
                 row["active_data_key"] = data_key
             else:

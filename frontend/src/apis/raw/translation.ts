@@ -60,6 +60,19 @@ class TranslationApi extends BaseApi {
     return response.data;
   }
 
+  async reviewLegacyInstall(id: number, revision: number, consent: string) {
+    await this.postRaw(`/connections/${id}/install`, {
+      expected_revision: revision,
+      consent,
+    });
+  }
+
+  async declineLegacyInstall(id: number, revision: number) {
+    await this.delete(`/connections/${id}/install`, undefined, {
+      expected_revision: revision,
+    });
+  }
+
   /** The revision is the one the caller loaded; the server refuses a removal made from an older view. */
   async deleteConnection(id: number, revision: number) {
     await this.delete(`/connections/${id}`, undefined, {

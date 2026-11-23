@@ -449,6 +449,11 @@ class TranslatorSettingsService:
         }
         if isinstance(description, str) and description.strip():
             view["description"] = description.strip()[:300]
+        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID and self._legacy:
+            from . import cached_install, runtime_v2_flag
+
+            if runtime_v2_flag() and (install := cached_install.view(store, instance)) is not None:
+                view["legacy_install"] = install
         return view
 
     @staticmethod
@@ -740,6 +745,28 @@ class TranslatorSettingsService:
             return undo
 
     # -------------------------------------------------------- connections
+    def request_legacy_install(self, connection_id: int, payload: Mapping[str, Any], *, decline: bool = False):
+        """Schedule a reviewed release for the next boot, or withdraw a pending install."""
+        from provider_hub.service import ProviderHubConsentError, ProviderHubInstallError
+        from .cached_install import request_install
+
+        allowed = {"expected_revision"} if decline else {"expected_revision", "consent"}
+        if payload.keys() - allowed:
+            raise ServiceError("Installing the translator uses the saved back end settings.")
+        digest = None if decline else payload.get("consent")
+        if not decline and (not isinstance(digest, str) or not digest):
+            raise ConsentRequiredError("Review the plugin permissions before installing it.")
+        expected = self._expected(payload, required=True)
+        row = self._connection(connection_id)
+        if row.revision != expected:
+            raise StaleRevisionError("The back end changed since it was loaded.", revision=row.revision)
+        try:
+            request_install(self._store, row, self._instance(row.instance_id), digest)
+        except ProviderHubConsentError as error:
+            raise ConsentRequiredError(str(error)) from error
+        except ProviderHubInstallError as error:
+            raise PluginUnavailableError(str(error)) from error
+
     def create_connection(self, instance_id: int, payload: Mapping[str, Any]) -> dict[str, Any]:
         instance = self._instance(instance_id)
         if legacy_engines.legacy_engine_for(instance.plugin_id) is not None:

@@ -97,6 +97,12 @@ export const InstallSummary: FunctionComponent<{
         ) : (
           <p className={styles.quiet}>Nothing is sent from this machine.</p>
         )}
+        {summary.configurable_destinations && (
+          <p className={styles.quiet}>
+            Some settings also let you specify an address. A new address needs
+            separate approval before it can be used.
+          </p>
+        )}
       </Section>
       <Section title="Programs and containers">
         {summary.binaries.length > 0 ? (

@@ -145,6 +145,71 @@ const editNames = () =>
     .getAllByRole("button", { name: /^Edit / })
     .map((item) => item.getAttribute("aria-label"));
 
+it("reviews the official plugin before scheduling a dormant connection", async () => {
+  state.instances = [
+    {
+      ...engine(),
+      configured: false,
+      plugin: null,
+      schema: null,
+      legacy_install: {
+        offer: {
+          plugin_id: "ai_translator",
+          name: "AI Subtitle Translator",
+          source: "official",
+          version: "2.2.0",
+        },
+        connections: [
+          {
+            id: 21,
+            revision: 3,
+            backend_type: "gemini",
+            pending: false,
+            can_install: true,
+            can_decline: false,
+          },
+        ],
+      },
+    },
+  ];
+  server.use(
+    consentHandler(),
+    http.post(
+      "/api/translation/connections/21/install",
+      async ({ request }) => {
+        record("post", "legacy-install", await request.json());
+        const install = state.instances[0].legacy_install!;
+        install.connections[0] = {
+          ...install.connections[0],
+          pending: true,
+          can_decline: true,
+        };
+        return new HttpResponse(null, { status: 204 });
+      },
+    ),
+  );
+  const user = userEvent.setup();
+  await showPage();
+  await user.click(
+    await screen.findByRole("button", { name: "Review install for Gemini" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Install AI Subtitle Translator?",
+  });
+  expect(calls).toEqual([]);
+  await agree(user, dialog);
+  expect(
+    await screen.findByText("Install approved. Restart Bazarr+ to continue."),
+  ).toBeInTheDocument();
+  expect(calls).toEqual([
+    {
+      method: "post",
+      path: "legacy-install",
+      body: { expected_revision: 3, consent: plainSummary.digest },
+    },
+  ]);
+});
+
 describe("Translation page, first run that fails half way", () => {
   it("keeps the panel and its error when the engine cannot be selected, and a retry only selects it", async () => {
     // A server that keeps what it is sent: the back end exists after the first request.

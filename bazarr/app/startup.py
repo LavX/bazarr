@@ -45,6 +45,16 @@ def prepare_database_and_plugins(app) -> bool:
             start_legacy_migration(defer_google=pending_google_release is not None)
     except Exception:  # pragma: no cover - keep the legacy fallback available after a failed import
         logger.error("Unable to import the legacy translator settings; the import will retry at startup")
+    else:
+        if getattr(settings.translator, "runtime_v2", False) is True:
+            try:
+                from app.database import database
+                from subtitles.tools.translate.runtime.cached_install import retry_at_boot
+                from subtitles.tools.translate.runtime.store import TranslatorStore
+
+                retry_at_boot(TranslatorStore(database), reconcile=start_legacy_migration)
+            except Exception:  # pragma: no cover - a failed install must not prevent startup
+                logger.error("Unable to reconcile the cached AI translator install")
     try:
         # A removal staged in the last run is finished by now: clear what the removed translators left.
         if getattr(settings.translator, "runtime_v2", False) is True:

@@ -47,6 +47,8 @@ export interface PluginConsentProps {
   onClosed?: () => void;
   /** The spending caps to show for an AI engine. Left out, no spending line is shown. */
   costCaps?: PluginCostCaps;
+  /** Use the same consent and password gate when an install belongs to another setting. */
+  onInstall?: (digest: string) => Promise<void>;
 }
 
 /** How a target is worded to the person: its own action, unless the caller said otherwise. */
@@ -74,6 +76,7 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   onDone,
   onClosed,
   costCaps,
+  onInstall,
 }) => {
   const client = useQueryClient();
   const runGated = useGatedAction();
@@ -128,6 +131,10 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
     setProblem("");
     const send = async () => {
       if (target.action === "install") {
+        if (onInstall) {
+          await onInstall(digest);
+          return;
+        }
         await install.mutateAsync({
           source: target.source,
           id: target.pluginId,

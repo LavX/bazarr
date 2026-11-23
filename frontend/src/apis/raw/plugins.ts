@@ -58,6 +58,7 @@ export interface PluginConsentSummary {
   external_requirements: string[];
   permissions: PluginPermission[];
   destinations: string[];
+  configurable_destinations?: boolean;
   binaries: PluginBinary[];
   download_size: number | null;
   memory_request: number | null;

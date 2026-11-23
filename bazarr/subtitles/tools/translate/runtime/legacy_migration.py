@@ -37,6 +37,8 @@ _RECEIPT_ID = 1
 _MIGRATION_LOCK = 0x7472616E736D6967
 _LEGACY_CREDENTIALS = {"openrouter": ("openrouter_api_key", "", "api_key"),
                        "gemini": ("gemini_keys", [], "api_keys")}
+LEGACY_ORIGINS = {"openrouter": "https://openrouter.ai:443",
+                  "gemini": "https://generativelanguage.googleapis.com:443"}
 TableTranslatorLegacyMigration = database_module.TableTranslatorLegacyMigration
 
 
@@ -67,13 +69,13 @@ def _legacy_connections(section) -> dict[str, LegacyConnection]:
         "openrouter": LegacyConnection(
             RETIRED_OPENROUTER_MODELS.get(openrouter_model, openrouter_model),
             {field: getattr(section, setting, default) for field, (setting, default) in _OPENROUTER_SETTINGS.items()},
-            "api_key", openrouter_key.strip(), openrouter_key, "https://openrouter.ai:443",
+            "api_key", openrouter_key.strip(), openrouter_key, LEGACY_ORIGINS["openrouter"],
         ),
         "gemini": LegacyConnection(
             CURRENT_GEMINI_DEFAULT_MODEL if gemini_model == RETIRED_GEMINI_DEFAULT_MODEL else gemini_model,
             # The Gemini backend itself runs one batch at a time.
             {"batch_size": 300},
-            "api_keys", json.dumps(keys) if keys else "", gemini_keys, "https://generativelanguage.googleapis.com:443",
+            "api_keys", json.dumps(keys) if keys else "", gemini_keys, LEGACY_ORIGINS["gemini"],
         ),
     }
 
@@ -111,13 +113,15 @@ def _verified_scope(schema, settings, legacy):
                     for item in schema.fields))
 
 
-def _fits_connection(store, row, schema, settings, host, *, credential=None):
+def _fits_connection(store, row, schema, settings, host, *, credential=None, pending=None):
     owner = (CONNECTION, row.id)
     known = {item["key"] for item in schema.fields if not is_secret_field(item)} - HOST_KEYS
     values = {name: value for name, value in settings.items() if name in known}
     destinations = effective_destinations(schema, settings)
     held = {name for name, status in store.secret_summary(owner, destinations).items()
             if not status["stale"] and not status.get("decrypt_failed")}
+    if pending is not None:
+        held.add(pending)
     exclude = ()
     if credential is not None:
         name, value = credential
@@ -308,6 +312,19 @@ def pending_secret_field(store, row) -> str | None:
             or not _owns_ai(receipt, store.get_instance(row.instance_id, fresh=True))):
         return None
     return _LEGACY_CREDENTIALS[row.backend_type][2]
+
+
+def owned_ai_connections(store, instance):
+    """Read install demand only for connections that still belong to the migration."""
+    entry = store.session.get(TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True)
+    if entry is None:
+        return []
+    receipt = json.loads(entry.receipt)
+    if not _owns_ai(receipt, instance):
+        return []
+    return [row for row in store.list_connections(instance.id)
+            if (record := receipt["connections"].get(row.backend_type))
+            and not record.get("retired") and _owns_connection(record, row, instance.id, row.backend_type)]
 
 
 def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: bytes, schema_lookup=_official_schema,
