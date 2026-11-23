@@ -361,9 +361,14 @@ class TranslatorStore:
         The pointers that named it are saved first. If that write fails nothing has been deleted, and if
         the delete fails afterwards the only loss is a pointer that was reset anyway.
         """
-        self._require_instance(instance_id)
+        instance = self._require_instance(instance_id)
+        legacy_owner = ((instance.id, instance.created_at.isoformat())
+                        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID else None)
         change = self.release_pointers({instance_id}, why="removed")
         self._delete_instance_rows(instance_id)
+        if legacy_owner is not None:
+            from .legacy_migration import retire_legacy_credentials
+            retire_legacy_credentials(self, engine=legacy_owner)
         return change
 
     def _delete_instance_rows(self, instance_id: int) -> None:
@@ -436,8 +441,8 @@ class TranslatorStore:
                           settings: Mapping[str, Any] | None = None, settings_version: int | None = None,
                           plugin_version: str | None = None, price_input_per_million: float | None = None,
                           price_output_per_million: float | None = None, enabled: bool | None = None,
-                          expected_revision: int | None = None) -> SaveResult:
-        """Change a connection and bump its own revision. Never touches the instance's revision."""
+                          expected_revision: int | None = None, preserve_secrets: bool = False) -> SaveResult:
+        """Change a connection and bump its own revision. Legacy reconciliation preserves stored secrets."""
         connection = self._require_connection(connection_id)
         if expected_revision is not None and connection.revision != expected_revision:
             raise StaleRevisionError("the back end changed since it was loaded", connection.revision)
@@ -470,9 +475,10 @@ class TranslatorStore:
             if enabled is not None:
                 connection.enabled = 1 if enabled else 0
             connection.updated_at = datetime.now()
-            if settings is not None:
+            if settings is not None and not preserve_secrets:
                 self._drop_undeclared_secrets((CONNECTION, connection_id), schema)
-            connection.awaiting_secrets = 1 if self._stale_secrets((CONNECTION, connection_id), after) else 0
+            waiting = self._stale_secrets((CONNECTION, connection_id), after)
+            connection.awaiting_secrets = int(waiting or (preserve_secrets and connection.awaiting_secrets))
         return SaveResult(self._require_instance(connection.instance_id).revision,
                           added_destinations(before, after), bool(connection.awaiting_secrets))
 
@@ -728,11 +734,12 @@ class TranslatorStore:
     def apply_plugin_update(self, plugin_id: str, new_schema: Callable[[str, Any], DestinationSchema],
                             new_settings: Callable[[str, Any], Mapping[str, Any] | None] | None = None,
                             plugin_version: str | None = None, settings_version: int | None = None,
-                            skip: Iterable[Owner] = ()) -> list[Owner]:
+                            skip: Iterable[Owner] = (), awaiting: Iterable[Owner] = ()) -> list[Owner]:
         """Record an activated update: store migrated settings and mark owners whose secrets no longer apply.
 
         Owners in ``skip`` are left exactly as they were (the caller found their settings do not fit the new
         release and holds them back separately).
+        Owners in ``awaiting`` still need a credential after the release becomes active.
 
         Returns the owners now awaiting their secrets. Secrets stay stored under the destinations they
         were entered with, so a rollback finds them.
@@ -742,6 +749,7 @@ class TranslatorStore:
         # committed, so a secret moved here is masked in the very next log line.
         with self.transaction():
             skipped = set(skip)
+            missing = set(awaiting)
             for kind, row in self._owners_of_plugin(plugin_id):
                 if (kind, row.id) in skipped:
                     continue
@@ -759,8 +767,12 @@ class TranslatorStore:
                     row.plugin_version = plugin_version
                 if settings_version is not None:
                     row.settings_version = settings_version
-                if self._refresh_awaiting((kind, row.id), effective_destinations(new_schema(kind, row),
-                                                                                  self.settings_of(row))):
+                owner = kind, row.id
+                if owner in missing:
+                    row.awaiting_secrets = 1
+                    waiting.append(owner)
+                elif self._refresh_awaiting(owner, effective_destinations(new_schema(kind, row),
+                                                                         self.settings_of(row))):
                     waiting.append((kind, row.id))
         return waiting
 

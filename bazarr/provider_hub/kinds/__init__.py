@@ -78,15 +78,15 @@ class Kind:
         """Delete what an earlier removal kept of this plugin, because the plugin about to be installed under the
         same id is not the one it was kept for."""
 
-    def after_removed(self, plugin_id: str, keep_data: bool = False) -> None:
+    def after_removed(self, plugin_id: str, keep_data: bool = False) -> bool | None:
         """This plugin's removal has been saved. The place for cleanup that cannot be undone.
 
         ``keep_data`` is the person's answer to what happens to what the plugin stored: True keeps its saved
         settings and its data folder, so installing it again finds them, and False deletes them.
 
         ``on_removed`` runs before the removal is saved and may be rolled back by a failure; anything
-        that deletes data belongs here instead. It cannot veto the removal, so it reports problems by
-        logging them.
+        that deletes data belongs here instead. It cannot veto the removal, so it logs problems. A kind
+        with durable removal cleanup returns False when it needs the Hub to retry.
         """
 
     def on_activated(self, plugin_id: str, previous_manifest: dict[str, Any] | None,
@@ -143,7 +143,7 @@ class Kind:
         raise ManifestValidationError(f"this Bazarr+ does not install {self.name} plugins")
 
     def smoke_test(self, validated: "ValidatedManifest", bundle_path, python_path,
-                   timeout: float | None = None) -> None:
+                   timeout: float | None = None, *, data_dir=None) -> None:
         """Start the staged plugin once to prove it loads. The default has nothing to start.
 
         The core calls this hook when it stages a release, activates a staged release, repairs an
@@ -151,6 +151,11 @@ class Kind:
         that runs on a time budget has left for the check. The subtitle provider kind runs the worker
         health check; a kind with nothing to start keeps this version.
         """
+
+
+    def settle_data(self, plugin_id: str, timeout: float) -> bool:
+        """Wait for the plugin's workers to stop writing to its active data folder."""
+        return True
 
 
 _KINDS: dict[str, Kind] = {}

@@ -1382,6 +1382,15 @@ class TableTranslatorSecret(Base):
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 
+class TableTranslatorLegacyMigration(Base):
+    """One upgrade receipt, committed together with the engine and connection rows it owns."""
+
+    __tablename__ = 'translator_legacy_migration'
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=False)
+    receipt = mapped_column(Text, nullable=False)
+
+
 class TableTranslatorJob(Base):
     """One translation of a source subtitle into a target, from the request to its end.
 
@@ -1591,6 +1600,7 @@ MIGRATION_ONLY_TABLES = frozenset({
     TableTranslatorEngineInstance.__tablename__,
     TableTranslatorConnection.__tablename__,
     TableTranslatorSecret.__tablename__,
+    TableTranslatorLegacyMigration.__tablename__,
     TableTranslatorJob.__tablename__,
     TableTranslatorCheckpoint.__tablename__,
     TableTranslationHistory.__tablename__,
