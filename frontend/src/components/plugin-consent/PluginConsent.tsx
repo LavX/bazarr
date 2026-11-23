@@ -180,6 +180,19 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
     setProblem("");
     let rollbackResult: PluginRollbackResult | undefined;
     const send = async () => {
+      if (target.action === "rollback") {
+        rollbackResult = await rollback.mutateAsync({
+          id: target.pluginId,
+          version: rollbackPreview!.previous_version!,
+          // eslint-disable-next-line camelcase -- API transport field.
+          confirmation_identity: rollbackPreview!.confirmation_identity!,
+          ...(digest ? { consent: digest } : {}),
+        });
+        return;
+      }
+      if (!digest) {
+        throw new Error("Review the consent before confirming.");
+      }
       if (target.action === "install") {
         if (onInstall) {
           await onInstall(digest);
@@ -190,14 +203,6 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
           id: target.pluginId,
           version: target.version,
           consent: digest,
-        });
-      } else if (target.action === "rollback") {
-        rollbackResult = await rollback.mutateAsync({
-          id: target.pluginId,
-          version: rollbackPreview!.previous_version!,
-          // eslint-disable-next-line camelcase -- API transport field.
-          confirmation_identity: rollbackPreview!.confirmation_identity!,
-          ...(digest ? { consent: digest } : {}),
         });
       } else {
         await applyUpdate.mutateAsync({ id: target.pluginId, consent: digest });

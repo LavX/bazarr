@@ -15,7 +15,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import releases
-from .kinds import SUBTITLE_PROVIDER, kind_of
+from .kinds import SUBTITLE_PROVIDER, TRANSLATOR, kind_of
 
 
 OFFICIAL_CATALOG_SOURCE_ID = "official"
@@ -1001,7 +1001,7 @@ def running_installations(
     the non-pending rows would let a provider be admitted on a
     settings-section credential that never reaches its worker config.
     Defaults to subtitle providers; ``kind=None`` returns every kind."""
-    from .release_settings import provider_restore_pending
+    from .release_settings import PENDING_HOOK, provider_restore_pending
 
     data = load_state(path)
     installations = []
@@ -1011,7 +1011,8 @@ def running_installations(
         if kind is not None and kind_of(item) != kind:
             continue
         # A plugin held back at boot because what it relies on is not running does not run.
-        if not item.get("active_version") or item.get("blocked") or provider_restore_pending(item):
+        if (not item.get("active_version") or item.get("blocked") or provider_restore_pending(item)
+                or (kind_of(item) == TRANSLATOR and item.get(PENDING_HOOK))):
             continue
         # A removal that waits for no restart was detached while Bazarr+ ran: its row stays until its calls are
         # done, and nothing reads it as running.

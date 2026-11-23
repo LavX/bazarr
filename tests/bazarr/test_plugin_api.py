@@ -826,6 +826,7 @@ def test_the_rollback_listing_is_lightweight_but_preview_and_submit_verify_the_r
 
 
 def test_rollback_carries_signed_seed_provenance_through_restart(client, rollback_store, monkeypatch):
+    from app.config import settings
     from provider_hub import releases, seed, service, state, state_store
     from provider_hub.kinds import ATTACH_ON_RESTART
     from provider_hub.kinds.subtitle_provider import SUBTITLE_PROVIDER_KIND
@@ -844,7 +845,8 @@ def test_rollback_carries_signed_seed_provenance_through_restart(client, rollbac
     monkeypatch.setattr(seed, "resolve_paths", verified_paths)
     monkeypatch.setattr(seed, "startup_disabled", lambda: False)
     monkeypatch.setattr(seed, "signed_provider_ids", lambda: {plugin_id})
-    monkeypatch.setattr(service, "_startup_enabled_providers", lambda: [plugin_id])
+    monkeypatch.setattr(settings.general, "enabled_providers", [plugin_id])
+    monkeypatch.setattr(settings.general, "disabled_providers", [plugin_id])
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "smoke_test", lambda *_args, **_kwargs: None)
 
@@ -856,6 +858,36 @@ def test_rollback_carries_signed_seed_provenance_through_restart(client, rollbac
     [active] = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
     assert active.id == retained.id and active.signed_seed
     assert calls and all(calls)
+    assert settings.general.disabled_providers == [plugin_id]
+
+
+def test_later_seed_startup_keeps_an_explicit_provider_rollback(client, rollback_store, monkeypatch):
+    from app.config import settings
+    from provider_hub import seed, service, state
+    from provider_hub.kinds import ATTACH_ON_RESTART
+    from provider_hub.kinds.subtitle_provider import SUBTITLE_PROVIDER_KIND
+
+    plugin_id = "providerhub"
+    rollback_store(plugin_id)
+    monkeypatch.setattr(settings.general, "enabled_providers", [plugin_id])
+    monkeypatch.setattr(settings.general, "disabled_providers", [])
+    monkeypatch.setattr(seed, "startup_disabled", lambda: False)
+    monkeypatch.setattr(seed, "signed_provider_ids", lambda: {plugin_id})
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "smoke_test", lambda *_args, **_kwargs: None)
+    selected = []
+    monkeypatch.setattr(seed, "select_release", lambda _root, provider, **_options: selected.append(provider))
+
+    assert service.stage_enabled_providers_from_seed() == []
+    assert selected == [plugin_id]
+    response = _rollback(client, plugin_id)
+    assert response.status_code == 200 and response.json["status"] == service.ACTIVATION_WAITING
+    assert service.activate_staged_installations() == [plugin_id]
+
+    assert service.stage_enabled_providers_from_seed() == []
+    assert selected == [plugin_id]
+    row = state.load_state()["installations"][plugin_id]
+    assert row["active_version"] == "1.0.0" and not row.get("staged_version")
 
 
 @pytest.mark.parametrize("reason", ["staged", "source", "revoked", "files", "dependent", "supplier"])

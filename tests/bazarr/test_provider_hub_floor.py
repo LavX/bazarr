@@ -1928,7 +1928,8 @@ def test_google_rollback_survives_two_ordinary_application_startups(
     # staging, worker smoke tests and activation remain the ordinary production path.
     inventory = []
 
-    def seed_inventory(wanted_id, _revocations, exact_version=None, requested=None):
+    def seed_inventory(wanted_id, _revocations, exact_version=None, requested=None, *, require_signed=False):
+        assert not require_signed
         return [release for release in inventory if release.manifest.provider_id == wanted_id
                 and (exact_version is None or release.manifest.version == exact_version)
                 and (requested is None or seed._same_manifest(release.manifest.raw, requested))]

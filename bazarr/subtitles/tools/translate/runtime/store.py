@@ -179,10 +179,11 @@ def default_plugin_active(plugin_id: str) -> bool:
     """True when the plugin is installed with a running release and is switched on."""
     from provider_hub import state as hub_state
     from provider_hub.kinds import UnknownKindError, get_kind, kind_of
+    from provider_hub.release_settings import PENDING_HOOK
 
     item = (hub_state.load_state().get("installations") or {}).get(plugin_id)
     if (not isinstance(item, dict) or not item.get("active_version") or item.get("state") == "removed"
-            or item.get("blocked")):
+            or item.get("blocked") or item.get(PENDING_HOOK)):
         return False
     try:
         return bool(get_kind(kind_of(item)).is_enabled(item))

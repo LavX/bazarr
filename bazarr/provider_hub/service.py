@@ -1367,6 +1367,8 @@ def stage_enabled_providers_from_seed() -> list[str]:
             active = _release_slots(state, provider_id).get(releases.ACTIVE)
             if not _active_release_owned(state, existing, active):
                 continue
+            if _seed_rollback_held(existing, active, _PROVIDER_SEED_ROLLBACK):
+                continue
         kept = (state.get("kept_data") or {}).get(provider_id)
         if kept is not None and not _owned_kept_data(state, kept, source_id, SUBTITLE_PROVIDER, "catalog"):
             continue
@@ -4085,6 +4087,7 @@ def _staged_installation(
         "active_path": existing.get("active_path"),
         **({"active_data_key": existing["active_data_key"]} if existing.get("active_data_key") else {}),
         **({"google_seed_rollback": existing["google_seed_rollback"]} if existing.get("google_seed_rollback") else {}),
+        **({_PROVIDER_SEED_ROLLBACK: existing[_PROVIDER_SEED_ROLLBACK]} if existing.get(_PROVIDER_SEED_ROLLBACK) else {}),
         **({_PENDING_ROLLBACK_HOOK: existing[_PENDING_ROLLBACK_HOOK]} if _PENDING_ROLLBACK_HOOK in existing else {}),
         **({release_settings.RETAINED: existing[release_settings.RETAINED]} if release_settings.RETAINED in existing else {}),
         **({releases.ACTIVE_SIGNED_SEED: True} if existing.get(releases.ACTIVE_SIGNED_SEED) is True else {}),
@@ -4713,7 +4716,8 @@ def activate_google_seed() -> bool:
         return False
 
     config = _running_release_candidate(existing, kind)
-    if config is not None and _google_rollback_held(existing, _release_slots(state, plugin_id).get(releases.ACTIVE)):
+    if config is not None and _seed_rollback_held(existing, _release_slots(state, plugin_id).get(releases.ACTIVE),
+                                                  "google_seed_rollback"):
         # Reverify the exact restored release, whether it lives in config or in the image.
         restored = seed.select_release(
             provider_hub_dir(), plugin_id, config_candidate=config, requested=config[0].raw,
@@ -5827,7 +5831,7 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
     if not at_boot and not live and refusal is None:
         return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version)
     if installation.get(releases.STAGED_SIGNED_SEED) is True:
-        if provider_id not in _startup_enabled_providers():
+        if not rollback and provider_id not in _startup_enabled_providers():
             return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version,
                               "Catalog-default activation is waiting for the provider to be enabled")
         if seed.startup_disabled() or seed.signed_provider_ids() is None:
@@ -6037,7 +6041,8 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
             row.pop("needs_repair", None)
             row["activated_at"] = utcnow_iso()
             if reconcile_after_commit:
-                identity = _rollback_artifact_identity(row, staged_release)
+                identity = _rollback_artifact_identity(row, staged_release,
+                                                       file_backed=not isinstance(state, releases.StateDocument))
                 row[_PENDING_ROLLBACK_HOOK] = {"identity": identity, "previous_manifest": previous_manifest}
                 if retained_owner_settings is not None:
                     row[_PENDING_ROLLBACK_HOOK]["settings_copy"] = retained_owner_settings
@@ -6050,6 +6055,11 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
                     row["google_seed_rollback"] = identity
                 else:
                     row.pop("google_seed_rollback", None)
+            if kind_of(row) == SUBTITLE_PROVIDER:
+                if rollback:
+                    row[_PROVIDER_SEED_ROLLBACK] = identity
+                else:
+                    row.pop(_PROVIDER_SEED_ROLLBACK, None)
             if (isinstance(state, releases.StateDocument) and staged_release is not None
                     and (not same_owner or staged_release.catalog_registration != active_release.catalog_registration)):
                 # Matching files can belong to another registration or predate registration records.
@@ -6182,6 +6192,7 @@ _ROLLBACK_STAGED_FIELDS = (releases.STAGED_ROLLBACK, "staged_version", "staged_p
                            releases.STAGED_SIGNED_SEED)
 _ROLLBACK_CHANGED = "The previous release changed; review the rollback again"
 _PENDING_ROLLBACK_HOOK = release_settings.PENDING_HOOK
+_PROVIDER_SEED_ROLLBACK = "provider_seed_rollback"
 _ACTIVATION_HOOK_ERROR = "Its saved settings could not be brought up to date with this version."
 
 
@@ -6201,20 +6212,21 @@ def _rollback_release_identity(release: releases.Release, *, legacy_env=_UNSET) 
                            release.catalog_registration, release.data_key))
 
 
-def _rollback_artifact_identity(row, slot: releases.SlotIdentity | None) -> str | None:
+def _rollback_artifact_identity(row, slot: releases.SlotIdentity | None, *, file_backed=False) -> str | None:
+    active = [row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS if key != "python_path"]
     if slot is None:
-        return None
+        return _rollback_hash(("file", row.get("activated_at"), active)) if file_backed else None
     # Repair can repoint the interpreter without replacing the release or its data.
     return _rollback_hash((slot.id, slot.created_at, slot.source_id, slot.origin, slot.catalog_registration,
-                           slot.bundle_digest, row.get("activated_at"),
-                           [row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS if key != "python_path"]))
+                           slot.bundle_digest, row.get("activated_at"), active))
 
 
-def _google_rollback_held(row, slot: releases.SlotIdentity | None) -> bool:
-    marker = row.get("google_seed_rollback")
+def _seed_rollback_held(row, slot: releases.SlotIdentity | None, field: str) -> bool:
+    marker = row.get(field)
     return bool(slot is not None and marker and (
         marker == _rollback_artifact_identity(row, slot)
-        or marker == _rollback_hash(tuple(row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS))))
+        or (field == "google_seed_rollback"
+            and marker == _rollback_hash(tuple(row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS)))))
 
 
 def _finish_rollback_activation(state, provider_id: str, *, just_promoted=False) -> None:
@@ -6225,7 +6237,8 @@ def _finish_rollback_activation(state, provider_id: str, *, just_promoted=False)
         marker = row.get(_PENDING_ROLLBACK_HOOK)
         if not isinstance(marker, dict):
             return None
-        identity = _rollback_artifact_identity(row, _release_slots(document, provider_id).get(releases.ACTIVE))
+        identity = _rollback_artifact_identity(row, _release_slots(document, provider_id).get(releases.ACTIVE),
+                                               file_backed=not isinstance(document, releases.StateDocument))
         return row if identity and marker.get("identity") == identity else None
 
     row = pending_row(state)
@@ -7031,7 +7044,7 @@ def _repair_environment(provider_id: str, row, deadline: float, checkpoint=None)
                 return {}
             if provider_id == seed.GOOGLE_PLUGIN_ID:
                 slot = _release_slots(state, provider_id).get(releases.ACTIVE)
-                if _google_rollback_held(current, slot):
+                if _seed_rollback_held(current, slot, "google_seed_rollback"):
                     current["google_seed_rollback"] = _rollback_artifact_identity(current, slot)
             current["python_path"] = str(python_path)
             if current.pop("needs_repair", None):
