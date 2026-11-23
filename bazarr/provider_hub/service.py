@@ -902,6 +902,7 @@ class _OfficialAncestry:
         self._heads_read = False
         self._heads_failure: str | None = None
         self._noted_refs: dict[str, str] | None = None
+        self._checked_commits: set[str] = set()
 
     def note_advertisement(self, owner: str, repo: str, refs: dict[str, str]) -> None:
         """Keep a successfully parsed advertisement of the official catalog
@@ -970,6 +971,7 @@ class _OfficialAncestry:
         if not _is_commit_sha(commit):
             return False, "unknown commit"
         commit = commit.lower()
+        self._checked_commits.add(commit)
         self._read_heads()
         if self._heads_failure:
             return None, self._heads_failure
@@ -996,6 +998,11 @@ class _OfficialAncestry:
         if "unknown" in answers.values():
             return False, "unknown commit"
         return False, "outside main and beta"
+
+    def check_if_unchecked(self, commit: str) -> None:
+        """Look up ancestry evidence only if this refresh has not tried this commit."""
+        if commit.lower() not in self._checked_commits:
+            self.check(commit)
 
 
 def _official_active_commit(state: dict[str, Any], provider_id: str, row: dict[str, Any]) -> str | None:
@@ -3907,10 +3914,10 @@ def _hold_revoked_installations(state: dict[str, Any], ancestry: _OfficialAncest
     if _drop_revoked_staged(state, revocations) and ancestry is not None:
         for provider_id, row in installations.items():
             if isinstance(row, dict) and row.get(releases.FAIL_STAGED):
-                # The trust recheck saw the stage. Refresh the surviving release's own evidence for aliases.
+                # The trust recheck may only have seen the stage. Check the survivor's evidence for aliases.
                 commit = _official_active_commit(state, provider_id, row)
                 if commit:
-                    ancestry.check(commit)
+                    ancestry.check_if_unchecked(commit)
     _mark_revoked_installations(installations, revocations)
 
 
