@@ -1963,7 +1963,7 @@ def test_a_live_rollback_conflict_discards_its_stage(client, rollback_store, mon
 
 @pytest.mark.parametrize("secret_case", ["retained", "cleared", "retyped"])
 def test_translator_rollback_restores_only_surviving_declared_owners(
-        client, rollback_store, hub_engine, monkeypatch, secret_case):
+        client, rollback_store, hub_engine, monkeypatch, secret_case):  # noqa: F811
     from app.config import settings
     from app.database import Base, TableTranslatorConnection, TableTranslatorEngineInstance, TableTranslatorSecret
     from provider_hub import service, state
