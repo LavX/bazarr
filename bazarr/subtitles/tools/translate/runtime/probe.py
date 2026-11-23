@@ -24,6 +24,7 @@ from typing import Any, Mapping
 from provider_hub.runtime.errors import RequestError
 
 from . import wire, workers
+from .failure import AttemptFailure
 from .host_calls import ProbeUsage
 from .settings_service import OPEN_TEST, UNFINISHED_TEST, ProbeRequest
 
@@ -74,19 +75,18 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
     try:
         outcome = port.call(request.plugin_id, workers.TEST_OP, {"config": config}, dict(request.secrets),
                             timeout=request.timeout_seconds, context=meter)
+        value = None if meter.refused_before_send else wire.unwrap(outcome.result, outcome.data)
     except workers.NotSent as refused:
         if refused.code == "unverified_limit" and refused.retry_after:
             minutes = max(1, round(refused.retry_after / 60))
             return {"ok": False, "sent": False, "message": PAUSED_TEST.format(minutes=minutes)}
         return {"ok": False, "sent": False, "message": BUSY_TEST if refused.busy else UNSTARTED_TEST}
-    except RequestError as error:
+    except (RequestError, AttemptFailure) as error:
         if not meter.refused_before_send:
             if not meter.reported or meter.hold is not None:
                 raise
             logger.debug("The connection test ended after reporting usage: %s", type(error).__name__)
         value = {"ok": False, "message": UNFINISHED_TEST}
-    else:
-        value = None if meter.refused_before_send else wire.unwrap(outcome.result, outcome.data)
     if meter.refused_before_send:
         return {"ok": False, "sent": False, "cost_refused": True,
                 "message": "The connection test's cost budget does not cover this request."}

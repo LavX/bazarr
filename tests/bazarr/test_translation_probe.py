@@ -270,10 +270,11 @@ def test_a_plugin_with_no_worker_to_start_is_not_sent():
 
 @pytest.mark.parametrize("scenario", ["free", "priced", "over_budget", "cancelled", "unsettled",
                                        "failed_after_usage", "cancelled_after_usage", "timed_out_after_usage",
-                                       "invalid_reply"])
+                                       "invalid_reply", "undecodable_reply"])
 def test_the_short_worker_reports_usage_inside_the_saved_test_reservation(app_service, scenario):
     from app.database import TableTranslationBudget, TableTranslationUsage
     from provider_hub.runtime.errors import HostCallError, RequestCancelled, RequestFailed, RequestTimeout
+    from subtitles.tools.translate.runtime import wire
     from subtitles.tools.translate.runtime.host_calls import reserve, usage
 
     class Metered(_Pool):
@@ -297,6 +298,8 @@ def test_the_short_worker_reports_usage_inside_the_saved_test_reservation(app_se
                 raise terminal_errors[scenario](f"provider reply failed near {KEY}")
             if scenario == "invalid_reply":
                 return SimpleNamespace(result=[], data=b"")
+            if scenario == "undecodable_reply":
+                return SimpleNamespace(result={wire.IN_DATA_KEY: True}, data=b"\xff")
             return SimpleNamespace(result={"ok": scenario != "unsettled"}, data=b"")
 
     service = app_service.service
@@ -318,7 +321,7 @@ def test_the_short_worker_reports_usage_inside_the_saved_test_reservation(app_se
             assert result["ok"] and (row.input_tokens, row.output_tokens, row.actual_micros) == (24, 0, 8)
         elif scenario == "over_budget":
             assert result["outcome"] == "refused" and row.actual_micros == 0
-        elif scenario.endswith("_after_usage") or scenario == "invalid_reply":
+        elif scenario.endswith("_after_usage") or scenario in {"invalid_reply", "undecodable_reply"}:
             assert result["outcome"] == "failed" and KEY not in result["message"]
             assert (row.input_tokens, row.output_tokens, row.actual_micros) == (24, 0, 8)
         else:
