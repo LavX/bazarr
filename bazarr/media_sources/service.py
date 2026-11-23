@@ -11,7 +11,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.database import get_audio_profile_languages, get_profiles_list
 from app.get_providers import get_providers
@@ -20,8 +20,8 @@ from subtitles.indexer.missing_refresh import queue_missing_subtitles_recalculat
 
 from . import identity, paths, repository
 from .analysis import indexed_local_content_stamp, index_matches_file, local_content_stamp, local_stat, source_search_probes
-from .context import SourceItemGone, resolve_item, resolve_same_item
-from .db import source_transaction
+from .context import SourceItemGone, resolve_item, resolve_same_item, source_item_publication
+from .db import postgres_lock_unavailable, source_transaction
 from .history import history_log_source
 from .indexer import index_and_notify_item, index_item
 from .kinds import UnknownSourceKind, get_kind
@@ -581,11 +581,13 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
         from subtitles.download import _get_language_obj
 
         failed -= {_language_code(*entry) for entry in languages if deferred & _get_language_obj(entry)}
-    if failed and local_content_stamp(context.path) == stamp and not arr_claim_blocks_wanted(wanted_source):
-        with source_transaction() as connection:
-            current = connection.execute(wanted_items(*items.c, profile_id=context.profile_id).where(
-                *same_row, items.c.source_id == context.source_id, items.c.library_id == context.library_id,
-                items.c.path == context.path).with_for_update(of=items)).first()
+    if not failed or local_content_stamp(context.path) != stamp or arr_claim_blocks_wanted(wanted_source):
+        return
+    try:
+        with source_item_publication(wanted_source) as (owner, connection):
+            if owner is None or owner.profile_id != context.profile_id:
+                return
+            current = connection.execute(wanted_items(*items.c, profile_id=context.profile_id).where(*same_row)).first()
             if current is None:
                 return
             failed &= {_language_code(*entry) for entry in wanted_missing_language_candidates(current, context.profile_id)}
@@ -594,6 +596,10 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
                 for language in sorted(failed):
                     attempts = updateFailedAttempts(language, attempts)
                 repository.set_failed_attempts(item_id, attempts, connection)
+    except OperationalError as error:
+        # A busy profile or owner is not a failed provider search under the current policy.
+        if not postgres_lock_unavailable(error):
+            raise
 
 
 def _download_source_subtitles(context, item, languages, job_id, *, translation_gate=True, wanted_stamp=None,

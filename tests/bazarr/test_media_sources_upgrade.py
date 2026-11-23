@@ -827,7 +827,7 @@ def test_source_upgrade_rechecks_registered_filesystem_claims_after_writer_admis
     from app.config import settings
     from app.database import TableArrInstances, TableMovies
     from media_sources import indexer, repository
-    from subtitles import upgrade
+    from subtitles import download, upgrade
     from subtitles.tools.subsync_engines import engine_output_path
     from utilities.path_mappings import path_mappings
 
@@ -946,7 +946,12 @@ def test_source_upgrade_rechecks_registered_filesystem_claims_after_writer_admis
     if outcome == 'rollback':
         sa.event.listen(engine, 'commit', discard_at_commit)
     try:
-        upgrade.upgrade_source_subtitles(job_id=10)
+        expected = (pytest.raises(download.SourceUpgradeHistoryFailed, match='Unable to commit the upgraded subtitle')
+                    if outcome == 'rollback' else nullcontext())
+        with expected as failure:
+            upgrade.upgrade_source_subtitles(job_id=10)
+        if outcome == 'rollback':
+            assert failure.value.reason == 'save_failed'
     finally:
         if outcome == 'rollback':
             sa.event.remove(engine, 'commit', discard_at_commit)
