@@ -337,7 +337,10 @@ export function useRemoveMediaSource() {
       ),
     onSuccess: async (_, { source, library }) => {
       await Promise.all([
-        refreshMediaSources(client, sportsRemovalScope(client, source, library)),
+        refreshMediaSources(
+          client,
+          sportsRemovalScope(client, source, library),
+        ),
         invalidateSourceHistory(client),
       ]);
     },

@@ -244,6 +244,9 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
             owned = set()
             paths = chain(source_paths, self._mapped_registry_paths(registry_rows, mappings))
             for path in paths:
+                # The preliminary ownership map also excludes non-file scanner placeholders.
+                if not os.path.isabs(path):
+                    continue
                 # A regular path can become an alias to any stem within one timestamp tick.
                 canonical = resolve(path)
                 for directory, stem, _ in _subtitle_owner_claims(

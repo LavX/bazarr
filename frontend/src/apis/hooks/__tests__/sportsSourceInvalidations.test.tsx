@@ -775,6 +775,24 @@ it.each(["jellyfin", "emby"] as const)(
       },
     ];
     client.setQueryData(removedHistory, { data: [], total: 0 });
+    const movieHistory = [QueryKeys.Movies, QueryKeys.History, false];
+    const episodeHistory = [
+      QueryKeys.Series,
+      QueryKeys.Episodes,
+      QueryKeys.History,
+      false,
+    ];
+    const retainedHistory = [movieHistory, episodeHistory].flatMap((key) => [
+      [...key, sourceScope],
+      [...key, { includeSources: true, sourceKeys: ["source:removed"] }],
+    ]);
+    const nativeHistory = [movieHistory, episodeHistory].map((key) => [
+      ...key,
+      { includeSources: false },
+    ]);
+    for (const key of [...retainedHistory, ...nativeHistory]) {
+      client.setQueryData(key, { data: [], total: 0 });
+    }
     let removed = false;
     let reads = 0;
     server.use(
@@ -839,10 +857,10 @@ it.each(["jellyfin", "emby"] as const)(
       }),
     );
     expect(reads).toBe(2);
-    for (const key of [...affected, removedHistory]) {
+    for (const key of [...affected, removedHistory, ...retainedHistory]) {
       expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     }
-    for (const key of [...untouched, ...untouchedLists]) {
+    for (const key of [...untouched, ...untouchedLists, ...nativeHistory]) {
       expect(client.getQueryState(key)?.isInvalidated).toBe(false);
     }
   },

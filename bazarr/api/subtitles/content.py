@@ -587,8 +587,10 @@ def _source_metadata(source):
     }
 
 
-def _source_etag(source, version):
-    return hashlib.sha256(repr((source.item_id, source.created_at, version)).encode()).hexdigest()
+def _source_etag(source, video_stamp, version):
+    identity = (source.item_id, source.created_at, source.source_id, source.source_created_at,
+                source.library_id, source.kind, source.path, video_stamp, version)
+    return hashlib.sha256(repr(identity).encode()).hexdigest()
 
 
 def _matches_source_etag(if_match, etag):
@@ -1028,10 +1030,11 @@ def _get_subtitle_content(media_type, media_id, language_code, arr_instance_id=N
 
 
 def _get_source_subtitle_content(item_id, language, arr_instance_id):
-    from media_sources.subtitle_tools import SourceToolError
+    from media_sources.subtitle_tools import SourceSubtitleTool, SourceToolError
 
     try:
         source, subtitle = _resolve_source_subtitle(item_id, language, arr_instance_id)
+        operation = SourceSubtitleTool.capture(source, subtitle)
         raw = subtitle.read(max_bytes=MAX_FILE_SIZE + 1)
     except SourceToolError as error:
         return str(error), error.status
@@ -1039,7 +1042,7 @@ def _get_source_subtitle_content(item_id, language, arr_instance_id):
         return 'The source subtitle changed while it was being opened', 409
     if len(raw) > MAX_FILE_SIZE:
         return f'Subtitle file too large (max {MAX_FILE_SIZE} bytes)', 413
-    etag = _source_etag(source, subtitle.version)
+    etag = _source_etag(source, operation.video_stamp, subtitle.version)
     if request.headers.get('If-None-Match', '').strip('"') == etag:
         return '', 304
     try:
@@ -1179,11 +1182,11 @@ def _save_source_subtitle(operation, encoded):
     try:
         with subtitle_write_locks(source.path, subtitle.path):
             if if_match is not None and (
-                not _matches_source_etag(if_match, _source_etag(source, subtitle.version))
+                not _matches_source_etag(if_match, _source_etag(source, operation.video_stamp, subtitle.version))
                 or regular_subtitle_version(subtitle.path) != subtitle.version
             ):
                 return 'Subtitle file has been modified since last read', 412
-            new_etag = _source_etag(source, operation.write(encoded, 'edit'))
+            new_etag = _source_etag(source, operation.video_stamp, operation.write(encoded, 'edit'))
     except (FileNotFoundError, SubtitleSourceChanged, SubtitleDestinationChanged):
         return 'The source subtitle changed. Open it again before saving.', 409
     except PermissionError:

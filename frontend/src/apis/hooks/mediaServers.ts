@@ -9,6 +9,7 @@ import {
   refreshMediaSources,
   serverSourceLibraryChoicesKey,
 } from "@/apis/hooks/mediaSources";
+import { invalidateSourceHistory } from "@/apis/queries/sourceHistory";
 import api from "@/apis/raw";
 import { inlineWhen } from "@/apis/raw/inlineWrites";
 import type {
@@ -152,7 +153,10 @@ export function useDeleteMediaServerInstance(
           queryKey: serverSourceLibraryChoicesKey(id),
           exact: true,
         });
-        await refreshMediaSources(client, scope);
+        await Promise.all([
+          refreshMediaSources(client, scope),
+          invalidateSourceHistory(client),
+        ]);
       }
     },
   });

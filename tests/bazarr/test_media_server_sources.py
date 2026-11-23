@@ -522,8 +522,12 @@ def test_scan_rechecks_revision_at_subtitle_index_write(saved, monkeypatch):
     assert repository.get_item(old_item.id, saved.db).indexed_at is not None
 
 
-def test_confirmed_displacement_preserves_both_server_identities(saved):
+def test_confirmed_displacement_preserves_both_server_identities(saved, tmp_path, monkeypatch):
+    from app.config import settings
     from media_sources import repository
+    from media_sources.context import resolve_item
+    from media_sources.indexer import SourcePublicationOwnerIndex
+    from subtitles.tools.subsync_engines import sync_output_owner_is_unique
 
     source = _register(saved, library=_library(saved))
     lib = source['libraries'][0]['id']
@@ -556,6 +560,21 @@ def test_confirmed_displacement_preserves_both_server_identities(saved):
     assert (detail.json['path'], detail.json['server_missing']) == (str(first), True)
     history = saved.db.execute(sa.select(repository.History).where(repository.History.c.id == history_id)).one()
     assert history.item_id == before['10'].id
+
+    shared = tmp_path / 'captions'
+    shared.mkdir()
+    monkeypatch.setattr(settings.general, 'subfolder', 'absolute')
+    monkeypatch.setattr(settings.general, 'subfolder_custom', str(shared))
+    context = resolve_item(moved['20'].id)
+    output = shared / first.with_suffix('.en.srt').name
+    owners = SourcePublicationOwnerIndex()
+
+    def prepare():
+        assert sync_output_owner_is_unique(str(first), str(output), ownership_index=owners)
+
+    # The retained row remains in History, but does not claim a subtitle destination.
+    with owners.publication(context, prepare, destination=str(output), recheck_registered=True) as (current, _, _):
+        assert current.item_id == moved['20'].id
 
     returned = video(saved.root / 'Returned.2000.mkv')
     saved.rows[('movies', 'Movie')].append(_item(10, f'/remote/Movie/{returned.name}'))
@@ -791,8 +810,10 @@ def test_complete_replacement_after_path_conflict_keeps_the_movie_identity(saved
 
 @pytest.mark.parametrize('edit', [None, 'roots', 'connection'])
 def test_handover_rechecks_previous_library_settings(saved, tmp_path, monkeypatch, edit):
+    from app.config import settings
     from app.database import TableMediaServerInstances
     from media_sources import repository, scanner
+    from media_sources.subtitle_tools import SOURCE_SUBTITLE_EDITED_ACTION
 
     prior = _register(saved, library=_library(saved))
     prior_id, prior_lib, prior_connection = prior['id'], prior['libraries'][0]['id'], saved.instance
@@ -806,11 +827,24 @@ def test_handover_rechecks_previous_library_settings(saved, tmp_path, monkeypatc
     destination_id, destination_lib = destination['id'], destination['libraries'][0]['id']
     movie = video(saved.root / 'Film.2000.mkv')
     witness = video(saved.root / 'Witness.2001.mkv')
+    if edit is None:
+        captions = tmp_path / 'captions'
+        captions.mkdir()
+        monkeypatch.setattr(settings.general, 'subfolder', 'absolute')
+        monkeypatch.setattr(settings.general, 'subfolder_custom', str(captions))
+        subtitle = captions / movie.with_suffix('.en.srt').name
+        original = '1\n00:00:00,000 --> 00:00:01,000\nBefore handover\n'
+        subtitle.write_text(original)
     remote = f'/remote/Movie/{movie.name}'
     witness_item = _item(11, f'/remote/Movie/{witness.name}')
     saved.rows[('movies', 'Movie')] = [_item(10, remote), witness_item]
     _scan(saved, prior_id, prior_lib)
     before = _indexed(saved, prior_lib)['10']
+    if edit is None:
+        url = f'/api/sources/items/{before.id}/subtitles/en/content'
+        opened = saved.client.get(url, headers=HEADERS)
+        assert opened.status_code == 200
+        assert opened.json['content'] == original
     movie.rename(saved.other / movie.name)
     saved.rows[('movies', 'Movie')] = [witness_item]
     saved.rows[('other-movies', 'Movie')] = [_item(20, remote)]
@@ -840,6 +874,19 @@ def test_handover_rechecks_previous_library_settings(saved, tmp_path, monkeypatc
     if edit is None:
         assert outcome['last_scan_status'] == 'ok'
         assert (after.library_id, after.external_id, after.path) == (destination_lib, '20', str(saved.other / movie.name))
+        edited = original.replace('Before handover', 'After handover')
+        stale = saved.client.put(url, headers={**HEADERS, 'If-Match': opened.headers['ETag']}, json={'content': edited})
+        assert stale.status_code == 412
+        assert subtitle.read_text() == original
+        fresh = saved.client.get(url, headers=HEADERS)
+        assert fresh.status_code == 200
+        accepted = saved.client.put(
+            url, headers={**HEADERS, 'If-Match': fresh.headers['ETag']}, json={'content': edited})
+        assert accepted.status_code == 204
+        assert subtitle.read_text() == edited
+        edit_history = saved.db.execute(sa.select(repository.History).where(
+            repository.History.c.action == SOURCE_SUBTITLE_EDITED_ACTION)).one()
+        assert (edit_history.item_id, edit_history.source_id) == (after.id, destination_id)
     else:
         assert outcome['last_scan_status'] == 'partial'
         assert (after.library_id, after.external_id, after.path) == (prior_lib, '10', str(movie))
