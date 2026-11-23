@@ -63,14 +63,16 @@ def startup_disabled() -> bool:
     return bool(os.environ.get("BAZARR_DISABLE_PROVIDER_AUTOINSTALL"))
 
 
-def signed_provider_ids() -> frozenset[str]:
-    """Provider ids present in the verified floor, even if their runtime is unavailable."""
+def signed_provider_ids() -> frozenset[str] | None:
+    """Provider ids in the verified floor, or None when it cannot establish membership."""
     from .floor import _usable_floor
 
     snapshot = _usable_floor()
     signed = snapshot.signed_catalog() if snapshot is not None else None
+    if signed is None:
+        return None
     return frozenset(
-        plugin_id for entry in (signed or {}).get("providers", [])
+        plugin_id for entry in signed["providers"]
         if isinstance(entry, dict) and (plugin_id := manifest_provider_id(entry.get("manifest")))
     )
 
@@ -477,6 +479,8 @@ def resolve_paths(
     manifest: dict[str, Any],
     bundle_path: str | Path,
     python_path: str | Path,
+    *,
+    require_signed: bool = False,
 ) -> tuple[Path, Path] | None:
     """Resolve a stored bundle/interpreter pair for a worker start.
 
@@ -490,7 +494,7 @@ def resolve_paths(
     if refusal:
         logger.warning("The runtime for %s is not used: %s", manifest_provider_id(manifest), refusal)
         return None
-    if bundle is not None and interpreter is not None:
+    if not require_signed and bundle is not None and interpreter is not None:
         return bundle, interpreter
     if has_parent_reference(bundle_path) or has_parent_reference(python_path):
         return None
@@ -498,7 +502,7 @@ def resolve_paths(
     version = manifest.get("version")
     if not plugin_id or not isinstance(version, str):
         return None
-    for release in _seed_releases(plugin_id, revocations, version):
+    for release in _seed_releases(plugin_id, revocations, version, require_signed=require_signed):
         if (_same_manifest(manifest, release.manifest.raw)
                 and Path(bundle_path) == release.bundle and Path(python_path) == release.interpreter):
             return release.bundle, release.interpreter

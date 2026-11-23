@@ -246,10 +246,13 @@ def reconcile_environments(
                     flags.append(provider_id)
                     summary["needs_repair"].append(provider_id)
                     continue
+                from .releases import ACTIVE_SIGNED_SEED
                 from .seed import resolve_paths
 
                 raw = row.get("manifest")
-                valid = isinstance(raw, dict) and resolve_paths(root, raw, bundle_path, python_path) is not None
+                valid = isinstance(raw, dict) and resolve_paths(
+                    root, raw, bundle_path, python_path, require_signed=row.get(ACTIVE_SIGNED_SEED) is True,
+                ) is not None
                 seed_checks[provider_id] = (bundle_path, python_path, valid)
                 if not valid:
                     summary["needs_repair"].append(provider_id)

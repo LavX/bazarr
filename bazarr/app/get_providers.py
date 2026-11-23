@@ -221,7 +221,8 @@ def provider_is_usable(name):
     download naming a provider from a stale cached search cannot resurrect
     one the user disabled, the backoff excluded, or the secret store
     withheld the credential of."""
-    if name not in settings.general.enabled_providers:
+    if (name not in settings.general.enabled_providers
+            or name in (getattr(settings.general, "disabled_providers", None) or ())):
         return False
     if provider_is_throttled(name):
         return False
@@ -339,10 +340,11 @@ def get_providers(include_throttled=False):
     providers_list = []
     existing_providers = provider_registry.names()
     blocked = _decrypt_blocked_provider_ids()
+    disabled = set(getattr(settings.general, "disabled_providers", None) or ())
     # Selection: a provider whose stored credential will not decrypt is
     # left out here, so no search asks the pool for it at all.
     providers = [x for x in settings.general.enabled_providers
-                 if x in existing_providers and x not in blocked]
+                 if x in existing_providers and x not in blocked and x not in disabled]
     for provider in providers:
         reason, until, throttle_desc = tp.get(provider, (None, None, None))
         providers_list.append(provider)
@@ -943,8 +945,9 @@ def throttled_count(name, exception=None, wait=True, operation=None, provider_ow
 
 
 def update_throttled_provider():
-    existing_providers = provider_registry.names()
-    providers_list = [x for x in settings.general.enabled_providers if x in existing_providers]
+    # A configured seed provider can temporarily have no registered backend.
+    # Its absence does not settle a previously recorded provider backoff.
+    providers_list = set(settings.general.enabled_providers)
 
     # Held across the whole sweep: it both deletes from the table and hands the
     # table to the writer, so a recorder arriving mid-sweep would otherwise

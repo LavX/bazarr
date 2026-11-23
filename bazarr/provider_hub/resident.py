@@ -33,6 +33,7 @@ class ProviderRuntime:
 
     def __init__(self, client):
         self.client = client
+        client.resident_pool_managed = True
 
     @property
     def process(self):
@@ -44,7 +45,9 @@ class ProviderRuntime:
 
     @property
     def in_flight(self):
-        return int(self.client._lock.locked())
+        # A reply can have left the transport before ordinary lookup publishes
+        # its throttle/discard. An idle stop would discard that client's gate.
+        return int(self.client._lock.locked() or getattr(self.client, "outcome_pending", False))
 
     @property
     def alive(self):

@@ -1036,19 +1036,20 @@ class SZProviderPool(ProviderPool):
             logger.error('Throttle announce failed for provider %r while naming the %s it recorded',
                          name, type(error).__name__)
 
-    def forget_provider_config(self, name, config=None):
+    def forget_provider_config(self, name, config=None, *, preserve_discard=False):
         """Replace what this pool holds as the configuration of a provider with ``config`` (nothing, by default).
 
         The configs are merged into, never replaced, so a provider whose id was taken over by another class (a
         plugin detached while Bazarr+ runs gives its id back to the built-in it replaced) would otherwise keep the
         keys of the class that left. With ``config`` the new class is built from its own settings at once, without
-        waiting for the next ``update``. A discard this pool recorded for the id is lifted: it was the old class's.
+        waiting for the next ``update``. A discard this pool recorded for the id is normally lifted.
         """
         with self._store_lock:
             self.provider_configs.pop(name, None)
             if config is not None:
                 self.provider_configs[name] = dict(config)
-            self.discarded_providers.discard(name)
+            if not preserve_discard:
+                self.discarded_providers.discard(name)
 
     def retire_provider(self, name, accept=None):
         """Terminate an initialized provider without throttling its name.

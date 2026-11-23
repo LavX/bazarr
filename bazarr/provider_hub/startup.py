@@ -77,10 +77,12 @@ def start_after_migrations() -> bool:
             if isinstance(row, dict) and kind_of(row) == SUBTITLE_PROVIDER
             and row.get("state") in ("staged", "failed") and not row.get("active_version")
         }
-        registration_incomplete_ids = (
-            registration_incomplete() | awaiting_activation
-            | (signed_provider_ids() & (set(enabled_providers) | set(disabled_providers)) - set(existing_providers))
-        )
+        floor_ids = signed_provider_ids()
+        configured = set(enabled_providers) | set(disabled_providers)
+        # An unavailable floor cannot tell us that an unregistered choice is stale.
+        unresolved = configured if floor_ids is None else configured & floor_ids
+        registration_incomplete_ids = registration_incomplete() | awaiting_activation | (
+            unresolved - set(existing_providers))
     except Exception:  # pragma: no cover - hub failures must not prevent startup
         registration_ok = False
         logger.exception("Unable to read which Provider Hub providers failed to register")
