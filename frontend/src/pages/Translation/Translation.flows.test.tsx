@@ -145,12 +145,16 @@ const editNames = () =>
     .getAllByRole("button", { name: /^Edit / })
     .map((item) => item.getAttribute("aria-label"));
 
-it("reviews the official plugin before scheduling a dormant connection", async () => {
+it("reviews a failed install and cancels it after it is staged", async () => {
   state.instances = [
     {
       ...engine(),
       configured: false,
-      plugin: null,
+      plugin: {
+        name: "AI Subtitle Translator",
+        version: "2.2.0",
+        active: false,
+      },
       schema: null,
       legacy_install: {
         offer: {
@@ -184,9 +188,25 @@ it("reviews the official plugin before scheduling a dormant connection", async (
           pending: true,
           can_decline: true,
         };
+        state.instances[0].awaiting_restart = "install";
         return new HttpResponse(null, { status: 204 });
       },
     ),
+    http.delete("/api/translation/connections/21/install", ({ request }) => {
+      record(
+        "delete",
+        "legacy-install",
+        new URL(request.url).searchParams.get("expected_revision"),
+      );
+      const item = state.instances[0];
+      item.awaiting_restart = undefined;
+      item.legacy_install!.connections[0] = {
+        ...item.legacy_install!.connections[0],
+        pending: false,
+        can_decline: false,
+      };
+      return new HttpResponse(null, { status: 204 });
+    }),
   );
   const user = userEvent.setup();
   await showPage();
@@ -208,6 +228,17 @@ it("reviews the official plugin before scheduling a dormant connection", async (
       body: { expected_revision: 3, consent: plainSummary.digest },
     },
   ]);
+  await user.click(
+    screen.getByRole("button", { name: "Cancel install for Gemini" }),
+  );
+  expect(
+    await screen.findByRole("button", { name: "Review install for Gemini" }),
+  ).toBeInTheDocument();
+  expect(calls[1]).toEqual({
+    method: "delete",
+    path: "legacy-install",
+    body: "3",
+  });
 });
 
 describe("Translation page, first run that fails half way", () => {

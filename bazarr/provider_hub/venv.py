@@ -600,6 +600,7 @@ class PluginEnvironment:
         *,
         rebuild: bool = False,
         bundle_path: str | os.PathLike[str] | None = None,
+        cache_only: bool = False,
     ) -> Path:
         """Return the venv for this dependency set, building it only when needed.
 
@@ -626,7 +627,7 @@ class PluginEnvironment:
         hashes the lock declares, and never reaches an index; wheels that
         disagree with the lock refuse the install, even when an environment could
         be reused. A bundle without wheels, or no ``bundle_path``, installs from
-        the index as always.
+        the index unless ``cache_only`` is set.
         """
         wheels_dir = None
         if bundle_path is not None:
@@ -645,12 +646,13 @@ class PluginEnvironment:
                 f"Provider Hub install for {manifest.provider_id} timed out waiting for another install of the same dependencies"
             )
         try:
-            return self._install_locked(manifest, deadline, rebuild, wheels_dir)
+            return self._install_locked(manifest, deadline, rebuild, wheels_dir, cache_only=cache_only)
         finally:
             lock.release()
 
     def _install_locked(
-        self, manifest: ValidatedManifest, deadline: float | None, rebuild: bool, wheels_dir: Path | None = None
+        self, manifest: ValidatedManifest, deadline: float | None, rebuild: bool, wheels_dir: Path | None = None,
+        *, cache_only: bool = False,
     ) -> Path:
         canonical = self.path_for(manifest)
         # Read the record, look at the canonical directory and pin in one step
@@ -667,12 +669,15 @@ class PluginEnvironment:
             if reusable is not None:
                 _pin(reusable)
             canonical_free = not os.path.lexists(canonical)
+        if not rebuild and reusable is not None and python_executable(reusable).exists() and _passes_pip_check(
+                reusable, deadline, manifest.provider_id):
+            return reusable
+        if cache_only and manifest.dependency_requirements and wheels_dir is None:
+            raise PluginEnvironmentError(f"No verified offline dependencies are cached for {manifest.provider_id}")
         if rebuild:
             return self._build(manifest, deadline, self._fresh_path(manifest), wheels_dir)
         if reusable is None:
             return self._build(manifest, deadline, canonical if canonical_free else self._fresh_path(manifest), wheels_dir)
-        if python_executable(reusable).exists() and _passes_pip_check(reusable, deadline, manifest.provider_id):
-            return reusable
         return self._build(manifest, deadline, self._fresh_path(manifest), wheels_dir)
 
     @staticmethod

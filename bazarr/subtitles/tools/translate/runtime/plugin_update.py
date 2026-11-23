@@ -26,7 +26,8 @@ NEEDS_ATTENTION = ("Some saved translation settings no longer fit this version o
                    "off. Open Translation in the main menu to review them.")
 
 
-def bring_up_to_date(store: TranslatorStore, plugin_id: str, manifest: Mapping[str, Any]) -> str | None:
+def bring_up_to_date(store: TranslatorStore, plugin_id: str, manifest: Mapping[str, Any], *,
+                     preserve_pointers: bool = False) -> str | None:
     """Migrate the plugin's owners to ``manifest``. Returns a message when some had to be held back."""
     parsed = parse_plugin_manifest(dict(manifest))
     backend_fields = dict(parsed.backend_fields)
@@ -61,6 +62,11 @@ def bring_up_to_date(store: TranslatorStore, plugin_id: str, manifest: Mapping[s
             blocked.append((kind, row.id))
         elif pending is not None:
             awaiting.append((kind, row.id))
+
+    if preserve_pointers and any(kind == INSTANCE and owner_id in store.pointers() for kind, owner_id in blocked):
+        from provider_hub.service import ProviderHubInstallError
+
+        raise ProviderHubInstallError("The saved translation engine does not fit the cached release.")
 
     def prune(kind: str, row):
         """The settings without keys the new release no longer declares, or None when nothing is dropped."""

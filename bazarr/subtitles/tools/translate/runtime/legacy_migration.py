@@ -327,6 +327,31 @@ def owned_ai_connections(store, instance):
             and not record.get("retired") and _owns_connection(record, row, instance.id, row.backend_type)]
 
 
+def selected_migration_connection(store, instance, row):
+    entry = store.session.get(TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True)
+    if entry is None:
+        return False
+    receipt = json.loads(entry.receipt)
+    return (_same_row(instance, receipt.get("engine"), receipt.get("engine_created_at"))
+            and receipt.get("ai_backend", row.backend_type) == row.backend_type
+            and row.enabled and store.pointers()[0] == instance.id)
+
+
+def bind_cached_connections(store, instance, manifest):
+    """Bind the migration's saved keys inside the promotion, leaving disabled back ends off."""
+    from app.config import settings
+    from secret_store import get_master_key
+
+    entry = _lock_receipt(store)
+    receipt = json.loads(entry.receipt)
+    legacy = _legacy_connections(settings.translator)
+    key = get_master_key().encode()
+    for row in owned_ai_connections(store, instance):
+        schema = schema_for_backend(manifest, row.backend_type)
+        _write_secret(store, row, legacy[row.backend_type], receipt["connections"][row.backend_type], key, schema)
+    entry.receipt = json.dumps(receipt, sort_keys=True)
+
+
 def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: bytes, schema_lookup=_official_schema,
                             defer_google: bool = False, google_default_allowed: bool = True) -> dict:
     """Write records once, then reconcile only changed fields still owned by the migration."""
@@ -352,6 +377,8 @@ def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: byte
                 receipt["select"] = True
                 if target == GOOGLE_PLUGIN_ID:
                     receipt["google_default"] = True
+                elif target == _AI:
+                    receipt["ai_backend"] = active
         if "ai" not in receipt and ((entry is None and active in sources)
                                     or any(legacy.secret for legacy in sources.values())):
             engine = store.ensure_instance(_AI)

@@ -506,7 +506,8 @@ def _listed_ids(text: str | None) -> set[str]:
 
 def _database_step(compute: Callable[[], dict[str, Any]], mutate: Callable[[dict[str, Any]], Any] | None,
                    written: list[dict[str, Any]], *, whole: bool = False,
-                   recovered: list[Any] | None = None, stored_text: str | None = None) -> tuple[str, Any, Any]:
+                   recovered: list[Any] | None = None, stored_text: str | None = None,
+                   connection=None) -> tuple[str, Any, Any]:
     """The step of one database write: the dict the callers see, changed by ``mutate``, stored as document and releases.
 
     ``compute`` builds that dict from the stored text (it may raise); the stored
@@ -522,7 +523,8 @@ def _database_step(compute: Callable[[], dict[str, Any]], mutate: Callable[[dict
     """
     from . import secret_paths, state_store
     data = compute()
-    rows = state_store.read_release_rows(include_history=True)
+    rows = (state_store.read_release_rows(include_history=True) if connection is None
+            else releases.read_rows(connection, manifests=releases.RELEASE_STATES))
     if not whole:
         data = releases.compose(data, rows)
     if whole:
@@ -637,6 +639,29 @@ def mutate_state(
 
         written: list[dict[str, Any]] = []
         return _commit_to_database(step, written, retry_on_conflict)
+
+
+def mutate_state_with_settings(mutator):
+    """Commit a Hub decision and its SQL settings on one database connection."""
+    from . import state_store
+
+    with state_write_lock():
+        if _uses_file(None) or _DATABASE_HELD or _enclosing("database") is not None:
+            raise StateNotReadyError("Plugin Hub activation needs a writable database")
+        written = []
+
+        def step(text, connection):
+            return _database_step(lambda: _normalized_state(_stored_document(text)),
+                                  lambda data: mutator(data, connection), written, connection=connection)
+
+        def publish(held):
+            if held:
+                _write_snapshot(written[-1])
+
+        result = state_store.update_document_with_settings(step, around=snapshot_lock, after_commit=publish)
+        if result:
+            _bump_version()
+        return result
 
 
 def _read_document(current: Path) -> dict[str, Any] | None:

@@ -52,7 +52,7 @@ def prepare_database_and_plugins(app) -> bool:
                 from subtitles.tools.translate.runtime.cached_install import retry_at_boot
                 from subtitles.tools.translate.runtime.store import TranslatorStore
 
-                retry_at_boot(TranslatorStore(database), reconcile=start_legacy_migration)
+                retry_at_boot(TranslatorStore(database))
             except Exception:  # pragma: no cover - a failed install must not prevent startup
                 logger.error("Unable to reconcile the cached AI translator install")
     try:

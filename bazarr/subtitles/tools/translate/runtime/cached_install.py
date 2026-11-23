@@ -15,8 +15,8 @@ from provider_hub.state import OFFICIAL_CATALOG_REPO, OFFICIAL_CATALOG_SOURCE_ID
 
 from .destinations import schema_for_backend
 from .gate import HOLDS
-from .legacy_migration import (LEGACY_ORIGINS, _fits_connection, _legacy_connections, _official_schema,
-                               _verified_scope, owned_ai_connections)
+from .legacy_migration import (LEGACY_ORIGINS, _fits_connection, _legacy_connections, _verified_scope,
+                               bind_cached_connections, owned_ai_connections, selected_migration_connection)
 from .store import CONNECTION, OFFICIAL_ENGINE_PLUGIN_ID
 
 PLUGIN = OFFICIAL_ENGINE_PLUGIN_ID
@@ -101,8 +101,12 @@ def candidate(state) -> Offer | None:
     if plugin.artifact != PYTHON_BUNDLE or plugin.process != STDIO_WORKER or plugin.requires or plugin.extends:
         return None
     summary = service._catalog_install_summary(state, entry, resolved)
+    # The official plugin offers an unconfigured OpenAI-compatible back end.
+    # Migration never creates or enables it, and it must have no default destination.
+    custom = dict(plugin.backend_fields).get("openai_compatible", ())
     automatic = (set(plugin.permissions) <= {"network"} and set(plugin.all_endpoints) <= set(LEGACY_ORIGINS.values())
-                 and not consent._destination_fields(plugin))
+                 and consent._destination_fields(plugin) <= {"openai_compatible.base_url"}
+                 and not any(field.get("destination") and field.get("default") for field in custom))
     key = next(key for key, item in entries.items() if item is entry)
     return Offer(key, entry, summary["digest"], automatic)
 
@@ -156,20 +160,36 @@ def _owner(row):
     return {"id": row.id, "created_at": row.created_at.isoformat()}
 
 
-def _approved(request, row):
-    return isinstance(request, dict) and request.get("connection") == _stamp(row)
-
-
 def _identity(offer):
     return {"digest": offer.digest, "manifest": consent.digest_of(offer.entry["manifest"])}
 
 
+def _request_for(request, row):
+    connection = request.get("connection") if isinstance(request, dict) else None
+    return (isinstance(connection, dict)
+            and all(connection.get(key) == value for key, value in _owner(row).items()))
+
+
+def _declined(record, row):
+    owner = _owner(row)
+    return owner == record.get("declined") or owner in record.get("declined_connections", [])
+
+
+def _migration_stage(state):
+    row = state["installations"].get(PLUGIN)
+    if (isinstance(row, dict) and row.get("state") == "staged"
+            and isinstance(row.get("migration_install"), dict) and not row.get("active_version")):
+        return row
+    return None
+
+
 def view(store, instance):
-    """The missing plugin's actions for this migrated engine."""
+    """Review and withdrawal stay available for a failed or migration-owned staged install."""
     if instance.plugin_id != PLUGIN or not instance.enabled:
         return None
     state = load_state_strict()
-    if not _may_install(state):
+    staged = _migration_stage(state)
+    if staged is None and not _may_install(state):
         return None
     rows = owned_ai_connections(store, instance)
     if not rows:
@@ -177,45 +197,157 @@ def view(store, instance):
     record = state.get(STATE_KEY) or {}
     request = record.get("request")
     offer = candidate(state)
-    rows = [{"id": row.id, "revision": row.revision, "backend_type": row.backend_type,
-             "pending": _approved(request, row) and (offer is None or
-                         request == {"connection": _stamp(row), **_identity(offer)}),
-             "can_decline": (bool(row.enabled) or _approved(request, row)) and record.get("declined") != _owner(row),
-             "can_install": offer is not None and _draft_fits(store, row, offer.entry["manifest"])}
-            for row in rows]
-    return {"offer": offer.view() if offer else None, "connections": rows}
+    return {"offer": offer.view() if offer else None, "connections": [
+        {"id": row.id, "revision": row.revision, "backend_type": row.backend_type,
+         "pending": _request_for(request, row) and request.get("connection") == _stamp(row)
+         and (offer is None or request == {"connection": _stamp(row), **_identity(offer)}),
+         "can_decline": (_request_for(request, row)
+                         or (staged is not None and _request_for(staged["migration_install"], row))
+                         or selected_migration_connection(store, instance, row)) and not _declined(record, row),
+         "can_install": offer is not None and _draft_fits(store, row, offer.entry["manifest"])}
+        for row in rows
+    ]}
 
 
 def request_install(store, row, instance, digest):
-    """Save explicit, release-bound consent for the next boot. An empty consent cancels it."""
+    """Save explicit consent for this release and connection, or withdraw that choice."""
     if not instance.enabled or row not in owned_ai_connections(store, instance):
         raise service.ProviderHubInstallError("This back end no longer belongs to the legacy translator migration.")
     stamp = _stamp(row)
+    owner = _owner(row)
 
     def save(state):
         record = state.setdefault(STATE_KEY, {})
+        stage = _migration_stage(state)
         if digest is None:
-            if _approved(record.get("request"), row):
+            if _request_for(record.get("request"), row):
                 record.pop("request")
-            if row.enabled:
-                record["declined"] = _owner(row)
+            declined = record.setdefault("declined_connections", [])
+            if owner not in declined:
+                declined.append(owner)
+            if stage is not None and _request_for(stage["migration_install"], row):
+                service._abandon_staged_release(state, PLUGIN, stage, "The translator install was cancelled.")
             return
-        offer = candidate(state) if _may_install(state) else None
+        offer = candidate(state) if stage is not None or _may_install(state) else None
         if offer is None or not _draft_fits(store, row, offer.entry["manifest"]):
             raise service.ProviderHubInstallError("A verified compatible AI translator release is not available in the catalog cache.")
         if digest != offer.digest:
             raise service.ProviderHubConsentError(service.CONSENT_CHANGED_REASON, changed=True)
-        record.update(attempts=0, next_attempt=0, request={"connection": stamp, **_identity(offer)})
-        record.pop("declined", None)
+        request = {"connection": stamp, **_identity(offer)}
+        if stage is not None and (stage["migration_install"] != {**request, "explicit": True}
+                                  or stage.get("staged_manifest") != offer.entry["manifest"]):
+            service._abandon_staged_release(state, PLUGIN, stage, "A new translator install was reviewed.")
+        record["request"] = request
+        if record.get("declined") == owner:
+            record.pop("declined")
+        if owner in record.get("declined_connections", []):
+            record["declined_connections"].remove(owner)
 
     mutate_state(save)
 
 
-def _reserve(state, now):
-    record = state.setdefault(STATE_KEY, {})
-    if not _may_install(state):
+def _stage_owner(state, installation, store, *, lock=False):
+    """Return the still-authorized owner of this exact migration stage."""
+    from . import runtime_v2_flag
+
+    authorization = installation.get("migration_install")
+    if (not runtime_v2_flag() or not isinstance(authorization, dict)
+            or installation.get("source_id") != SOURCE or installation.get("origin") != "catalog"
+            or kind_of(installation) != TRANSLATOR or installation.get("trusted") is not True
+            or installation.get("enabled") is False or installation.get("active_version")
+            or installation.get("blocked") or installation.get("revoked")):
+        return None
+    offer = candidate(state)
+    if offer is None or offer.entry["manifest"] != installation.get("staged_manifest"):
+        return None
+    connection = authorization.get("connection")
+    if not isinstance(connection, dict) or type(connection.get("id")) is not int:
+        return None
+    record = state.get(STATE_KEY) or {}
+    explicit = authorization.get("explicit") is True
+    if authorization != {"connection": connection, **_identity(offer), "explicit": explicit}:
+        return None
+    request = record.get("request")
+    if explicit and request != {"connection": connection, **_identity(offer)}:
+        return None
+    row = store.get_connection(connection["id"], fresh=True)
+    instance = store.get_instance(row.instance_id, fresh=True, lock=lock) if row is not None else None
+    if lock and instance is not None:
+        row = store.get_connection(connection["id"], lock=True)
+    if (instance is None or row is None or not instance.enabled or _stamp(row) != connection or _declined(record, row)
+            or row not in owned_ai_connections(store, instance)
+            or (not explicit and (not offer.automatic or _request_for(request, row)
+                                  or not selected_migration_connection(store, instance, row)))
+            or not _draft_fits(store, row, offer.entry["manifest"])):
+        return None
+    return row
+
+
+def authorized_stage(state, installation):
+    from app.database import database
+    from . import runtime_v2_enabled
+    from .store import TranslatorStore
+
+    return runtime_v2_enabled() and _stage_owner(state, installation, TranslatorStore(database)) is not None
+
+
+def apply_activation(state, installation, store, manifest):
+    """Apply settings and consume consent only in the transaction that promotes this stage."""
+    from .host_fields import host_of
+    from .plugin_update import bring_up_to_date
+
+    row = _stage_owner(state, installation, store, lock=True)
+    if row is None:
+        raise service.ProviderHubInstallError("The cached translator release or its migration authorization changed.")
+    explicit = installation["migration_install"]["explicit"]
+    attention = bring_up_to_date(store, PLUGIN, manifest, preserve_pointers=True)
+    match = _legacy(store, row, manifest)
+    if match is None or (not explicit and not row.enabled):
+        raise service.ProviderHubInstallError("The migrated back end does not fit the cached release.")
+    legacy, schema = match
+    bind_cached_connections(store, store.get_instance(row.instance_id), manifest)
+    if explicit and not row.enabled:
+        if (row.awaiting_secrets or not _fits_connection(store, row, schema, store.settings_of(row), host_of(row))
+                or not store.secrets_for_request((CONNECTION, row.id), frozenset({legacy.origin})).get(legacy.secret_field)):
+            raise service.ProviderHubInstallError("The reviewed back end no longer has a usable migrated credential.")
+        store.update_connection(row.id, schema=schema, enabled=True, expected_revision=row.revision,
+                                preserve_secrets=True)
+    if explicit:
+        state[STATE_KEY].pop("request")
+    return attention
+
+
+def promote_with_settings(promote):
+    from sqlalchemy.orm import Session
+
+    from app.database import database
+    from provider_hub.state import StateNotReadyError, mutate_state_with_settings
+    from .store import TranslatorStore
+    from .transaction import _WRITE_LOCK, write_transaction
+
+    store = TranslatorStore(database)
+    # Match settings writes' lock order. The Hub transaction must never wait for a writer
+    # holding the runtime lock while that writer waits on the database transaction.
+    def commit(state, connection):
+        with Session(bind=connection, autoflush=False, expire_on_commit=False,
+                     join_transaction_mode="create_savepoint") as session:
+            with write_transaction(session):
+                return promote(state, TranslatorStore(session))
+
+    with store._pointer_cycle(), _WRITE_LOCK:
+        try:
+            result = mutate_state_with_settings(commit)
+        except StateNotReadyError as error:
+            raise service.ProviderHubInstallError("The cached translator requires a writable Plugin Hub database.") from error
+    if result:
+        store._refresh_scrubbing()
+    return result
+
+
+def _reserve(state, expected, now):
+    if state["installations"].get(PLUGIN) != expected:
         return False
-    # A clock correction cannot suppress an attempt longer than the maximum delay.
+    record = state.setdefault(STATE_KEY, {})
     next_attempt = record.get("next_attempt", 0)
     if type(next_attempt) in (float, int) and now < next_attempt <= now + MAX_BACKOFF:
         return False
@@ -225,124 +357,61 @@ def _reserve(state, now):
     return True
 
 
-def _finish_request(store, state, request, row):
-    """Turn on the reviewed back end only after the receipt has bound its key."""
-    from .host_fields import host_of
-
-    installed = state["installations"].get(PLUGIN)
-    schema = _official_schema(row.backend_type)
-    if (schema is None or not isinstance(installed, dict)
-            or request["manifest"] != consent.digest_of(installed["manifest"])):
-        return
-    match = _legacy(store, row, installed["manifest"])
-    if (not row.enabled and not row.awaiting_secrets and match is not None
-            and _fits_connection(store, row, schema, store.settings_of(row), host_of(row))):
-        held = store.secrets_for_request((CONNECTION, row.id), frozenset({match[0].origin}))
-        if held.get(match[0].secret_field):
-            store.update_connection(row.id, schema=schema, enabled=True, expected_revision=row.revision,
-                                    preserve_secrets=True)
-
-    def clear(state):
-        record = state.get(STATE_KEY) or {}
-        if record.get("request") == request:
-            record.pop("request")
-    mutate_state(clear)
+def _activate_staged():
+    with datadir.release_lock:
+        stage = _migration_stage(load_state_strict())
+        if stage is not None and service._boot_data_workers_ready(PLUGIN, stage)[0]:
+            return service.activate_release(PLUGIN, at_boot=True).activated
+    return False
 
 
-def authorized_stage(state, installation, *, check_owner=False):
-    """A stage left by an interrupted boot still needs the same verified release and intent."""
-    from . import runtime_v2_enabled
-
-    authorization = installation.get("migration_install")
-    if not runtime_v2_enabled() or not isinstance(authorization, dict):
-        return False
-    offer = candidate(state)
-    if offer is None or offer.entry["manifest"] != installation.get("staged_manifest"):
-        return False
-    connection = authorization.get("connection")
-    if not isinstance(connection, dict):
-        return False
-    record = state.get(STATE_KEY) or {}
-    explicit = authorization.get("explicit") is True
-    if explicit:
-        if record.get("request") != {"connection": connection, **_identity(offer)}:
-            return False
-    elif not offer.automatic or record.get("declined") == {
-        "id": connection.get("id"), "created_at": connection.get("created_at"),
-    }:
-        return False
-    if not check_owner:
-        return True
-
-    from app.database import database
-    from .store import TranslatorStore
-
-    store = TranslatorStore(database)
-    row = store.get_connection(connection.get("id"), fresh=True)
-    instance = store.get_instance(row.instance_id, fresh=True) if row is not None else None
-    return (instance is not None and instance.enabled and _stamp(row) == connection
-            and row in owned_ai_connections(store, instance)
-            and (explicit or (row.enabled and store.pointers()[0] == instance.id))
-            and _draft_fits(store, row, offer.entry["manifest"]))
-
-
-def retry_at_boot(store, *, reconcile=lambda: None):
-    """Reserve at most one attempt per backoff window, then use the normal Hub stage and boot activation."""
+def retry_at_boot(store):
+    """Reserve the retry before touching artifacts, and recover a stage through normal activation."""
     state = load_state_strict()
-    record = state.get(STATE_KEY) or {}
-    request = record.get("request")
-    selected, _ = store.pointers()
-    owners = [instance for instance in store.list_instances(PLUGIN) if instance.enabled]
-    approved = next((row for instance in owners for row in owned_ai_connections(store, instance)
-                     if _approved(request, row)), None)
-    if approved is not None and _official_schema(approved.backend_type) is not None:
-        _finish_request(store, state, request, approved)
+    expected = state["installations"].get(PLUGIN)
+    staged = _migration_stage(state)
+    if staged is not None:
+        # Drop stale or withdrawn stages even when no retry is due.
+        if not authorized_stage(state, staged) or mutate_state(lambda state: _reserve(state, expected, _now())):
+            if _activate_staged():
+                row = store.get_connection(staged["migration_install"]["connection"]["id"])
+                if row is not None:
+                    HOLDS.release_install(row.instance_id)
         return
     if not _may_install(state):
         return
-    engine = next((instance for instance in owners if instance.id == selected), None)
-    current = next((row for row in owned_ai_connections(store, engine)
-                    if row.enabled and record.get("declined") != _owner(row)), None) if engine is not None else None
-    if approved is None and current is None:
-        return
-    row = approved if approved is not None else current
-    HOLDS.hold_for_install(row.instance_id)
-    if not mutate_state(lambda state: _reserve(state, _now())):
+    record = state.get(STATE_KEY) or {}
+    request = record.get("request")
+    owners = [(instance, row) for instance in store.list_instances(PLUGIN) if instance.enabled
+              for row in owned_ai_connections(store, instance)]
+    reviewed = next((row for _, row in owners if _request_for(request, row)), None)
+    current = next((row for instance, row in owners if selected_migration_connection(store, instance, row)
+                    and not _declined(record, row)), None)
+    row = reviewed if reviewed is not None else current
+    if row is None or _declined(record, row) or not mutate_state(lambda state: _reserve(state, expected, _now())):
         return
     offer = candidate(load_state_strict())
-    if offer is None:
+    explicit = reviewed is not None
+    if (offer is None or (explicit and request != {"connection": _stamp(row), **_identity(offer)})
+            or (not explicit and not offer.automatic) or not _draft_fits(store, row, offer.entry["manifest"])):
         return
-    explicit = approved is not None and request == {"connection": _stamp(row), **_identity(offer)}
-    if (approved is not None and not explicit) or (not explicit and not offer.automatic):
-        return
-    if not _draft_fits(store, row, offer.entry["manifest"]):
-        return
-    expected = state["installations"].get(PLUGIN)
+    HOLDS.hold_for_install(row.instance_id)
+    authorization = {"connection": _stamp(row), **_identity(offer), "explicit": explicit}
 
     def guard(state):
         record = state.get(STATE_KEY) or {}
         if (not _may_install(state) or state["installations"].get(PLUGIN) != expected
-                or candidate(state) != offer or record.get("declined") == _owner(row)
-                or (explicit and record.get("request") != request)):
+                or candidate(state) != offer or _declined(record, row)
+                or (explicit and record.get("request") != request)
+                or (not explicit and _request_for(record.get("request"), row))):
             raise service.CatalogRegistrationChanged("The verified AI translator release changed before it was staged.")
 
     entry = offer.entry
     try:
         service.install_catalog_entry(SOURCE, PLUGIN, entry["version"], entry_key=offer.key,
-                                      consent_digest=offer.digest, stage_guard=guard,
-                                      migration_install={"connection": _stamp(row), "explicit": explicit},
-                                      install_timeout=INSTALL_TIMEOUT, review_pending=not explicit)
-        with datadir.release_lock:
-            staged = load_state_strict()["installations"].get(PLUGIN)
-            if (not staged or staged.get("state") != "staged" or staged.get("staged_manifest") != entry["manifest"]
-                    or not service._boot_data_workers_ready(PLUGIN, staged)[0]
-                    or not service.activate_release(PLUGIN, at_boot=True).activated):
-                return
-        reconcile()
-        state = load_state_strict()
-        if _official_schema(row.backend_type) is not None:
-            if explicit and (fresh := store.get_connection(row.id, fresh=True)) is not None and _approved(request, fresh):
-                _finish_request(store, state, request, fresh)
+                                      consent_digest=offer.digest, stage_guard=guard, migration_install=authorization,
+                                      install_timeout=INSTALL_TIMEOUT)
+        if _activate_staged():
             HOLDS.release_install(row.instance_id)
     except service.ProviderHubInstallError:
         logger.warning("The official AI translator could not be installed from the catalog cache. See Plugin Hub activity.")

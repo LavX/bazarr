@@ -202,10 +202,11 @@ class TranslatorStore:
         return self._session
 
     # ------------------------------------------------------------------ reads
-    def get_instance(self, instance_id: int, *, fresh: bool = False):
+    def get_instance(self, instance_id: int, *, fresh: bool = False, lock: bool = False):
         """The instance. ``fresh`` reads it from the database even if this session has seen it before; use it at
         the start of a request, where the session holds no changes of its own."""
-        return self._session.get(TableTranslatorEngineInstance, instance_id, populate_existing=fresh)
+        return self._session.get(TableTranslatorEngineInstance, instance_id, populate_existing=fresh or lock,
+                                 with_for_update=lock or None)
 
     def list_instances(self, plugin_id: str | None = None):
         stmt = select(TableTranslatorEngineInstance).order_by(TableTranslatorEngineInstance.id)
@@ -213,8 +214,9 @@ class TranslatorStore:
             stmt = stmt.where(TableTranslatorEngineInstance.plugin_id == plugin_id)
         return list(self._session.execute(stmt.execution_options(populate_existing=True)).scalars().all())
 
-    def get_connection(self, connection_id: int, *, fresh: bool = False):
-        return self._session.get(TableTranslatorConnection, connection_id, populate_existing=fresh)
+    def get_connection(self, connection_id: int, *, fresh: bool = False, lock: bool = False):
+        return self._session.get(TableTranslatorConnection, connection_id, populate_existing=fresh or lock,
+                                 with_for_update=lock or None)
 
     def list_connections(self, instance_id: int):
         stmt = (select(TableTranslatorConnection).where(TableTranslatorConnection.instance_id == instance_id)

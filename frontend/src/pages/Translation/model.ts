@@ -134,6 +134,7 @@ export function pickableChoices(
 /** Whether selection and configuration must wait for an install or removal. */
 export const engineUnavailable = (engine: TranslationEngine) =>
   engine.removing === true ||
+  !!engine.legacy_install ||
   engine.awaiting_restart === "install" ||
   engine.awaiting_restart === "removal" ||
   (!engine.legacy && engine.plugin === null);

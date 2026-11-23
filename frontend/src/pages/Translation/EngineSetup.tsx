@@ -94,7 +94,7 @@ const EngineSetup: FunctionComponent<{
       ))}
 
       <div className={styles.setupBody}>
-        {unavailable && engine.legacy_install && (
+        {engine.legacy_install && (
           <LegacyInstall install={engine.legacy_install} />
         )}
         {backends && !unavailable && (

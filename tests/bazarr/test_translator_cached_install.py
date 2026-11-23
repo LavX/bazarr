@@ -1,56 +1,164 @@
-"""G1a admission and lifecycle, using a signed fixture and a fake release installer."""
+"""Cached translator migration through application boot, signed Hub state and the Translation API."""
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
+from flask import Blueprint, Flask
+from flask_restx import Api
 
-from plugin_platform_helpers import service_manifest, write_state
-from signed_feed_helpers import SignedWorld
+from plugin_platform_helpers import service_manifest
+from signed_feed_helpers import HEAD, SignedWorld
+from test_provider_hub_bundled_wheels import _deny_network, _make_wheel, _sha
 from test_translator_legacy_migration import _schema, _settings, migration_store as migration_store
 
-from provider_hub import service, state
-from subtitles.tools.translate.runtime import cached_install, legacy_migration
-from subtitles.tools.translate.runtime.settings_service import ConsentRequiredError, ServiceError, TranslatorSettingsService
+from provider_hub import service, state, state_store
+from subtitles.tools.translate.runtime import cached_install
+from subtitles.tools.translate.runtime.gate import HOLDS
 from subtitles.tools.translate.runtime.store import CONNECTION
 
+pytestmark = pytest.mark.usefixtures("own_process_candidates")
+PLUGIN = cached_install.PLUGIN
+WORKER = b"""from bazarr_plugin_sdk.translator.v1 import TranslatorPlugin
+import cachedfixture
 
-FIXTURE_CODE = b"class Service: pass\n"
+class Service(TranslatorPlugin):
+    pass
+"""
 
 
 @pytest.fixture
-def catalog(tmp_path, monkeypatch, request):
+def world(tmp_path, monkeypatch, migration_store):
+    from api.translation.translation import api_ns_translation
+    from app import config, database, startup
+    from provider_hub import catalog_feed
     from provider_hub.kinds.translator import register_translator_kind
+    from subtitles.tools.translate import runtime
+    from subtitles.tools.translate.runtime import store as store_module
 
+    store, _ = migration_store
     register_translator_kind()
-    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(tmp_path / "state.json")))
-    world = SignedWorld(monkeypatch)
-    settings = {"fields": [], "backend_types": {
-        backend: {"label": backend, "endpoints": [origin], "fields": [dict(field) for field in _schema(backend).fields]}
-        for backend, origin in cached_install.LEGACY_ORIGINS.items()
-    }}
-    for backend, secret in (("openrouter", "api_key"), ("gemini", "api_keys")):
-        next(field for field in settings["backend_types"][backend]["fields"] if field["key"] == secret)["required"] = True
-    if getattr(request, "param", False):
-        settings["backend_types"]["openai_compatible"] = {
-            "label": "OpenAI-compatible", "endpoints": [],
-            "fields": [{"key": "base_url", "type": "text", "destination": True}],
-        }
-    manifest = service_manifest(
-        "ai_translator", kind="translator", kind_api="bazarr.translator.v1",
-        file_payloads={"service.py": FIXTURE_CODE},
-        runtime={"artifact": "python", "process": "worker"},
-        entry_module="service", entry_class="Service", permissions=["network"],
-        endpoints=list(cached_install.LEGACY_ORIGINS.values()), settings_version=1,
-        settings=settings)
-    world.publish(plugins=[manifest])
-    service.refresh_catalog(source_ids={"official"})
-    monkeypatch.setattr(service, "refresh_catalog", lambda *a, **k: pytest.fail("install must use the cache"))
-    monkeypatch.setattr(service, "_fetch_bundle", lambda *a, **k: pytest.fail("fixture must never download"))
-    return manifest
+    monkeypatch.delenv("BAZARR_PROVIDER_HUB_STATE", raising=False)
+    monkeypatch.setattr(state, "_default_state_file", lambda: tmp_path / "hub" / "state.json")
+    monkeypatch.setattr(catalog_feed, "counter_file", lambda: tmp_path / "hub" / "catalog-feed-counters.json")
+    monkeypatch.setattr(state_store, "_engine_override", store.session.get_bind())
+    monkeypatch.setattr(state_store, "_ready", {})
+    monkeypatch.setattr(database, "database", store.session)
+    monkeypatch.setattr(store_module, "ConfigPointers", lambda: store._pointers)
+    monkeypatch.setattr(config, "write_config", lambda: True)
+    monkeypatch.setattr(config.settings.general, "provider_hub_auto_install", False)
+    monkeypatch.setattr(config.settings.general, "enabled_providers", [])
+    monkeypatch.setattr(config.settings.general, "provider_priorities", {"fixture": 1})
+    monkeypatch.setattr(config.settings.auth, "type", None)
+    monkeypatch.setattr(config.settings.auth, "apikey", "cached-translation-fixture")
+    for name in ("migrate_db", "upgrade_languages_profile_values", "fix_languages_profiles_with_duplicate_ids"):
+        monkeypatch.setattr(database, name, lambda *_: None)
+    monkeypatch.setattr(runtime, "_runtime_tables_exist", lambda: True)
+    monkeypatch.setattr(runtime, "run_startup_tasks", lambda: True)
+    feed = SignedWorld(monkeypatch)
+    pip_commands, network_attempts = _deny_network(tmp_path, monkeypatch)
+    monkeypatch.setattr(service, "_fetch_github_bundle_file", lambda *a, **kw: pytest.fail("bundle download at boot"))
+    now = [10_000]
+    monkeypatch.setattr(cached_install, "_now", lambda: now[0])
+    wheel = _make_wheel(tmp_path, "cachedfixture", "1.0")
+
+    def publish(*, version="1.0.0", sequence=100, wheels=True, permission="network", omit_batch=False):
+        fields = {backend: [dict(field) for field in _schema(backend).fields] for backend in cached_install.LEGACY_ORIGINS}
+        fields["gemini"][0]["required"] = fields["openrouter"][0]["required"] = True
+        if omit_batch:
+            fields["gemini"].pop()
+        backends = {backend: {"label": backend, "endpoints": [origin], "fields": fields[backend]}
+                    for backend, origin in cached_install.LEGACY_ORIGINS.items()}
+        backends["openai_compatible"] = {"label": "OpenAI-compatible", "endpoints": [],
+                                         "fields": [{"key": "base_url", "type": "text", "destination": True}]}
+        payloads = {"service.py": WORKER}
+        if wheels:
+            payloads[f"wheels/{wheel.name}"] = wheel.read_bytes()
+        manifest = service_manifest(
+            PLUGIN, version=version, kind="translator", kind_api="bazarr.translator.v1", settings_version=1,
+            file_payloads=payloads, runtime={"artifact": "python", "process": "worker"},
+            entry_module="service", entry_class="Service", permissions=["network", permission] if permission != "network"
+            else ["network"], endpoints=list(cached_install.LEGACY_ORIGINS.values()),
+            settings={"fields": [], "backend_types": backends},
+            dependencies={"requirements": [{"name": "cachedfixture", "version": "1.0", "hashes": ["sha256:" + _sha(wheel)]}]},
+        )
+        # A new signed release must come from the new resolved commit.
+        commit = HEAD if sequence == 100 else format(sequence, "040x")
+        manifest["source"]["commit"] = commit
+        feed.ancestors.add(feed.heads["main"])
+        feed.heads["main"] = commit
+        feed.publish(commit=commit, plugins=[manifest], source_commit=commit, version=sequence)
+        service.refresh_catalog(source_ids={"official"})
+        offer = cached_install.candidate(state.load_state_strict())
+        assert offer is not None
+        return offer, payloads
+
+    def cache(offer, payloads):
+        validated = service._kind_for_manifest(offer.entry["manifest"]).validate_manifest(offer.entry["manifest"], True)
+        folder = service._bundle_path_for(validated)
+        folder.mkdir(parents=True)
+        for filename, content in payloads.items():
+            path = folder / filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        service._write_manifest_file(validated, folder)
+        return folder
+
+    def boot(legacy=None):
+        if legacy is not None:
+            section = _settings(legacy)
+            section.runtime_v2 = True
+            monkeypatch.setattr(config.settings, "translator", section)
+        store.session.remove()
+        count = len(feed.requests)
+        assert startup.prepare_database_and_plugins(object())
+        assert len(feed.requests) == count
+        store.session.remove()
+
+    def rows():
+        instance, = store.list_instances(PLUGIN)
+        return instance, {row.backend_type: row for row in store.list_connections(instance.id)}
+
+    blueprint = Blueprint("cached_install_test", __name__, url_prefix="/api")
+    Api(blueprint).add_namespace(api_ns_translation, "/")
+    app = Flask(__name__)
+    app.register_blueprint(blueprint)
+    client = app.test_client()
+    client.environ_base["HTTP_X_API_KEY"] = config.settings.auth.apikey
+
+    try:
+        yield SimpleNamespace(boot=boot, publish=publish, cache=cache, store=store, rows=rows, client=client,
+                              now=now, commands=pip_commands, requests=network_attempts)
+    finally:
+        HOLDS.clear()
+        assert not network_attempts.exists()
 
 
-def test_cached_candidate_requires_verified_source_and_exact_entry(catalog):
+def installation():
+    return state.load_state_strict()["installations"].get(PLUGIN)
+
+
+def record():
+    return state.load_state_strict().get(cached_install.STATE_KEY, {})
+
+
+def review(world, row, offer):
+    return world.client.post(f"/api/translation/connections/{row.id}/install",
+                             json={"expected_revision": row.revision, "consent": offer.digest})
+
+
+def decline(world, row):
+    return world.client.delete(f"/api/translation/connections/{row.id}/install?expected_revision={row.revision}")
+
+
+def install_view(world):
+    response = world.client.get("/api/translation/state")
+    assert response.status_code == 200, response.json
+    return next(row for row in response.json["instances"] if row["plugin_id"] == PLUGIN)["legacy_install"]
+
+
+def test_cached_candidate_requires_verified_source_and_exact_entry(world):
+    world.publish()
     good = state.load_state_strict()
-    assert cached_install.candidate(good).entry["provider_id"] == "ai_translator"
     for field in ("catalog_signed_commit", "catalog_key_file_version", "catalog_expires_at", "signature_verified"):
         damaged = deepcopy(good)
         del damaged["catalog_sources"]["official"][field]
@@ -60,129 +168,152 @@ def test_cached_candidate_requires_verified_source_and_exact_entry(catalog):
     assert cached_install.candidate(wrong_entry) is None
 
 
-@pytest.mark.parametrize("legacy", ["gemini", "google_translate"])
-def test_boot_retries_only_on_demand_with_persisted_backoff(catalog, migration_store, monkeypatch, legacy):
-    store, migrate = migration_store
-    config = _settings(legacy)
-    monkeypatch.setattr("app.config.settings.translator", config)
-    receipt = migrate(config, schema_lookup=lambda _: None)
-    store.set_engine(receipt["engine"])
-    attempts = []
-    now = [10_000]
-
-    def failing(*args, **kwargs):
-        attempts.append(kwargs)
-        raise service.ProviderHubInstallError("fixture refused")
-
-    monkeypatch.setattr(service, "install_catalog_entry", failing)
-    monkeypatch.setattr(cached_install, "_now", lambda: now[0])
-    monkeypatch.setattr("app.config.settings.general.provider_hub_auto_install", False)
-    cached_install.retry_at_boot(store)
-    store.session.remove()
-    cached_install.retry_at_boot(store)
-    assert len(attempts) == (1 if legacy == "gemini" else 0)
-    if legacy == "gemini":
-        assert attempts[0]["consent_digest"].startswith("sha256:")
-        assert attempts[0]["review_pending"] is True
-        now[0] += cached_install.MAX_BACKOFF
-        cached_install.retry_at_boot(store)
-        assert len(attempts) == 2
-        store.set_engine(None)
-        now[0] += cached_install.MAX_BACKOFF
-        cached_install.retry_at_boot(store)
-        assert len(attempts) == 2
+@pytest.mark.parametrize("legacy", ["gemini", "openrouter"])
+def test_selected_migration_installs_offline_and_offers_review_afterward(world, legacy):
+    offer, payloads = world.publish()
+    assert offer.automatic
+    world.cache(offer, payloads)
+    world.boot(legacy)
+    instance, rows = world.rows()
+    assert installation()["state"] == "active"
+    assert installation()["review_pending"] is True
+    assert not record().get("request")
+    assert world.store.pointers() == (instance.id, None)
+    assert [kind for kind, row in rows.items() if row.enabled] == [legacy]
+    assert not HOLDS.awaiting_install(instance.id)
+    origin = cached_install.LEGACY_ORIGINS[legacy]
+    owner = CONNECTION, rows[legacy].id
+    assert world.store.secrets_for_request(owner, frozenset({origin}))
+    assert not world.store.secrets_for_request(owner, frozenset({"https://other.invalid:443"}))
+    for backend, row in rows.items():
+        assert world.store.secrets_for_request((CONNECTION, row.id), frozenset({cached_install.LEGACY_ORIGINS[backend]}))
+    assert any("--no-index" in run for run in world.commands)
 
 
-@pytest.fixture
-def synthetic_release(monkeypatch):
-    """Use the real Hub job/state/activation, without fetching, pip or launching a worker."""
-    from provider_hub.kinds.translator import TranslatorKind
-
-    def bundle(validated, deadline):
-        assert deadline is not None
-        folder = service._bundle_path_for(validated)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "service.py").write_bytes(FIXTURE_CODE)
-        return folder
-
-    def environment(_self, validated, timeout, **_kwargs):
-        assert 0 < timeout <= cached_install.INSTALL_TIMEOUT
-        path = state.provider_hub_dir() / "envs" / "cached-ai-fixture"
-        python = service.python_executable(path)
-        python.parent.mkdir(parents=True, exist_ok=True)
-        python.touch()
-        return path
-
-    monkeypatch.setattr(service, "_fetch_bundle", bundle)
-    monkeypatch.setattr(service.PluginEnvironment, "install", environment)
-    monkeypatch.setattr(TranslatorKind, "smoke_test", lambda *args, **kwargs: None)
-    monkeypatch.setattr("subtitles.tools.translate.runtime._runtime_tables_exist", lambda: True)
-
-
-@pytest.mark.parametrize(("catalog", "legacy", "interrupted"), [
-    (False, "gemini", False), (True, "google_translate", False), (True, "google_translate", True),
-], indirect=["catalog"])
-def test_activation_binds_the_saved_key_and_only_enables_the_selected_connection(
-        catalog, synthetic_release, migration_store, monkeypatch, legacy, interrupted):
-    from app import database
-    from subtitles.tools.translate.runtime.gate import HOLDS
-
-    store, migrate = migration_store
-    config = _settings(legacy)
-    config.runtime_v2 = True
-    config.fallback_engine = ""
-    monkeypatch.setattr("app.config.settings.translator", config)
-    monkeypatch.setattr(database, "database", store.session)
-    receipt = migrate(config, schema_lookup=lambda _: None)
-    store.set_engine(receipt["engine"])
-    config.engine = str(receipt["engine"])
-    instance = store.get_instance(receipt["ai"])
-    rows = {row.backend_type: row for row in store.list_connections(instance.id)}
+def test_dormant_consent_survives_revision_bump_caused_by_its_own_activation(world):
+    offer, payloads = world.publish(omit_batch=True)
+    world.cache(offer, payloads)
+    world.boot("google_translate")
+    _, rows = world.rows()
     gemini = rows["gemini"]
-    settings_service = TranslatorSettingsService(store)
-    explicit = legacy == "google_translate"
-    if explicit:
-        offer = cached_install.candidate(state.load_state_strict())
-        assert not offer.automatic
-        assert not gemini.enabled
-        cached_install.retry_at_boot(store)
-        assert state.load_state_strict()["installations"] == {}
-        body = {"consent": offer.digest, "expected_revision": gemini.revision}
-        with pytest.raises(ConsentRequiredError):
-            settings_service.request_legacy_install(gemini.id, {**body, "consent": "wrong"})
-        with pytest.raises(ServiceError):
-            settings_service.request_legacy_install(gemini.id, {**body, "model": "wrong"})
-        settings_service.request_legacy_install(gemini.id, body)
-        settings_service.request_legacy_install(gemini.id, {"expected_revision": gemini.revision}, decline=True)
-        cached_install.retry_at_boot(store)
-        assert state.load_state_strict()["installations"] == {}
-        settings_service.request_legacy_install(gemini.id, body)
-        assert not gemini.enabled
+    assert not gemini.enabled and installation() is None and not record()
+    assert world.client.post(f"/api/translation/connections/{gemini.id}/install",
+                             json={"expected_revision": gemini.revision}).status_code >= 400
+    assert review(world, gemini, SimpleNamespace(digest="obsolete")).status_code >= 400
+    before = gemini.revision
+    assert review(world, gemini, offer).status_code == 204
+    world.boot()
+    assert installation()["state"] == "active"
+    assert not installation().get("review_pending") and not record().get("request")
+    _, rows = world.rows()
+    assert rows["gemini"].enabled and rows["gemini"].revision > before
+    assert "batch_size" not in world.store.settings_of(rows["gemini"])
+    assert not rows["openrouter"].enabled
+    assert world.store.pointers()[0] == world.store.list_instances("google_translate")[0].id
 
-    def reconcile():
-        migrate(config, schema_lookup=legacy_migration._official_schema)
 
-    try:
-        if interrupted:
-            with monkeypatch.context() as stage_only:
-                stage_only.setattr(service, "_boot_data_workers_ready", lambda *_: (False, None))
-                cached_install.retry_at_boot(store, reconcile=reconcile)
-            assert state.load_state_strict()["installations"]["ai_translator"]["state"] == "staged"
-            settings_service.request_legacy_install(gemini.id, {"expected_revision": gemini.revision}, decline=True)
-            assert service.activate_staged_installations() == []
-            assert state.load_state_strict()["installations"]["ai_translator"]["state"] == "failed"
-            assert not store.get_connection(gemini.id, fresh=True).enabled
-            return
-        cached_install.retry_at_boot(store, reconcile=reconcile)
-        installed = state.load_state_strict()["installations"]["ai_translator"]
-        assert installed["state"] == "active"
-        assert bool(installed.get("review_pending")) is not explicit
-        assert not HOLDS.awaiting_install(instance.id)
-        assert store.pointers()[0] == receipt["engine"]
-        assert store.get_connection(gemini.id, fresh=True).enabled
-        assert not store.get_connection(rows["openrouter"].id, fresh=True).enabled
-        assert store.secrets_for_request((CONNECTION, gemini.id), frozenset({cached_install.LEGACY_ORIGINS["gemini"]}))
-        assert not store.secrets_for_request((CONNECTION, gemini.id), frozenset({"https://unexpected.invalid:443"}))
-        assert {job["action"] for job in service.list_jobs()} >= {"install", "activate"}
-    finally:
-        HOLDS.clear()
+def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world):
+    offer, payloads = world.publish(wheels=False)
+    world.boot("gemini")
+    assert installation()["state"] == "failed"
+    assert "not cached" in installation()["last_error"]
+    assert install_view(world)["offer"]
+    assert record()["attempts"] == 1
+    world.cache(offer, payloads)
+    world.boot()
+    assert record()["attempts"] == 1
+    world.now[0] = record()["next_attempt"]
+    world.boot()
+    assert installation()["state"] == "failed"
+    assert "offline dependencies" in installation()["last_error"]
+    assert not world.commands
+    assert record()["next_attempt"] == world.now[0] + 2 * cached_install.BASE_BACKOFF
+    new_offer, new_payloads = world.publish(version="1.0.1", sequence=101)
+    world.cache(new_offer, new_payloads)
+    world.boot()
+    assert installation()["state"] == "failed"
+    world.now[0] = record()["next_attempt"]
+    world.boot()
+    assert installation()["active_version"] == "1.0.1"
+
+
+@pytest.mark.parametrize("interruption", ["resume", "decline", "revision", "manifest", "ordinary"])
+def test_staged_recovery_requires_live_consent_and_ownership(world, monkeypatch, interruption):
+    offer, payloads = world.publish(omit_batch=True)
+    world.cache(offer, payloads)
+    world.boot("google_translate")
+    gemini = world.rows()[1]["gemini"]
+    assert review(world, gemini, offer).status_code == 204
+    if interruption == "ordinary":
+        service.install_catalog_entry("official", PLUGIN, offer.entry["version"], entry_key=offer.key,
+                                      consent_digest=offer.digest)
+    else:
+        with monkeypatch.context() as staged:
+            staged.setattr(service, "_boot_data_workers_ready", lambda *a: (False, None))
+            world.boot()
+        actions = next(row for row in install_view(world)["connections"] if row["id"] == gemini.id)
+        assert actions["pending"] and actions["can_decline"]
+    assert installation()["state"] == "staged"
+    if interruption == "decline":
+        assert decline(world, gemini).status_code == 204
+    if interruption == "revision":
+        world.store.update_connection(gemini.id, schema=_schema("gemini"), model="changed")
+    if interruption in ("manifest", "ordinary"):
+        world.publish(version="1.0.1", sequence=101, permission="data_dir")
+    if interruption == "resume":
+        world.boot()
+        assert installation()["state"] == "staged"
+    world.now[0] = record()["next_attempt"] if interruption != "ordinary" else world.now[0]
+    world.boot()
+    assert installation()["state"] == ("active" if interruption in ("resume", "ordinary") else "failed")
+    assert bool(world.rows()[1]["gemini"].enabled) is (interruption == "resume")
+
+
+def test_decline_during_final_worker_check_leaves_settings_and_release_unmodified(world, monkeypatch):
+    offer, payloads = world.publish(omit_batch=True)
+    world.cache(offer, payloads)
+    world.boot("google_translate")
+    gemini = world.rows()[1]["gemini"]
+    before = world.store.settings_of(gemini), gemini.revision, world.store.pointers()
+    assert review(world, gemini, offer).status_code == 204
+    verified = service._verified_staged_release
+
+    def withdraw(*args, **kwargs):
+        manifest = verified(*args, **kwargs)
+        assert decline(world, gemini).status_code == 204
+        return manifest
+
+    monkeypatch.setattr(service, "_verified_staged_release", withdraw)
+    world.boot()
+    fresh = world.rows()[1]["gemini"]
+    assert (world.store.settings_of(fresh), fresh.revision, world.store.pointers()) == before
+    assert not fresh.enabled and not world.store.secret_summary((CONNECTION, fresh.id), frozenset())
+    assert not installation()["active_version"]
+
+
+def test_failure_to_commit_promotion_rolls_back_settings(world, monkeypatch):
+    import json
+
+    offer, payloads = world.publish(omit_batch=True)
+    world.cache(offer, payloads)
+    world.boot("google_translate")
+    gemini = world.rows()[1]["gemini"]
+    before = world.store.settings_of(gemini), gemini.revision, world.store.pointers()
+    assert review(world, gemini, offer).status_code == 204
+    commit = state_store._commit_document
+    refusals = []
+
+    def fail_promotion(connection, revision, document):
+        release = json.loads(document)["installations"].get(PLUGIN)
+        if release and release.get("state") == "active":
+            refusals.append(True)
+            raise service.ProviderHubInstallError("fixture failed to write the promotion")
+        return commit(connection, revision, document)
+
+    monkeypatch.setattr(state_store, "_commit_document", fail_promotion)
+    world.boot()
+    fresh = world.rows()[1]["gemini"]
+    assert refusals and installation()["state"] == "failed"
+    assert not fresh.enabled and record().get("request")
+    assert (world.store.settings_of(fresh), fresh.revision, world.store.pointers()) == before
+    assert not world.store.secret_summary((CONNECTION, fresh.id), frozenset())

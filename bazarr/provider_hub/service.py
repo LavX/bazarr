@@ -3336,6 +3336,15 @@ def _fetch_bundle(manifest, deadline: float | None = None) -> Path:
     return target
 
 
+def _cached_bundle(manifest, _deadline: float | None = None) -> Path:
+    target = validated_bundle_path(provider_hub_dir(), _bundle_path_for(manifest))
+    if target is None or not target.is_dir():
+        raise ProviderHubInstallError("The verified release bundle is not cached locally.")
+    _remove_bundle_runtime_artifacts(target)
+    verify_bundle_tree(manifest, target)
+    return target
+
+
 _LOCAL_PACKAGE_MAX_MEMBERS = 5000
 _LOCAL_PACKAGE_MAX_TOTAL_BYTES = 100 * 1024 * 1024  # 100 MB uncompressed
 
@@ -3777,7 +3786,8 @@ def _abandon_staged_release(state: dict[str, Any], plugin_id: str,
     installation["staged_path"] = None
     installation["staged_python_path"] = None
     installation["staged_manifest"] = None
-    installation.pop("migration_install", None)
+    if installation.pop("migration_install", None) is not None and not installation.get("active_version"):
+        installation.pop("review_pending", None)
     installation.pop("staged_supplied_by", None)
     _clear_staged_data(installation)
     # The restart a refresh asked for, to stop a revoked release, is still to come.
@@ -3966,6 +3976,7 @@ def _staged_installation(
         "manifest": existing.get("manifest") if existing.get("active_version") else validated.raw,
         "enabled": existing.get("enabled", True),
         "config": existing.get("config", {}),
+        **({"review_pending": True} if existing.get("active_version") and existing.get("review_pending") else {}),
         # What the running release was met by, and whether it was held back, stay with it until the update
         # takes over.
         **({"supplied_by": existing["supplied_by"]} if existing.get("supplied_by") else {}),
@@ -4103,7 +4114,6 @@ def _stage_validated(
     expected_registration: Any = _UNSET,
     stage_guard=None,
     migration_install: dict | None = None,
-    review_pending: bool = False,
 ) -> dict[str, Any]:
     """Shared install core: prepare the release, smoke-test, record.
 
@@ -4204,10 +4214,11 @@ def _stage_validated(
                 if not ready_release.seeded:
                     env_path = staged_python_path.parent.parent
             else:
-                step("Downloading the provider")
+                step("Checking the cached bundle" if migration_install is not None else "Downloading the provider")
                 _pin(_bundle_path_for(validated))
                 bundle_path = bundle_stager(validated, deadline)
-                staged.append(bundle_path)
+                if migration_install is None:
+                    staged.append(bundle_path)
 
             has_data = datadir.declared(validated.raw)
             if has_data:
@@ -4227,16 +4238,21 @@ def _stage_validated(
                 if ready_release is None:
                     step("Installing the provider's dependencies")
                     install_remaining = None if deadline is None else time_left()
+                    offline = {"cache_only": True} if migration_install is not None else {}
                     env_path = PluginEnvironment(root).install(
-                        validated, timeout=install_remaining, **_bundled_wheels_argument(validated, bundle_path))
+                        validated, timeout=install_remaining, **offline,
+                        **_bundled_wheels_argument(validated, bundle_path))
                     staged.append(env_path)
                     staged_python_path = python_executable(env_path)
                 if not data_deferred:
                     step("Checking that the provider starts")
                     smoke_timeout = None if deadline is None else min(10.0, time_left())
-                    get_kind(validated.kind).smoke_test(
-                        validated, bundle_path, staged_python_path, timeout=smoke_timeout,
-                        **({"data_dir": probe_data} if probe_data is not None else {}))
+                    scratch = (datadir.smoke_workspace(root) if migration_install is not None and probe_data is None
+                               else contextlib.nullcontext(probe_data))
+                    with scratch as smoke_data:
+                        get_kind(validated.kind).smoke_test(
+                            validated, bundle_path, staged_python_path, timeout=smoke_timeout,
+                            **({"data_dir": smoke_data} if smoke_data is not None else {}))
                 step("Recording the installation")
                 if probe_data is not None:
                     target = datadir.release_path(root, validated.provider_id, data_key)
@@ -4312,8 +4328,6 @@ def _stage_validated(
                 source_id,
                 catalog_list,
             )
-            if review_pending:
-                installation["review_pending"] = True
             if migration_install is not None:
                 installation["migration_install"] = migration_install
             if data_key:
@@ -4456,7 +4470,7 @@ def _discard_stopped_install(paths) -> None:
 def stage_install(
     manifest: dict[str, Any], install_timeout: float | None = None, checkpoint=None,
     source_id: str | None = None, catalog_list: str | None = None, *, expected_registration: Any = _UNSET,
-    stage_guard=None, migration_install: dict | None = None, review_pending: bool = False,
+    stage_guard=None, migration_install: dict | None = None,
 ) -> dict[str, Any]:
     """Install ``manifest``, bound to the catalog entry Bazarr+ holds for it.
 
@@ -4501,7 +4515,7 @@ def stage_install(
         ready_release = seed.select_release(
             provider_hub_dir(), validated.provider_id, config_candidate=config_candidate, requested=validated.raw,
         )
-    mirror_channel = _bundle_mirror_channel(state, source_id)
+    mirror_channel = _bundle_mirror_channel(state, source_id) if migration_install is None else None
     token = _BUNDLE_MIRROR_CHANNEL.set(mirror_channel)
     try:
         if mirror_channel is not None:
@@ -4511,7 +4525,7 @@ def stage_install(
             source_trusted,
             origin,
             source_id,
-            _fetch_bundle,
+            _fetch_bundle if migration_install is None else _cached_bundle,
             catalog_url=catalog_url,
             install_timeout=install_timeout,
             checkpoint=checkpoint,
@@ -4520,7 +4534,6 @@ def stage_install(
             expected_registration=releases.catalog_registration(state, source_id),
             stage_guard=stage_guard,
             migration_install=migration_install,
-            review_pending=review_pending,
         )
     finally:
         _BUNDLE_MIRROR_CHANNEL.reset(token)
@@ -4888,7 +4901,6 @@ def install_catalog_entry(
     source_id: str, provider_id: str, version: str, checkpoint=None, entry_key: str | None = None,
     consent_digest: str | None = None, *, expected_registration: Any = _UNSET,
     install_timeout: float | None = None, stage_guard=None, migration_install: dict | None = None,
-    review_pending: bool = False,
 ) -> dict[str, Any]:
     """Install the entry ``source_id`` lists for ``provider_id`` at ``version``.
 
@@ -4920,8 +4932,7 @@ def install_catalog_entry(
         if resolved is None or len(resolved.members) != 1:
             raise ProviderHubInstallError("This migration needs a standalone plugin release")
         registration_kwargs.update(stage_guard=stage_guard, install_timeout=install_timeout,
-                                   migration_install=migration_install,
-                                   review_pending=review_pending)
+                                   migration_install=migration_install)
     # The plugins it extends or needs are installed first, from the same source, by the same rules.
     members = (_stage_closure_members(
         resolved, source_id, checkpoint,
@@ -5680,9 +5691,11 @@ def activate_release(provider_id: str, *, at_boot: bool = False) -> Activation:
 
     migration_install = installation.get("migration_install")
     if migration_install is not None:
-        from subtitles.tools.translate.runtime.cached_install import authorized_stage
+        from subtitles.tools.translate.runtime.cached_install import (
+            apply_activation, authorized_stage, promote_with_settings,
+        )
 
-        if not authorized_stage(state, installation, check_owner=True):
+        if not authorized_stage(state, installation):
             refusal = "the cached translator release or its migration authorization changed"
 
     with record_job(
@@ -5710,10 +5723,11 @@ def activate_release(provider_id: str, *, at_boot: bool = False) -> Activation:
             same_owner = (_active_release_owned(state, installation, active_release)
                           and (active_release.source_id, active_release.origin) == staged_owner)
             root = provider_hub_dir()
-            workspace = (datadir.smoke_workspace(root)
-                         if datadir.declared(installation.get("staged_manifest")) else contextlib.nullcontext())
+            has_data = datadir.declared(installation.get("staged_manifest"))
+            workspace = (datadir.smoke_workspace(root) if has_data or migration_install is not None
+                         else contextlib.nullcontext())
             with workspace as probe_data:
-                data_key, target = (None, None) if probe_data is None else _prepare_activation_data(
+                data_key, target = (None, None) if not has_data else _prepare_activation_data(
                     provider_id, installation, active_data, same_owner, probe_data)
                 manifest = _verified_staged_release(provider_id, installation, _revocations(state),
                                                     **({"data_path": probe_data} if probe_data is not None else {}))
@@ -5722,11 +5736,13 @@ def activate_release(provider_id: str, *, at_boot: bool = False) -> Activation:
                     datadir.publish_activation_data(root, probe_data, target)
             # The kind's step runs before the release is written, as it always has: a plugin whose saved
             # settings cannot be brought up to date is active and says so, never half switched.
-            try:
-                attention = get_kind(kind_of(installation)).on_activated(provider_id, previous_manifest, manifest.raw)
-            except Exception:
-                logging.getLogger(__name__).exception("The kind's activation step failed for %s", provider_id)
-                attention = "Its saved settings could not be brought up to date with this version."
+            attention = None
+            if migration_install is None:
+                try:
+                    attention = get_kind(kind_of(installation)).on_activated(provider_id, previous_manifest, manifest.raw)
+                except Exception:
+                    logging.getLogger(__name__).exception("The kind's activation step failed for %s", provider_id)
+                    attention = "Its saved settings could not be brought up to date with this version."
         except Exception as error:
             message = refusal_text(error)
             if _fail_staged_activation(
@@ -5734,16 +5750,20 @@ def activate_release(provider_id: str, *, at_boot: bool = False) -> Activation:
                 return Activation(provider_id, ACTIVATION_FAILED, target_version, previous_version, message)
             return Activation(provider_id, ACTIVATION_SKIPPED, target_version, previous_version)
 
-        def promote(state: dict[str, Any]) -> bool:
+        def promote(state: dict[str, Any], store=None) -> bool:
             row = (state.get("installations") or {}).get(provider_id)
             if (not _same_staged_release(row, installation)
                     or _release_slots(state, provider_id) != slots
                     or _staged_catalog_changed(state, row, staged_release)
-                    or revocation.lookup(_revocations(state), provider_id, target_version) is not None
-                    or (migration_install is not None and not authorized_stage(state, row))):
+                    or revocation.lookup(_revocations(state), provider_id, target_version) is not None):
                 # Replaced, removed, revoked or finished by someone else while it was being checked: theirs
                 # stands, and a revoked release is dropped by the next refresh.
                 return False
+            settings_attention = attention
+            if store is not None:
+                settings_attention = apply_activation(state, row, store, manifest.raw)
+                if migration_install["explicit"] is False:
+                    row["review_pending"] = True
             row["active_version"] = row.get("staged_version")
             if row.get("staged_path"):
                 row["active_path"] = row.get("staged_path")
@@ -5778,8 +5798,8 @@ def activate_release(provider_id: str, *, at_boot: bool = False) -> Activation:
                     and (not same_owner or staged_release.catalog_registration != active_release.catalog_registration)):
                 # Matching files can belong to another registration or predate registration records.
                 state.promoting_stage = provider_id
-            if attention:
-                row["last_error"] = attention
+            if settings_attention:
+                row["last_error"] = settings_attention
             if previous_version and not at_boot and active_data is None:
                 # Calls the replaced release took are still running: it drains instead of retiring at once.
                 row[releases.DRAIN_PREVIOUS] = True
@@ -5788,7 +5808,14 @@ def activate_release(provider_id: str, *, at_boot: bool = False) -> Activation:
             _persist_plugin_secret_paths(state, row)
             return True
 
-        if not mutate_state(promote):
+        try:
+            promoted = (mutate_state(promote) if migration_install is None else promote_with_settings(promote))
+        except ProviderHubInstallError as error:
+            message = refusal_text(error)
+            if _fail_staged_activation(provider_id, installation, staged_release, job, message, message):
+                return Activation(provider_id, ACTIVATION_FAILED, target_version, previous_version, message)
+            promoted = False
+        if not promoted:
             job.update(message=f"Activation of '{target_name}' v{target_version} skipped: it changed meanwhile")
             return Activation(provider_id, ACTIVATION_SKIPPED, target_version, previous_version)
         if installation.get("delete_release_data"):
@@ -6076,6 +6103,9 @@ def activate_staged_installations() -> list[str]:
                 continue
             removal = installation.get("state") == "removed"
             if not removal and (not installation.get("pending_restart") or installation.get("state") != "staged"):
+                continue
+            if not removal and installation.get("migration_install") is not None:
+                # Its migration receipt, demand and retry window are reconciled later in application startup.
                 continue
             # One plugin that cannot be handled never keeps the others from starting.
             try:
