@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from flask import Flask
 from flask_restx import Api
 from plugin_platform_helpers import provider_manifest_v1
-from signed_feed_helpers import HEAD, SignedWorld
+from signed_feed_helpers import HEAD, FeedResponse, SignedWorld
 from subliminal.video import Episode, Movie
 from subzero.language import Language
 
@@ -57,6 +57,7 @@ def _worker_proxy(monkeypatch, provider=PROVIDER, worker_ids=("501", "502"), *,
     )
     document = state.load_state()
     document["catalog_sources"]["official"].update(dev_ref=HEAD, resolved_commit=HEAD, catalog_channel=None)
+    document["trust_cache"] = {"heads": {"main": HEAD}, "answers": {HEAD: {"main": True}}}
     document["installations"][provider] = {
         **vars(installation), "manifest": raw, "state": "active", "active_version": "1",
         "source_bound": True, "enabled": True,
@@ -326,7 +327,7 @@ def test_subdl_legacy_individual_id_never_aliases(monkeypatch, register_proxy, w
     }}),
     ("source", {"trusted": False}),
     ("source", {"enabled": False}),
-    ("source", {"resolved_commit": "e" * 40}),
+    ("trust_cache", {"answers": {}}),
 ])
 def test_running_worker_rechecks_official_trust_at_match(
     monkeypatch, register_proxy, local_hub_state, section, changes,
@@ -345,8 +346,11 @@ def test_running_worker_rechecks_official_trust_at_match(
     assert [item.id for item in pool.list_subtitles_provider(PROVIDER, video, languages)] == [f"{PROVIDER}:502"]
 
     document = local_hub_state.load_state()
-    target = (document["installations"][PROVIDER] if section == "installation"
-              else document["catalog_sources"]["official"])
+    target = {
+        "installation": document["installations"][PROVIDER],
+        "source": document["catalog_sources"]["official"],
+        "trust_cache": document["trust_cache"],
+    }[section]
     target.update(changes)
     local_hub_state.save_state(document)
     assert pool[PROVIDER] is worker
@@ -367,6 +371,14 @@ def test_dropped_signed_update_keeps_the_running_releases_own_alias_trust(
     # This synthetic worker uses no network and needs no platform sandbox probe.
     monkeypatch.setattr(sandbox, "provider_profile_enabled", lambda: False)
     world = SignedWorld(monkeypatch)
+    compare_available = True
+
+    def get(url, **kwargs):
+        if not compare_available and "/compare/" in url:
+            return FeedResponse(status_code=503)
+        return world._get(url, **kwargs)
+
+    monkeypatch.setattr(service.requests, "get", get)
     worker_code = b"""class ExampleProvider:
     def search(self, video, languages, config):
         return [{"id": item, "language": languages[0], "provider_payload": {}} for item in ("501", "502", "503")]
@@ -386,6 +398,7 @@ def test_dropped_signed_update_keeps_the_running_releases_own_alias_trust(
     refresh()
     service.install_catalog_entry("official", PROVIDER, "1.0.0")
     assert service.activate_staged_installations() == [PROVIDER]
+    refresh()
     installation, = state.active_installations()
     proxy = registry._make_provider_class(registry.validate_manifest(installation.manifest), installation=installation)
     register_proxy(proxy)
@@ -405,7 +418,9 @@ def test_dropped_signed_update_keeps_the_running_releases_own_alias_trust(
         if not active_loses_trust:
             world.ancestors.add(HEAD)
         refresh()
-        assert state.load_state()["installations"][PROVIDER]["trusted"] is not active_loses_trust
+        active = state.load_state()["installations"][PROVIDER]
+        assert active["trusted"] is not active_loses_trust
+        assert bool(active.get("demoted_commit")) is active_loses_trust
         expected = [f"{PROVIDER}:501", f"{PROVIDER}:502"] if active_loses_trust else [f"{PROVIDER}:502"]
         assert found() == expected
 
@@ -416,16 +431,28 @@ def test_dropped_signed_update_keeps_the_running_releases_own_alias_trust(
 
         world.heads.update(main=final_head, beta=final_head)
         world.ancestors.add(next_head)
-        world.publish(commit=final_head, source_commit=final_head, version=102,
+        compare_available = not active_loses_trust
+        world.publish(commit=final_head, source_commit=HEAD, version=102,
                       revocations=[{"id": PROVIDER, "version": "2.0.0"}])
         refresh()
 
+        document = state.load_state()
+        source = document["catalog_sources"]["official"]
+        assert source["catalog_signed_version"] == 102
+        assert source["catalog_signed_commit"] == HEAD
         assert [(release.version, release.state) for release in state_store.list_releases(PROVIDER)] == [
             ("1.0.0", "active"), ("2.0.0", "failed"),
         ]
         assert pool[PROVIDER] is worker
         assert found() == expected
         assert worker.worker_client.process is process
+        assert list(rows) == [(PROVIDER, "501"), (PROVIDER, f"{PROVIDER}:503")]
+
+        if active_loses_trust:
+            compare_available = True
+            world.ancestors.add(HEAD)
+            refresh()
+            assert found() == [f"{PROVIDER}:502"]
 
         if not active_loses_trust:
             # A cache restored behind the signed counter cannot supply alias provenance.

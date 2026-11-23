@@ -435,7 +435,7 @@ class HubProxyProvider(Provider):
         """Check the running release and its catalog at the point of an alias match."""
         from . import catalog_feed
         from .capabilities import live_row
-        from .service import _official_active_commit, _official_commit_is_trusted
+        from .service import _has_confirmed_official_ancestry, _official_active_commit
 
         try:
             state = load_state()
@@ -455,7 +455,7 @@ class HubProxyProvider(Provider):
             source = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID)
             return (isinstance(source, dict) and source.get("official") is True
                     and source.get("enabled") is True and source.get("trusted") is True
-                    and _official_commit_is_trusted(state, source, commit)
+                    and _has_confirmed_official_ancestry(state, commit)
                     and catalog_feed.supply_refusal(state, source) is None)
         except Exception as error:
             logger.warning("Could not read Provider Hub ID provenance (%s)", type(error).__name__)

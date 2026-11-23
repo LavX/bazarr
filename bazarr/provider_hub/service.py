@@ -53,7 +53,6 @@ from .state import (
     OFFICIAL_CATALOG_SOURCE_ID,
     OFFICIAL_CATALOG_URL,
     ORIGIN_BUNDLED,
-    RELEASE_FLOOR_TRUST_REASON,
     catalog_source_for_entry,
     load_state,
     mutate_state,
@@ -1003,21 +1002,14 @@ def _official_active_commit(state: dict[str, Any], provider_id: str, row: dict[s
     return commit.lower() if _is_commit_sha(commit) else None
 
 
-def _official_commit_is_trusted(state: dict[str, Any], source: dict[str, Any], commit: str) -> bool:
-    """Use the refresh's evidence for this commit, without consulting the network."""
+def _has_confirmed_official_ancestry(state: dict[str, Any], commit: str) -> bool:
+    """Require a positive answer for the running commit before matching legacy IDs."""
+    # Accepting a signed or bundled catalog can leave ancestry unanswered. Its
+    # source commit cannot restore an alias lost when a running release was demoted.
     cache = state.get("trust_cache") or {}
     heads = cache.get("heads") or {}
     answers = (cache.get("answers") or {}).get(commit) or {}
-    verdicts = [answers.get(branch) if _is_commit_sha(heads.get(branch)) else None for branch in _TRUSTED_BRANCHES]
-    if any(verdict is True for verdict in verdicts):
-        return True
-    if all(verdict in (False, "unknown") for verdict in verdicts):
-        return False
-    if source.get("catalog_signature") == catalog_feed.SIGNATURE_VERIFIED:
-        return source.get("catalog_signed_commit") == commit
-    if source.get("trust_reason") == RELEASE_FLOOR_TRUST_REASON:
-        return (source.get("floor_seed") or {}).get("commit") == commit
-    return source.get("resolved_commit") == commit
+    return any(_is_commit_sha(heads.get(branch)) and answers.get(branch) is True for branch in _TRUSTED_BRANCHES)
 
 
 def _catalog_source_error_message(error: Exception) -> str:
