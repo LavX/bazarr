@@ -438,6 +438,19 @@ def test_file_translation_carries_srt_markup_through_the_worker_and_preserves_ti
     assert media.source.read_text(encoding="utf-8") == source
 
 
+def test_file_translation_allows_a_complete_result_to_omit_a_formatting_only_cue(env, media, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings.translator, "translator_info", False)
+    media.source.write_text(SRT + "\n4\n00:00:07,000 --> 00:00:08,000\n<i></i>\n", encoding="utf-8")
+    env.ai_engine()
+    env.scripts[PLUGIN] = {"*": [{"corrupt": "drop"}]}
+    service = build_service(env, media)
+
+    assert service.translate() == str(media.dest)
+    assert service.partial_error is None
+
+
 def test_a_partial_answer_is_published_as_partial_and_says_so(env, media, monkeypatch):
     from app.config import settings
 

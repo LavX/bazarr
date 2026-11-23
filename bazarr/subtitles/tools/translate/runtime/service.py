@@ -177,7 +177,8 @@ class RuntimeTranslatorService:
             # pysubs2 reads these SRT tags as SSA overrides. Put them back into SRT syntax
             # before collecting text so the worker can restore them around its translation.
             for cue in subs:
-                cue.text = _SUBRIP_STYLE_MARKER.sub(_subrip_style_tag, cue.text)
+                if _SUBRIP_STYLE_MARKER.search(cue.text) and cue.plaintext.strip():
+                    cue.text = _SUBRIP_STYLE_MARKER.sub(_subrip_style_tag, cue.text)
         lines = [x.plaintext for x in subs]
         if not lines:
             if self.sports_operation:
