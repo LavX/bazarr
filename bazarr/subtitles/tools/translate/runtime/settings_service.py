@@ -810,7 +810,20 @@ class TranslatorSettingsService:
         self._require_consent(schema, before, after, payload, new_owner=False)
         parsed = self._parsed(plugin)
         self._make_key_durable(validated)
+        retired = False
         with self._store.transaction():
+            if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
+                from .legacy_migration import record_legacy_connection_edit
+
+                changed_fields = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+                if host[MODEL_KEY] != connection.model:
+                    changed_fields.add(MODEL_KEY)
+                destinations = effective_destinations(schema, after)
+                held = self._store.secrets_for_request(owner, destinations) if validated.secrets else {}
+                changed_secrets = set(clear) | {
+                    name for name, value in validated.secrets.items() if _json_secret(value) != held.get(name)
+                }
+                retired = record_legacy_connection_edit(self._store, connection, changed_fields, changed_secrets)
             try:
                 self._store.update_connection(
                     connection_id, schema=schema, model=host[MODEL_KEY], settings=after,
@@ -821,10 +834,10 @@ class TranslatorSettingsService:
                 raise StaleRevisionError("The back end changed since it was loaded.",
                                          revision=error.revision) from error
             self._write_secrets(owner, validated, clear, effective_destinations(schema, after))
-        changed_secrets = set(validated.secrets) | set(clear)
-        if changed_secrets and instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
-            from .legacy_migration import retire_legacy_credentials
-            retire_legacy_credentials(self._store, connection_id=connection_id, fields=changed_secrets)
+        if retired:
+            from .legacy_migration import cleanup_legacy_credentials
+
+            cleanup_legacy_credentials(self._store)
         return {"connection": self.connection_view(instance, self._connection(connection_id)), "notices": []}
 
     def delete_connection(self, connection_id: int, expected_revision: Any = None) -> None:
@@ -833,15 +846,17 @@ class TranslatorSettingsService:
         expected = self._expected({"expected_revision": self._revision_arg(expected_revision)}, required=True)
         if connection.revision != expected:
             raise StaleRevisionError("The back end changed since it was loaded.", revision=connection.revision)
+        instance = self._instance(connection.instance_id)
+        legacy_owner = (connection.id, connection.created_at.isoformat(), connection.instance_id,
+                        connection.backend_type)
         try:
             self._store.delete_connection(connection_id, expected_revision=expected)
         except StoreStale as error:
             raise StaleRevisionError("The back end changed since it was loaded.",
                                      revision=error.revision) from error
-        instance = self._instance(connection.instance_id)
         if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
             from .legacy_migration import retire_legacy_credentials
-            retire_legacy_credentials(self._store, connection_id=connection_id)
+            retire_legacy_credentials(self._store, connection=legacy_owner)
 
     @staticmethod
     def _revision_arg(value: Any) -> Any:

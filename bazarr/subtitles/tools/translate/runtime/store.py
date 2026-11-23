@@ -362,11 +362,13 @@ class TranslatorStore:
         the delete fails afterwards the only loss is a pointer that was reset anyway.
         """
         instance = self._require_instance(instance_id)
+        legacy_owner = ((instance.id, instance.created_at.isoformat())
+                        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID else None)
         change = self.release_pointers({instance_id}, why="removed")
         self._delete_instance_rows(instance_id)
-        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
+        if legacy_owner is not None:
             from .legacy_migration import retire_legacy_credentials
-            retire_legacy_credentials(self, engine_id=instance_id)
+            retire_legacy_credentials(self, engine=legacy_owner)
         return change
 
     def _delete_instance_rows(self, instance_id: int) -> None:
@@ -439,8 +441,8 @@ class TranslatorStore:
                           settings: Mapping[str, Any] | None = None, settings_version: int | None = None,
                           plugin_version: str | None = None, price_input_per_million: float | None = None,
                           price_output_per_million: float | None = None, enabled: bool | None = None,
-                          expected_revision: int | None = None) -> SaveResult:
-        """Change a connection and bump its own revision. Never touches the instance's revision."""
+                          expected_revision: int | None = None, preserve_secrets: bool = False) -> SaveResult:
+        """Change a connection and bump its own revision. Legacy reconciliation preserves stored secrets."""
         connection = self._require_connection(connection_id)
         if expected_revision is not None and connection.revision != expected_revision:
             raise StaleRevisionError("the back end changed since it was loaded", connection.revision)
@@ -473,9 +475,10 @@ class TranslatorStore:
             if enabled is not None:
                 connection.enabled = 1 if enabled else 0
             connection.updated_at = datetime.now()
-            if settings is not None:
+            if settings is not None and not preserve_secrets:
                 self._drop_undeclared_secrets((CONNECTION, connection_id), schema)
-            connection.awaiting_secrets = 1 if self._stale_secrets((CONNECTION, connection_id), after) else 0
+            waiting = self._stale_secrets((CONNECTION, connection_id), after)
+            connection.awaiting_secrets = int(waiting or (preserve_secrets and connection.awaiting_secrets))
         return SaveResult(self._require_instance(connection.instance_id).revision,
                           added_destinations(before, after), bool(connection.awaiting_secrets))
 

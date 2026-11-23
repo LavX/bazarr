@@ -14,8 +14,9 @@ from provider_hub.seed import GOOGLE_PLUGIN_ID
 from secret_store.scrub import mask_credential_refusal
 
 from .destinations import DestinationSchema, effective_destinations, schema_for_backend
-from .field_schema import is_secret_field
+from .field_schema import connection_constraint_errors, is_secret_field, validate_draft
 from .gate import HOLDS
+from .host_fields import host_definitions, host_of, validate_owner
 from .legacy_engines import LINGARR_PLUGIN_ID
 from .store import CONNECTION, OFFICIAL_ENGINE_PLUGIN_ID, TranslatorStore
 
@@ -34,7 +35,8 @@ _OPENROUTER_SETTINGS = {
 _RECEIPT_ID = 1
 # Transaction-scoped on PostgreSQL. SQLite's write transaction already takes a writer lock.
 _MIGRATION_LOCK = 0x7472616E736D6967
-_LEGACY_CREDENTIALS = {"openrouter": ("openrouter_api_key", ""), "gemini": ("gemini_keys", [])}
+_LEGACY_CREDENTIALS = {"openrouter": ("openrouter_api_key", "", "api_key"),
+                       "gemini": ("gemini_keys", [], "api_keys")}
 TableTranslatorLegacyMigration = database_module.TableTranslatorLegacyMigration
 
 
@@ -44,6 +46,7 @@ class LegacyConnection:
     settings: dict
     secret_field: str
     secret: str = field(repr=False)
+    raw_secret: str | list[str] = field(repr=False)
     origin: str
 
 
@@ -55,21 +58,22 @@ def _fingerprint(key: bytes, field: str, value) -> str:
 def _legacy_connections(section) -> dict[str, LegacyConnection]:
     from app.config import CURRENT_GEMINI_DEFAULT_MODEL, RETIRED_GEMINI_DEFAULT_MODEL, RETIRED_OPENROUTER_MODELS
 
-    openrouter_key = getattr(section, "openrouter_api_key", "").strip()
-    keys = list(dict.fromkeys(key.strip() for key in getattr(section, "gemini_keys", []) if key and key.strip()))
+    openrouter_key = getattr(section, "openrouter_api_key", "")
+    gemini_keys = getattr(section, "gemini_keys", [])
+    keys = list(dict.fromkeys(key.strip() for key in gemini_keys if key and key.strip()))
     openrouter_model = getattr(section, "openrouter_model", "google/gemini-2.5-flash-lite").strip()
     gemini_model = getattr(section, "gemini_model", RETIRED_GEMINI_DEFAULT_MODEL).strip()
     return {
         "openrouter": LegacyConnection(
             RETIRED_OPENROUTER_MODELS.get(openrouter_model, openrouter_model),
             {field: getattr(section, setting, default) for field, (setting, default) in _OPENROUTER_SETTINGS.items()},
-            "api_key", openrouter_key, "https://openrouter.ai:443",
+            "api_key", openrouter_key.strip(), openrouter_key, "https://openrouter.ai:443",
         ),
         "gemini": LegacyConnection(
             CURRENT_GEMINI_DEFAULT_MODEL if gemini_model == RETIRED_GEMINI_DEFAULT_MODEL else gemini_model,
             # The Gemini backend itself runs one batch at a time.
             {"batch_size": 300},
-            "api_keys", json.dumps(keys) if keys else "", "https://generativelanguage.googleapis.com:443",
+            "api_keys", json.dumps(keys) if keys else "", gemini_keys, "https://generativelanguage.googleapis.com:443",
         ),
     }
 
@@ -77,18 +81,21 @@ def _legacy_connections(section) -> dict[str, LegacyConnection]:
 def _official_schema(backend: str) -> DestinationSchema | None:
     """Only the active, trusted official installation can acquire a migrated key."""
     from provider_hub.kinds import TRANSLATOR, kind_of
-    from provider_hub.manifest import ManifestValidationError
+    from provider_hub.manifest import ManifestValidationError, manifest_provider_id
     from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, load_state_strict
 
     state = load_state_strict()
     official = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID) or {}
     row = (state.get("installations") or {}).get(_AI) or {}
+    if not isinstance(official, dict) or official.get("trusted") is not True or not isinstance(row, dict):
+        return None
     manifest = row.get("manifest")
     if (official.get("dev_ref") or official.get("enabled") is False or row.get("blocked") or row.get("revoked")
             or row.get("state") != "active" or row.get("enabled") is False or not row.get("trusted")
             or kind_of(row) != TRANSLATOR or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
             or (row.get("origin") or "catalog") != "catalog" or not row.get("active_version")
-            or not isinstance(manifest, dict) or manifest.get("version") != row["active_version"]):
+            or manifest_provider_id(manifest) != _AI or manifest.get("kind") != TRANSLATOR
+            or manifest.get("version") != row["active_version"]):
         return None
     try:
         return schema_for_backend(manifest, backend)
@@ -96,11 +103,40 @@ def _official_schema(backend: str) -> DestinationSchema | None:
         return None
 
 
+def _verified_scope(schema, settings, legacy):
+    origin = frozenset({legacy.origin})
+    return (effective_destinations(DestinationSchema(endpoints=schema.endpoints), {}) == origin
+            and effective_destinations(schema, settings) == origin
+            and any(item["key"] == legacy.secret_field and is_secret_field(item) and not item.get("destination")
+                    for item in schema.fields))
+
+
+def _fits_release(store, row, schema, legacy, value):
+    owner = (CONNECTION, row.id)
+    known = {item["key"] for item in schema.fields if not is_secret_field(item)}
+    settings = {name: setting for name, setting in store.settings_of(row).items() if name in known}
+    candidate = json.loads(value) if legacy.secret_field == "api_keys" else value
+    if any(mask_credential_refusal(legacy.secret_field, item, None)
+           for item in (candidate if isinstance(candidate, list) else (candidate,))):
+        return False
+    host = host_of(row)
+    origin = frozenset({legacy.origin})
+    held = {name for name, status in store.secret_summary(owner, origin).items()
+            if not status["stale"] and not status.get("decrypt_failed")} - {legacy.secret_field}
+    contents = store.secret_contents(owner, schema.fields, (legacy.secret_field,))
+    validated = validate_owner(
+        schema.fields, {**settings, legacy.secret_field: candidate}, frozenset(held), host,
+        {name: contents[name] for name in held if name in contents})
+    return (not validated.errors and legacy.secret_field in validated.secrets
+            and not connection_constraint_errors(schema.fields, {**validated.settings, **host}))
+
+
 def _write_secret(store, row, legacy, record, key, schema):
+    if record.get("retired"):
+        return
     owner = (CONNECTION, row.id)
     origin = frozenset({legacy.origin})
     source = _fingerprint(key, legacy.secret_field, legacy.secret)
-    old_source = record.get("source")
     # A settings save that replaced, cleared, or entered a key wins over fallback changes.
     stored = store.secret_summary(owner, origin)
     actual = store.secrets_for_request(owner, origin).get(legacy.secret_field, "")
@@ -109,44 +145,58 @@ def _write_secret(store, row, legacy, record, key, schema):
             or applied is not None and applied != _fingerprint(key, legacy.secret_field, actual)
             or applied is None and actual):
         record["retired"] = True
-    if record.get("retired"):
         return
-    record["source"] = source
+    if schema is None:
+        if applied is None and (legacy.secret or row.enabled):
+            row.awaiting_secrets = 1
+        return
+    if not _verified_scope(schema, store.settings_of(row), legacy):
+        row.awaiting_secrets = 1
+        return
     if not legacy.secret:
-        if source != old_source and applied is not None:
+        if applied is not None:
             store.clear_secret(owner, legacy.secret_field, destinations=origin)
             record.pop("bound", None)
-        if row.enabled and not row.awaiting_secrets:
+            record.pop("bound_source", None)
+        if row.enabled:
+            row.awaiting_secrets = 1
+        return
+    if not _fits_release(store, row, schema, legacy, legacy.secret):
+        if not actual or not _fits_release(store, row, schema, legacy, actual):
             row.awaiting_secrets = 1
         return
     if source == applied:
-        return
-    if (schema is None or effective_destinations(DestinationSchema(endpoints=schema.endpoints), {}) != origin
-            or effective_destinations(schema, store.settings_of(row)) != origin
-            or not any(item.get("key") == legacy.secret_field and is_secret_field(item) for item in schema.fields)
-            or mask_credential_refusal(legacy.secret_field, legacy.secret, None)):
-        if not row.awaiting_secrets:
-            row.awaiting_secrets = 1
+        if row.awaiting_secrets:
+            store.refresh_awaiting(owner, origin)
         return
     store.set_secret(owner, legacy.secret_field, legacy.secret, destinations=origin)
     record["bound"] = source
+    record["bound_source"] = _fingerprint(key, _LEGACY_CREDENTIALS[row.backend_type][0], legacy.raw_secret)
 
 
 def _sync_connection(store, row, legacy, record, key, schema):
     settings = store.settings_of(row)
     baseline = record["fields"]
-    model = legacy.model if _fingerprint(key, "model", row.model) == baseline["model"] else row.model
-    baseline["model"] = _fingerprint(key, "model", legacy.model)
-    next_settings = dict(settings)
-    for name, value in legacy.settings.items():
-        if _fingerprint(key, name, settings.get(name)) == baseline.get(name):
-            # A release may have declared an old option a destination or a secret.
-            definition = next((item for item in schema.fields if item.get("key") == name), {}) if schema else {}
-            if not definition.get("destination") and not is_secret_field(definition):
-                next_settings[name] = value
-        baseline[name] = _fingerprint(key, name, value)
-    if model != row.model or next_settings != settings:
-        store.update_connection(row.id, schema=schema or DestinationSchema(), model=model, settings=next_settings)
+    current = {**settings, "model": row.model}
+    for name, fingerprint in list(baseline.items()):
+        if _fingerprint(key, name, current.get(name)) != fingerprint:
+            del baseline[name]
+    if schema is not None:
+        definitions = {item["key"]: item for item in schema.fields}
+        definitions["model"] = host_definitions(schema.fields)["model"]
+        changes = {}
+        for name, value in {**legacy.settings, "model": legacy.model}.items():
+            definition = definitions.get(name)
+            if (name in baseline and value != current.get(name) and definition is not None
+                    and not definition.get("destination") and not is_secret_field(definition)
+                    and not validate_draft([definition], {name: value})):
+                changes[name] = value
+        model = changes.get("model", row.model)
+        next_settings = {**settings, **{name: value for name, value in changes.items() if name != "model"}}
+        proposed = {**next_settings, **host_of(row), "model": model}
+        if changes and not connection_constraint_errors(schema.fields, proposed):
+            store.update_connection(row.id, schema=schema, model=model, settings=next_settings, preserve_secrets=True)
+            baseline.update({name: _fingerprint(key, name, value) for name, value in changes.items()})
     _write_secret(store, row, legacy, record, key, schema)
 
 
@@ -155,9 +205,37 @@ def _create_connection(store, instance_id, backend, legacy, enabled, schema, key
                  if field.get("destination") or is_secret_field(field)} if schema else set()
     settings = {name: value for name, value in legacy.settings.items() if name not in protected}
     row = store.add_connection(instance_id, backend, model=legacy.model, settings=settings, enabled=enabled)
-    return row, {"id": row.id, "fields": {
-        name: _fingerprint(key, name, value) for name, value in {"model": legacy.model, **legacy.settings}.items()
+    return row, {"id": row.id, "created_at": _created_at(row), "fields": {
+        name: _fingerprint(key, name, value) for name, value in {"model": legacy.model, **settings}.items()
     }}
+
+
+def _created_at(row):
+    return row.created_at.isoformat()
+
+
+def _same_row(row, row_id, created_at):
+    # SQLite can recycle either table's integer IDs. An unstamped receipt cannot identify its owner.
+    return row is not None and row.id == row_id and _created_at(row) == created_at
+
+
+def _owns_ai(receipt, instance):
+    return (_same_row(instance, receipt.get("ai"), receipt.get("ai_created_at"))
+            and instance.plugin_id == _AI and not receipt.get("ai_retired"))
+
+
+def _owns_connection(record, row, instance_id, backend):
+    return (_same_row(row, record["id"], record.get("created_at")) and row.instance_id == instance_id
+            and row.backend_type == backend and not row.plugin_id)
+
+
+def _retire_ai(receipt):
+    receipt["ai_retired"] = True
+    if receipt.get("engine") == receipt["ai"] and receipt.get("engine_created_at") == receipt["ai_created_at"]:
+        receipt.pop("select", None)
+        receipt.pop("drain", None)
+    for record in receipt["connections"].values():
+        record["retired"] = True
 
 
 def _lock_receipt(store):
@@ -184,10 +262,11 @@ def pending_secret_field(store, row) -> str | None:
         return None
     receipt = json.loads(entry.receipt)
     record = receipt["connections"].get(row.backend_type)
-    if (record is None or record["id"] != row.id or record.get("retired")
-            or receipt.get("ai") != row.instance_id):
+    if (record is None or record.get("retired")
+            or not _owns_connection(record, row, receipt.get("ai"), row.backend_type)
+            or not _owns_ai(receipt, store.get_instance(row.instance_id, fresh=True))):
         return None
-    return "api_key" if row.backend_type == "openrouter" else "api_keys"
+    return _LEGACY_CREDENTIALS[row.backend_type][2]
 
 
 def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: bytes, schema_lookup=_official_schema,
@@ -211,6 +290,7 @@ def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: byte
                 existing = store.list_instances(target) if target == GOOGLE_PLUGIN_ID else ()
                 instance = next((row for row in existing if row.enabled), None) or store.ensure_instance(target)
                 receipt["engine"] = instance.id
+                receipt["engine_created_at"] = _created_at(instance)
                 receipt["select"] = True
                 if target == GOOGLE_PLUGIN_ID:
                     receipt["google_default"] = True
@@ -220,30 +300,31 @@ def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: byte
             # A preexisting connection belongs to its user, even when its type matches.
             if engine.id not in (selected, fallback) and not store.list_connections(engine.id):
                 receipt["ai"] = engine.id
-        if active == "openrouter" and "ai" in receipt and receipt.get("engine") == receipt["ai"]:
-            receipt["drain"] = receipt["ai"]
-        if "ai" in receipt and not store.get_instance(receipt["ai"]):
-            for record in receipt["connections"].values():
-                record["retired"] = True
-        for backend in kinds:
-            legacy = sources[backend]
-            if "ai" not in receipt or store.get_instance(receipt["ai"]) is None:
-                break
-            record = receipt["connections"].get(backend)
-            if record is None and (legacy.secret or (entry is None and backend == active)):
-                schema = schema_lookup(backend)
-                enabled = entry is None and receipt.get("engine") == receipt["ai"] and backend == active
-                row, record = _create_connection(store, receipt["ai"], backend, legacy, enabled, schema, digest_key)
-                receipt["connections"][backend] = record
-            elif record is not None:
-                row = store.get_connection(record["id"])
-                if row is None or row.instance_id != receipt["ai"] or row.backend_type != backend or row.plugin_id:
-                    record["retired"] = True
+                receipt["ai_created_at"] = _created_at(engine)
+        if "ai_created_at" in receipt:
+            instance = store.get_instance(receipt["ai"], fresh=True)
+            if not _owns_ai(receipt, instance):
+                _retire_ai(receipt)
+            elif active == "openrouter" and receipt.get("engine") == instance.id:
+                receipt["drain"] = instance.id
+        if "ai_created_at" in receipt and not receipt.get("ai_retired"):
+            for backend in kinds:
+                legacy = sources[backend]
+                record = receipt["connections"].get(backend)
+                if record is None and (legacy.secret or (entry is None and backend == active)):
+                    schema = schema_lookup(backend)
+                    enabled = entry is None and receipt.get("engine") == receipt["ai"] and backend == active
+                    row, record = _create_connection(store, receipt["ai"], backend, legacy, enabled, schema, digest_key)
+                    receipt["connections"][backend] = record
+                elif record is not None:
+                    row = store.get_connection(record["id"], fresh=True)
+                    if not _owns_connection(record, row, receipt["ai"], backend):
+                        record["retired"] = True
+                        continue
+                    schema = schema_lookup(backend)
+                else:
                     continue
-                schema = schema_lookup(backend)
-            else:
-                continue
-            _sync_connection(store, row, legacy, record, digest_key, schema)
+                _sync_connection(store, row, legacy, record, digest_key, schema)
         encoded = json.dumps(receipt, sort_keys=True)
         if entry is None:
             store.session.add(TableTranslatorLegacyMigration(id=_RECEIPT_ID, receipt=encoded))
@@ -252,19 +333,23 @@ def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: byte
     return receipt
 
 
-def _clear_retired_credentials(section, receipt, key) -> None:
+def _clear_retired_credentials(store, section, receipt, key) -> None:
     """Clear only the snapshot value this receipt imported, even after a failed save."""
     from app.config import write_config
 
-    sources = _legacy_connections(section)
     previous = {}
+    pending, settled = {}, {}
     for backend, record in receipt.get("connections", {}).items():
-        legacy = sources[backend]
-        if (not record.get("retired") or not legacy.secret
-                or record.get("source") != _fingerprint(key, legacy.secret_field, legacy.secret)):
+        bound = record.get("bound_source")
+        if not (record.get("retired") and record.get("bound") and bound) or record.get("cleanup_done"):
             continue
-        setting, empty = _LEGACY_CREDENTIALS[backend]
-        previous[setting] = getattr(section, setting)
+        setting, empty, _ = _LEGACY_CREDENTIALS[backend]
+        current = getattr(section, setting, empty)
+        if bound != _fingerprint(key, setting, current):
+            settled[backend] = bound
+            continue
+        pending[backend] = bound
+        previous[setting] = current
         setattr(section, setting, empty)
     if previous:
         saved = False
@@ -277,41 +362,83 @@ def _clear_retired_credentials(section, receipt, key) -> None:
                 for setting, value in previous.items():
                     setattr(section, setting, value)
                 logger.error("Unable to clear the retired legacy translator credential; will retry at startup")
+        if saved:
+            settled.update(pending)
+    if settled:
+        with store.transaction():
+            entry = _lock_receipt(store)
+            updated = json.loads(entry.receipt)
+            for backend, bound in settled.items():
+                record = updated["connections"].get(backend)
+                if record and record.get("retired") and record.get("bound_source") == bound:
+                    record["cleanup_done"] = True
+            entry.receipt = json.dumps(updated, sort_keys=True)
 
 
-def retire_legacy_credentials(store, *, connection_id=None, fields=None, engine_id=None, plugin_id=None) -> None:
-    """Retire imported fallback credentials once the corresponding v2 edit commits."""
+def record_legacy_connection_edit(store, row, public_fields, secret_fields) -> bool:
+    """Record which values the user took over, in the same transaction as the save."""
+    from . import runtime_v2_flag
+
+    if (not (public_fields or secret_fields) or row.plugin_id or row.backend_type not in _LEGACY_CREDENTIALS
+            or not runtime_v2_flag()):
+        return False
+    entry = _lock_receipt(store)
+    if entry is None:
+        return False
+    receipt = json.loads(entry.receipt)
+    record = receipt["connections"].get(row.backend_type)
+    if (record is None or not _owns_connection(record, row, receipt.get("ai"), row.backend_type)
+            or not _owns_ai(receipt, store.get_instance(row.instance_id, fresh=True))):
+        return False
+    for name in public_fields:
+        record["fields"].pop(name, None)
+    retired = _LEGACY_CREDENTIALS[row.backend_type][2] in secret_fields
+    if retired:
+        record["retired"] = True
+    entry.receipt = json.dumps(receipt, sort_keys=True)
+    return retired
+
+
+def cleanup_legacy_credentials(store) -> None:
+    """Retry clearing bound snapshots from the legacy settings after a committed edit."""
     from app.config import settings
     from discover.metadata import CONFIG_LOCK
     from secret_store import get_master_key
+
+    with CONFIG_LOCK:
+        entry = store.session.get(TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True)
+        if entry is not None:
+            _clear_retired_credentials(store, settings.translator, json.loads(entry.receipt), get_master_key().encode())
+
+
+def retire_legacy_credentials(store, *, connection=None, engine=None, plugin_id=None) -> None:
+    """Retire the migration owner after its connection, engine or plugin is deleted."""
+    from discover.metadata import CONFIG_LOCK
 
     from . import runtime_v2_flag
 
     if not runtime_v2_flag() or (plugin_id is not None and plugin_id != _AI):
         return
     with CONFIG_LOCK:
-        key = get_master_key().encode()
         with store.transaction():
             entry = _lock_receipt(store)
             if entry is None:
                 return
             receipt = json.loads(entry.receipt)
-            sources = _legacy_connections(settings.translator)
-            for backend, record in receipt["connections"].items():
-                legacy = sources[backend]
-                field_name = legacy.secret_field
-                if connection_id == record["id"] and fields and field_name in fields and record.get("bound"):
-                    value = store.secrets_for_request(
-                        (CONNECTION, connection_id), frozenset({legacy.origin})).get(field_name, "")
-                    if _fingerprint(key, field_name, value) == record["bound"]:
-                        continue
-                if (plugin_id == _AI or (engine_id is not None and receipt.get("ai") == engine_id)
-                        or (connection_id == record["id"] and (fields is None or field_name in fields))):
+            if plugin_id == _AI and receipt.get("ai_created_at"):
+                _retire_ai(receipt)
+            if engine is not None and engine == (receipt.get("ai"), receipt.get("ai_created_at")):
+                _retire_ai(receipt)
+            if connection is not None:
+                connection_id, created_at, instance_id, backend = connection
+                record = receipt["connections"].get(backend)
+                if (record is not None and (record["id"], record.get("created_at")) == (connection_id, created_at)
+                        and _owns_ai(receipt, store.get_instance(instance_id, fresh=True))):
                     record["retired"] = True
             updated = json.dumps(receipt, sort_keys=True)
             if entry.receipt != updated:
                 entry.receipt = updated
-        _clear_retired_credentials(settings.translator, receipt, key)
+        cleanup_legacy_credentials(store)
 
 
 def start_legacy_migration(*, defer_google: bool = False) -> None:
@@ -334,19 +461,19 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
                                   and may_select_google_default(store))
         receipt = migrate_legacy_settings(settings.translator, store, digest_key=key, schema_lookup=_official_schema,
                                           defer_google=defer_google, google_default_allowed=google_default_allowed)
-        _clear_retired_credentials(settings.translator, receipt, key)
+        _clear_retired_credentials(store, settings.translator, receipt, key)
         google_default = receipt.get("google_default")
         if google_default and defer_google and google_default_allowed:
             # A pointer write from an earlier boot may still be pending. The staged release gets priority.
             return
-        drain = receipt.get("drain")
-        if drain is not None:
-            HOLDS.pause_for_drain(drain)
         engine = receipt.get("engine")
         if engine is None:
             return
-        instance = store.get_instance(engine)
-        if instance is not None:
+        instance = store.get_instance(engine, fresh=True)
+        if (_same_row(instance, engine, receipt.get("engine_created_at"))
+                and not (receipt.get("ai_retired") and engine == receipt.get("ai"))):
+            if receipt.get("drain") == engine and _owns_ai(receipt, instance):
+                HOLDS.pause_for_drain(engine)
             if instance.plugin_id != LINGARR_PLUGIN_ID and not store.plugin_active(instance.plugin_id):
                 HOLDS.hold_for_install(engine)
             else:
