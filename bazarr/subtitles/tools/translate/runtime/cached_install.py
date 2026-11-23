@@ -131,9 +131,9 @@ def _draft_fits(store, row, manifest):
     if match is None:
         return False
     legacy, schema = match
-    settings, host = cached_draft_settings(store, row, legacy, schema)
-    # A sidecar-only key cannot be read. It can be entered after an install.
-    missing = legacy.secret_field if row.awaiting_secrets and not legacy.secret and row.enabled else None
+    settings, host, missing = cached_draft_settings(store, row, legacy, schema)
+    if not legacy.secret and missing is None:
+        return False
     credential = (legacy.secret_field, legacy.secret) if row.awaiting_secrets and legacy.secret else None
     return _verified_scope(schema, settings, legacy) and _fits_connection(
         store, row, schema, settings, host, credential=credential, pending=missing)
@@ -241,8 +241,10 @@ def request_install(store, row, instance, digest):
                 service._abandon_staged_release(state, PLUGIN, stage, "The translator install was cancelled.")
             return
         offer = candidate(state) if stage is not None or _may_install(state) else None
-        if offer is None or not _draft_fits(store, row, offer.entry["manifest"]):
+        if offer is None:
             raise service.ProviderHubInstallError("A verified compatible AI translator release is not available in the catalog cache.")
+        if not _draft_fits(store, row, offer.entry["manifest"]):
+            raise service.ProviderHubInstallError("Check this back end's saved settings and credential before installing.")
         if digest != offer.digest:
             raise service.ProviderHubConsentError(service.CONSENT_CHANGED_REASON, changed=True)
         request = {"connection": stamp, **_identity(offer)}

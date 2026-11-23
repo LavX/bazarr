@@ -3,6 +3,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
+from dynaconf.utils.boxing import DynaBox
 from flask import Blueprint, Flask
 from flask_restx import Api
 
@@ -34,6 +35,8 @@ class Service(TranslatorPlugin):
 
 @pytest.fixture
 def world(tmp_path, monkeypatch, migration_store):
+    from api.plugins.plugins import api_ns_plugins
+    from api.system import settings as settings_api
     from api.translation.translation import api_ns_translation
     from app import config, database, startup
     from provider_hub import catalog_feed
@@ -42,6 +45,7 @@ def world(tmp_path, monkeypatch, migration_store):
     from subtitles.tools.translate.runtime import store as store_module
 
     store, _ = migration_store
+    database.System.__table__.create(store.session.get_bind())
     register_translator_kind()
     monkeypatch.delenv("BAZARR_PROVIDER_HUB_STATE", raising=False)
     monkeypatch.setattr(state, "_default_state_file", lambda: tmp_path / "hub" / "state.json")
@@ -50,7 +54,8 @@ def world(tmp_path, monkeypatch, migration_store):
     monkeypatch.setattr(state_store, "_ready", {})
     monkeypatch.setattr(database, "database", store.session)
     monkeypatch.setattr(store_module, "ConfigPointers", lambda: store._pointers)
-    monkeypatch.setattr(config, "write_config", lambda: True)
+    monkeypatch.setattr(config, "config_yaml_file", str(tmp_path / "config.yaml"))
+    monkeypatch.setattr(settings_api, "event_stream", lambda *_: None)
     monkeypatch.setattr(config.settings.general, "provider_hub_auto_install", False)
     monkeypatch.setattr(config.settings.general, "enabled_providers", [])
     monkeypatch.setattr(config.settings.general, "provider_priorities", {"fixture": 1})
@@ -111,11 +116,13 @@ def world(tmp_path, monkeypatch, migration_store):
         service._write_manifest_file(validated, folder)
         return folder
 
-    def boot(legacy=None):
+    def boot(legacy=None, **overrides):
         if legacy is not None:
             section = _settings(legacy)
             section.runtime_v2 = True
-            monkeypatch.setattr(config.settings, "translator", section)
+            for name, value in overrides.items():
+                setattr(section, name, value)
+            monkeypatch.setattr(config.settings, "translator", DynaBox(vars(section)))
         store.session.remove()
         count = len(feed.requests)
         assert startup.prepare_database_and_plugins(object())
@@ -127,9 +134,13 @@ def world(tmp_path, monkeypatch, migration_store):
         return instance, {row.backend_type: row for row in store.list_connections(instance.id)}
 
     blueprint = Blueprint("cached_install_test", __name__, url_prefix="/api")
-    Api(blueprint).add_namespace(api_ns_translation, "/")
+    api = Api(blueprint)
+    api.add_namespace(api_ns_translation, "/")
+    api.add_namespace(settings_api.api_ns_system_settings, "/")
+    api.add_namespace(api_ns_plugins, "/")
     app = Flask(__name__)
     app.register_blueprint(blueprint)
+    app.teardown_request(lambda _: store.session.close())
     client = app.test_client()
     client.environ_base["HTTP_X_API_KEY"] = config.settings.auth.apikey
 
@@ -221,16 +232,22 @@ def test_dormant_consent_survives_revision_bump_caused_by_its_own_activation(wor
 
 
 @pytest.mark.parametrize("staged", [False, True])
-def test_cleared_legacy_key_blocks_reviewed_install_but_keeps_withdrawal(world, monkeypatch, staged):
+@pytest.mark.parametrize("selected", [False, True])
+def test_cleared_legacy_key_blocks_reviewed_install_but_keeps_withdrawal(world, monkeypatch, staged, selected):
     from app.config import settings
 
     offer, payloads = world.publish()
+    world.boot("openrouter" if selected else "google_translate")
     world.cache(offer, payloads)
-    world.boot("google_translate")
-    gemini = world.rows()[1]["gemini"]
-    assert review(world, gemini, offer).status_code == 204
+    backend, other = ("openrouter", "gemini") if selected else ("gemini", "openrouter")
+    credential = "openrouter_api_key" if selected else "gemini_keys"
+    row = world.rows()[1][backend]
+    assert bool(row.enabled) == selected
+    assert review(world, row, offer).status_code == 204
     authorization = record()["request"]
     if staged:
+        if selected:
+            world.now[0] = record()["next_attempt"]
         with monkeypatch.context() as interruption:
             interruption.setattr(service, "_boot_data_workers_ready", lambda *a: (False, None))
             world.boot()
@@ -239,35 +256,78 @@ def test_cleared_legacy_key_blocks_reviewed_install_but_keeps_withdrawal(world, 
     def actions():
         return {row["backend_type"]: row for row in install_view(world)["connections"]}
 
-    assert actions()["gemini"]["pending"]
-    keys = settings.translator.gemini_keys
-    settings.translator.gemini_keys = []
+    def hub_needs_restart():
+        response = world.client.get("/api/plugins/installations")
+        assert response.status_code == 200, response.json
+        return next(item for item in response.json["data"] if item["provider_id"] == PLUGIN)["needs_restart"]
+
+    assert actions()[backend]["pending"]
+    if staged:
+        assert hub_needs_restart()
+    keys = getattr(settings.translator, credential)
+    response = world.client.post("/api/system/settings", data={f"settings-translator-{credential}": ""})
+    assert response.status_code == 204, response.json
+    assert not getattr(settings.translator, credential)
     blocked = actions()
-    assert blocked["gemini"]["revision"] == gemini.revision
+    assert blocked[backend]["revision"] == row.revision
     assert record()["request"] == authorization
-    assert not blocked["gemini"]["pending"]
-    assert not blocked["gemini"]["can_install"]
-    assert blocked["gemini"]["can_decline"]
-    assert blocked["openrouter"]["can_install"] and not blocked["openrouter"]["pending"]
+    assert not blocked[backend]["pending"]
+    assert not blocked[backend]["can_install"]
+    assert blocked[backend]["can_decline"]
+    assert blocked[other]["can_install"] and not blocked[other]["pending"]
     if staged:
         assert install_view(world)["staged_eligible"] is False
-    assert review(world, gemini, offer).status_code >= 400
+        assert not hub_needs_restart()
+    response = review(world, row, offer)
+    assert (response.status_code, response.json["error"], response.json["message"]) == (
+        409, "plugin_unavailable", "Check this back end's saved settings and credential before installing.")
     world.boot()
-    assert (installation()["state"] if installation() else None) == ("failed" if staged else None)
-    assert all(not row.enabled for row in world.rows()[1].values())
+    assert (installation()["state"] if installation() else None) == ("failed" if selected or staged else None)
+    row = world.rows()[1][backend]
+    assert not world.store.secret_summary((CONNECTION, row.id), frozenset())
+    assert not getattr(settings.translator, credential)
 
-    assert decline(world, gemini).status_code == 204
-    settings.translator.gemini_keys = keys
-    ready = actions()["gemini"]
+    assert decline(world, row).status_code == 204
+    response = world.client.post("/api/system/settings", data={f"settings-translator-{credential}": keys})
+    assert response.status_code == 204, response.json
+    ready = actions()[backend]
     assert ready["can_install"] and not ready["pending"]
     if record().get("next_attempt"):
         world.now[0] = record()["next_attempt"]
     world.boot()
-    assert all(not row.enabled for row in world.rows()[1].values())
-    assert review(world, gemini, offer).status_code == 204
+    assert not installation() or installation()["state"] == "failed"
+    assert review(world, row, offer).status_code == 204
     world.boot()
     assert installation()["state"] == "active"
-    assert world.rows()[1]["gemini"].enabled and not world.rows()[1]["openrouter"].enabled
+    assert world.rows()[1][backend].enabled and not world.rows()[1][other].enabled
+
+
+def test_selected_openrouter_without_a_retained_key_installs_and_asks_for_it(world):
+    from app.config import settings
+
+    offer, payloads = world.publish()
+    world.boot("openrouter", openrouter_api_key="")
+    instance, rows = world.rows()
+    assert world.store.pointers()[0] == instance.id
+    assert rows["openrouter"].enabled
+    assert next(row for row in install_view(world)["connections"] if row["id"] == rows["openrouter"].id)["can_install"]
+    assert not settings.translator.openrouter_api_key
+    world.cache(offer, payloads)
+    world.now[0] = record()["next_attempt"]
+    world.boot()
+    assert installation()["state"] == "active"
+    row = world.rows()[1]["openrouter"]
+    assert row.enabled and row.awaiting_secrets
+    assert not world.store.secret_summary((CONNECTION, row.id), frozenset())
+    response = world.client.patch(f"/api/translation/connections/{row.id}", json={
+        "expected_revision": row.revision, "values": {"api_key": "fixture-entered-key"},
+    })
+    assert response.status_code == 200, response.json
+    assert response.json["connection"]["awaiting_secrets"] is False
+    world.boot()
+    row = world.rows()[1]["openrouter"]
+    assert row.enabled and not row.awaiting_secrets
+    assert not settings.translator.openrouter_api_key
 
 
 def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world):

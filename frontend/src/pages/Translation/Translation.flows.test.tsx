@@ -1,4 +1,5 @@
 /* eslint-disable camelcase -- transport names. */
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -145,9 +146,9 @@ const editNames = () =>
     .getAllByRole("button", { name: /^Edit / })
     .map((item) => item.getAttribute("aria-label"));
 
-it("lets a staged install be skipped after its key is cleared", async () => {
+it("refreshes a fresh staged approval on reconnect after its key is cleared", async () => {
   const retryAt = 2_000_000_000;
-  let staged = false;
+  let staged = true;
   state.instances = [
     {
       ...engine(),
@@ -249,9 +250,6 @@ it("lets a staged install be skipped after its key is cleared", async () => {
       body: { expected_revision: 3, consent: plainSummary.digest },
     },
   ]);
-  await queryClient.invalidateQueries({
-    queryKey: [QueryKeys.Plugins, "installations"],
-  });
   expect(
     await screen.findByRole("button", { name: "Restart Bazarr now" }),
   ).toBeVisible();
@@ -259,19 +257,26 @@ it("lets a staged install be skipped after its key is cleared", async () => {
   expect(
     screen.getByRole("button", { name: "Cancel install for Gemini" }),
   ).toBeVisible();
-  const install = state.instances[0].legacy_install!;
-  install.staged_eligible = false;
-  install.connections[0] = {
-    ...install.connections[0],
-    pending: false,
-    can_install: false,
-  };
-  await queryClient.invalidateQueries({
-    queryKey: [QueryKeys.Translation, "state"],
-  });
-  expect(
-    await screen.findByRole("link", { name: "AI Translator settings" }),
-  ).toHaveAttribute("href", "/settings/translator");
+  const approval = queryClient.getQueryState([QueryKeys.Translation, "state"]);
+  expect(approval?.isInvalidated).toBe(false);
+  expect(Date.now() - approval!.dataUpdatedAt).toBeLessThan(60_000);
+  const wasOnline = onlineManager.isOnline();
+  try {
+    onlineManager.setOnline(false);
+    const install = state.instances[0].legacy_install!;
+    install.staged_eligible = false;
+    install.connections[0] = {
+      ...install.connections[0],
+      pending: false,
+      can_install: false,
+    };
+    onlineManager.setOnline(true);
+    expect(
+      await screen.findByRole("link", { name: "AI Translator settings" }),
+    ).toHaveAttribute("href", "/settings/translator");
+  } finally {
+    onlineManager.setOnline(wasOnline);
+  }
   expect(screen.queryByText(/Install approved/)).toBeNull();
   expect(screen.queryByText("Pending restart")).toBeNull();
   expect(
@@ -292,13 +297,6 @@ it("lets a staged install be skipped after its key is cleared", async () => {
       body: "3",
     }),
   );
-  state.instances[0].legacy_install!.connections[0].can_install = true;
-  await queryClient.invalidateQueries({
-    queryKey: [QueryKeys.Translation, "state"],
-  });
-  expect(
-    await screen.findByRole("button", { name: "Review install for Gemini" }),
-  ).toBeInTheDocument();
   expect(screen.queryByText(/Install approved/)).toBeNull();
   expect(
     screen.queryByRole("button", { name: "Restart Bazarr now" }),
