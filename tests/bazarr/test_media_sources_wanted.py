@@ -580,13 +580,16 @@ def test_automatic_search_leaves_a_subtitle_that_arrived_during_provider_search(
 
 
 @pytest.mark.parametrize('exclude_at', ['provider', 'publication'])
+@pytest.mark.parametrize('multiple', [False, True])
 def test_wanted_rechecks_a_release_excluded_on_another_source_item(
-        world, everything_uses_the_test_database, monkeypatch, exclude_at):
+        world, everything_uses_the_test_database, monkeypatch, exclude_at, multiple):
     from flask import Flask
     from api import api_bp
     from app.config import settings
+    from app.database import TableLanguagesProfiles, update_profile_id_list
     from media_sources import indexer, repository, wanted
     from media_sources.context import resolve_item
+    from subzero.language import Language
     from subtitles import download
 
     context = pipeline._movie(world)
@@ -598,12 +601,21 @@ def test_wanted_rechecks_a_release_excluded_on_another_source_item(
     sidecar.write_bytes(pipeline.CONTENT)
     indexer.index_item(other_id)
     assert repository.get_item(other_id).missing_subtitles == '[]'
+    if multiple:
+        world.db.execute(sa.update(TableLanguagesProfiles).values(items=json.dumps([
+            {'id': 1, 'language': 'en', 'forced': 'True', 'hi': 'False'},
+        ])))
+        update_profile_id_list.invalidate()
+        indexer.index_item(context.item_id)
     other = resolve_item(other_id)
     monkeypatch.setitem(settings.auth, 'apikey', 'synthetic-bazarr-key')
     monkeypatch.setattr('subtitles.tools.delete.call_external_webhook', Mock())
     app = Flask(__name__)
     app.register_blueprint(api_bp)
-    candidate = pipeline.FakeSubtitle()
+    candidate = pipeline.FakeSubtitle(Language('eng', forced=multiple))
+    regular = pipeline.FakeSubtitle()
+    regular.id = 'regular-release'
+    candidates = [regular, candidate] if multiple else [candidate]
     releases = []
 
     def exclude():
@@ -620,26 +632,30 @@ def test_wanted_rechecks_a_release_excluded_on_another_source_item(
     def observe_publication(source, **kwargs):
         if source.item_id == context.item_id:
             releases.append(kwargs.get('release'))
-            if exclude_at == 'publication':
+            if exclude_at == 'publication' and len(releases) == 1:
                 exclude()
         with publication(source, **kwargs) as result:
             yield result
 
     def download_best(videos, **kwargs):
         (found,) = videos
+        if found.original_path != context.path:
+            return {}
         if exclude_at == 'provider':
             exclude()
-        return {found: [candidate]}
+        return {found: candidates}
 
     monkeypatch.setattr(indexer, 'source_item_publication', observe_publication)
     monkeypatch.setattr(download, 'download_best_subtitles', download_best)
     wanted.wanted_search_missing_subtitles_sources(kind='movie', job_id=1)
 
-    assert not Path(context.path).with_suffix('.en.srt').exists()
-    assert releases == [(context.kind, candidate.provider_name, candidate.id)]
+    assert not Path(context.path).with_suffix('.en.forced.srt').exists()
+    assert Path(context.path).with_suffix('.en.srt').exists() == multiple
+    assert releases == [(context.kind, subtitle.provider_name, subtitle.id) for subtitle in candidates]
     assert world.db.execute(sa.select(repository.Blacklist.c.item_id)).scalars().all() == [other.item_id]
-    assert world.db.execute(sa.select(repository.History.c.action)).scalars().all() == [0]
-    assert [event.operation for event in world.published] == ['delete']
+    assert world.db.execute(sa.select(repository.History.c.action).order_by(repository.History.c.id)).scalars().all() == (
+        [0, 1] if multiple else [0])
+    assert [event.operation for event in world.published] == (['delete', 'download'] if multiple else ['delete'])
 
 
 def test_keyed_wanted_publication_keeps_the_subtitle_folder_stable(world, monkeypatch):
