@@ -24,6 +24,7 @@ from app.database import (
 from app.config import settings
 from app.get_providers import get_providers
 from media_servers.events import publication_callback
+from provider_hub.legacy_subs_id import blacklist_from_rows
 from sportarr.connection import check_cancelled
 from sportarr.db import SportsTransactionOutcome, error_sqlstate, sports_transaction
 from sportarr.errors import SportsOwnersBusy
@@ -132,10 +133,7 @@ def validate_candidate(candidate, context, session=None, cancel=None):
         raise ValueError("Sports file is unavailable. Please search again.") from exc
     if signature != candidate.signature:
         raise ValueError("Sports file changed. Please search again.")
-    if (
-        candidate.subtitle.provider_name,
-        str(candidate.subtitle.id),
-    ) in get_blacklist_sports(context, session):
+    if not get_blacklist_sports(context, session).is_valid(candidate.subtitle.provider_name, candidate.subtitle):
         raise ValueError("Subtitle has been blacklisted. Please search again.")
     check_cancelled(cancel)
     return instance
@@ -144,14 +142,11 @@ def validate_candidate(candidate, context, session=None, cancel=None):
 def get_blacklist_sports(context, session=None):
     session = database if session is None else session
     validate_context(context, session)
-    return [
-        (row.provider, str(row.subs_id))
-        for row in session.execute(
-            select(TableBlacklistSports.provider, TableBlacklistSports.subs_id).where(
-                TableBlacklistSports.arr_instance_id == context.arr_instance_id
-            )
-        ).all()
-    ]
+    return blacklist_from_rows(session.execute(
+        select(TableBlacklistSports.provider, TableBlacklistSports.subs_id, TableBlacklistSports.language).where(
+            TableBlacklistSports.arr_instance_id == context.arr_instance_id
+        )
+    ).all())
 
 
 # 55P03 is a lock this boundary asked for with NOWAIT and could not have.

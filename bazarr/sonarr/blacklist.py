@@ -7,6 +7,7 @@ from datetime import datetime
 from app.database import TableBlacklist, TableEpisodes, database, insert, delete, select, func
 from app.event_handler import event_stream
 from arr_instances.resolution import scoped, default_instance_id
+from provider_hub.legacy_subs_id import blacklist_from_rows
 
 
 def _resolve_episode_owner_row(sonarr_episode_id, arr_instance_id):
@@ -35,10 +36,8 @@ def _resolve_episode_owner_row(sonarr_episode_id, arr_instance_id):
 
 
 def get_blacklist():
-    return [(item.provider, item.subs_id) for item in
-            database.execute(
-                select(TableBlacklist.provider, TableBlacklist.subs_id))
-            .all()]
+    return blacklist_from_rows(database.execute(
+        select(TableBlacklist.provider, TableBlacklist.subs_id, TableBlacklist.language)).all())
 
 
 def blacklist_log(sonarr_series_id, sonarr_episode_id, provider, subs_id, language, arr_instance_id=None):

@@ -20,6 +20,7 @@ from subliminal_patch.exceptions import (TooManyRequests, APIThrottled, ParseRes
                                          MustGetBlacklisted, SearchLimitReached, ProviderError, ForbiddenError)
 from subliminal.exceptions import DownloadLimitExceeded, ServiceUnavailable, AuthenticationError, ConfigurationError
 from subliminal import region as subliminal_cache_region
+from subliminal_patch.core import owns_provider_backoff
 from subliminal_patch.extensions import provider_registry
 from subliminal_patch.score import ComputeScore
 
@@ -213,7 +214,8 @@ def provider_is_usable(name):
     download naming a provider from a stale cached search cannot resurrect
     one the user disabled, the backoff excluded, or the secret store
     withheld the credential of."""
-    if name not in settings.general.enabled_providers:
+    if (name not in settings.general.enabled_providers
+            or name in (getattr(settings.general, "disabled_providers", None) or ())):
         return False
     if provider_is_throttled(name):
         return False
@@ -331,9 +333,9 @@ def get_providers(include_throttled=False):
     providers_list = []
     existing_providers = provider_registry.names()
     blocked = _runtime_blocked_provider_ids()
-    # Selection also excludes a built-in whose installed replacement is held back.
+    disabled = set(getattr(settings.general, "disabled_providers", None) or ())
     providers = [x for x in settings.general.enabled_providers
-                 if x in existing_providers and x not in blocked]
+                 if x in existing_providers and x not in blocked and x not in disabled]
     for provider in providers:
         reason, until, throttle_desc = tp.get(provider, (None, None, None))
         providers_list.append(provider)
@@ -737,7 +739,7 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
     whether a backoff was recorded; False is the caller's signal that there is
     nothing to announce later.
     """
-    if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+    if not owns_provider_backoff(provider_registry, name, provider_owner, exception):
         return False
     if isinstance(exception, MustGetBlacklisted) and isinstance(ids, dict) and isinstance(language, Language):
         _handle_mgb(name, exception, ids, language, sports_context, source_context)
@@ -809,8 +811,8 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
             with _THROTTLE_LOCK:
                 # The handover clears this table under the same lock. A write
                 # before that clear belongs to the old owner, and a late write
-                # must still match the class and stamp of the call that failed.
-                if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+                # must still belong to the owner or its catalog-default handover.
+                if not owns_provider_backoff(provider_registry, name, provider_owner, exception):
                     return False
                 # Two searches can have the same provider in flight and compute
                 # their deadlines before either gets here, so the second writer
@@ -890,8 +892,11 @@ def _get_traceback_info(exc: Exception):
 
 def throttled_count(name, exception=None, wait=True, operation=None, provider_owner=None):
     with _THROTTLE_LOCK:
-        if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+        if not owns_provider_backoff(provider_registry, name, provider_owner, exception):
             return False
+        # An old backend cannot be retried after a catalog-default handover.
+        if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+            wait = False
         now = datetime.datetime.now()
         entry = throttle_count.setdefault(name, {})
         entry.setdefault('time', now + datetime.timedelta(seconds=120))
@@ -930,12 +935,14 @@ def throttled_count(name, exception=None, wait=True, operation=None, provider_ow
                     _provider_failure_words(exception or Exception()), _failure_class_name(exception or Exception()),
                     count)
     time.sleep(wait_seconds)
-    return False
+    return (provider_owner is not None and provider_registry.owner(name) != provider_owner
+            and owns_provider_backoff(provider_registry, name, provider_owner, exception))
 
 
 def update_throttled_provider():
-    existing_providers = provider_registry.names()
-    providers_list = [x for x in settings.general.enabled_providers if x in existing_providers]
+    # A configured seed provider can temporarily have no registered backend.
+    # Its absence does not settle a previously recorded provider backoff.
+    providers_list = set(settings.general.enabled_providers)
 
     # Held across the whole sweep: it both deletes from the table and hands the
     # table to the writer, so a recorder arriving mid-sweep would otherwise

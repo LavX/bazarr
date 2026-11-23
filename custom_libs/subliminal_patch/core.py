@@ -30,9 +30,10 @@ from subliminal import refiner_manager
 from concurrent.futures import as_completed
 
 from .extensions import provider_registry
-from .exceptions import APIThrottled, MustGetBlacklisted, SubtitleCandidateRejected
+from .exceptions import (APIThrottled, ForbiddenError, IPAddressBlocked, MustGetBlacklisted,
+                         SearchLimitReached, SubtitleCandidateRejected, TooManyRequests)
 from .score import compute_score, MAX_SCORES
-from subliminal.exceptions import GuessingError
+from subliminal.exceptions import DownloadLimitExceeded, GuessingError
 from subliminal.video import VIDEO_EXTENSIONS, Video, Episode, Movie
 from subliminal.core import ProviderPool, ThreadPoolExecutor, check_video
 
@@ -78,8 +79,7 @@ class ProviderSearchResult:
 
 
 def provider_search_failure(provider, error):
-    from subliminal.exceptions import AuthenticationError, ConfigurationError, ServiceUnavailable, DownloadLimitExceeded
-    from .exceptions import TooManyRequests
+    from subliminal.exceptions import AuthenticationError, ConfigurationError, ServiceUnavailable
 
     # Worker envelopes retain provider exception names even when the legacy
     # transport deliberately leaves the exception as a generic WorkerError.
@@ -359,8 +359,16 @@ class _Banlist:
 
 
 class _Blacklist(list):
+    def __init__(self, entries=(), *, catalog_aliases=()):
+        super().__init__(entries)
+        self._catalog_aliases = frozenset(catalog_aliases)
+
     def is_valid(self, provider, subtitle):
-        blacklisted = (str(provider), str(subtitle.id)) in self
+        key = str(provider), str(subtitle.id)
+        blacklisted = key in self
+        if not blacklisted and key in self._catalog_aliases and getattr(subtitle, "source_provider", None) == key[0]:
+            allowed = getattr(subtitle, "_official_catalog_ids_allowed", None)
+            blacklisted = callable(allowed) and allowed()
         if blacklisted:
             logger.debug("Blacklisted subtitle: %s", subtitle)
 
@@ -513,6 +521,25 @@ def _provider_owner(name, instance=None):
 
 def _matches_provider_owner(name, owner):
     return owner is None or provider_registry.owner(name) == owner
+
+
+_UPSTREAM_LIMITS = (APIThrottled, TooManyRequests, DownloadLimitExceeded, SearchLimitReached,
+                    IPAddressBlocked, ForbiddenError)
+_UPSTREAM_LIMIT_NAMES = {cls.__name__ for cls in _UPSTREAM_LIMITS} | {"RateLimited", "CloudflareBlockedError"}
+
+
+def owns_provider_backoff(registry, name, owner, error):
+    if owner is None or registry.owner(name) == owner:
+        return True
+    # A catalog default and its built-in fallback still answer to the same upstream.
+    remote = getattr(error, "remote_class_name", None) if getattr(error, "code", None) == "provider" else None
+    retry_after = getattr(error, "retry_after", None)
+    limit = (isinstance(error, _UPSTREAM_LIMITS)
+             or (isinstance(error, requests.exceptions.HTTPError)
+                 and getattr(error.response, "status_code", None) == 429)
+             or (isinstance(remote, str) and remote in _UPSTREAM_LIMIT_NAMES)
+             or (isinstance(retry_after, (int, float)) and retry_after > 0))
+    return limit and registry.shares_backoff(name, owner)
 
 
 def _adapt_throttle_callback(callback):
@@ -707,7 +734,7 @@ class SZProviderPool(ProviderPool):
         #: Discarded providers
         self.discarded_providers = set()
 
-        self.blacklist = _Blacklist(blacklist or [])
+        self.blacklist = blacklist if isinstance(blacklist, _Blacklist) else _Blacklist(blacklist or [])
 
         #: Should be a dict of 2 lists of strings
         self.ban_list = _Banlist(**(ban_list or {'must_contain': [], 'must_not_contain': []}))
@@ -791,7 +818,7 @@ class SZProviderPool(ProviderPool):
         # self.provider_configs = provider_configs
         self.provider_configs.update(provider_configs)
 
-        self.blacklist = _Blacklist(blacklist or [])
+        self.blacklist = blacklist if isinstance(blacklist, _Blacklist) else _Blacklist(blacklist or [])
         self.ban_list = _Banlist(**ban_list or {'must_contain': [], 'must_not_contain': []})
         self.lang_equals = _LanguageEquals(language_equals or [])
 
@@ -998,7 +1025,7 @@ class SZProviderPool(ProviderPool):
         the provider, dropping a torn-down instance) would be skipped. The
         call is never retried; see _adapt_throttle_callback.
         """
-        if not _matches_provider_owner(name, provider_owner):
+        if not owns_provider_backoff(provider_registry, name, provider_owner, error):
             logger.info('Provider %r reported %s after changing ownership', name, type(error).__name__)
             return False
         if provider_owner is not None:
@@ -1036,19 +1063,20 @@ class SZProviderPool(ProviderPool):
             logger.error('Throttle announce failed for provider %r while naming the %s it recorded',
                          name, type(error).__name__)
 
-    def forget_provider_config(self, name, config=None):
+    def forget_provider_config(self, name, config=None, *, preserve_discard=False):
         """Replace what this pool holds as the configuration of a provider with ``config`` (nothing, by default).
 
         The configs are merged into, never replaced, so a provider whose id was taken over by another class (a
         plugin detached while Bazarr+ runs gives its id back to the built-in it replaced) would otherwise keep the
         keys of the class that left. With ``config`` the new class is built from its own settings at once, without
-        waiting for the next ``update``. A discard this pool recorded for the id is lifted: it was the old class's.
+        waiting for the next ``update``. A discard this pool recorded for the id is normally lifted.
         """
         with self._store_lock:
             self.provider_configs.pop(name, None)
             if config is not None:
                 self.provider_configs[name] = dict(config)
-            self.discarded_providers.discard(name)
+            if not preserve_discard:
+                self.discarded_providers.discard(name)
 
     def retire_provider(self, name, accept=None):
         """Terminate an initialized provider without throttling its name.

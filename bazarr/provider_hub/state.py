@@ -52,6 +52,7 @@ class ProviderHubInstallation:
     kind: str = SUBTITLE_PROVIDER
     needs_repair: bool = False
     active_data_key: str | None = None
+    active_signed_seed: bool = False
 
 
 def official_catalog_source() -> dict[str, Any]:
@@ -897,6 +898,7 @@ def _installation_from_row(provider_id: str, item: dict[str, Any],
         source_id=item.get("source_id"),
         kind=kind_of(item),
         needs_repair=bool(item.get("needs_repair", False)), active_data_key=item.get("active_data_key"),
+        active_signed_seed=item.get(releases.ACTIVE_SIGNED_SEED) is True,
     )
 
 

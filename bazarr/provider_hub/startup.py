@@ -14,6 +14,13 @@ def start_after_migrations() -> bool:
 
     registration_ok = True
     try:
+        from provider_hub.service import stage_enabled_providers_from_seed
+        seeded = stage_enabled_providers_from_seed()
+        if seeded:
+            logger.info("Prepared seeded Provider Hub providers on startup: %s", seeded)
+    except Exception:  # pragma: no cover - hub failures must not prevent startup
+        logger.exception("Unable to stage seeded Provider Hub providers on startup")
+    try:
         from provider_hub.service import autoinstall_enabled_builtins
         auto_staged = autoinstall_enabled_builtins()
         if auto_staged:
@@ -59,17 +66,38 @@ def start_after_migrations() -> bool:
     # are not "gone": nothing below may drop their ids or their settings. When the set
     # cannot be read, nothing is dropped at all.
     try:
-        from provider_hub.kinds import SUBTITLE_PROVIDER, kind_of
+        from provider_hub.kinds import SUBTITLE_PROVIDER, catalog_kind_of, kind_of
+        from provider_hub.migration import OFFICIAL_CATALOG_PROVIDER_IDS, RETIRED_BUILT_IN_PROVIDER_IDS
         from provider_hub.registry import registration_incomplete, settings_cleanup_plan
-        from provider_hub.state import load_state_strict
+        from provider_hub.seed import signed_provider_ids
+        from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, load_state_strict
 
-        installations = load_state_strict().get("installations", {})
+        state = load_state_strict()
+        installations = state.get("installations", {})
         awaiting_activation = {
             provider_id for provider_id, row in installations.items()
             if isinstance(row, dict) and kind_of(row) == SUBTITLE_PROVIDER
             and row.get("state") in ("staged", "failed") and not row.get("active_version")
         }
-        registration_incomplete_ids = registration_incomplete() | awaiting_activation
+        floor_ids = signed_provider_ids()
+        if floor_ids is None:
+            # Keep known catalog choices when the image catalog cannot be verified.
+            # A retired id still needs a verified floor or an installation of its own.
+            official = state["catalog_sources"].get(OFFICIAL_CATALOG_SOURCE_ID) or {}
+            cached_ids = set()
+            cached_other_ids = set()
+            if official.get("trusted") and not official.get("dev_ref"):
+                # Reserved catalog ids can include translators and refused plugins.
+                for entry in state["catalog_entries"].values():
+                    if (isinstance(entry, dict) and entry.get("source") == OFFICIAL_CATALOG_SOURCE_ID
+                            and isinstance(entry.get("provider_id"), str) and isinstance(entry.get("manifest"), dict)):
+                        target = cached_ids if catalog_kind_of(entry) == SUBTITLE_PROVIDER else cached_other_ids
+                        target.add(entry["provider_id"])
+            known_ids = OFFICIAL_CATALOG_PROVIDER_IDS - (cached_other_ids - cached_ids)
+            floor_ids = (known_ids | cached_ids) - RETIRED_BUILT_IN_PROVIDER_IDS
+        configured = set(enabled_providers) | set(disabled_providers)
+        registration_incomplete_ids = registration_incomplete() | awaiting_activation | (
+            (configured & floor_ids) - set(existing_providers))
     except Exception:  # pragma: no cover - hub failures must not prevent startup
         registration_ok = False
         logger.exception("Unable to read which Provider Hub providers failed to register")
@@ -77,7 +105,6 @@ def start_after_migrations() -> bool:
         if registration_incomplete_ids:
             logger.warning("Provider Hub providers kept in the settings, their registration was refused: %s",
                             ", ".join(sorted(registration_incomplete_ids)))
-        from provider_hub.migration import RETIRED_BUILT_IN_PROVIDER_IDS
         settings.general.enabled_providers, settings.general.disabled_providers, stale_provider_sections = \
             settings_cleanup_plan(existing_providers, enabled_providers, disabled_providers,
                                   RETIRED_BUILT_IN_PROVIDER_IDS, lambda provider_id: hasattr(settings, provider_id),

@@ -632,14 +632,15 @@ def test_a_staged_change_reports_whether_it_needs_a_restart(client):
 @pytest.fixture
 def rollback_store(client, hub_store, tmp_path, monkeypatch):  # noqa: F811
     """Real retained releases and verified bundle files, isolated from the application's database."""
-    from provider_hub import service, state
+    from provider_hub import releases, service, state
 
     root = tmp_path / "provider_hub"
     monkeypatch.setattr(state, "state_file", lambda: root / "state.json")
     monkeypatch.setattr("provider_hub.consent.sandbox_status", lambda: {})
 
     def seed(plugin_id="exampleservice", *, previous=None, current=None, previous_supplied_by=None,
-             previous_payloads=None, draining_previous=False, source_id="official", stage_current=False):
+             previous_payloads=None, draining_previous=False, source_id="official", stage_current=False,
+             signed_previous=False):
         factory = provider_manifest_v1 if plugin_id == "providerhub" else service_manifest
         previous = previous or factory(plugin_id, "1.0.0")
         current = current or factory(plugin_id, "2.0.0")
@@ -661,6 +662,10 @@ def rollback_store(client, hub_store, tmp_path, monkeypatch):  # noqa: F811
             interpreter.write_text("", encoding="utf-8")
             row.update(active_version=manifest["version"], active_path=str(bundle), python_path=str(interpreter),
                        manifest=manifest, supplied_by=previous_supplied_by if manifest is previous else {})
+            if manifest is previous and signed_previous:
+                row[releases.ACTIVE_SIGNED_SEED] = True
+            else:
+                row.pop(releases.ACTIVE_SIGNED_SEED, None)
             row.pop("active_data_key", None)
             if "data_dir" in manifest.get("permissions", ()):
                 from provider_hub.datadir import release_path
@@ -818,6 +823,39 @@ def test_the_rollback_listing_is_lightweight_but_preview_and_submit_verify_the_r
     assert "no longer matches" in preview.json["blocked_reason"]
     assert refused.status_code == 400 and "no longer matches" in refused.json
     assert calls == ["1.0.0", "1.0.0", "1.0.0"] and state.load_state() == before
+
+
+def test_rollback_carries_signed_seed_provenance_through_restart(client, rollback_store, monkeypatch):
+    from provider_hub import releases, seed, service, state, state_store
+    from provider_hub.kinds import ATTACH_ON_RESTART
+    from provider_hub.kinds.subtitle_provider import SUBTITLE_PROVIDER_KIND
+
+    plugin_id = "providerhub"
+    rollback_store(plugin_id, signed_previous=True)
+    retained = service._previous_release(plugin_id)
+    assert retained.signed_seed
+    calls = []
+
+    def verified_paths(_root, manifest, bundle_path, python_path, *, require_signed=False):
+        assert manifest["version"] == retained.version
+        calls.append(require_signed)
+        return Path(bundle_path), Path(python_path)
+
+    monkeypatch.setattr(seed, "resolve_paths", verified_paths)
+    monkeypatch.setattr(seed, "startup_disabled", lambda: False)
+    monkeypatch.setattr(seed, "signed_provider_ids", lambda: {plugin_id})
+    monkeypatch.setattr(service, "_startup_enabled_providers", lambda: [plugin_id])
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "smoke_test", lambda *_args, **_kwargs: None)
+
+    response = _rollback(client, plugin_id)
+    assert response.status_code == 200 and response.json["status"] == service.ACTIVATION_WAITING
+    staged = state.load_state()["installations"][plugin_id]
+    assert staged[releases.STAGED_SIGNED_SEED] is True
+    assert service.activate_staged_installations() == [plugin_id]
+    [active] = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    assert active.id == retained.id and active.signed_seed
+    assert calls and all(calls)
 
 
 @pytest.mark.parametrize("reason", ["staged", "source", "revoked", "files", "dependent", "supplier"])

@@ -902,6 +902,7 @@ class _OfficialAncestry:
         self._heads_read = False
         self._heads_failure: str | None = None
         self._noted_refs: dict[str, str] | None = None
+        self._checked_commits: set[str] = set()
 
     def note_advertisement(self, owner: str, repo: str, refs: dict[str, str]) -> None:
         """Keep a successfully parsed advertisement of the official catalog
@@ -970,6 +971,7 @@ class _OfficialAncestry:
         if not _is_commit_sha(commit):
             return False, "unknown commit"
         commit = commit.lower()
+        self._checked_commits.add(commit)
         self._read_heads()
         if self._heads_failure:
             return None, self._heads_failure
@@ -996,6 +998,36 @@ class _OfficialAncestry:
         if "unknown" in answers.values():
             return False, "unknown commit"
         return False, "outside main and beta"
+
+    def check_if_unchecked(self, commit: str) -> None:
+        """Look up ancestry evidence only if this refresh has not tried this commit."""
+        if commit.lower() not in self._checked_commits:
+            self.check(commit)
+
+
+def _official_active_commit(state: dict[str, Any], provider_id: str, row: dict[str, Any]) -> str | None:
+    """The catalog commit of the active release in this state snapshot."""
+    release = getattr(state, "active_releases", {}).get(provider_id)
+    if (release is None or release.get("origin") != "catalog"
+            or release.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
+            or release.get("version") != row.get("active_version")):
+        return None
+    manifest = row.get("manifest")
+    origin = manifest.get("source") if isinstance(manifest, dict) else None
+    if not isinstance(origin, dict) or origin.get("repo") != OFFICIAL_CATALOG_REPO:
+        return None
+    commit = origin.get("commit")
+    return commit.lower() if _is_commit_sha(commit) else None
+
+
+def _has_confirmed_official_ancestry(state: dict[str, Any], commit: str) -> bool:
+    """Require a positive answer for the running commit before matching legacy IDs."""
+    # Accepting a signed or bundled catalog can leave ancestry unanswered. Its
+    # source commit cannot restore an alias lost when a running release was demoted.
+    cache = state.get("trust_cache") or {}
+    heads = cache.get("heads") or {}
+    answers = (cache.get("answers") or {}).get(commit) or {}
+    return any(_is_commit_sha(heads.get(branch)) and answers.get(branch) is True for branch in _TRUSTED_BRANCHES)
 
 
 def _catalog_source_error_message(error: Exception) -> str:
@@ -1293,6 +1325,75 @@ def _latest_official_catalog_manifest(state: dict[str, Any], provider_id: str) -
     return entry["manifest"] if entry else None
 
 
+def _startup_enabled_providers() -> list[str]:
+    from app.config import settings
+
+    disabled = set(getattr(settings.general, "disabled_providers", None) or [])
+    return list(dict.fromkeys(item for item in provider_kind.bazarr_enabled_providers() if item not in disabled))
+
+
+def stage_enabled_providers_from_seed() -> list[str]:
+    """Stage enabled subtitle providers directly from the verified image runtime."""
+    if seed.startup_disabled():
+        return []
+    candidates = _startup_enabled_providers()
+    if not candidates:
+        return []
+    signed_ids = seed.signed_provider_ids()
+    if not signed_ids:
+        return []
+
+    state = load_state_strict()
+    source_id = OFFICIAL_CATALOG_SOURCE_ID
+    official = (state.get("catalog_sources") or {}).get(source_id) or {}
+    if not official or official.get("dev_ref") or official.get("enabled") is False:
+        return []
+    registration = releases.catalog_registration(state, source_id)
+    kind = get_kind(SUBTITLE_PROVIDER)
+    staged = []
+    for provider_id in candidates:
+        if provider_id not in signed_ids:
+            continue
+        existing = (state.get("installations") or {}).get(provider_id)
+        if existing is not None and (
+            not isinstance(existing, dict) or kind_of(existing) != SUBTITLE_PROVIDER
+            or existing.get("state") not in ("active", "failed")
+            or existing.get("pending_restart") or not existing.get("trusted")
+            or existing.get("source_id") != source_id or existing.get("origin") != "catalog"
+        ):
+            continue
+        if isinstance(state, releases.StateDocument) and existing and existing.get("active_version"):
+            active = _release_slots(state, provider_id).get(releases.ACTIVE)
+            if not _active_release_owned(state, existing, active):
+                continue
+        kept = (state.get("kept_data") or {}).get(provider_id)
+        if kept is not None and not _owned_kept_data(state, kept, source_id, SUBTITLE_PROVIDER, "catalog"):
+            continue
+
+        config = _running_release_candidate(existing, kind)
+        chosen = seed.select_release(provider_hub_dir(), provider_id, config_candidate=config, require_signed=True)
+        if chosen is None or not chosen.seeded:
+            continue
+        paths = str(chosen.bundle), str(chosen.interpreter)
+        if (config is not None and config[1:] == paths
+                and config[0].bundle_sha256 == chosen.manifest.bundle_sha256):
+            continue
+        try:
+            validated = kind.validate_manifest(chosen.manifest.raw, trusted=True)
+            _stage_validated(
+                validated, True, "catalog", source_id, None,
+                catalog_list=CATALOG_LIST_PROVIDERS, ready_release=chosen,
+                expected_registration=registration, expected_installation=existing,
+                defer_active_data_copy=True, enable_on_install=False, signed_seed=True,
+            )
+        except (ProviderHubInstallError, ManifestValidationError) as error:
+            logging.getLogger(__name__).warning("Could not stage the seeded provider %s: %s",
+                                                provider_id, refusal_text(error))
+        else:
+            staged.append(provider_id)
+    return staged
+
+
 def autoinstall_enabled_builtins() -> list[str]:
     """Stage-install official-catalog versions of enabled providers not yet installed.
 
@@ -1304,10 +1405,8 @@ def autoinstall_enabled_builtins() -> list[str]:
     never raises, never enables/disables/uninstalls anything.
     """
     import logging
-    import os
-
     logger = logging.getLogger(__name__)
-    if os.environ.get("BAZARR_DISABLE_PROVIDER_AUTOINSTALL"):
+    if seed.startup_disabled():
         return []
 
     # Opt-in (default off): replacing built-in providers with their catalog versions at
@@ -1330,7 +1429,7 @@ def autoinstall_enabled_builtins() -> list[str]:
             for provider_id, row in (state.get("installations") or {}).items()
             if isinstance(row, dict) and row.get("state") != "failed"
         }
-        enabled = provider_kind.bazarr_enabled_providers()
+        enabled = _startup_enabled_providers()
     except Exception:
         logger.exception("Provider Hub startup auto-install: could not load state; skipping")
         return []
@@ -1951,7 +2050,7 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                         del entries[key]
             if source_ids is None or OFFICIAL_CATALOG_SOURCE_ID in source_ids:
                 _recheck_installed_trust(state, ancestry)
-                _hold_revoked_installations(state)
+                _hold_revoked_installations(state, ancestry)
             if _fallback_setting_on():
                 _store_transport(state)
             ok_sources = sources_count - len(failed_sources)
@@ -3108,7 +3207,8 @@ def test_provider_connection(provider_id: str) -> dict[str, Any] | None:
             if refusal:
                 raise ProviderHubInstallError(refusal)
             root = provider_hub_dir()
-            runtime = seed.resolve_paths(root, manifest.raw, active_path, python_path)
+            runtime = seed.resolve_paths(root, manifest.raw, active_path, python_path,
+                                         require_signed=provider.get(releases.ACTIVE_SIGNED_SEED) is True)
             if runtime is None:
                 if seed.is_runtime_path(active_path) or seed.is_runtime_path(python_path):
                     env_registry.mark_needs_repair(provider_id, python_path)
@@ -3792,6 +3892,7 @@ def _abandon_staged_release(state: dict[str, Any], plugin_id: str,
     installation["staged_python_path"] = None
     installation["staged_manifest"] = None
     installation.pop("staged_supplied_by", None)
+    installation.pop(releases.STAGED_SIGNED_SEED, None)
     _clear_staged_data(installation)
     # The restart a refresh asked for, to stop a revoked release, is still to come.
     installation["pending_restart"] = bool(installation.get("revoked_restart"))
@@ -3800,8 +3901,9 @@ def _abandon_staged_release(state: dict[str, Any], plugin_id: str,
     installation[releases.FAIL_STAGED] = message
 
 
-def _drop_revoked_staged(state: dict[str, Any], revocations: tuple[revocation.Revocation, ...]) -> None:
+def _drop_revoked_staged(state: dict[str, Any], revocations: tuple[revocation.Revocation, ...]) -> bool:
     """Drop each staged release the revocation list names, so it never activates."""
+    changed = False
     for plugin_id, row in state["installations"].items():
         if not isinstance(row, dict) or row.get("state") != "staged" or not row.get("staged_version"):
             continue
@@ -3809,9 +3911,11 @@ def _drop_revoked_staged(state: dict[str, Any], revocations: tuple[revocation.Re
         if found is not None:
             _abandon_staged_release(state, plugin_id, row, _revocation_text(
                 revocation.refusal, found, row.get("name") or plugin_id, row["staged_version"], "installed"))
+            changed = True
+    return changed
 
 
-def _hold_revoked_installations(state: dict[str, Any]) -> None:
+def _hold_revoked_installations(state: dict[str, Any], ancestry: _OfficialAncestry | None = None) -> None:
     """After a refresh: mark each installed release the list now revokes, release one it no longer does, and
     drop a staged release it names. Nothing else about the installations is judged here, and nothing is stopped
     here: a release of a kind that cannot stop live keeps running, with its settings and its place in the
@@ -3822,7 +3926,13 @@ def _hold_revoked_installations(state: dict[str, Any]) -> None:
     installations = state.setdefault("installations", {})
     revocations = _revocations(state)
     # A revoked staged release goes first, so the text and the restart cue are decided on what is left.
-    _drop_revoked_staged(state, revocations)
+    if _drop_revoked_staged(state, revocations) and ancestry is not None:
+        for provider_id, row in installations.items():
+            if isinstance(row, dict) and row.get(releases.FAIL_STAGED):
+                # The trust recheck may only have seen the stage. Check the survivor's evidence for aliases.
+                commit = _official_active_commit(state, provider_id, row)
+                if commit:
+                    ancestry.check_if_unchecked(commit)
     _mark_revoked_installations(installations, revocations)
 
 
@@ -3963,6 +4073,7 @@ def _staged_installation(
         **({"google_seed_rollback": existing["google_seed_rollback"]} if existing.get("google_seed_rollback") else {}),
         **({_PENDING_ROLLBACK_HOOK: existing[_PENDING_ROLLBACK_HOOK]} if _PENDING_ROLLBACK_HOOK in existing else {}),
         **({release_settings.RETAINED: existing[release_settings.RETAINED]} if release_settings.RETAINED in existing else {}),
+        **({releases.ACTIVE_SIGNED_SEED: True} if existing.get(releases.ACTIVE_SIGNED_SEED) is True else {}),
         **({"delete_release_data": True} if existing.get("delete_release_data") else {}),
         **({"data_worker_cleanup_pending": True} if existing.get("data_worker_cleanup_pending") else {}),
         "python_path": existing.get("python_path"),
@@ -4029,6 +4140,7 @@ def _failed_installation(
         installation["staged_python_path"] = None
         installation["staged_manifest"] = None
         installation.pop("staged_supplied_by", None)
+        installation.pop(releases.STAGED_SIGNED_SEED, None)
         _clear_staged_data(installation)
         # The restart a refresh asked for, to stop a revoked release, is still to come after a failed update.
         installation["pending_restart"] = bool(installation.get("revoked_restart"))
@@ -4117,6 +4229,8 @@ def _stage_validated(
     ready_release: seed.Release | None = None,
     expected_installation: Any = _ANY_INSTALLATION,
     defer_active_data_copy: bool = False,
+    enable_on_install: bool = True,
+    signed_seed: bool = False,
     expected_registration: Any = _UNSET,
 ) -> dict[str, Any]:
     """Shared install core: prepare the release, smoke-test, record.
@@ -4202,7 +4316,8 @@ def _stage_validated(
             root = provider_hub_dir()
             if ready_release is not None:
                 step("Checking the prepared release")
-                paths = seed.resolve_paths(root, validated.raw, ready_release.bundle, ready_release.interpreter)
+                paths = seed.resolve_paths(root, validated.raw, ready_release.bundle, ready_release.interpreter,
+                                           require_signed=signed_seed)
                 if paths is None:
                     raise ProviderHubInstallError("the prepared release could not be verified")
                 bundle_path, staged_python_path = paths
@@ -4319,6 +4434,8 @@ def _stage_validated(
                 source_id,
                 catalog_list,
             )
+            if signed_seed:
+                installation[releases.STAGED_SIGNED_SEED] = True
             if data_key:
                 installation["staged_data_key"] = data_key
                 installation["staged_data_from_active"] = data_from_active
@@ -4370,8 +4487,8 @@ def _stage_validated(
             installation = dict((load_state().get("installations") or {}).get(validated.provider_id) or installation)
         with datadir.release_lock:
             _discard_superseded_data(validated.provider_id, before_staging.get("row"), data_key)
-        missing_required = missing_required_fields(installation) if is_fresh else []
-        if is_fresh and not get_kind(validated.kind).on_installed(
+        missing_required = missing_required_fields(installation) if is_fresh and enable_on_install else []
+        if is_fresh and enable_on_install and not get_kind(validated.kind).on_installed(
                 validated.provider_id, missing_required=missing_required):
             # First install: opt the provider into Bazarr's enabled_providers so
             # the new plugin is search-eligible without a separate UI toggle.
@@ -5426,7 +5543,8 @@ def _verified_staged_release(provider_id: str, installation: dict[str, Any], rev
     if refusal:
         raise ProviderHubInstallError(refusal)
     root = provider_hub_dir()
-    runtime = seed.resolve_paths(root, manifest.raw, staged_path, staged_python_path)
+    runtime = seed.resolve_paths(root, manifest.raw, staged_path, staged_python_path,
+                                 require_signed=installation.get(releases.STAGED_SIGNED_SEED) is True)
     if runtime is None:
         if seed.is_runtime_path(staged_path) or seed.is_runtime_path(staged_python_path):
             raise ProviderHubInstallError("the staged bundle and Python environment could not be verified")
@@ -5451,8 +5569,8 @@ def _same_staged_release(row: Any, expected: dict[str, Any]) -> bool:
     return (isinstance(row, dict) and row.get("state") == "staged" and row.get("pending_restart")
             and all(row.get(key) == expected.get(key) for key in (
                 "staged_version", "staged_path", "staged_python_path", "staged_manifest", "staged_data_key",
-                "staged_supplied_by", "staged_data_rollback", releases.STAGED_ROLLBACK, "kind", "source_id",
-                "origin", "catalog_list", "trusted")))
+                "staged_supplied_by", "staged_data_rollback", releases.STAGED_ROLLBACK, releases.STAGED_SIGNED_SEED,
+                "kind", "source_id", "origin", "catalog_list", "trusted")))
 
 
 def _staged_catalog_changed(state, row, stage) -> bool:
@@ -5651,6 +5769,13 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
     refusal = _staged_rollback_refusal(state, provider_id, installation)
     if not at_boot and not live and refusal is None:
         return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version)
+    if installation.get(releases.STAGED_SIGNED_SEED) is True:
+        if provider_id not in _startup_enabled_providers():
+            return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version,
+                              "Catalog-default activation is waiting for the provider to be enabled")
+        if seed.startup_disabled() or seed.signed_provider_ids() is None:
+            return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version,
+                              "Catalog-default activation is waiting for the verified image catalog")
     if (not at_boot and installation.get("data_worker_cleanup_pending")
             and _has_removable_data(provider_id, installation) and not _previous_workers_stopped()):
         message = _wait_for_data_activation(provider_id, installation)
@@ -5814,6 +5939,9 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
             row["staged_manifest"] = None
             if rollback:
                 row[releases.PROMOTE_ROLLBACK] = row.pop(releases.STAGED_ROLLBACK)["release_id"]
+            row.pop(releases.ACTIVE_SIGNED_SEED, None)
+            if row.pop(releases.STAGED_SIGNED_SEED, None) is True:
+                row[releases.ACTIVE_SIGNED_SEED] = True
             if data_key:
                 row["active_data_key"] = data_key
             else:
@@ -5967,7 +6095,8 @@ def _previous_release(provider_id: str):
 
 _ROLLBACK_ACTIVE_FIELDS = ("active_version", "active_path", "python_path", "manifest", "kind", "active_data_key")
 _ROLLBACK_STAGED_FIELDS = (releases.STAGED_ROLLBACK, "staged_version", "staged_path",
-                           "staged_python_path", "staged_manifest", "staged_data_key", "staged_data_rollback")
+                           "staged_python_path", "staged_manifest", "staged_data_key", "staged_data_rollback",
+                           releases.STAGED_SIGNED_SEED)
 _ROLLBACK_CHANGED = "The previous release changed; review the rollback again"
 _PENDING_ROLLBACK_HOOK = release_settings.PENDING_HOOK
 _ACTIVATION_HOOK_ERROR = "Its saved settings could not be brought up to date with this version."
@@ -5983,6 +6112,8 @@ def _rollback_release_identity(release: releases.Release, *, legacy_env=_UNSET) 
                 release.version, release.bundle_path, release.bundle_digest, release.python_path)
     if legacy_env is not _UNSET:
         identity += (legacy_env,)
+    if release.signed_seed:
+        identity += (releases.STAGED_SIGNED_SEED,)
     return _rollback_hash((*identity, release.source_id, release.origin,
                            release.catalog_registration, release.data_key))
 
@@ -6235,7 +6366,8 @@ def _checked_rollback_target(state, provider_id, target, *, verify_files=True):
         if target.bundle_digest and manifest.bundle_sha256 != target.bundle_digest:
             raise ProviderHubInstallError("bundle digest changed")
         if verify_files:
-            runtime = seed.resolve_paths(provider_hub_dir(), manifest.raw, target.bundle_path, target.python_path)
+            runtime = seed.resolve_paths(provider_hub_dir(), manifest.raw, target.bundle_path, target.python_path,
+                                         require_signed=target.signed_seed)
             if runtime is None or not runtime[0].is_dir() or not runtime[1].exists():
                 raise ProviderHubInstallError("not on disk")
             verify_bundle_tree(manifest, runtime[0])
@@ -6341,7 +6473,8 @@ def rollback_release(provider_id: str, consent_digest: str | None = None, *, exp
     staged_identity = {releases.STAGED_ROLLBACK: binding, "staged_version": target.version,
                        "staged_path": target.bundle_path, "staged_python_path": target.python_path,
                        "staged_manifest": target.manifest, "staged_data_key": target.data_key,
-                       "staged_data_rollback": datadir.declared(target.manifest)}
+                       "staged_data_rollback": datadir.declared(target.manifest),
+                       releases.STAGED_SIGNED_SEED: True if target.signed_seed else None}
 
     def stage(state: dict[str, Any]) -> bool:
         current = (state.get("installations") or {}).get(provider_id)

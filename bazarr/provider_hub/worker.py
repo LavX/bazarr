@@ -286,6 +286,8 @@ def reap_idle_workers(idle_seconds: float) -> int:
 
     reaped = 0
     for client in candidates:
+        if getattr(client, "resident_pool_managed", False):
+            continue
         try:
             if client.stop_if_idle(idle_seconds):
                 reaped += 1
@@ -663,6 +665,7 @@ class ProviderWorkerClient:
         # the lock for its archive member selection.
         self._outcome_latch = threading.Event()
         self._outcome_latch.set()
+        self.outcome_pending = False
         # Which thread cleared the latch; only that thread may set it again.
         self._latch_owner = threading.local()
         # Set by stop(): a retired client admits no gated request, so a waiter
@@ -1587,6 +1590,7 @@ class ProviderWorkerClient:
         if owner is None or not getattr(owner, "cleared", False):
             return
         owner.cleared = False
+        self.outcome_pending = False
         self._outcome_latch.set()
 
     def _acquire_gated(self, timeout: float, admit) -> None:
@@ -1622,6 +1626,7 @@ class ProviderWorkerClient:
             if not admitted:
                 self._lock.release()
                 raise RequestNotAdmitted("provider is excluded")
+            self.outcome_pending = True
             self._outcome_latch.clear()
             self._latch_owner.cleared = True
             return
@@ -1756,12 +1761,15 @@ class ProviderWorkerClient:
         for attempt in (0, 1):
             self._request_time_left(op, timeout)
             worker_started = process is None and self.start(**launch_options) is True
+            if op != "shutdown" and getattr(self, "_closed", False):
+                # A resident slot may be cancelled while its first process is launching.
+                if worker_started:
+                    self.cancel()
+                raise self._closed_worker_error("worker client is stopped", bound_selector=process is not None)
             remaining = self._request_time_left(op, timeout)
             if op == "health" and getattr(self, "request_deadline", None) is not None:
                 message["deadline_ms"] = int(remaining * 1000)
                 encoded = json.dumps(message, separators=(",", ":"), default=_json_default) + "\n"
-            if (source_media is not None or process is not None) and self._closed:
-                raise self._closed_worker_error("worker client is stopped", bound_selector=process is not None)
             provider_id = getattr(self, "provider_id", None)
             status_generation = runtime_status.generation(provider_id) if provider_id is not None else None
             status_configuration_generation = (

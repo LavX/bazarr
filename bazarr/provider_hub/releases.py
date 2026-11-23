@@ -158,6 +158,10 @@ _STAGED_KEYS = ("staged_version", "staged_path", "staged_python_path", "staged_m
 NULL_BINDINGS = "supplied_by:null"
 # The existing per-release field metadata also carries the opaque data folder key.
 _DATA_KEY = "data:"
+# Catalog-default activation requires the verified floor throughout the release's lifetime.
+_SIGNED_SEED = "signed_seed"
+ACTIVE_SIGNED_SEED = "active_signed_seed"
+STAGED_SIGNED_SEED = "staged_signed_seed"
 # A release written now can belong to a catalog that was registered before IDs were recorded.
 _CATALOG_REGISTRATION = "catalog_registration:"
 _LEGACY_CATALOG_REGISTRATION = "legacy"
@@ -202,6 +206,7 @@ class Release:
     origin: str | None = None
     data_key: str | None = None
     catalog_registration: str | None = None
+    signed_seed: bool = False
 
 
 def release_of(row: dict[str, Any]) -> Release:
@@ -214,6 +219,7 @@ def release_of(row: dict[str, Any]) -> Release:
         retired_at=row.get("retired_at"), ended_seq=row.get("ended_seq"), source_id=row.get("source_id"),
         origin=row.get("origin"), data_key=_data_key(row),
         catalog_registration=_field_value(row, _CATALOG_REGISTRATION),
+        signed_seed=_has_signed_seed(row),
     )
 
 
@@ -224,6 +230,10 @@ def _field_value(row: dict[str, Any], prefix: str) -> str | None:
 
 def _data_key(row: dict[str, Any]) -> str | None:
     return _field_value(row, _DATA_KEY)
+
+
+def _has_signed_seed(row: dict[str, Any]) -> bool:
+    return _SIGNED_SEED in json.loads(row.get("fields") or "[]")
 
 
 def catalog_registration(data: dict[str, Any], source_id: str | None) -> str | None:
@@ -395,6 +405,8 @@ def _slot(row: dict[str, Any], keys: tuple[str, ...], with_activation: bool) -> 
         present.append(NULL_BINDINGS)
     if data_key:
         present.append(_DATA_KEY + data_key)
+    if row.get(ACTIVE_SIGNED_SEED if with_activation else STAGED_SIGNED_SEED):
+        present.append(_SIGNED_SEED)
     return _Slot(version, path, python, manifest, dict(supplied or {}), activated, data_key, present)
 
 
@@ -436,7 +448,11 @@ class SlotIdentity:
 
 
 class StateDocument(dict):
-    """The composed state with release metadata that is never stored in the document or state.json."""
+    """The composed installation state with snapshot metadata omitted from state.json.
+
+    Cleanup uses retained releases to protect their files. Alias matching uses the active release's
+    original catalog binding.
+    """
 
     retained_releases: tuple[dict[str, Any], ...] = ()
     adopting_staged_data: tuple[str, str | None] | None = None
@@ -445,6 +461,7 @@ class StateDocument(dict):
 
     def __init__(self, data: dict[str, Any]):
         super().__init__(data)
+        self.active_releases: dict[str, dict[str, Any]] = {}
         self.release_slots: dict[str, dict[str, SlotIdentity]] = {}
         self.staged_releases: dict[str, dict[str, Any]] = {}
         self.inline_releases: set[str] = set()
@@ -496,6 +513,8 @@ def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument"
             release = slots.get(state)
             if release is None:
                 continue
+            if state == ACTIVE:
+                document.active_releases[plugin_id] = release
             installation[keys[0]] = release["version"]
             data_field = "active_data_key" if state == ACTIVE else "staged_data_key"
             if data_key := _data_key(release):
@@ -505,6 +524,11 @@ def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument"
             recorded = release.get("fields")
             names = _FIELD_NAMES if state == ACTIVE else _FIELD_NAMES[:4]
             present = set(json.loads(recorded)) if recorded else set(names)
+            seed_field = ACTIVE_SIGNED_SEED if state == ACTIVE else STAGED_SIGNED_SEED
+            if _SIGNED_SEED in present:
+                installation[seed_field] = True
+            else:
+                installation.pop(seed_field, None)
             for name, key in zip(names, keys[1:]):
                 if name not in present:
                     installation.pop(key, None)
@@ -576,7 +600,8 @@ def backfill_legacy_registrations(data: dict[str, Any], rows: list[dict[str, Any
 
 def _matches(release: dict[str, Any], slot: _Slot) -> bool:
     return (release["version"] == slot.version and release.get("bundle_path") == slot.bundle_path
-            and _data_key(release) == slot.data_key)
+            and _data_key(release) == slot.data_key
+            and _has_signed_seed(release) == (_SIGNED_SEED in slot.present))
 
 
 def split(data: dict[str, Any], rows: list[dict[str, Any]], *, now: str | None = None,
@@ -755,10 +780,12 @@ def split(data: dict[str, Any], rows: list[dict[str, Any]], *, now: str | None =
         # The slots that did not become releases keep their fields in the document.
         if active is not None:
             row.pop("active_data_key", None)
+            row.pop(ACTIVE_SIGNED_SEED, None)
             for key in _ACTIVE_KEYS:
                 row.pop(key, None)
         if staged is not None:
             row.pop("staged_data_key", None)
+            row.pop(STAGED_SIGNED_SEED, None)
             for key in _STAGED_KEYS:
                 row.pop(key, None)
         stored_rows[plugin_id] = row
