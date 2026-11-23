@@ -49,7 +49,7 @@ from . import repository
 from .analysis import (cached_metadata, failed_probe_values, index_matches_file, local_stat, probe_item,
                        read_metadata, streams)
 from .context import resolve_same_item, source_item_publication
-from .db import handle, source_transaction
+from .db import handle, postgres_lock_unavailable, source_transaction
 
 
 class SourceOutputOwnerIndex(SyncOutputOwnerIndex):
@@ -321,8 +321,7 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
                                                                    output_is_current=output_is_current)
                         return
                 except sa.exc.OperationalError as error:
-                    sqlstate = getattr(error.orig, 'sqlstate', None) or getattr(error.orig, 'pgcode', None)
-                    if publishing or sqlstate != '55P03':
+                    if publishing or not postgres_lock_unavailable(error):
                         raise
             else:
                 raise SourcePublicationBusy('The shared subtitle owners are being updated')

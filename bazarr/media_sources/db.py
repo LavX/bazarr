@@ -17,6 +17,11 @@ def handle(session=None):
     return session if session is not None else _database_module.database
 
 
+def postgres_lock_unavailable(error):
+    original = error.orig
+    return (getattr(original, 'sqlstate', None) or getattr(original, 'pgcode', None)) == '55P03'
+
+
 @contextmanager
 def source_transaction(session=None):
     """A connection inside a transaction that commits on success and rolls back on any error."""
