@@ -52,6 +52,7 @@ class ProviderHubInstallation:
     kind: str = SUBTITLE_PROVIDER
     needs_repair: bool = False
     active_data_key: str | None = None
+    active_signed_seed: bool = False
 
 
 def official_catalog_source() -> dict[str, Any]:
@@ -837,10 +838,15 @@ def _normalized_state(data: dict[str, Any]) -> dict[str, Any]:
             source["dev_ref"] = None
     entries = data.setdefault("catalog_entries", {})
     if isinstance(entries, dict):
-        for entry in entries.values():
+        for key, entry in list(entries.items()):
             if not isinstance(entry, dict):
                 continue
             source = catalog_source_for_entry(sources, entry)
+            if releases.is_unchecked_legacy_catalog(source):
+                # Older hosts kept the old entries when Add Source replaced a URL.
+                # A freshly written source record had no commit or successful check.
+                del entries[key]
+                continue
             entry["trusted"] = bool(source.get("trusted", False))
     installations = data.setdefault("installations", {})
     if isinstance(installations, dict):
@@ -892,6 +898,7 @@ def _installation_from_row(provider_id: str, item: dict[str, Any],
         source_id=item.get("source_id"),
         kind=kind_of(item),
         needs_repair=bool(item.get("needs_repair", False)), active_data_key=item.get("active_data_key"),
+        active_signed_seed=item.get(releases.ACTIVE_SIGNED_SEED) is True,
     )
 
 

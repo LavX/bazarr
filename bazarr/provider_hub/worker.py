@@ -286,6 +286,8 @@ def reap_idle_workers(idle_seconds: float) -> int:
 
     reaped = 0
     for client in candidates:
+        if getattr(client, "resident_pool_managed", False):
+            continue
         try:
             if client.stop_if_idle(idle_seconds):
                 reaped += 1
@@ -419,28 +421,45 @@ class ProviderLayout:
     config_dir: Path
 
 
-def provider_layout(command, cwd, env, provider_id) -> ProviderLayout | None:
+def provider_layout(command, cwd, env, provider_id, *, strict_seed: bool = False) -> ProviderLayout | None:
     """The layout of a hub provider worker, or None for any other process this client starts.
 
     Only the real runner, started by an interpreter the hub built, with a bundle named in its
     environment, is a provider worker. Anything else (a fixture, a script a test writes) runs as
     it always did.
     """
+    seeded = False
     try:
         if not command or len(command) < 2 or os.path.abspath(str(command[-1])) != _RUNNER_PATH:
             return None
         bundle = (env or {}).get("BAZARR_PROVIDER_HUB_BUNDLE") or cwd
         if not bundle:
             return None
+        from . import seed
+
+        seeded = seed.is_runtime_path(bundle) or seed.is_runtime_path(command[0])
+
         from app.get_args import args
 
         from .state import provider_hub_dir
         from .venv import validated_interpreter
 
         hub_dir = Path(provider_hub_dir())
-        interpreter = validated_interpreter(hub_dir, command[0])
-        if interpreter is None:
-            return None
+        if seeded:
+            try:
+                manifest = json.loads((env or {}).get("BAZARR_PROVIDER_HUB_MANIFEST", ""))
+                paths = seed.resolve_paths(hub_dir, manifest, bundle, command[0]) if isinstance(manifest, dict) else None
+            except (OSError, ValueError, TypeError):
+                paths = None
+            if paths is None or (cwd is not None and Path(cwd) != paths[0]):
+                if strict_seed:
+                    raise WorkerError("the seeded provider bundle and interpreter could not be verified")
+                return None
+            bundle, interpreter = paths
+        else:
+            interpreter = validated_interpreter(hub_dir, command[0])
+            if interpreter is None:
+                return None
         key = _SAFE_KEY.sub("_", provider_id or "temporary").lstrip(".") or "temporary"
         return ProviderLayout(
             key=key[:64],
@@ -450,7 +469,11 @@ def provider_layout(command, cwd, env, provider_id) -> ProviderLayout | None:
             hub_dir=hub_dir,
             config_dir=Path(args.config_dir),
         )
-    except Exception:
+    except WorkerError:
+        raise
+    except Exception as error:
+        if strict_seed and seeded:
+            raise WorkerError("the seeded provider bundle and interpreter could not be verified") from error
         logger.debug("Provider Hub: could not work out the sandbox layout of a worker", exc_info=True)
         return None
 
@@ -642,6 +665,7 @@ class ProviderWorkerClient:
         # the lock for its archive member selection.
         self._outcome_latch = threading.Event()
         self._outcome_latch.set()
+        self.outcome_pending = False
         # Which thread cleared the latch; only that thread may set it again.
         self._latch_owner = threading.local()
         # Set by stop(): a retired client admits no gated request, so a waiter
@@ -788,10 +812,11 @@ class ProviderWorkerClient:
 
     def _sandbox_profile(self, *, source_media: SourceMediaFile | None = None):
         """A callable that starts the sandboxed worker, or None when this start is unsandboxed."""
+        # Verify image-supplied code before any decision to launch without the sandbox.
+        provider_id = getattr(self, "provider_id", None)
+        layout = provider_layout(self.command, self.cwd, self.env, provider_id, strict_seed=True)
         if source_media is None and getattr(self, "_sandbox_failed_open", False):
             return None
-        provider_id = getattr(self, "provider_id", None)
-        layout = provider_layout(self.command, self.cwd, self.env, provider_id)
         if layout is None:
             if source_media is None and _is_provider_runner(self.command, self.env):
                 from .sandbox import note_provider_unsandboxed, provider_profile_enabled
@@ -1565,6 +1590,7 @@ class ProviderWorkerClient:
         if owner is None or not getattr(owner, "cleared", False):
             return
         owner.cleared = False
+        self.outcome_pending = False
         self._outcome_latch.set()
 
     def _acquire_gated(self, timeout: float, admit) -> None:
@@ -1600,6 +1626,7 @@ class ProviderWorkerClient:
             if not admitted:
                 self._lock.release()
                 raise RequestNotAdmitted("provider is excluded")
+            self.outcome_pending = True
             self._outcome_latch.clear()
             self._latch_owner.cleared = True
             return
@@ -1734,12 +1761,15 @@ class ProviderWorkerClient:
         for attempt in (0, 1):
             self._request_time_left(op, timeout)
             worker_started = process is None and self.start(**launch_options) is True
+            if op != "shutdown" and getattr(self, "_closed", False):
+                # A resident slot may be cancelled while its first process is launching.
+                if worker_started:
+                    self.cancel()
+                raise self._closed_worker_error("worker client is stopped", bound_selector=process is not None)
             remaining = self._request_time_left(op, timeout)
             if op == "health" and getattr(self, "request_deadline", None) is not None:
                 message["deadline_ms"] = int(remaining * 1000)
                 encoded = json.dumps(message, separators=(",", ":"), default=_json_default) + "\n"
-            if (source_media is not None or process is not None) and self._closed:
-                raise self._closed_worker_error("worker client is stopped", bound_selector=process is not None)
             provider_id = getattr(self, "provider_id", None)
             status_generation = runtime_status.generation(provider_id) if provider_id is not None else None
             status_configuration_generation = (

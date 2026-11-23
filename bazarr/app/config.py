@@ -20,6 +20,7 @@ import platform
 
 from urllib.parse import quote_plus
 from provider_hub.endpoints import FLARESOLVERR_SETTING_PATH, normalize_endpoint_url
+from provider_hub.runtime.pool import DEFAULT_MAX_RESIDENT
 from utilities.binaries import BinaryNotFound, get_binary
 from literals import (EXIT_VALIDATION_ERROR, LOG_BACKUP_COUNT_DEFAULT, LOG_BACKUP_COUNT_MAX, LOG_BACKUP_COUNT_MIN,
                       LOG_MAX_FILE_SIZE_MB_DEFAULT, LOG_MAX_FILE_SIZE_MB_MAX, LOG_MAX_FILE_SIZE_MB_MIN)
@@ -377,6 +378,8 @@ validators = [
     Validator('general.provider_hub_sandbox', must_exist=True, default=True, is_type_of=bool),
     Validator('general.provider_hub_worker_timeout', must_exist=True, default=120, is_type_of=int,
               gte=30, lte=86400),
+    Validator('general.provider_hub_max_resident_workers', must_exist=True, default=DEFAULT_MAX_RESIDENT,
+              is_type_of=int, gte=1, condition=is_not_bool),
     Validator('general.chmod', must_exist=True, default='0640', is_type_of=str),
     Validator('general.subfolder', must_exist=True, default='current', is_type_of=str),
     Validator('general.subfolder_custom', must_exist=True, default='', is_type_of=str),
