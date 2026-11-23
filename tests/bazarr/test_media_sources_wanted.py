@@ -991,13 +991,18 @@ def test_single_language_delayed_finish_keeps_the_replacement_upload_role(world,
 
 
 def test_single_language_upload_keeps_its_role_after_queued_sync_overwrites_it(world, isolated_jobs, monkeypatch):
+    from stat import S_IMODE
+
     from app.config import settings
     from app.database import TableLanguagesProfiles, update_profile_id_list
     from media_sources import indexer, repository
     from subtitles import sync, upload
     from subtitles.tools import subsyncer
+    from subtitles.tools.subsync_engines import regular_subtitle_version
 
     monkeypatch.setattr(settings.general, 'single_language', True)
+    monkeypatch.setattr(settings.general, 'chmod_enabled', True)
+    monkeypatch.setattr(settings.general, 'chmod', '0640')
     monkeypatch.setattr(settings.subsync, 'output_mode', 'overwrite')
     monkeypatch.setattr(sync, 'jobs_queue', isolated_jobs)
     monkeypatch.setattr(sync, '_resolve_subsync_overrides', lambda *args: (True, False, 0, ['alass'], '60'))
@@ -1010,21 +1015,26 @@ def test_single_language_upload_keeps_its_role_after_queued_sync_overwrites_it(w
 
     def align(self, engine, output_path, video_path, no_fix_framerate):
         output_path.write_bytes(aligned)
+        output_path.chmod(0o644)
         return {'offset_seconds': 1.0, 'framerate_scale_factor': 1.0}
 
     monkeypatch.setattr(subsyncer.SubSyncer, '_run_external_engine', align)
     assert upload.manual_upload_subtitle(
         context.path, 'en', False, True, context.media_type, BytesIO(pipeline.CONTENT), 'uploaded.srt', 'None',
         job_id=1, source=context) == ('', 204)
+    if os.name != 'nt':
+        assert S_IMODE(destination.stat().st_mode) == 0o640
     job = isolated_jobs._reserve_next_job()
     assert job is not None
     assert isolated_jobs._run_job(job), job.error
     assert destination.read_bytes() == aligned
+    if os.name != 'nt':
+        assert S_IMODE(destination.stat().st_mode) == 0o640
     indexer.index_item(context.item_id)
     indexed = repository.get_item(context.item_id)
     assert indexed.missing_subtitles == '[]'
-    assert [entry[:3] for entry in ast.literal_eval(indexed.subtitles) if entry[1]] == [
-        ['en:hi', str(destination), len(aligned)]]
+    assert [entry for entry in ast.literal_eval(indexed.subtitles) if entry[1]] == [
+        ['en:hi', str(destination), len(aligned), regular_subtitle_version(destination)]]
 
 
 @pytest.mark.parametrize('boundary', ['episode publication', 'movie attempt'])
