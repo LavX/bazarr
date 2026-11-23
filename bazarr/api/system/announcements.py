@@ -47,8 +47,7 @@ class LegacyTranslatorStopped(Resource):
             return '', 404
         from subtitles.tools.translate.runtime.legacy_drain import confirm_stopped
 
-        body = request.get_json(silent=True)
-        notice = body.get("notice") if isinstance(body, dict) else None
+        notice = request.form.get("notice")
         if not isinstance(notice, str) or len(notice) != 32:
             return {"message": "The current translator notice is required."}, 400
         if not confirm_stopped(notice):

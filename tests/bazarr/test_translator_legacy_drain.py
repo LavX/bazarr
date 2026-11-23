@@ -387,12 +387,12 @@ def test_notice_action_requires_auth_and_current_generation(drain_db, sidecar, m
     client = app.test_client()
     endpoint = "/api/system/announcements/legacy-translator-stopped"
     notice = legacy_drain.announcement()["action_token"]
-    assert client.post(endpoint, json={"notice": notice}).status_code == 401
+    assert client.post(endpoint, data={"notice": notice}).status_code == 401
     headers = {"X-API-KEY": key}
-    assert client.post(endpoint, json={"notice": uuid4().hex}, headers=headers).status_code == 409
+    assert client.post(endpoint, data={"notice": uuid4().hex}, headers=headers).status_code == 409
     assert holds.paused(1, "ai_translator")
-    assert client.post(endpoint, json={"notice": notice}, headers=headers).status_code == 204
+    assert client.post(endpoint, data={"notice": notice}, headers=headers).status_code == 204
     assert legacy_drain.announcement() is None
     assert not holds.paused(1, "ai_translator")
     monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    assert client.post(endpoint, json={"notice": notice}, headers=headers).status_code == 404
+    assert client.post(endpoint, data={"notice": notice}, headers=headers).status_code == 404

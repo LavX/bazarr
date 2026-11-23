@@ -16,6 +16,7 @@ const RUN_ON =
 
 function serve(announcements: unknown[]) {
   server.use(
+    http.get("/api/system/status", () => HttpResponse.json({ data: {} })),
     http.get("/api/system/announcements", () =>
       HttpResponse.json({ data: announcements }),
     ),
@@ -214,7 +215,8 @@ describe("System Announcements", () => {
       http.post(
         "/api/system/announcements/legacy-translator-stopped",
         async ({ request }) => {
-          post(await request.json());
+          const form = await request.formData();
+          post(Object.fromEntries(form.entries()));
           serve([]);
           return new HttpResponse(null, { status: 204 });
         },
@@ -232,6 +234,40 @@ describe("System Announcements", () => {
     expect(await screen.findByText(/No announcements for now/i)).toBeVisible();
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith({ notice: "current-notice" });
+  });
+
+  it("keeps the notice visible when confirmation fails", async () => {
+    serve([
+      {
+        text: "AI translation is paused",
+        dismissible: false,
+        hash: "drain",
+        link: "",
+        timestamp: "now",
+        action: "confirm_legacy_translator_stopped",
+        action_token: "stale-notice", // eslint-disable-line camelcase -- API field name
+      },
+    ]);
+    server.use(
+      http.post("/api/system/announcements/legacy-translator-stopped", () =>
+        HttpResponse.json(
+          { message: "The translator notice changed" },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<SystemAnnouncementsView />);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Confirm sidecar is stopped for good",
+      }),
+    );
+    expect(
+      await screen.findByText("Could not confirm the old translator stopped"),
+    ).toBeVisible();
+    expect(screen.getByText("AI translation is paused")).toBeVisible();
   });
 
   it("dismisses an announcement by its hash", async () => {
