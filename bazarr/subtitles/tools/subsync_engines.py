@@ -1085,7 +1085,7 @@ class SubsyncEngineRunner:
     def run(self, srt_path, output_mode, enabled_engines, execute_engine, force_sync=False,
             source_version=None, before_publish=None, publication_lock=None, after_publish=None,
             on_publish=None, publication_guard=None, path_publication_guard=None, destination_guard=None,
-            *, on_overwrite_version=None):
+            *, before_overwrite=None, on_overwrite_version=None):
         output_mode = normalize_output_mode(output_mode)
         result = self.result = SyncRunResult(source_path=srt_path, output_mode=output_mode)
 
@@ -1167,6 +1167,8 @@ class SubsyncEngineRunner:
                                 and not source_version.destination_unchanged(final_engine_output_path)):
                             raise SubtitleDestinationChanged()
                         if output_mode == OUTPUT_MODE_OVERWRITE:
+                            if before_overwrite is not None:
+                                before_overwrite(output_path)
                             written = _replace_subtitle_file(str(output_path), srt_path,
                                                              capture_version=on_overwrite_version is not None)
                             final_output_path = Path(srt_path)

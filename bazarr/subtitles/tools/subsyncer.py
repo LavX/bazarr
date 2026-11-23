@@ -601,7 +601,7 @@ class SubSyncer:
              radarr_id=None, progress_callback=None, job_id=None, force_sync=False, output_mode=None,
              enabled_engines=None, write_history=True, arr_instance_id=None, source_version=None,
              on_publish=None, validate=None, publication_guard=None, source=None, path_publication_guard=None,
-             *, expected_source_version=None, on_overwrite_version=None):
+             *, expected_source_version=None, before_overwrite=None, on_overwrite_version=None):
         self.reference = video_path
         self.srtin = srt_path
         self.progress_callback = progress_callback
@@ -738,6 +738,7 @@ class SubSyncer:
                 publication_lock=publication_lock,
                 on_publish=on_publish,
                 **({'publication_guard': publication_guard} if publication_guard is not None else {}),
+                **({'before_overwrite': before_overwrite} if before_overwrite is not None else {}),
                 **({'on_overwrite_version': on_overwrite_version} if on_overwrite_version is not None else {}),
                 **source_guard,
                 after_publish=(lambda: quarantine_sync_outputs_after_mutation(video_path, srt_path))

@@ -3,7 +3,8 @@
 
 import logging
 import gc
-from contextlib import nullcontext
+import os
+import sys
 from media_servers.events import publication_callback
 
 from app.config import settings
@@ -16,6 +17,7 @@ from subtitles.tools.subsync_engines import (
     DEFAULT_ENABLED_ENGINES,
     ENGINE_LABELS,
     OUTPUT_MODE_KEEP_ALL,
+    OUTPUT_MODE_OVERWRITE,
     REASON_ENGINE_DECLINED,
     REASON_ENGINE_FAILED,
     REASON_FAILURE_THRESHOLD,
@@ -28,7 +30,6 @@ from subtitles.tools.subsync_engines import (
     REASON_DESTINATION_CHANGED,
     REASON_DESTINATION_AMBIGUOUS,
     is_sync_engine_output,
-    regular_subtitle_version,
     subtitle_source_version,
     subtitle_write_locks,
     normalize_enabled_engines,
@@ -304,27 +305,31 @@ def _refresh_current_sports_outputs(context, signature, result, versions):
     _index_sports_outputs(context)
 
 
+def _prepare_source_tool_overwrite(staged_path):
+    if not sys.platform.startswith('win') and settings.general.chmod_enabled:
+        os.chmod(staged_path, int(settings.general.chmod, 8))
+
+
 def _finish_source_tool_sync(subsync, completed, source_tool, srt_lang, hi, forced, overwrite_version):
     from api.subtitles.subtitles import postprocess_subtitles
-    from media_sources.indexer import index_and_notify_item
+    from media_sources.indexer import index_and_notify_item, remember_single_language_upload
 
     source = source_tool.source
     sidecar = source_tool.sidecar
+    preserve_role = sidecar.versioned_role and completed.output_mode == OUTPUT_MODE_OVERWRITE
     indexed_entry = None
     for output in completed.successful_results:
-        path = output.output_path
         subsync._log_sync_history(output, completed.output_mode, srt_lang, hi, forced, source=source)
-        tracked_version = overwrite_version if path == sidecar.path else None
-        guard = subtitle_write_locks(source.path, path) if tracked_version is not None else nullcontext()
-        with guard:
-            if tracked_version is not None and regular_subtitle_version(path) != tracked_version:
-                continue
-            postprocess_subtitles(path, source.path, 'source', None, source.item_id, source=source, reindex=False)
-            if tracked_version is not None:
-                version = regular_subtitle_version(path)
-                # chmod can change ctime. The installed file and content must still match the published revision.
-                if version is not None and version[:4] == tracked_version[:4]:
-                    indexed_entry = [sidecar.language, path, version[2], version]
+        if not preserve_role:
+            postprocess_subtitles(output.output_path, source.path, 'source', None, source.item_id,
+                                  source=source, reindex=False)
+    if preserve_role and overwrite_version is not None:
+        indexed_entry = [sidecar.language, sidecar.path, overwrite_version[2], overwrite_version]
+        try:
+            with subtitle_write_locks(source.path, sidecar.path):
+                remember_single_language_upload(source, indexed_entry)
+        except Exception:
+            logging.warning('BAZARR could not retain the language of the synchronized subtitle', exc_info=True)
     index_and_notify_item(source, uploaded_entry=indexed_entry)
 
 
@@ -536,7 +541,8 @@ def sync_subtitles(video_path,
                         nonlocal overwrite_version
                         overwrite_version = version
 
-                    sync_kwargs['on_overwrite_version'] = track_overwrite
+                    sync_kwargs.update(before_overwrite=_prepare_source_tool_overwrite,
+                                       on_overwrite_version=track_overwrite)
             if context is not None:
                 from sportarr.subtitles import candidate_signature
                 sports_signature = candidate_signature(context)
