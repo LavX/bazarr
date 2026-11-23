@@ -1,6 +1,7 @@
 # coding=utf-8
 
 import logging
+from contextlib import nullcontext
 
 
 from .core.translator_utils import (validate_translation_params, convert_language_codes, get_title,
@@ -120,6 +121,14 @@ def pin_translation(video_path, source_srt_file, to_lang, forced, hi, embedded_s
     _pick.expect()
 
 
+def _runtime_queue_admission():
+    if not _runtime_active():
+        return nullcontext()
+    from .runtime.gate import HOLDS
+
+    return HOLDS.drain_admission()
+
+
 def _runtime_follow(video_path, source_srt_file, to_lang, forced, hi, embedded_source):
     """The queue job to follow for a request the runtime already has a job for, 0 when there is none to follow
     (the job waits for its retry time and is logged as such, or runs with no queue job), or None when a new queue job is to be added (and always None with the runtime off).
@@ -228,26 +237,25 @@ def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, fo
     """
     if not job_id:
         try:
-            # With the v2 runtime on, a request for a source and target that already has a job joins it.
-            # Reusing ``job_id`` keeps the frame the queue records to the function's own parameters.
-            job_id = _runtime_follow(video_path, source_srt_file, to_lang, forced, hi, embedded_source)
-            if job_id is not None:
-                # A joined job keeps what it was made for, picked or not.
-                _pick.forget_expected()
+            # Finish attaching the queue ID before dispatch can park the durable record.
+            with _runtime_queue_admission():
+                # Reusing job_id keeps the frame the queue records to the function's own parameters.
+                job_id = _runtime_follow(video_path, source_srt_file, to_lang, forced, hi, embedded_source)
+                if job_id is not None:
+                    _pick.forget_expected()
+                    return job_id or None
+                # Build the label inline because add_job_from_function captures the frame.
+                job_id = jobs_queue.add_job_from_function(
+                    (lambda t: f'Translating {t} ({from_lang.upper()} to {to_lang.upper()})' if t else
+                     f'Translating {from_lang.upper()} to {to_lang.upper()}')(
+                        get_title(media_type, radarr_id, sonarr_series_id, sonarr_episode_id,
+                                  arr_instance_id,
+                                  **({'sports_context': sports_operation.context} if sports_operation else {}))),
+                    is_progress=True, return_existing=True)
+                _runtime_attach(job_id, video_path, source_srt_file, to_lang, forced, hi, embedded_source)
+                # The queue job carries the pick the request noted, if it noted one.
+                _pick.bind(_pick_key(video_path, source_srt_file, to_lang, forced, hi, embedded_source), job_id)
                 return job_id or None
-            # Build the label inline: add_job_from_function captures the frame,
-            # which must contain only function parameters before it is called.
-            job_id = jobs_queue.add_job_from_function(
-                (lambda t: f'Translating {t} ({from_lang.upper()} to {to_lang.upper()})' if t else
-                 f'Translating {from_lang.upper()} to {to_lang.upper()}')(
-                    get_title(media_type, radarr_id, sonarr_series_id, sonarr_episode_id,
-                              arr_instance_id,
-                              **({'sports_context': sports_operation.context} if sports_operation else {}))),
-                is_progress=True, return_existing=True)
-            _runtime_attach(job_id, video_path, source_srt_file, to_lang, forced, hi, embedded_source)
-            # The queue job carries the pick the request noted, if it noted one.
-            _pick.bind(_pick_key(video_path, source_srt_file, to_lang, forced, hi, embedded_source), job_id)
-            return job_id or None
         except BaseException:
             # The request never queued its job: its pick must not be lent to the next request on this thread.
             _pick.forget_expected()

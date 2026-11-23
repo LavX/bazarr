@@ -9,6 +9,7 @@ from flask_restx import Api
 from plugin_platform_helpers import service_manifest
 from signed_feed_helpers import HEAD, SignedWorld
 from test_provider_hub_bundled_wheels import _deny_network, _make_wheel, _sha
+from test_translator_legacy_drain import sidecar as sidecar
 from test_translator_legacy_migration import _schema, _settings, migration_store as migration_store
 
 from provider_hub import service, state, state_store
@@ -111,14 +112,14 @@ def world(tmp_path, monkeypatch, migration_store):
         service._write_manifest_file(validated, folder)
         return folder
 
-    def boot(legacy=None):
+    def boot(legacy=None, *, legacy_drain_scheduler=None):
         if legacy is not None:
             section = _settings(legacy)
             section.runtime_v2 = True
             monkeypatch.setattr(config.settings, "translator", section)
         store.session.remove()
         count = len(feed.requests)
-        assert startup.prepare_database_and_plugins(object())
+        assert startup.prepare_database_and_plugins(object(), legacy_drain_scheduler=legacy_drain_scheduler)
         assert len(feed.requests) == count
         store.session.remove()
 
@@ -270,17 +271,33 @@ def test_cleared_legacy_key_blocks_reviewed_install_but_keeps_withdrawal(world, 
     assert world.rows()[1]["gemini"].enabled and not world.rows()[1]["openrouter"].enabled
 
 
-def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world):
+def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world, sidecar, monkeypatch):
     from app.config import settings
     from app.database import Base
     from provider_hub.runtime.pool import WorkerPool
+    from subtitles.tools.translate.runtime import legacy_drain
     from subtitles.tools.translate.runtime.dispatch import Dispatcher
     from subtitles.tools.translate.runtime.worker_binding import TranslatorWorkers
     from subtitles.tools.translate.runtime.workers import PoolWorkers
     from translator_dispatch_helpers import make_spec, tables
 
+    section = _settings("openrouter")
+    section.runtime_v2 = True
+    section.openrouter_url = sidecar.url
+    section.openrouter_encryption_key = ""
+    sidecar.available = False
+    monkeypatch.setattr(settings, "translator", section)
+    monkeypatch.setattr(legacy_drain, "_controller", None)
+    scheduled = {}
+    scheduler = SimpleNamespace(add_job=lambda check, *_args, **_kwargs: scheduled.update(check=check))
+
+    def boot():
+        world.boot(legacy_drain_scheduler=scheduler)
+        scheduled.pop("check")()
+
     offer, payloads = world.publish(wheels=False)
-    world.boot("openrouter")
+    boot()
+    notice = legacy_drain.announcement()["action_token"]
     instance, rows = world.rows()
     openrouter = rows["openrouter"]
     initial_model = openrouter.model
@@ -298,22 +315,22 @@ def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world):
     assert settings.translator.gemini_keys
     settings.translator.gemini_keys = []
     world.cache(offer, payloads)
-    world.boot()
+    boot()
     assert record()["attempts"] == 1
     world.now[0] = record()["next_attempt"]
-    world.boot()
+    boot()
     assert installation()["state"] == "failed"
     assert "offline dependencies" in installation()["last_error"]
     assert not world.commands
     assert record()["next_attempt"] == world.now[0] + 2 * cached_install.BASE_BACKOFF
     new_offer, new_payloads = world.publish(version="1.0.1", sequence=101)
     world.cache(new_offer, new_payloads)
-    world.boot()
+    boot()
     assert installation()["state"] == "failed"
     openrouter = world.rows()[1]["openrouter"]
     assert (openrouter.model, openrouter.revision) == (initial_model, revision)
     world.now[0] = record()["next_attempt"]
-    world.boot()
+    boot()
     assert installation()["active_version"] == "1.0.1"
     instance, rows = world.rows()
     openrouter, gemini = rows["openrouter"], rows["gemini"]
@@ -329,8 +346,12 @@ def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world):
     assert settings.translator.gemini_keys == []
 
     Base.metadata.create_all(world.store.session.get_bind(), tables=tables())
-    assert HOLDS.paused(instance.id)
-    HOLDS.resume_after_drain(instance.id)
+    assert HOLDS.paused(instance.id, instance.plugin_id)
+    assert legacy_drain.announcement()["action_token"] == notice
+    assert legacy_drain.confirm_stopped(notice)
+    boot()
+    assert legacy_drain.announcement() is None
+    assert not HOLDS.paused(instance.id, instance.plugin_id)
     definitions = TranslatorWorkers()
     with WorkerPool() as pool:
         dispatcher = Dispatcher(world.store.session, workers=PoolWorkers(pool, definitions.definition_for))

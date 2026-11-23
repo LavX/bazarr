@@ -46,7 +46,9 @@ def decide(source_key: str, to_lang: str, forced: bool = False, hi: bool = False
     queue any more, or whose retry time has come, takes it over as an ordinary job and clears the pick. ``owns_pin``
     is for the request that has just recorded the pick itself: it joins the job it made, pick and all.
     """
+    from .gate import HOLDS, REASONS, SIDECAR_DRAIN, drain_blocks
     from .jobs import TranslationJobError
+    from .store import TranslatorStore
 
     if session is None:
         from app.database import database
@@ -59,8 +61,16 @@ def decide(source_key: str, to_lang: str, forced: bool = False, hi: bool = False
         hold = retry_hold(jobs.active_for(source_key, target), pinned_connection_id, clock())
         if hold:
             raise TranslationJobError(hold)
-    result = jobs.request(source_key, target, manual=pinned_connection_id is not None,
-                          pinned_connection_id=pinned_connection_id)
+    with HOLDS.drain_admission():
+        if HOLDS.has_drain_pauses():
+            pin = pinned_connection_id
+            if pin is None and owns_pin:
+                pending = jobs.active_for(source_key, target)
+                pin = pending.pinned_connection_id if pending is not None else None
+            if drain_blocks(TranslatorStore(session), HOLDS, pin):
+                raise TranslationJobError(REASONS[SIDECAR_DRAIN])
+        result = jobs.request(source_key, target, manual=pinned_connection_id is not None,
+                              pinned_connection_id=pinned_connection_id)
     if result.outcome == Outcome.REFUSED:
         raise TranslationJobError(result.reason or "This translation cannot be queued right now.")
     if result.outcome == Outcome.REPLACED and result.replaced_job_id is not None:

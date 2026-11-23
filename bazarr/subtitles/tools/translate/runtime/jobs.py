@@ -482,13 +482,14 @@ class TranslationJobs:
         return self._end(job_id, FAILED, error_class=error_class, message=message)
 
     def await_retry(self, job_id: int, error_class: str, message: str | None = None, *,
-                    retry_at: datetime | None = None) -> bool:
+                    retry_at: datetime | None = None, queued_only: bool = False) -> bool:
         """A failure that will be retried. The checkpoints stay for the retention period."""
         job = self.get(job_id)
         if job is None:
             return False
         expiry = self.checkpoints._expiry_stmt(job.source_path, job.target, self._clock() + self._retention)
-        return self._transition(job_id, (RUNNING, QUEUED), AWAITING_RETRY, queue_job_id=None, retry_at=retry_at,
+        states = (QUEUED,) if queued_only else (RUNNING, QUEUED)
+        return self._transition(job_id, states, AWAITING_RETRY, queue_job_id=None, retry_at=retry_at,
                                 error_class=error_class, error_message=_scrubbed(message), _with=expiry)
 
     def recover_interrupted(self) -> list[int]:

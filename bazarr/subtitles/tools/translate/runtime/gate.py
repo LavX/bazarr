@@ -57,9 +57,14 @@ class GateHolds:
     """Engines held back by something outside their own configuration. Thread safe."""
 
     def __init__(self):
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._install: set[int] = set()
         self._drain: set[int] = set()
+        self._drain_plugins: set[str] = set()
+
+    def drain_admission(self):
+        """Serialize the drain hold with the act of admitting a job."""
+        return self._lock
 
     def hold_for_install(self, instance_id: int) -> None:
         with self._lock:
@@ -81,14 +86,27 @@ class GateHolds:
         with self._lock:
             return instance_id in self._install
 
-    def paused(self, instance_id: int) -> bool:
+    def pause_plugin_for_drain(self, plugin_id: str) -> None:
         with self._lock:
-            return instance_id in self._drain
+            self._drain_plugins.add(plugin_id)
+
+    def resume_plugin_after_drain(self, plugin_id: str) -> None:
+        with self._lock:
+            self._drain_plugins.discard(plugin_id)
+
+    def has_drain_pauses(self) -> bool:
+        with self._lock:
+            return bool(self._drain or self._drain_plugins)
+
+    def paused(self, instance_id: int, plugin_id: str | None = None) -> bool:
+        with self._lock:
+            return instance_id in self._drain or plugin_id in self._drain_plugins
 
     def clear(self) -> None:
         with self._lock:
             self._install.clear()
             self._drain.clear()
+            self._drain_plugins.clear()
 
 
 HOLDS = GateHolds()
@@ -122,13 +140,30 @@ def engine_state(store, instance, holds: GateHolds | None = None, workers=None) 
     holds = holds or HOLDS
     if holds.awaiting_install(instance.id):
         return GateResult(False, REASONS[AWAITING_INSTALL], AWAITING_INSTALL, instance.id)
-    if holds.paused(instance.id):
+    if holds.paused(instance.id, instance.plugin_id):
         return GateResult(False, REASONS[SIDECAR_DRAIN], SIDECAR_DRAIN, instance.id)
     if legacy_engines.legacy_engine_for(instance.plugin_id) is None and not workers_module.is_bound(workers):
         return GateResult(False, REASONS[WORKERS_UNBOUND], WORKERS_UNBOUND, instance.id)
     if not store.instance_configured(instance):
         return GateResult(False, why_not_configured(store, instance), NOT_CONFIGURED, instance.id)
     return GateResult(True, "", "", instance.id)
+
+
+def drain_blocks(store, holds: GateHolds, pin: int | None = None) -> bool:
+    """Check only the drain for the route a caller is about to admit."""
+    from ..pick import split_pin
+
+    if not holds.has_drain_pauses():
+        return False
+    if pin is None:
+        instance_id, _fallback = store.pointers()
+    else:
+        kind, instance_id = split_pin(pin)
+        if kind == "connection":
+            connection = store.get_connection(instance_id, fresh=True)
+            instance_id = connection.instance_id if connection is not None else None
+    instance = store.get_instance(instance_id, fresh=True) if instance_id is not None else None
+    return instance is not None and holds.paused(instance.id, instance.plugin_id)
 
 
 def evaluate(store=None, holds: GateHolds | None = None, workers=None) -> GateResult:

@@ -14,7 +14,10 @@ import {
   faXmark,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { useSystemAnnouncementsAddDismiss } from "@/apis/hooks";
+import {
+  useConfirmLegacyTranslatorStopped,
+  useSystemAnnouncementsAddDismiss,
+} from "@/apis/hooks";
 import { MutateAction } from "@/components/async";
 import {
   ANNOUNCEMENT_LABELS,
@@ -36,6 +39,11 @@ interface Props {
 const AnnouncementCard: FunctionComponent<Props> = ({ announcement }) => {
   const { dismissible, hash, link, text, timestamp } = announcement;
   const addDismiss = useSystemAnnouncementsAddDismiss();
+  const confirmStopped = useConfirmLegacyTranslatorStopped();
+  const stopNotice =
+    announcement.action === "confirm_legacy_translator_stopped"
+      ? announcement.action_token
+      : undefined;
   const [expanded, setExpanded] = useState(false);
   const titleId = useId();
   const bodyId = useId();
@@ -145,6 +153,17 @@ const AnnouncementCard: FunctionComponent<Props> = ({ announcement }) => {
               <FontAwesomeIcon icon={faArrowUpRightFromSquare} size="xs" />
             </Anchor>
           )}
+        </Group>
+      )}
+      {stopNotice && (
+        <Group mt="sm">
+          <Button
+            size="compact-sm"
+            loading={confirmStopped.isPending}
+            onClick={() => confirmStopped.mutate(stopNotice)}
+          >
+            Confirm sidecar is stopped for good
+          </Button>
         </Group>
       )}
     </Card>

@@ -6,14 +6,30 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+LEGACY_TRANSLATOR_DRAIN_JOB_ID = "legacy_translator_drain"
 
-def prepare_database_and_plugins(app) -> bool:
+
+def prepare_database_and_plugins(app, *, legacy_drain_scheduler=None) -> bool:
     """Upgrade the schema before starting workers and return registration status."""
     from app.config import settings
     from app.database import fix_languages_profiles_with_duplicate_ids, migrate_db, upgrade_languages_profile_values
     from provider_hub.startup import start_after_migrations
 
+    drain_on = (legacy_drain_scheduler is not None and
+                getattr(settings.translator, "runtime_v2", False) is True)
+    if drain_on:
+        from subtitles.tools.translate.runtime.gate import HOLDS
+        from subtitles.tools.translate.runtime.store import OFFICIAL_ENGINE_PLUGIN_ID
+
+        HOLDS.pause_plugin_for_drain(OFFICIAL_ENGINE_PLUGIN_ID)
     migrate_db(app)
+    if drain_on:
+        from subtitles.tools.translate.runtime.legacy_drain import start_watching
+
+        try:
+            start_watching(legacy_drain_scheduler)
+        except Exception:  # the AI engine remains held until its state can be verified
+            logger.error("Unable to schedule the legacy translator drain")
     try:
         # The first start after an upgrade has no translation runtime tables until now.
         if getattr(settings.translator, "runtime_v2", False) is True:
