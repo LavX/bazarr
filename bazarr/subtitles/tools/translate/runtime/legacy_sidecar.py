@@ -19,7 +19,7 @@ _REQUEST_SECONDS = 5
 _MAX_BODY = 8 * 1024 * 1024
 _JOB_ID = re.compile(r"[a-zA-Z0-9_-]{1,128}")
 # These published versions guarantee that onlyQueued retains started and finished jobs.
-_QUEUED_ONLY_VERSIONS = ("2.1.0", "2.1.1")
+_QUEUED_ONLY_VERSIONS = ("2.0.0", "2.1.0", "2.1.1")
 
 
 class Activity(Enum):
@@ -64,7 +64,7 @@ class LegacySidecar:
                         timeout = deadline - time.monotonic()
                         if timeout <= 0:
                             raise TimeoutError
-                        with session.request(method, f"{base}/api/v1/{path}", params=params, headers=headers,
+                        with session.request(method, f"{base}{path}", params=params, headers=headers,
                                              timeout=timeout, allow_redirects=False, stream=True) as response:
                             if method == "DELETE" or response.status_code != 200:
                                 return None
@@ -101,7 +101,7 @@ class LegacySidecar:
     def activity(self, seconds: float) -> Activity:
         """Use the authenticated global counts, which include private UI jobs."""
         def inspect(send):
-            data = send("config")
+            data = send("/api/v1/config")
             queue = data.get("queueStatus") if data is not None else None
             if not isinstance(queue, dict):
                 return Activity.UNVERIFIED
@@ -114,20 +114,35 @@ class LegacySidecar:
 
     def cancel_queued_before(self, cutoff: datetime, seconds: float) -> None:
         def cancel(send):
-            data = send("jobs", params={"status": "queued", "limit": 1000})
+            data = send("/api/v1/jobs", params={"status": "queued", "limit": 1000})
             if not data or not isinstance(data.get("jobs"), list):
                 return
             eligible = [row["jobId"] for row in data["jobs"] if _eligible(row, cutoff)]
-            if not eligible:
-                return
-            status = send("status")
-            if (not status or status.get("service") != "ai-subtitle-translator"
-                    or status.get("version") not in _QUEUED_ONLY_VERSIONS):
+            # FastAPI serves this schema locally. The status route can spend the
+            # entire pass waiting for a provider health check.
+            if not eligible or not _supports_queued_only(send("/openapi.json")):
                 return
             for job_id in eligible:
-                send(f"jobs/{job_id}", method="DELETE", params={"onlyQueued": "true"})
+                send(f"/api/v1/jobs/{job_id}", method="DELETE", params={"onlyQueued": "true"})
 
         self._bounded(cancel, seconds)
+
+
+def _supports_queued_only(schema):
+    if schema is None:
+        return False
+    info = schema.get("info")
+    if (not isinstance(info, dict) or info.get("title") != "AI Subtitle Translator"
+            or info.get("version") not in _QUEUED_ONLY_VERSIONS):
+        return False
+    try:
+        parameters = schema["paths"]["/api/v1/jobs/{job_id}"]["delete"]["parameters"]
+    except (KeyError, TypeError):
+        return False
+    return isinstance(parameters, list) and any(
+        isinstance(param, dict) and param.get("name") == "onlyQueued" and param.get("in") == "query"
+        for param in parameters
+    )
 
 
 def _eligible(row, cutoff):

@@ -1,5 +1,4 @@
-"""The legacy handoff against a scripted sidecar and a private database."""
-import json
+"""The legacy handoff against synthetic sidecar routes and a private database."""
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from threading import Event, Thread
@@ -9,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 import requests
+from flask import Flask, abort, request
 from sqlalchemy.orm import scoped_session, sessionmaker
 from urllib3.exceptions import MaxRetryError, NewConnectionError
 
@@ -22,66 +22,94 @@ START = datetime(2026, 1, 1, tzinfo=UTC)
 
 @pytest.fixture
 def sidecar(monkeypatch):
+    release_status = Event()
     fake = SimpleNamespace(
         jobs={}, calls=[], available=True, status=200, error=None, token=None,
         url="http://sidecar.invalid", on_delete=lambda _job_id: None, redirect=None, version="2.1.1",
-        on_probe=lambda: None, invalid_counts=False,
+        on_probe=lambda: None, status_blocked=False, invalid_counts=False, only_queued=True,
     )
+    app = Flask(__name__)
+    app.testing = True
+
+    @app.before_request
+    def authenticate():
+        if request.path.startswith("/api/v1/") and fake.token is not None:
+            if request.headers.get("X-Auth-Token") != fake.token:
+                abort(401)
+        if fake.status != 200:
+            headers = {"Location": fake.redirect} if fake.redirect else {}
+            return {"secret": "never-log-this-response"}, fake.status, headers
+
+    def queue_counts(rows):
+        return {state: sum(row["status"] == state for row in rows)
+                for state in ("queued", "processing")}
+
+    @app.get("/api/v1/config")
+    def config():
+        fake.on_probe()
+        counts = {"queued": 0} if fake.invalid_counts else queue_counts(fake.jobs.values())
+        return {"queueStatus": counts}
+
+    @app.get("/api/v1/status")
+    def status():
+        if fake.status_blocked:
+            # The handler can be waiting on provider model listing while other routes respond.
+            release_status.wait()
+        return {"service": "ai-subtitle-translator", "version": fake.version, "queue": queue_counts(fake.jobs.values())}
+
+    @app.get("/openapi.json")
+    def openapi():
+        params = [{"name": "onlyQueued", "in": "query", "schema": {"type": "boolean", "default": False}}]
+        return {
+            "info": {"title": "AI Subtitle Translator", "version": fake.version},
+            "paths": {"/api/v1/jobs/{job_id}": {"delete": {"parameters": params if fake.only_queued else []}}},
+        }
+
+    @app.get("/api/v1/jobs")
+    def list_jobs():
+        rows = [row for row in fake.jobs.values() if "_ui_owner" not in row]
+        matching = [row for row in rows if request.args.get("status") in (None, row["status"])]
+        matching.sort(key=lambda row: row["createdAt"], reverse=True)
+        return {"jobs": matching[:int(request.args["limit"])], "total": len(rows), **queue_counts(rows)}
+
+    @app.delete("/api/v1/jobs/<job_id>")
+    def cancel_or_delete(job_id):
+        fake.on_delete(job_id)
+        row = fake.jobs.get(job_id)
+        if row is None or "_ui_owner" in row:
+            abort(404)
+        only_queued = fake.only_queued and request.args.get("onlyQueued") == "true"
+        if row["status"] == "queued":
+            row["status"] = "cancelled"
+        elif not only_queued:
+            if row["status"] == "processing":
+                if fake.version == "2.1.1":
+                    row["cancel_requested"] = True
+                    return {"jobId": job_id, "status": "cancelling"}
+            else:
+                del fake.jobs[job_id]
+                return {"jobId": job_id, "status": "deleted"}
+        return {"jobId": job_id, "status": row["status"]}
 
     class Adapter(requests.adapters.BaseAdapter):
         def send(self, request, **_kwargs):
             path = urlsplit(request.url)
             assert path.hostname == "sidecar.invalid"
-            assert request.headers.get("X-Auth-Token") == fake.token
-            query = parse_qs(path.query)
-            job_id = path.path.rsplit("/", 1)[-1]
-            fake.calls.append((request.method, job_id, query))
+            fake.calls.append((request.method, path.path.rsplit("/", 1)[-1], parse_qs(path.query)))
             if not fake.available:
                 reason = NewConnectionError(None, "never-log-this-response")
                 raise requests.ConnectionError(MaxRetryError(None, request.url, reason))
             if fake.error:
                 raise fake.error
+            reply = app.test_client().open(
+                path.path, method=request.method, query_string=path.query, headers=dict(request.headers),
+            )
             response = requests.Response()
             response.request = request
             response.url = request.url
-            response.status_code = fake.status
-            if fake.redirect:
-                response.headers["Location"] = fake.redirect
-            if fake.status != 200:
-                payload = {"secret": "never-log-this-response"}
-            elif request.method == "DELETE":
-                assert path.path.startswith("/api/v1/jobs/")
-                fake.on_delete(job_id)
-                row = fake.jobs[job_id]
-                assert "_ui_owner" not in row
-                only_queued = fake.version in {"2.1.0", "2.1.1"} and query.get("onlyQueued") == ["true"]
-                if row["status"] == "queued" or (row["status"] == "processing" and not only_queued):
-                    row["status"] = "cancelled"
-                elif row["status"] not in ("queued", "processing") and not only_queued:
-                    del fake.jobs[job_id]
-                payload = {"jobId": job_id, "status": row["status"]}
-            elif path.path == "/api/v1/jobs":
-                rows = [row for row in fake.jobs.values() if "_ui_owner" not in row]
-                status = query.get("status", [None])[0]
-                matching = [row for row in rows if status in (None, row["status"])]
-                payload = {"jobs": matching[:int(query["limit"][0])], "total": len(rows),
-                           "queued": sum(row["status"] == "queued" for row in rows),
-                           "processing": sum(row["status"] == "processing" for row in rows)}
-            elif path.path in ("/api/v1/config", "/api/v1/status"):
-                fake.on_probe()
-                counts = {
-                    state: sum(row["status"] == state for row in fake.jobs.values())
-                    for state in ("queued", "processing")
-                }
-                if fake.invalid_counts:
-                    counts = {"queued": 0}
-                payload = ({"queueStatus": counts} if path.path.endswith("/config") else
-                           {"service": "ai-subtitle-translator", "version": fake.version, "queue": counts})
-            elif path.path.startswith("/api/v1/jobs/"):
-                payload = dict(fake.jobs.get(job_id, {}))
-            else:
-                raise AssertionError(f"Endpoint absent from scripted sidecar: {path.path}")
-            response.raw = BytesIO(json.dumps(payload).encode())
+            response.status_code = reply.status_code
+            response.headers.update(reply.headers)
+            response.raw = BytesIO(reply.data)
             response.raw.release_conn = lambda: None
             return response
 
@@ -90,7 +118,8 @@ def sidecar(monkeypatch):
 
     # Keep the real request preparation, auth and redirect handling, with no sockets.
     monkeypatch.setattr("provider_hub.endpoints._tracking_adapter", lambda _tracker: Adapter())
-    return fake
+    yield fake
+    release_status.set()
 
 
 def add_job(fake, status, seconds=-1, *, ui=False):
@@ -144,35 +173,51 @@ def deletes(sidecar):
     return {job: params for method, job, params in sidecar.calls if method == "DELETE"}
 
 
-def test_only_queued_api_jobs_strictly_before_durable_cutoff_are_cancelled(drain_db, sidecar):
+@pytest.mark.parametrize("version", ["2.0.0", "2.1.0", "2.1.1"])
+def test_only_queued_api_jobs_strictly_before_durable_cutoff_are_cancelled(drain_db, sidecar, version):
+    from subtitles.tools.translate.services.auth import get_translator_auth_headers
+
+    sidecar.version = version
+    encryption = uuid4().hex + uuid4().hex
+    sidecar.token = get_translator_auth_headers(encryption)["X-Auth-Token"]
+    sidecar.status_blocked = version == "2.1.1"
+
     running = add_job(sidecar, "processing")
     queued = add_job(sidecar, "queued")
     finishing = add_job(sidecar, "queued")
+    partially_finished = add_job(sidecar, "queued")
+    starting = add_job(sidecar, "queued")
     finished = add_job(sidecar, "completed")
     same_time = add_job(sidecar, "queued", 0)
-    newer = add_job(sidecar, "processing", 1)
+    newer = add_job(sidecar, "queued", 1)
     no_time = add_job(sidecar, "queued")
     sidecar.jobs[no_time]["createdAt"] = "invalid"
-    def complete_before_delete(job):
-        if job in (running, finishing):
-            sidecar.jobs[job].update(status="completed", result="keep this subtitle")
+    raced = {finishing: "completed", partially_finished: "partial", starting: "processing"}
 
-    sidecar.on_delete = complete_before_delete
+    def advance_before_delete(job):
+        if job in raced:
+            sidecar.jobs[job].update(status=raced[job], result="keep this subtitle")
 
-    drain, holds = make_drain(drain_db, sidecar)
+    sidecar.on_delete = advance_before_delete
+
+    drain, holds = make_drain(drain_db, sidecar, encryption=encryption)
     assert drain.check() == 5
-    assert deletes(sidecar) == {job: {"onlyQueued": ["true"]} for job in (queued, finishing)}
-    assert sidecar.jobs[finishing]["result"] == "keep this subtitle"
+    assert deletes(sidecar) == {job: {"onlyQueued": ["true"]} for job in (queued, *raced)}
+    assert sidecar.jobs[queued]["status"] == "cancelled"
+    for job, state in raced.items():
+        assert sidecar.jobs[job]["status"] == state
+        assert sidecar.jobs[job]["result"] == "keep this subtitle"
+    assert not sidecar.jobs[starting].get("cancel_requested")
     assert sidecar.jobs[finished]["status"] == "completed"
     assert sidecar.jobs[running]["status"] == "processing"
     assert holds.paused(100, "ai_translator")
     assert drain.notice()
     drain_db.remove()
-    rebooted, holds = make_drain(drain_db, sidecar, clock=lambda: START + timedelta(hours=3))
+    rebooted, holds = make_drain(drain_db, sidecar, clock=lambda: START + timedelta(hours=3), encryption=encryption)
     assert rebooted.check() == 5
-    assert len([call for call in sidecar.calls if call[0] == "DELETE"]) == 2
+    assert len([call for call in sidecar.calls if call[0] == "DELETE"]) == 4
     assert holds.paused(100, "ai_translator")
-    for item in (running, same_time, newer, no_time):
+    for item in (running, starting, same_time, newer, no_time):
         sidecar.jobs[item]["status"] = "completed"
     assert rebooted.check() is None
     assert rebooted.notice() is None
@@ -181,10 +226,13 @@ def test_only_queued_api_jobs_strictly_before_durable_cutoff_are_cancelled(drain
 
 def test_ui_jobs_hold_admission_without_attempting_to_cancel_another_users_work(drain_db, sidecar):
     ui_job = add_job(sidecar, "queued", ui=True)
+    api_job = add_job(sidecar, "queued")
     drain, holds = make_drain(drain_db, sidecar)
     assert drain.check() == 5
     assert holds.paused(100, "ai_translator")
-    assert deletes(sidecar) == {}
+    assert deletes(sidecar) == {api_job: {"onlyQueued": ["true"]}}
+    assert sidecar.jobs[api_job]["status"] == "cancelled"
+    assert sidecar.jobs[ui_job]["status"] == "queued"
     sidecar.jobs[ui_job]["status"] = "processing"
     assert not drain.confirm(drain.notice())
     assert holds.paused(100, "ai_translator")
@@ -193,8 +241,9 @@ def test_ui_jobs_hold_admission_without_attempting_to_cancel_another_users_work(
     assert not holds.paused(100, "ai_translator")
 
 
-def test_version_without_queued_only_cancellation_is_left_alone(drain_db, sidecar):
-    sidecar.version = "2.0.0"
+@pytest.mark.parametrize(("version", "only_queued"), [("1.2.0", False), ("2.9.9", True), ("2.0.0", False)])
+def test_unverified_queued_only_cancellation_is_left_alone(drain_db, sidecar, version, only_queued):
+    sidecar.version, sidecar.only_queued = version, only_queued
     queued = add_job(sidecar, "queued")
     drain, holds = make_drain(drain_db, sidecar)
     assert drain.check() == 5
@@ -314,6 +363,14 @@ def test_requests_use_legacy_auth_and_refuse_redirect_without_logging_credential
 
     encryption = uuid4().hex + uuid4().hex
     sidecar.token = get_translator_auth_headers(encryption)["X-Auth-Token"]
+    queued = add_job(sidecar, "queued")
+    unauthenticated, holds = make_drain(drain_db, sidecar)
+    unauthenticated.check()
+    assert sidecar.calls == [("GET", "config", {})]
+    assert sidecar.jobs[queued]["status"] == "queued"
+    assert holds.paused(5, "ai_translator")
+    sidecar.calls.clear()
+
     sidecar.status, sidecar.redirect = 302, "https://must-never-be-contacted.invalid/secret"
     drain, holds = make_drain(drain_db, sidecar, encryption=encryption)
     with caplog.at_level("DEBUG"):
@@ -420,7 +477,8 @@ def test_selected_pinned_and_dispatch_races_use_the_same_hold(drain_db, sidecar,
         assert gate.evaluate(st, holds, worker).available
         with pytest.raises(jobs.TranslationJobError, match="old translator"):
             enqueue.decide("/tmp/picked.srt", "fr", pinned_connection_id=connection_id, session=drain_db)
-        assert enqueue.decide("/tmp/google.srt", "fr", session=drain_db).action == enqueue.QUEUE
+        google = enqueue.decide("/tmp/google.srt", "fr", session=drain_db)
+        assert google.action == enqueue.QUEUE
 
         translator.engine, translator.fallback_engine = str(ai.id), ""
         assert drain.confirm(drain.notice())
@@ -433,10 +491,12 @@ def test_selected_pinned_and_dispatch_races_use_the_same_hold(drain_db, sidecar,
             runner.run(make_spec(source_key="/tmp/queued.srt", pin_from_job=True, queue_job_id=91))
         drain_db.remove()
         records = jobs.TranslationJobs(drain_db)
-        records.recover_interrupted()
         waiting = records.get(queued.translator_job_id)
         assert (waiting.state, waiting.queue_job_id, waiting.pinned_connection_id) == (
             "awaiting_retry", None, connection_id)
+        assert waiting.error_class == "gate_closed"
+        assert waiting.error_message == gate.REASONS[gate.SIDECAR_DRAIN]
+        assert records.recover_interrupted() == [google.translator_job_id]
         sidecar.jobs[busy]["status"] = "completed"
         drain.check()
         retry = enqueue.decide("/tmp/queued.srt", "fr", session=drain_db)
@@ -465,7 +525,7 @@ def test_selected_pinned_and_dispatch_races_use_the_same_hold(drain_db, sidecar,
 
 
 def test_notice_action_requires_auth_and_current_generation(drain_db, sidecar, monkeypatch):
-    from flask import Blueprint, Flask
+    from flask import Blueprint
     from flask_restx import Api
 
     from api.system.announcements import api_ns_system_announcements
