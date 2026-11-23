@@ -110,6 +110,10 @@ class SourcePublicationOwnersChanged(SubtitleDestinationChanged):
     """The prepared shared ownership could not be pinned for publication."""
 
 
+class SourcePublicationBusy(SourcePublicationOwnersChanged):
+    """The registry lock remained busy after bounded publication retries."""
+
+
 @dataclass(frozen=True)
 class _RegisteredSubtitleClaims:
     video: str
@@ -321,7 +325,7 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
                     if publishing or sqlstate != '55P03':
                         raise
             else:
-                raise SourcePublicationOwnersChanged('The shared subtitle owners are being updated')
+                raise SourcePublicationBusy('The shared subtitle owners are being updated')
         raise SourcePublicationOwnersChanged('The shared subtitle owners changed while preparing publication')
 
 
