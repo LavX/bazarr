@@ -16,7 +16,7 @@ from secret_store.scrub import mask_credential_refusal
 from .destinations import DestinationSchema, effective_destinations, schema_for_backend
 from .field_schema import connection_constraint_errors, is_secret_field, validate_draft
 from .gate import HOLDS
-from .host_fields import host_definitions, host_of, validate_owner
+from .host_fields import HOST_KEYS, host_definitions, host_of, validate_owner
 from .legacy_engines import LINGARR_PLUGIN_ID
 from .store import CONNECTION, OFFICIAL_ENGINE_PLUGIN_ID, TranslatorStore
 
@@ -111,24 +111,38 @@ def _verified_scope(schema, settings, legacy):
                     for item in schema.fields))
 
 
-def _fits_release(store, row, schema, legacy, value):
+def _fits_connection(store, row, schema, settings, host, *, credential=None):
     owner = (CONNECTION, row.id)
-    known = {item["key"] for item in schema.fields if not is_secret_field(item)}
-    settings = {name: setting for name, setting in store.settings_of(row).items() if name in known}
-    candidate = json.loads(value) if legacy.secret_field == "api_keys" else value
-    if any(mask_credential_refusal(legacy.secret_field, item, None)
-           for item in (candidate if isinstance(candidate, list) else (candidate,))):
-        return False
-    host = host_of(row)
-    origin = frozenset({legacy.origin})
-    held = {name for name, status in store.secret_summary(owner, origin).items()
-            if not status["stale"] and not status.get("decrypt_failed")} - {legacy.secret_field}
-    contents = store.secret_contents(owner, schema.fields, (legacy.secret_field,))
-    validated = validate_owner(
-        schema.fields, {**settings, legacy.secret_field: candidate}, frozenset(held), host,
-        {name: contents[name] for name in held if name in contents})
-    return (not validated.errors and legacy.secret_field in validated.secrets
+    known = {item["key"] for item in schema.fields if not is_secret_field(item)} - HOST_KEYS
+    values = {name: value for name, value in settings.items() if name in known}
+    destinations = effective_destinations(schema, settings)
+    held = {name for name, status in store.secret_summary(owner, destinations).items()
+            if not status["stale"] and not status.get("decrypt_failed")}
+    exclude = ()
+    if credential is not None:
+        name, value = credential
+        candidate = json.loads(value) if name == "api_keys" else value
+        if any(mask_credential_refusal(name, item, None)
+               for item in (candidate if isinstance(candidate, list) else (candidate,))):
+            return False
+        values[name] = candidate
+        held.discard(name)
+        exclude = (name,)
+    contents = store.secret_contents(owner, schema.fields, exclude)
+    validated = validate_owner(schema.fields, values, frozenset(held), host,
+                               {name: contents[name] for name in held & contents.keys()})
+    return (not validated.errors and (credential is None or credential[0] in validated.secrets)
             and not connection_constraint_errors(schema.fields, {**validated.settings, **host}))
+
+
+def _legacy_secret_edited(store, row, legacy, applied, key):
+    owner = (CONNECTION, row.id)
+    origin = frozenset({legacy.origin})
+    stored = store.secret_summary(owner, origin)
+    actual = store.secrets_for_request(owner, origin).get(legacy.secret_field, "")
+    return (legacy.secret_field in stored and not actual
+            or applied is not None and applied != _fingerprint(key, legacy.secret_field, actual)
+            or applied is None and bool(actual))
 
 
 def _write_secret(store, row, legacy, record, key, schema):
@@ -138,19 +152,16 @@ def _write_secret(store, row, legacy, record, key, schema):
     origin = frozenset({legacy.origin})
     source = _fingerprint(key, legacy.secret_field, legacy.secret)
     # A settings save that replaced, cleared, or entered a key wins over fallback changes.
-    stored = store.secret_summary(owner, origin)
-    actual = store.secrets_for_request(owner, origin).get(legacy.secret_field, "")
     applied = record.get("bound")
-    if (legacy.secret_field in stored and not actual
-            or applied is not None and applied != _fingerprint(key, legacy.secret_field, actual)
-            or applied is None and actual):
+    if _legacy_secret_edited(store, row, legacy, applied, key):
         record["retired"] = True
         return
     if schema is None:
         if applied is None and (legacy.secret or row.enabled):
             row.awaiting_secrets = 1
         return
-    if not _verified_scope(schema, store.settings_of(row), legacy):
+    settings, host = store.settings_of(row), host_of(row)
+    if not _verified_scope(schema, settings, legacy):
         row.awaiting_secrets = 1
         return
     if not legacy.secret:
@@ -161,8 +172,10 @@ def _write_secret(store, row, legacy, record, key, schema):
         if row.enabled:
             row.awaiting_secrets = 1
         return
-    if not _fits_release(store, row, schema, legacy, legacy.secret):
-        if not actual or not _fits_release(store, row, schema, legacy, actual):
+    if not _fits_connection(store, row, schema, settings, host, credential=(legacy.secret_field, legacy.secret)):
+        actual = store.secrets_for_request(owner, origin).get(legacy.secret_field)
+        if not actual or not _fits_connection(store, row, schema, settings, host,
+                                              credential=(legacy.secret_field, actual)):
             row.awaiting_secrets = 1
         return
     if source == applied:
@@ -193,10 +206,19 @@ def _sync_connection(store, row, legacy, record, key, schema):
                 changes[name] = value
         model = changes.get("model", row.model)
         next_settings = {**settings, **{name: value for name, value in changes.items() if name != "model"}}
-        proposed = {**next_settings, **host_of(row), "model": model}
-        if changes and not connection_constraint_errors(schema.fields, proposed):
-            store.update_connection(row.id, schema=schema, model=model, settings=next_settings, preserve_secrets=True)
-            baseline.update({name: _fingerprint(key, name, value) for name, value in changes.items()})
+        host = {**host_of(row), "model": model}
+        if changes:
+            fits = _fits_connection(store, row, schema, next_settings, host)
+            if (not fits and legacy.secret and not record.get("retired")
+                    and _verified_scope(schema, next_settings, legacy)
+                    and not _legacy_secret_edited(store, row, legacy, record.get("bound"), key)):
+                # A pending key can satisfy the proposed settings when this transaction can bind it.
+                fits = _fits_connection(store, row, schema, next_settings, host,
+                                        credential=(legacy.secret_field, legacy.secret))
+            if fits:
+                store.update_connection(row.id, schema=schema, model=model, settings=next_settings,
+                                        preserve_secrets=True)
+                baseline.update({name: _fingerprint(key, name, value) for name, value in changes.items()})
     _write_secret(store, row, legacy, record, key, schema)
 
 
@@ -215,7 +237,8 @@ def _created_at(row):
 
 
 def _same_row(row, row_id, created_at):
-    # SQLite can recycle either table's integer IDs. An unstamped receipt cannot identify its owner.
+    # The pre-release worktree briefly wrote IDs alone. SQLite can recycle those IDs, so only the
+    # stamped receipt identifies a row safely enough to resume a credential import or pointer write.
     return row is not None and row.id == row_id and _created_at(row) == created_at
 
 
@@ -251,6 +274,24 @@ def google_default_settled(store) -> bool:
         return False
     receipt = json.loads(entry.receipt)
     return not (receipt.get("google_default") and receipt.get("select"))
+
+
+def settle_legacy_selection(store, *, removed_plugin=None) -> None:
+    """End a pending startup selection once it is resolved or a user choice supersedes it."""
+    with store.transaction():
+        entry = _lock_receipt(store)
+        if entry is None:
+            return
+        receipt = json.loads(entry.receipt)
+        if not receipt.get("select"):
+            return
+        if removed_plugin is not None:
+            engine = store.get_instance(receipt["engine"], fresh=True)
+            if (not _same_row(engine, receipt["engine"], receipt.get("engine_created_at"))
+                    or engine.plugin_id != removed_plugin):
+                return
+        receipt.pop("select")
+        entry.receipt = json.dumps(receipt, sort_keys=True)
 
 
 def pending_secret_field(store, row) -> str | None:
@@ -308,10 +349,13 @@ def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: byte
             elif active == "openrouter" and receipt.get("engine") == instance.id:
                 receipt["drain"] = instance.id
         if "ai_created_at" in receipt and not receipt.get("ai_retired"):
+            existing_types = {row.backend_type for row in store.list_connections(receipt["ai"])}
             for backend in kinds:
                 legacy = sources[backend]
                 record = receipt["connections"].get(backend)
                 if record is None and (legacy.secret or (entry is None and backend == active)):
+                    if backend in existing_types:
+                        continue
                     schema = schema_lookup(backend)
                     enabled = entry is None and receipt.get("engine") == receipt["ai"] and backend == active
                     row, record = _create_connection(store, receipt["ai"], backend, legacy, enabled, schema, digest_key)
@@ -481,11 +525,6 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
             if (receipt.get("select") and (not google_default or google_default_allowed)
                     and store.pointers() == (None, None) and instance.enabled):
                 store.set_pointer_pair(engine, None)
-        if not receipt.get("select"):
-            return
         # Keep the intent until the pointer write succeeded. A later user clear stays cleared.
-        with store.transaction():
-            entry = _lock_receipt(store)
-            settled = json.loads(entry.receipt)
-            settled.pop("select", None)
-            entry.receipt = json.dumps(settled, sort_keys=True)
+        if receipt.get("select"):
+            settle_legacy_selection(store)

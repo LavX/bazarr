@@ -2199,6 +2199,7 @@ def _redact_installation(installation: dict[str, Any]) -> dict[str, Any]:
     _clear_staged_data(redacted)
     redacted.pop("delete_release_data", None)
     redacted.pop("data_worker_cleanup_pending", None)
+    redacted.pop("translator_cleanup_pending", None)
     redacted.pop("previous_source", None)
     provider_id = redacted.get("provider_id")
     if provider_id:
@@ -4128,9 +4129,16 @@ def _stage_validated(
     data_from_active = False
     data_deferred = False
     state = load_state()
+    current = (state.get("installations") or {}).get(validated.provider_id)
+    if isinstance(current, dict) and current.get("translator_cleanup_pending"):
+        _finish_translator_removal(validated.provider_id)
+        state = load_state()
 
     def check_catalog(state):
         _check_catalog_registration(state, source_id, expected_registration)
+        current = (state.get("installations") or {}).get(validated.provider_id)
+        if isinstance(current, dict) and current.get("translator_cleanup_pending"):
+            raise ProviderHubInstallError("The translator removal is still being cleaned up. Retry the install.")
 
     check_catalog(state)
     # Every route that installs or updates ends here, a local package included, so a revoked release is
@@ -6499,6 +6507,7 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
         # here leaves nothing changed.
         kind_hooks = get_kind(kind_of(item))
         live_removal = kind_hooks.detach_policy == DETACH_LIVE
+        translator_removal = kind_of(item) == TRANSLATOR
         # The hooks read the row keyed by the id the caller passed, so a row
         # that is not an object still answers for its own id.
         row = dict(item) if isinstance(item, dict) else {}
@@ -6524,10 +6533,11 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
                 # An install that took the kept settings over put them on this row and cleared the record's copy.
                 # The row is going, so they go back to the record, as they were.
                 kept["config"] = copy.deepcopy(item["config"])
-            if not item.get("active_version"):
+            pending_install = not item.get("active_version")
+            if pending_install and not translator_removal:
                 del installations[provider_id]
                 return "removed_pending"
-            if item.get("staged_version"):
+            if not pending_install and item.get("staged_version"):
                 _abandon_staged_catalog_list(item)
                 _restore_active_source(state, provider_id, item)
             item["state"] = "removed"
@@ -6535,8 +6545,10 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
             # detached right after, and the row goes once its calls are done. The row stays marked removed until
             # then, so a process that ends first finishes the removal at its next start.
             item["pending_restart"] = not live_removal
-            if live_removal:
+            if live_removal and not pending_install:
                 item["data_worker_cleanup_pending"] = True
+            if translator_removal:
+                item["translator_cleanup_pending"] = True
             item["staged_version"] = None
             item["staged_path"] = None
             item["staged_python_path"] = None
@@ -6549,7 +6561,7 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
                 # Its settings go with the choice to delete, now and not at the restart, so installing it again
                 # before then does not find them.
                 item["config"] = {}
-            return "staged"
+            return "removed_pending" if pending_install else "staged"
 
         try:
             result = mutate_state(remove_or_stage)
@@ -6565,11 +6577,21 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
         from . import runtime_status
         runtime_status.clear(provider_id)
         try:
-            kind_hooks.after_removed(provider_id, keep_data=keep_data)
+            if translator_removal:
+                _finish_translator_removal(provider_id)
+            else:
+                kind_hooks.after_removed(provider_id, keep_data=keep_data)
         except Exception:
             logging.getLogger(__name__).exception("Cleanup after the removal of %s failed", provider_id)
+            if translator_removal:
+                _defer_removal(provider_id)
+                job.update(message=f"Staged removal of '{target_name}' (restart Bazarr+ to finalize)")
+                return True
         if result == "removed_pending":
-            _settle_release_data(provider_id, item, keep_data)
+            if translator_removal:
+                _drop_removed_row(provider_id)
+            else:
+                _settle_release_data(provider_id, item, keep_data)
             job.update(message=f"Removed pending install of '{target_name}'")
             return True
         if live_removal and _detach_removed(provider_id, kind_of(item)):
@@ -6680,6 +6702,23 @@ def _settle_release_data(provider_id: str, installation, keep_data: bool) -> Non
 
 
 @datadir.serialized
+def _finish_translator_removal(provider_id: str) -> None:
+    """Finish the kind cleanup recorded with the removal, before dropping or replacing its row."""
+    row = (load_state().get("installations") or {}).get(provider_id)
+    if not isinstance(row, dict) or row.get("state") != "removed" or not row.get("translator_cleanup_pending"):
+        return
+    if get_kind(TRANSLATOR).after_removed(provider_id, keep_data=not row.get("delete_release_data", False)) is False:
+        raise ProviderHubSettingsError(f"Could not finish the removal of {provider_id}")
+
+    def settled(state: dict[str, Any]) -> None:
+        current = (state.get("installations") or {}).get(provider_id)
+        if isinstance(current, dict) and current.get("state") == "removed":
+            current.pop("translator_cleanup_pending", None)
+
+    mutate_state(settled)
+
+
+@datadir.serialized
 def _drop_removed_row(provider_id: str, *, previous_stopped: bool | None = None) -> bool:
     """Delete the row of a removed plugin, and with it its releases. A row that is not marked removed any more (it
     was installed again meanwhile) stays."""
@@ -6692,6 +6731,8 @@ def _drop_removed_row(provider_id: str, *, previous_stopped: bool | None = None)
             if not previous_stopped:
                 _defer_removal(provider_id)
                 return False
+        if row.get("translator_cleanup_pending"):
+            _finish_translator_removal(provider_id)
         _settle_release_data(provider_id, row, not row.get("delete_release_data", False))
 
     def drop(state: dict[str, Any]) -> bool:

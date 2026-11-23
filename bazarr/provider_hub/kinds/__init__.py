@@ -78,15 +78,15 @@ class Kind:
         """Delete what an earlier removal kept of this plugin, because the plugin about to be installed under the
         same id is not the one it was kept for."""
 
-    def after_removed(self, plugin_id: str, keep_data: bool = False) -> None:
+    def after_removed(self, plugin_id: str, keep_data: bool = False) -> bool | None:
         """This plugin's removal has been saved. The place for cleanup that cannot be undone.
 
         ``keep_data`` is the person's answer to what happens to what the plugin stored: True keeps its saved
         settings and its data folder, so installing it again finds them, and False deletes them.
 
         ``on_removed`` runs before the removal is saved and may be rolled back by a failure; anything
-        that deletes data belongs here instead. It cannot veto the removal, so it reports problems by
-        logging them.
+        that deletes data belongs here instead. It cannot veto the removal, so it logs problems. A kind
+        with durable removal cleanup returns False when it needs the Hub to retry.
         """
 
     def on_activated(self, plugin_id: str, previous_manifest: dict[str, Any] | None,

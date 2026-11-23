@@ -117,17 +117,24 @@ class TranslatorKind(Kind):
         except Exception:
             logger.warning("Could not clear the folders of translator %s", plugin_id, exc_info=True)
 
-    def after_removed(self, plugin_id: str, keep_data: bool = False) -> None:
+    def after_removed(self, plugin_id: str, keep_data: bool = False) -> bool:
         if keep_data:
             # The engine instances, their connections and secrets stay, and so do the plugin's folders, marked so
             # that no sweep takes them for leftovers. Installing the plugin again picks them up.
             try:
-                from subtitles.tools.translate.runtime import worker_binding
+                from subtitles.tools.translate.runtime import runtime_v2_flag, worker_binding
 
                 worker_binding.plugin_kept(plugin_id)
+                if runtime_v2_flag():
+                    from subtitles.tools.translate.runtime.legacy_migration import settle_legacy_selection
+
+                    settle_legacy_selection(_store(), removed_plugin=plugin_id)
             except Exception:
-                logger.warning("Could not mark the folders of translator %s as kept", plugin_id, exc_info=True)
-            return
+                logger.warning("Could not finish keeping the data of translator %s", plugin_id, exc_info=True)
+                return False
+            return True
+
+        cleaned = False
         try:
             store = _store()
             store.delete_plugin_data(plugin_id)
@@ -138,6 +145,7 @@ class TranslatorKind(Kind):
                 from subtitles.tools.translate.runtime.legacy_migration import retire_legacy_credentials
 
                 retire_legacy_credentials(store, plugin_id=plugin_id)
+                cleaned = True
             except Exception:
                 logger.error("Could not retire the legacy translator credentials after removal")
         try:
@@ -146,6 +154,8 @@ class TranslatorKind(Kind):
             worker_binding.plugin_removed(plugin_id)
         except Exception:
             logger.warning("Could not clear what translator %s left in its folders", plugin_id, exc_info=True)
+            return False
+        return cleaned
 
     def smoke_test(self, validated, bundle_path, python_path, timeout=None, *, data_dir=None) -> None:
         if data_dir is not None:
