@@ -137,6 +137,14 @@ def get_online_announcements():
 
 
 def get_local_announcements():
+    from app.config import settings
+
+    if getattr(settings.translator, "runtime_v2", False) is True:
+        from subtitles.tools.translate.runtime.legacy_drain import announcement
+
+        item = announcement()
+        if item is not None:
+            return [item]
     return []
 
 

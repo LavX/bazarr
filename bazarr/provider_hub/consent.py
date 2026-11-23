@@ -147,6 +147,7 @@ def install_summary(
         "external_requirements": list(closure.external),
         "permissions": [{"name": name, "mark": permissions[name]} for name in sorted(permissions)],
         "destinations": sorted(destinations),
+        "configurable_destinations": any(member["destination_fields"] for member in facts["members"]),
         "binaries": binaries,
         "download_size": None,
         "memory_request": None,

@@ -4,6 +4,7 @@ import type { TranslationEngine } from "@/types/translation";
 import AttentionNotice from "./AttentionNotice";
 import BackendList from "./BackendList";
 import EngineSettings from "./EngineSettings";
+import LegacyInstall from "./LegacyInstall";
 import {
   canRun,
   engineName,
@@ -93,6 +94,9 @@ const EngineSetup: FunctionComponent<{
       ))}
 
       <div className={styles.setupBody}>
+        {engine.legacy_install && (
+          <LegacyInstall install={engine.legacy_install} />
+        )}
         {backends && !unavailable && (
           <section className={styles.section}>
             <div className={styles.sectionHead}>

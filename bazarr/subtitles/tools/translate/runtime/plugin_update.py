@@ -17,7 +17,8 @@ from provider_hub.plugin_manifest import parse_plugin_manifest
 from .destinations import DestinationSchema, effective_destinations
 from .field_schema import is_secret_field
 from .host_fields import HOST_KEYS, host_of, validate_owner
-from .store import INSTANCE, TranslatorStore
+from .legacy_migration import pending_secret_field
+from .store import CONNECTION, INSTANCE, OFFICIAL_ENGINE_PLUGIN_ID, TranslatorStore
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,8 @@ NEEDS_ATTENTION = ("Some saved translation settings no longer fit this version o
 
 
 def bring_up_to_date(store: TranslatorStore, plugin_id: str, manifest: Mapping[str, Any],
-                     retained_manifest: Mapping[str, Any] | None = None) -> str | None:
+                     retained_manifest: Mapping[str, Any] | None = None, *,
+                     preserve_pointers: bool = False) -> str | None:
     """Migrate the plugin's owners to ``manifest``. Returns a message when some had to be held back."""
     parsed = parse_plugin_manifest(dict(manifest))
     backend_fields = dict(parsed.backend_fields)
@@ -52,10 +54,20 @@ def bring_up_to_date(store: TranslatorStore, plugin_id: str, manifest: Mapping[s
     store.move_newly_secret_values(plugin_id, schema_for)
 
     blocked = []
+    awaiting = []
     for kind, row in store.owners_of_plugin(plugin_id):
         fields = fields_of(kind, row)
-        if fields is None or not _fits(store, (kind, row.id), row, fields):
+        pending = (pending_secret_field(store, row) if plugin_id == OFFICIAL_ENGINE_PLUGIN_ID
+                   and kind == CONNECTION else None)
+        if fields is None or not _fits(store, (kind, row.id), row, fields, pending=pending):
             blocked.append((kind, row.id))
+        elif pending is not None:
+            awaiting.append((kind, row.id))
+
+    if preserve_pointers and any(kind == INSTANCE and owner_id in store.pointers() for kind, owner_id in blocked):
+        from provider_hub.service import ProviderHubInstallError
+
+        raise ProviderHubInstallError("The saved translation engine does not fit the cached release.")
 
     def prune(kind: str, row):
         """The settings without keys the new release no longer declares, or None when nothing is dropped."""
@@ -72,9 +84,10 @@ def bring_up_to_date(store: TranslatorStore, plugin_id: str, manifest: Mapping[s
     def retained_schema(kind: str, row) -> DestinationSchema:
         return DestinationSchema(fields=tuple(_owner_fields(retained, kind, row))) if retained else DestinationSchema()
 
-    store.drop_undeclared_secrets(plugin_id, schema_for, retained_schema=retained_schema)
+    store.drop_undeclared_secrets(plugin_id, schema_for, skip=blocked if preserve_pointers else (),
+                                  retained_schema=retained_schema)
     store.apply_plugin_update(plugin_id, schema_for, new_settings=prune, plugin_version=parsed.version,
-                              settings_version=parsed.settings_version, skip=blocked)
+                              settings_version=parsed.settings_version, skip=blocked, awaiting=awaiting)
     if blocked:
         store.hold_back_for_attention(blocked)
         logger.warning("%d saved setting(s) of translator %s do not fit its new release and were turned off",
@@ -177,7 +190,7 @@ def _settings_keys(kind: str, fields) -> set[str]:
     return keys if kind == INSTANCE else keys - HOST_KEYS
 
 
-def _fits(store: TranslatorStore, owner, row, fields) -> bool:
+def _fits(store: TranslatorStore, owner, row, fields, *, pending=None) -> bool:
     """Whether the owner's settings, once its newly secret values have moved, satisfy the new manifest.
 
     A connection is checked together with the model and prices its columns hold, with the same function a save
@@ -189,6 +202,8 @@ def _fits(store: TranslatorStore, owner, row, fields) -> bool:
     known = _settings_keys(owner[0], fields)
     remaining = {key: value for key, value in settings.items() if key in known and key not in secret_keys}
     held = frozenset(store.secret_summary(owner, frozenset(), fields=secret_keys))
+    if pending in secret_keys:
+        held = held | {pending}
     # What the stored secrets hold is checked too, in memory, against the new limits (a key list that is now
     # too long, a key that is now too long), not just that they are there.
     contents = store.secret_contents(owner, fields)

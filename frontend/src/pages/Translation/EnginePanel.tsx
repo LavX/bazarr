@@ -234,17 +234,18 @@ const EnginePanel: FunctionComponent<EnginePanelProps> = ({
                 Update available
               </Link>
             )}
-            {openId !== engine.id && !unavailable && (
-              <Button
-                size="compact-xs"
-                variant="subtle"
-                ml="auto"
-                aria-label={`Set up ${engineName(engine)}`}
-                onClick={() => onOpen(engine.id)}
-              >
-                Set up
-              </Button>
-            )}
+            {openId !== engine.id &&
+              (!unavailable || engine.legacy_install) && (
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  ml="auto"
+                  aria-label={`Set up ${engineName(engine)}`}
+                  onClick={() => onOpen(engine.id)}
+                >
+                  Set up
+                </Button>
+              )}
           </div>
         </div>
       </div>

@@ -42,6 +42,8 @@ export function useTranslationState(enabled = true, refetchOnMount?: "always") {
     enabled,
     retry: false,
     refetchOnMount,
+    // A saved credential can change during a disconnect without changing the Hub installation.
+    refetchOnReconnect: "always",
     refetchOnWindowFocus: false,
   });
 }

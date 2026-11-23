@@ -750,6 +750,29 @@ def update_document(step: Callable[[str], tuple], bind=None, *,
     raise StateConflictError("the Plugin Hub state kept changing under a write; nothing was saved")
 
 
+def update_document_with_settings(step, *, around, after_commit):
+    """Apply related settings writes on the same connection as the document and release rows."""
+    bind = engine()
+    ensure_ready(bind)
+
+    def commit():
+        with around() as held:
+            with write_transaction(bind) as connection:
+                revision, document = connection.execute(
+                    sa.select(_state_table.c.revision, _state_table.c.document)
+                    .where(_state_table.c.id == ROW_ID).with_for_update()).one()
+                new_text, result, extra = step(document, connection)
+                if not result:
+                    return result
+                register_document_secrets(new_text, extra.composed)
+                _commit_document(connection, revision, new_text)
+                releases.apply_plan(connection, extra.plan)
+            after_commit(held)
+        return result
+
+    return _sanitized(commit)
+
+
 def change_releases(change: Callable[[Any], Any], bind=None) -> Any:
     """Run ``change(connection)`` on the release tables in a write transaction that also bumps the revision.
 

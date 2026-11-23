@@ -74,6 +74,20 @@ export interface TranslationEngine {
   values: PluginValues;
   secrets: PluginSecrets;
   connections: TranslationConnection[];
+  legacy_install?: {
+    offer: TranslationAvailableEngine | null;
+    retry_at?: number | null;
+    /** Whether a staged migration can still activate. Null when none is staged. */
+    staged_eligible: boolean | null;
+    connections: {
+      id: number;
+      revision: number;
+      backend_type: string;
+      pending: boolean;
+      can_install: boolean;
+      can_decline: boolean;
+    }[];
+  };
 }
 
 /** What the restart a plugin waits for will do: start an install, apply a staged update, or finish a removal. */
