@@ -3,6 +3,7 @@ import ast
 import logging
 import re
 import sqlite3
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -407,8 +408,10 @@ def _replace_and_scan_movie(world, context):
 def test_a_search_saves_a_subtitle_next_to_the_file_and_writes_history_and_the_index(
         world, monkeypatch, caplog, socket_failure):
     from app import event_handler
+    from app.config import settings
     from media_sources import repository, service
     from media_sources.context import SourceItemContext
+    from subtitles.tools.subsync_engines import regular_subtitle_version
 
     context = _movie(world)
     asked = _download(monkeypatch)
@@ -423,17 +426,22 @@ def test_a_search_saves_a_subtitle_next_to_the_file_and_writes_history_and_the_i
         monkeypatch.setattr(event_handler.socketio, "emit", emit_source_item)
     jobs = []
     monkeypatch.setattr(service.jobs_queue, "update_job_progress", lambda **kwargs: jobs.append(kwargs))
+    monkeypatch.setattr(settings.general, 'chmod_enabled', True)
+    monkeypatch.setattr(settings.general, 'chmod', '0640')
     assert repository.get_item(context.item_id).missing_subtitles == "['en']"
 
     service.search_source_item(context.item_id, job_id=3)
 
     saved = context.path.replace(".mkv", ".en.srt")
     assert open(saved, "rb").read() == CONTENT
+    if not sys.platform.startswith('win'):
+        assert Path(saved).stat().st_mode & 0o777 == 0o640
     item = repository.get_item(context.item_id)
     assert "Film.2001.1080p.BluRay.x264-GRP.en.srt" in item.subtitles and item.missing_subtitles == "[]"
     (row,) = world.db.execute(sa.select(repository.History)).all()
     assert (row.item_id, row.source_id, row.item_kind, row.action) == (context.item_id, world.source_id, "movie", 1)
     assert (row.language, row.provider, row.score, row.subs_id) == ("en", "fake", 100, "sub-1")
+    assert row.published_file_version == list(regular_subtitle_version(saved))
     assert (row.item_title, row.source_name, row.video_path, row.subtitles_path) == ("Film", "Local", context.path,
                                                                                       saved)
     assert jobs[-1]["progress_message"] == "1 subtitle(s) downloaded"
@@ -1978,9 +1986,9 @@ def test_source_combine_sweeps_stale_siblings_without_scanning_shared_folder_und
     writer_open = False
 
     @contextmanager
-    def observe_writer(source, *, shared=False):
+    def observe_writer(source, **options):
         nonlocal writer_open
-        with publication(source, shared=shared) as result:
+        with publication(source, **options) as result:
             writer_open = True
             try:
                 if replace_alternate:
@@ -2340,6 +2348,7 @@ def test_automatic_source_sync_keeps_a_mapped_arr_owners_exact_variant(world, mo
     from media_sources import repository
     from subtitles import processing, sync
     from subtitles.tools import subsyncer
+    from subtitles.tools.subsync_engines import regular_subtitle_version
     from utilities.path_mappings import path_mappings
 
     folder = _custom_folder(world, monkeypatch, world.tmp_path)
@@ -2369,10 +2378,11 @@ def test_automatic_source_sync_keeps_a_mapped_arr_owners_exact_variant(world, mo
     monkeypatch.setattr(subsyncer.SubSyncer, '_run_external_engine', align)
     monkeypatch.setattr(settings.subsync, 'output_mode', 'overwrite')
     monkeypatch.setattr(settings.subsync, 'enabled_engines', ['alass'])
-    assert len(_generate(context, job_id=1, auto_translate=False)) == 1
+    (downloaded,) = _generate(context, job_id=1, auto_translate=False)
 
     assert calls == [('alass', context.path)]
     assert (folder / 'Film.en.srt').read_bytes() == synced_content
+    assert downloaded.published_file_version == regular_subtitle_version(folder / 'Film.en.srt')
     assert protected.read_bytes() == protected_content
     assert not obsolete.exists()
     assert world.db.scalar(sa.select(repository.History.c.action).where(repository.History.c.item_id == context.item_id)) == 5
@@ -3897,6 +3907,57 @@ def test_source_combine_rechecks_input_ownership_at_publication(world, monkeypat
     assert not (world.tmp_path / media.with_suffix(".en.combined-hu.srt").name).exists()
 
 
+@pytest.mark.parametrize('late_claim', ['input', 'destination', 'alternate generated'])
+def test_source_combine_rechecks_mapped_aliases_under_writer(world, monkeypatch, late_claim):
+    from media_sources import indexer
+    from subtitles.tools.combine import main as combine
+    from utilities.path_mappings import path_mappings
+
+    folder = _custom_folder(world, monkeypatch, world.tmp_path)
+    context = _movie(world, 'Film.mkv')
+    primary = folder / 'Film.en.srt'
+    secondary = folder / 'Film.hu.srt'
+    destination = folder / 'Film.en.combined-hu.srt'
+    alternate = destination.with_suffix('.ssa')
+    protected = alternate.with_suffix('.ffsubsync.ssa')
+    owned = alternate.with_suffix('.alass.ssa')
+    for path in (primary, secondary, alternate, protected, owned):
+        path.write_bytes(CONTENT)
+
+    other = world.tmp_path / 'Other'
+    initial = video(other / 'Other.mkv')
+    alias = other / 'Alias.mkv'
+    alias.symlink_to(initial)
+    monkeypatch.setattr(path_mappings, 'path_mapping_movies', [['/remote', str(other)]])
+    world.db.execute(_legacy_owner_insert(world, 'radarr', '/remote/Alias.mkv'))
+    competing_subtitle = {'input': primary, 'destination': destination, 'alternate generated': protected}[late_claim]
+    replacement = video(other / 'Retargeted' / competing_subtitle.with_suffix('.mkv').name)
+    publication = indexer.source_item_publication
+    registry = indexer.SourcePublicationOwnerIndex()._registry_snapshot()
+    rechecked = []
+
+    def change_after_preparation(source, **kwargs):
+        assert kwargs['shared']
+        alias.unlink()
+        alias.symlink_to(replacement)
+        assert indexer.SourcePublicationOwnerIndex()._registry_snapshot() == registry
+        rechecked.append(True)
+        return publication(source, **kwargs)
+
+    monkeypatch.setattr(indexer, 'source_item_publication', change_after_preparation)
+    result = combine.try_combine_for_video(context.path, 'movie', languages=['en', 'hu'], format='srt', source=context)
+    assert rechecked == [True]
+    assert primary.read_bytes() == secondary.read_bytes() == protected.read_bytes() == CONTENT
+    if late_claim == 'alternate generated':
+        assert result.status == 'built' and Path(result.path) == destination
+        assert not alternate.exists() and not owned.exists()
+    else:
+        assert result.status == 'failed' and 'owner' in result.error
+        assert not destination.exists()
+        assert alternate.read_bytes() == owned.read_bytes() == CONTENT
+        assert not world.published
+
+
 @pytest.mark.parametrize('language', ['en', 'hu'])
 @pytest.mark.parametrize(('input_location', 'alias'), [
     ('media folder', False), ('shared folder', False), ('shared folder', True),
@@ -3945,8 +4006,9 @@ def test_source_combine_rechecks_local_input_ownership_after_preparation(
         return read(path, version)
 
     @contextmanager
-    def add_local_owner(source, *, shared=False):
-        with publication(source, shared=shared) as result:
+    def add_local_owner(source, **options):
+        assert options.get('native_owners') is True
+        with publication(source, **options) as result:
             if arrival == 'after preparation':
                 add_competing_video()
             yield result
@@ -3963,7 +4025,7 @@ def test_source_combine_rechecks_local_input_ownership_after_preparation(
         assert str(primary if language == 'en' else secondary) not in consumed
     else:
         assert ('input lost its unique owner before publication' in result.error
-                or 'Another video now owns the subtitle destination' in result.error)
+                or 'Another video now owns a subtitle destination' in result.error)
     for path in (primary, secondary, destination, alternate, variant):
         assert path.read_bytes() == CONTENT
     assert world.db.execute(sa.select(repository.History)).all() == []

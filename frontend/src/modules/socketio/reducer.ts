@@ -1,7 +1,17 @@
 import { isArray, isEmpty, isNumber } from "lodash";
+import { mediaSourcesKey } from "@/apis/hooks/mediaSources";
 import queryClient from "@/apis/queries";
 import { scheduleEpisodesHistoryRefresh } from "@/apis/queries/episodeHistory";
 import { QueryKeys } from "@/apis/queries/keys";
+import {
+  invalidateSourceSportsReleaseActivity,
+  invalidateSportsSource,
+} from "@/apis/queries/sourceDetails";
+import {
+  invalidateSourceHistory,
+  scheduleSourceHistoryRefresh,
+} from "@/apis/queries/sourceHistory";
+import { invalidateSourceSubtitleDocuments } from "@/apis/queries/sourceSubtitleDocument";
 import {
   scheduleSubtitleScoresRefresh,
   skipScoredRangeQueries,
@@ -42,6 +52,24 @@ function invalidateSourceWanted() {
   void queryClient.invalidateQueries({
     queryKey: [QueryKeys.System, QueryKeys.Languages, "audio", true],
   });
+}
+
+function invalidateSourceLibrary() {
+  for (const kind of [QueryKeys.Series, QueryKeys.Movies]) {
+    void queryClient.invalidateQueries({
+      queryKey: [kind, "library"],
+      predicate: ({ queryKey }) => {
+        const scope = queryKey[2];
+        return (
+          typeof scope === "object" &&
+          scope !== null &&
+          "includeSources" in scope &&
+          scope.includeSources === true
+        );
+      },
+    });
+  }
+  void queryClient.invalidateQueries({ queryKey: ["source-detail"] });
 }
 
 const JOBS_KEY = [QueryKeys.System, QueryKeys.Jobs];
@@ -98,6 +126,20 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
           queryKey: [QueryKeys.System, QueryKeys.Languages, "audio", false],
         });
         invalidateHiddenTracks("sports");
+      },
+    },
+    {
+      key: "sports-blacklist",
+      any: () => {
+        void invalidateSourceSportsReleaseActivity(queryClient);
+      },
+    },
+    {
+      key: "source-sports",
+      update: (ids) => {
+        for (const sourceId of new Set(ids)) {
+          void invalidateSportsSource(queryClient, { sourceId });
+        }
       },
     },
     {
@@ -361,7 +403,38 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "source-item",
-      any: invalidateSourceWanted,
+      update: (itemIds) => {
+        void invalidateSourceSubtitleDocuments(queryClient, itemIds);
+      },
+      delete: (itemIds) => {
+        void invalidateSourceSubtitleDocuments(queryClient, itemIds);
+      },
+      any: () => {
+        invalidateSourceWanted();
+        invalidateSourceLibrary();
+        void queryClient.invalidateQueries({
+          queryKey: mediaSourcesKey,
+          exact: true,
+        });
+        scheduleSourceHistoryRefresh(queryClient);
+      },
+    },
+    {
+      key: "source-group",
+      any: invalidateSourceLibrary,
+    },
+    {
+      key: "source-removed",
+      update: (items) => {
+        void queryClient.invalidateQueries({
+          queryKey: mediaSourcesKey,
+          exact: true,
+        });
+        void invalidateSourceHistory(
+          queryClient,
+          items.flatMap((item) => item.kinds),
+        );
+      },
     },
     {
       key: "reset-episode-wanted",
@@ -391,6 +464,14 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
       key: "jobs",
       update: (items) => {
         const keys = [QueryKeys.System, QueryKeys.Jobs];
+
+        if (
+          items.some((payload) =>
+            ["completed", "failed", "cancelled"].includes(payload.status),
+          )
+        ) {
+          scheduleSourceHistoryRefresh(queryClient);
+        }
 
         items.forEach((payload) => {
           // A job event names the backend run it came from. One from a run the

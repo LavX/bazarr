@@ -7,8 +7,10 @@ by the caller that did the work, never inside ``process_subtitle``.
 import logging
 import os
 import threading
+from copy import deepcopy
 from dataclasses import replace
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.database import get_audio_profile_languages, get_profiles_list
@@ -150,6 +152,13 @@ def source_availability(sources, session=None):
     retained = repository.retained_activity_by_kind(session)
     by_kind = {kind: {'browsable': False, 'searchable': False, 'retained': retained[kind]}
                for kind in repository.CONTENT_KINDS}
+    if retained['sports']:
+        owners = repository.retained_sports_owners_without_libraries(session)
+        if None in owners:
+            by_kind['sports']['removed'] = True
+        retained_ids = sorted(owners - {None})
+        if retained_ids:
+            by_kind['sports']['retained_source_ids'] = retained_ids
     for source in sources:
         for library in source['libraries']:
             kind = by_kind[library['content_kind']]
@@ -200,10 +209,20 @@ def update_source(source_id, payload, session=None):
 def delete_source(source_id, session=None):
     """Remove a source. Its libraries, roots, groups and items go; its history and blacklist rows stay, with the
     snapshots they were written with, still listed and filterable."""
-    if repository.get_source(source_id, session) is None:
-        raise SourceError('No such media source', 404, 'not_found')
-    repository.delete_source(source_id, session)
+    from app.event_handler import event_stream
+
+    with source_transaction(session) as connection:
+        sources, history = repository.Sources.c, repository.History.c
+        found = connection.scalar(select(sources.id).where(sources.id == source_id).with_for_update())
+        if found is None:
+            raise SourceError('No such media source', 404, 'not_found')
+        kinds = sorted(connection.scalars(select(history.item_kind).where(history.source_id == source_id).distinct()))
+        repository.delete_source(source_id, connection)
     refresh_tasks()
+    try:
+        event_stream('source-removed', payload={'kinds': kinds})
+    except (AttributeError, RuntimeError):
+        logging.debug('BAZARR could not notify clients of the removed media source', exc_info=True)
 
 
 def add_library(source_id, payload, session=None):
@@ -258,22 +277,40 @@ def update_library(source_id, library_id, payload, session=None):
     return describe_library(library_id, session)
 
 
-def update_group_profile(group_id, payload, session=None):
+def update_group_profile(group_id, payload, session=None, *, expected_kind=None):
     """Set or clear a source group's profile and refresh its items after the write."""
     if not isinstance(payload, dict) or payload.keys() != {'profile_id'}:
         raise SourceError('A group profile edit requires profile_id')
-    group = repository.get_group(group_id, session)
-    if group is None:
-        raise SourceError('No such group', 404, 'not_found')
-    profile_id = _profile_id(payload)
-    if profile_id != group.profile_id:
-        if not repository.update_group(group_id, session, profile_id=profile_id):
+    with source_transaction(session) as connection:
+        group = repository.get_group(group_id, connection, for_update=True)
+        if group is None or (expected_kind is not None and group.kind != expected_kind):
             raise SourceError('No such group', 404, 'not_found')
+        profile_id = _profile_id(payload)
+        changed = profile_id != group.profile_id
+        if changed:
+            repository.update_group(group_id, connection, profile_id=profile_id)
+            group = repository.get_group(group_id, connection)
+    if changed:
         queue_missing_subtitles_recalculation(source_scope={'group_id': group_id})
-        group = repository.get_group(group_id, session)
-    if group is None:
-        raise SourceError('No such group', 404, 'not_found')
     return group
+
+
+def update_item_profile(item_id, payload, session=None, *, expected_kind=None):
+    """Set or clear a source item's profile and refresh its stored missing subtitles."""
+    if not isinstance(payload, dict) or payload.keys() != {'profile_id'}:
+        raise SourceError('An item profile edit requires profile_id')
+    profile_id = _profile_id(payload)
+    with source_transaction(session) as connection:
+        item = repository.get_item(item_id, connection, for_update=True)
+        if item is None or (expected_kind is not None and item.kind != expected_kind):
+            raise SourceError('No such item', 404, 'not_found')
+        changed = profile_id != item.profile_id
+        if changed:
+            repository.update_item(item_id, connection, profile_id=profile_id)
+            item = repository.get_item(item_id, connection)
+    if changed:
+        queue_missing_subtitles_recalculation(source_scope={'item_id': item_id})
+    return item
 
 
 def delete_library(source_id, library_id, session=None):
@@ -399,16 +436,100 @@ def queue_search(item_id):
     except JobFailed as error:
         if error.reason == 'not_found':
             raise SourceError(str(error), 404, 'not_found') from error
+        if error.reason == 'incomplete_identity':
+            raise SourceError(str(error), 409, error.reason) from error
         raise
+
+
+def source_upgrade_item_stamp(item_id):
+    item = repository.get_item(item_id)
+    if item is None:
+        return None
+    return item.source_id, item.library_id, item.created_at.isoformat(), item.path, local_content_stamp(item.path)
+
+
+def queue_source_upgrade(item_id, history_id=None):
+    from subtitles.tools.subsync_engines import regular_subtitle_version
+    from subtitles.upgrade import upgrade_source_subtitles
+
+    from .history import source_upgrade_candidates
+
+    expected_item = source_upgrade_item_stamp(item_id)
+    if expected_item is None:
+        raise SourceError('No such item', 404, 'not_found')
+    if expected_item[-1] is None:
+        raise SourceError('The source video is unavailable.', 409, 'not_upgradable')
+    reason = item_disabled_reason(item_id)
+    if reason:
+        raise SourceError(reason, 409, 'disabled')
+    candidates = source_upgrade_candidates(item_ids=[item_id],
+                                           history_ids=[history_id] if history_id is not None else None)
+    expected_subtitles = tuple((row.id, row.subtitles_path, version) for row in candidates
+                               if (version := regular_subtitle_version(row.subtitles_path)) is not None)
+    if not expected_subtitles:
+        raise SourceError('There is no eligible subtitle to upgrade for this item.', 409, 'not_upgradable')
+    return upgrade_source_subtitles(item_id=item_id, history_id=history_id, expected_item=expected_item,
+                                    expected_subtitles=expected_subtitles)
+
+
+def queue_group_search(group_id):
+    from .scanner import disabled_reason
+
+    group = repository.get_group(group_id)
+    if group is None or group.kind != 'show':
+        raise SourceError('No such show', 404, 'not_found')
+    reason = disabled_reason(group.source_id, group.library_id)
+    if reason:
+        raise SourceError(reason, 409, 'disabled')
+    return search_source_group(group_id, (group.source_id, group.library_id, group.created_at.isoformat()))
+
+
+def search_source_group(group_id, expected_group, job_id=None):
+    """Search eligible episodes of this show using the normal source Wanted search."""
+    if not job_id:
+        return jobs_queue.add_job_from_function('Search for Missing Show Subtitles', is_progress=True,
+                                                return_existing=True)
+    from .db import handle
+    from .wanted import wanted_items
+
+    group = repository.get_group(group_id)
+    if (group is None or group.kind != 'show'
+            or (group.source_id, group.library_id, group.created_at.isoformat()) != tuple(expected_group)):
+        raise JobFailed('The show has changed or no longer exists', reason='not_found')
+    items = repository.Items.c
+    eligible = wanted_items(items.id, items.created_at, items.title, kind='episode').where(
+        items.group_id == group_id, items.source_id == group.source_id, items.library_id == group.library_id,
+        repository.Groups.c.created_at == group.created_at)
+    session = handle()
+    last_id = 0
+    while page := session.execute(eligible.where(items.id > last_id).order_by(items.id).limit(500)).all():
+        last_id = page[-1].id
+        for item_id, created_at, title in page:
+            jobs_queue.raise_if_cancelled(job_id)
+            jobs_queue.update_job_progress(job_id=job_id, progress_message=title)
+            try:
+                search_wanted_item(item_id, created_at, job_id, group_id=group_id)
+            except JobFailed as error:
+                logging.info('BAZARR source episode %s could not be searched: %s', item_id, error)
+    jobs_queue.update_job_progress(job_id=job_id, progress_value='max', progress_message='Search completed')
 
 
 def _language_code(language, hi, forced):
     return language + (':hi' if hi == 'True' else ':forced' if forced == 'True' else '')
 
 
-def _label(item_id):
+def _require_sports_identity(item):
+    if item.kind == 'sports_event' and item.identity_state not in ('parsed', 'identified'):
+        raise JobFailed('Complete the sports event identity before automatic search, or use manual search.',
+                        reason='incomplete_identity')
+
+
+def _search_label(item_id):
     item = repository.get_item(item_id)
-    return item.title if item is not None else str(item_id)
+    if item is None:
+        raise JobFailed('The item no longer exists', reason='not_found')
+    _require_sports_identity(item)
+    return item.title
 
 
 def search_source_item(item_id, job_id=None, *, translation_gate=True, expected_source=None):
@@ -419,7 +540,7 @@ def search_source_item(item_id, job_id=None, *, translation_gate=True, expected_
                 expected_source = resolve_item(item_id)
             except SourceItemGone as error:
                 raise JobFailed('The item no longer exists', reason='not_found') from error
-        return jobs_queue.add_job_from_function(f"Searching subtitles for {_label(item_id)}", is_progress=True)
+        return jobs_queue.add_job_from_function(f"Searching subtitles for {_search_label(item_id)}", is_progress=True)
     with source_search_probes(item_id):
         return _search_source_item(item_id, job_id, translation_gate=translation_gate, expected_source=expected_source)
 
@@ -446,6 +567,7 @@ def _search_source_item(item_id, job_id, *, translation_gate, expected_source):
     item = repository.get_item(item_id)
     if item is None or not context.same_item(item):
         raise JobFailed('The item no longer exists', reason='not_found')
+    _require_sports_identity(item)
     stat = local_stat(item.path)
     if stat is None:
         raise JobFailed(f"The file is missing: {item.path}", reason='missing_file')
@@ -464,6 +586,7 @@ def _search_source_item(item_id, job_id, *, translation_gate, expected_source):
         if refreshed is None or item.path != context.path:
             raise JobFailed('The source file moved while the search was starting. Try again.', reason='conflict')
         context = refreshed
+        _require_sports_identity(item)
     from .translation import missing_language_candidates
 
     candidates = missing_language_candidates(context)
@@ -508,7 +631,7 @@ def search_wanted_fallback(source, target_language, job_id=None):
 
 
 def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, expected_source=None,
-                       target_language=None):
+                       target_language=None, group_id=None, expected_source_id=None):
     """Search only stored missing languages, after rechecking eligibility and the current Arr path."""
     from .shadows import path_stage_shadow
     from .translation import wanted_missing_language_candidates
@@ -518,6 +641,10 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
 
     items = repository.Items
     same_row = (items.c.id == item_id, items.c.created_at == created_at)
+    if group_id is not None:
+        same_row += (items.c.group_id == group_id,)
+    if expected_source_id is not None:
+        same_row += (items.c.source_id == expected_source_id,)
     session = handle()
     item = session.execute(wanted_items(*items.c).where(*same_row)).first()
     if item is None:
@@ -591,27 +718,35 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
 
 
 def _download_source_subtitles(context, item, languages, job_id, *, translation_gate=True, wanted_stamp=None,
-                               wanted_deferred=None):
+                               upgrade=None, wanted_deferred=None):
     audio_languages = get_audio_profile_languages(item.audio_language)
     audio_language = audio_languages[0]['name'] if audio_languages else 'None'
     # For an episode the title the providers get is the show's.
     title = context.group_title if context.kind == 'episode' and context.group_title else context.title
 
     from subtitles.download import generate_subtitles
+    from app.event_handler import event_stream
     from app.notifier import send_notifications_source
 
+    upgrade_options = {} if upgrade is None else {
+        'is_upgrade': True,
+        'forced_minimum_score': upgrade.minimum_score,
+        'previous_subtitles_to_delete': upgrade.subtitles_path,
+        'source_upgrade': upgrade,
+    }
     downloaded = []
     try:
         for result in generate_subtitles(context.path, languages, audio_language, str(context.scene_name), title,
-                                         context.media_type, context.profile_id, check_if_still_required=True,
-                                         job_id=job_id, source=context,
+                                         context.media_type, context.profile_id, check_if_still_required=upgrade is None,
+                                         job_id=job_id, source=context, **upgrade_options,
                                          **({'source_wanted_stamp': wanted_stamp, 'source_wanted_deferred': wanted_deferred}
                                             if wanted_stamp is not None else {}),
                                          **({} if translation_gate else {'auto_translate': False})):
             if not result:
                 continue
-            with source_transaction() as connection:
-                history_log_source(1, context, result, target=connection)
+            if upgrade is None:
+                with source_transaction() as connection:
+                    history_log_source(1, context, result, target=connection)
             downloaded.append(result.language_code)
             current = resolve_same_item(context)
             if current is None:
@@ -619,6 +754,12 @@ def _download_source_subtitles(context, item, languages, job_id, *, translation_
             if getattr(result, 'source_indexed', False) is not True:
                 # Retry an incomplete listing, including results from outside shared processing.
                 index_and_notify_item(current)
+            if current.kind == 'sports_event':
+                # Sports activity now includes both the indexed file and its committed history.
+                try:
+                    event_stream(type='source-sports', payload=current.source_id)
+                except Exception:
+                    logging.exception('BAZARR could not refresh Sports activity for source item %s', context.item_id)
             try:
                 send_notifications_source(current, result.message)
             except Exception:
@@ -626,3 +767,40 @@ def _download_source_subtitles(context, item, languages, job_id, *, translation_
     except OSError as error:
         raise JobFailed(f'Unable to save the subtitles file: {error}', reason='save_failed') from error
     return downloaded
+
+
+def upgrade_source_subtitle(candidate, job_id, *, expected_subtitle=None):
+    """Search for a higher score and replace only the subtitle selected from history."""
+    from subtitles.tools.subsync_engines import regular_subtitle_version
+    from subtitles.upgrade import _is_hi_required, parse_language_string
+
+    from .history import SourceSubtitleUpgrade
+
+    try:
+        context = resolve_item(candidate.item_id)
+    except SourceItemGone:
+        return
+    if (context.created_at, context.path, context.profile_id) != (
+            candidate.created_at, candidate.video_path, candidate.profile_id):
+        return
+    stamp = local_content_stamp(context.path)
+    version = regular_subtitle_version(candidate.subtitles_path)
+    if expected_subtitle is not None and expected_subtitle != (candidate.subtitles_path, version):
+        return
+    profile = get_profiles_list(profile_id=context.profile_id)
+    if stamp is None or version is None or profile is None:
+        return
+    upgrade = SourceSubtitleUpgrade(
+        history_id=candidate.id, original_id=candidate.upgradedFromId or candidate.id,
+        minimum_score=int(candidate.score or 0) + 1, language=candidate.language,
+        subtitles_path=candidate.subtitles_path,
+        subtitle_version=version, video_stamp=stamp, profile=deepcopy(profile))
+    if not upgrade.can_publish(context):
+        return
+
+    language, is_forced, is_hi = parse_language_string(upgrade.language)
+    if is_hi == 'True' and not _is_hi_required(language, context.profile_id):
+        is_hi = 'False'
+    context = replace(context, wanted_file_stamp=stamp)
+    with source_search_probes(context.item_id):
+        return _download_source_subtitles(context, context, [(language, is_hi, is_forced)], job_id, upgrade=upgrade)

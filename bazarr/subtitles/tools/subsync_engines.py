@@ -93,8 +93,9 @@ def _replace_subtitle_file(staged_path, destination, *, capture_version):
     return None
 
 
-def read_regular_subtitle(path, expected_version, *, max_bytes=None, strict_metadata=False):
-    """Read the same ordinary file the caller approved, without waiting on a stream."""
+@contextmanager
+def open_regular_subtitle(path, expected_version, *, strict_metadata=False):
+    """Open the same ordinary file the caller approved, without waiting on a stream."""
     if expected_version is None or regular_subtitle_version(path, strict=strict_metadata) != expected_version:
         raise SubtitleSourceChanged('The subtitle input is no longer an approved regular file')
     flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0)
@@ -105,9 +106,15 @@ def read_regular_subtitle(path, expected_version, *, max_bytes=None, strict_meta
                 or regular_subtitle_version(path, strict=strict_metadata) != expected_version):
             raise SubtitleSourceChanged('The subtitle input changed before it was opened')
         with open(descriptor, 'rb', closefd=False) as handle:
-            return handle.read() if max_bytes is None else handle.read(max_bytes)
+            yield handle
     finally:
         os.close(descriptor)
+
+
+def read_regular_subtitle(path, expected_version, *, max_bytes=None, strict_metadata=False):
+    """Read the same ordinary file the caller approved."""
+    with open_regular_subtitle(path, expected_version, strict_metadata=strict_metadata) as handle:
+        return handle.read() if max_bytes is None else handle.read(max_bytes)
 
 
 class SubtitlePublication:
@@ -233,7 +240,8 @@ def subtitle_mutation(video_path, *paths, invalidate_outputs=True, ownership_ind
 def staged_subtitle_write(video_path, destination, before_publish=None, allow_empty=False,
                           source_paths=(), after_publish=None, on_publish=None,
                           publication_guard=None, cancel=None, expected_versions=(),
-                          after_write=None, ownership_index=None, invalidate_outputs=True, *, mode=None, on_version=None):
+                          after_write=None, ownership_index=None, rollback_new_on_guard_error=False,
+                          invalidate_outputs=True, *, mode=None, on_version=None):
     """Compute privately, then publish only while source and destination are current."""
     with subtitle_write_locks(video_path, destination, *source_paths,
                               **({} if cancel is None else {'cancel': cancel})) as states:
@@ -257,24 +265,37 @@ def staged_subtitle_write(video_path, destination, before_publish=None, allow_em
                                   **({} if cancel is None else {'cancel': cancel})):
             with subtitle_mutation(video_path, destination, invalidate_outputs=invalidate_outputs,
                                    **({'ownership_index': ownership_index} if ownership_index is not None else {})):
-                with publication_guard() if publication_guard is not None else nullcontext():
-                    validate_subtitle_versions(expected_versions)
-                    if before_publish:
-                        before_publish()
-                    if destination_version != version(destination):
-                        raise SubtitleDestinationChanged('Subtitle changed during processing')
-                    if any(expected[1] is None or expected != version(path) for path, expected in source_versions.items()):
-                        raise SubtitleSourceChanged('Source subtitle changed during processing')
-                    if mode is not None:
-                        os.chmod(temporary, mode)
-                    elif os.path.isfile(destination):
-                        shutil.copymode(destination, temporary)
-                    written = _replace_subtitle_file(temporary, destination, capture_version=on_version is not None)
-                    if written is not None and on_version is not None:
-                        on_version(written)
-                    _report_subtitle_publication(on_publish, destination)
-                    if after_publish:
-                        after_publish()
+                installed = None
+                try:
+                    with publication_guard() if publication_guard is not None else nullcontext():
+                        validate_subtitle_versions(expected_versions)
+                        if before_publish:
+                            before_publish()
+                        if destination_version != version(destination):
+                            raise SubtitleDestinationChanged('Subtitle changed during processing')
+                        if any(expected[1] is None or expected != version(path)
+                               for path, expected in source_versions.items()):
+                            raise SubtitleSourceChanged('Source subtitle changed during processing')
+                        if mode is not None:
+                            os.chmod(temporary, mode)
+                        elif os.path.isfile(destination):
+                            shutil.copymode(destination, temporary)
+                        written = _replace_subtitle_file(
+                            temporary, destination, capture_version=rollback_new_on_guard_error or on_version is not None)
+                        if rollback_new_on_guard_error:
+                            installed = written
+                        if written is not None and on_version is not None:
+                            on_version(written)
+                        _report_subtitle_publication(on_publish, destination)
+                        if after_publish:
+                            after_publish()
+                except BaseException:
+                    if installed is not None and regular_subtitle_version(destination) == installed:
+                        try:
+                            os.replace(destination, temporary)
+                        except OSError:
+                            logging.exception('BAZARR could not roll back the new subtitle %s', destination)
+                    raise
             # Mutation revisions are settled. This still holds the coordinator,
             # but the optional publication writer transaction has ended.
             if after_write:
@@ -321,18 +342,22 @@ def validate_subtitle_versions(snapshots, *, strict_metadata=False):
 
 def write_subtitle_file(video_path, destination, content, written_paths=None,
                         on_publish=None, publication_guard=None, after_write=None, ownership_index=None,
-                        invalidate_outputs=True, *, mode=None, capture_version=False):
-    """Write one saver output atomically and optionally return the published file version."""
+                        rollback_new_on_guard_error=False, invalidate_outputs=True, *,
+                        mode=None, capture_version=False, on_version=None):
+    """Write one saver output atomically and optionally capture its published file version."""
     version = None
 
     def record_version(written):
         nonlocal version
         version = written
+        if on_version is not None:
+            on_version(written)
 
     with staged_subtitle_write(video_path, destination, on_publish=on_publish,
                               publication_guard=publication_guard, after_write=after_write,
                               invalidate_outputs=invalidate_outputs,
-                              mode=mode, on_version=record_version if capture_version else None,
+                              rollback_new_on_guard_error=rollback_new_on_guard_error,
+                              mode=mode, on_version=record_version if capture_version or on_version is not None else None,
                               after_publish=(lambda: written_paths.append(destination))
                               if written_paths is not None else None,
                               **({'ownership_index': ownership_index} if ownership_index is not None else {})
@@ -399,22 +424,28 @@ def _normalized_media_stem(path):
     return unicodedata.normalize('NFC', os.path.splitext(os.path.basename(path))[0].lower())
 
 
-def _subtitle_path_claims(path, destination):
+def _subtitle_path_claims(path, destination, *, stems=None, resolve=None):
     """Pair one media name with its own sidecar destinations."""
+    stem = _normalized_media_stem(path)
+    if stems is not None and stem not in stems:
+        return
+    if resolve is None:
+        def resolve(folder):
+            return os.path.normcase(os.path.realpath(folder))
+
     mode, custom = destination
     parent = os.path.dirname(path)
     folders = {parent}
     if custom and mode in ('absolute', 'relative'):
         folders.add(custom if mode == 'absolute' else os.path.join(parent, custom))
-    stem = _normalized_media_stem(path)
     for folder in folders:
-        yield os.path.normcase(os.path.realpath(folder)), stem, path
+        yield resolve(folder), stem, path
 
 
-def _subtitle_owner_claims(path, canonical, destination):
+def _subtitle_owner_claims(path, canonical, destination, *, stems=None, resolve=None):
     """Track admitted and resolved names when checking for competing owners."""
     for media_path in {os.fspath(path), canonical}:
-        yield from _subtitle_path_claims(media_path, destination)
+        yield from _subtitle_path_claims(media_path, destination, stems=stems, resolve=resolve)
 
 
 class SyncOutputOwnerIndex:
@@ -429,7 +460,7 @@ class SyncOutputOwnerIndex:
         self._owners = {}
 
     @staticmethod
-    def _registry_rows(target=None):
+    def _registry_rows(target=None, *, snapshot_mappings=False):
         from app.database import database, select, TableEpisodes, TableMovies, TableSportsEvents, TableArrInstances
 
         connection = database if target is None else target
@@ -447,15 +478,10 @@ class SyncOutputOwnerIndex:
         return tuple(rows)
 
     @staticmethod
-    def _map_registry_rows(registry_rows, *, mappings=None, destination=None):
-        from app.config import settings
-        from utilities.helper import get_subtitle_destination_folder
+    def _mapped_registry_paths(registry_rows, mappings=None):
         from utilities.path_mappings import path_mappings
         from utilities.path_mappings import _apply_mapping, apply_sports_mapping, read_arr_mappings, read_sports_mappings
 
-        owners = {}
-        if destination is None:
-            destination = settings.general.subfolder, get_subtitle_destination_folder()
         sports_fallback = [list(pair) for pair in mappings[2]] if mappings is not None else None
         for media_type, rows in registry_rows:
             for row in rows:
@@ -473,7 +499,15 @@ class SyncOutputOwnerIndex:
                                                  reverse=False)
                 else:
                     mapped_path = path_mappings.path_replace_instance(row.path, row.arr_instance_id, media_type)
-                SyncOutputOwnerIndex._record_owner(owners, mapped_path, destination)
+                yield mapped_path
+
+    @staticmethod
+    def _map_registry_rows(registry_rows, *, mappings=None, destination=None):
+        if destination is None:
+            destination = SyncOutputOwnerIndex.subtitle_destination()
+        owners = {}
+        for path in SyncOutputOwnerIndex._mapped_registry_paths(registry_rows, mappings):
+            SyncOutputOwnerIndex._record_owner(owners, path, destination)
         return owners
 
     @staticmethod
@@ -498,6 +532,15 @@ class SyncOutputOwnerIndex:
 
     def conflicting_stems(self, video, subtitle_path):
         return {_normalized_media_stem(video), _normalized_media_stem(subtitle_path)}
+
+    def matching_stems(self, video_path, directory, subtitle_path, destination, *, resolve=None):
+        subtitle_stem = _normalized_media_stem(subtitle_path)
+        stems = set()
+        # Resolved names reserve conflicts. Only the selected admitted name can authorize a write.
+        for folder, media_stem, media_path in _subtitle_path_claims(video_path, destination, resolve=resolve):
+            if folder == directory and (subtitle_stem == media_stem or subtitle_stem.startswith(media_stem + '.')):
+                stems.update(self.conflicting_stems(media_path, subtitle_path))
+        return stems
 
     def is_unique(self, video, directory, conflicting_stems):
         if not self._loaded:
@@ -550,13 +593,7 @@ def _clear_local_owner_stems(video_path, canonical, directory, subtitle_path, ow
     if not str(video_path).lower().endswith(VIDEO_EXTENSIONS) or not os.path.isfile(video_path):
         return set()
     destination = ownership_index.subtitle_destination()
-    subtitle_stem = _normalized_media_stem(subtitle_path)
-    stems = set()
-    # Resolved names reserve conflicts, but only the selected admitted name
-    # and its parent can authorize a mutation for this video.
-    for folder, media_stem, media_path in _subtitle_path_claims(video_path, destination):
-        if folder == directory and (subtitle_stem == media_stem or subtitle_stem.startswith(media_stem + '.')):
-            stems.update(ownership_index.conflicting_stems(media_path, subtitle_path))
+    stems = ownership_index.matching_stems(video_path, directory, subtitle_path, destination)
     if stems and _local_video_stems_are_clear(video_path, canonical, directory, stems, destination):
         return stems
     return set()
@@ -571,6 +608,11 @@ def local_subtitle_owner_is_clear(video_path, subtitle_path, ownership_index=Non
         return bool(_clear_local_owner_stems(video_path, canonical, directory, subtitle_path, owners))
     except OSError:
         return False
+
+
+def local_subtitle_ownership_is_current(video_path, subtitle_paths, ownership_index):
+    """Recheck the source media directories before an upgrade changes its files."""
+    return all(local_subtitle_owner_is_clear(video_path, path, ownership_index) for path in subtitle_paths)
 
 
 def sync_output_owner_is_unique(video_path, source_path, ownership_index=None):
@@ -629,7 +671,8 @@ def plan_sync_output_cleanup(video_path, source_path, ownership_index=None, *, i
     return tuple((output, version) for output, version in candidates.items() if output.name in owned)
 
 
-def quarantine_sync_outputs(video_path, source_path, ownership_index=None, *, prepared=None):
+def quarantine_sync_outputs(video_path, source_path, ownership_index=None, *, prepared=None,
+                            output_is_current=None):
     """Preserve proven generated siblings under names no subtitle scan accepts."""
     directory = os.path.dirname(source_path)
     with subtitle_write_lock(video_path, directory) as state:
@@ -638,7 +681,8 @@ def quarantine_sync_outputs(video_path, source_path, ownership_index=None, *, pr
             fd, quarantine = tempfile.mkstemp(prefix=f'.bazarr-sync-obsolete-{output.name[:40]}-', suffix='.bak', dir=directory)
             os.close(fd)
             try:
-                if (not local_subtitle_owner_is_clear(video_path, output, ownership_index)
+                if ((output_is_current is not None and not output_is_current(output))
+                        or not local_subtitle_owner_is_clear(video_path, output, ownership_index)
                         or regular_subtitle_version(output) != version):
                     os.unlink(quarantine)
                     continue
@@ -650,13 +694,12 @@ def quarantine_sync_outputs(video_path, source_path, ownership_index=None, *, pr
             state.changed(output)
 
 
-def quarantine_sync_outputs_after_mutation(video_path, source_path, ownership_index=None, *, prepared=None):
+def quarantine_sync_outputs_after_mutation(video_path, source_path, ownership_index=None, *, prepared=None,
+                                           output_is_current=None):
     """Report cleanup failure separately from an already completed file change."""
     try:
-        if prepared is None:
-            quarantine_sync_outputs(video_path, source_path, ownership_index)
-        else:
-            quarantine_sync_outputs(video_path, source_path, ownership_index, prepared=prepared)
+        quarantine_sync_outputs(video_path, source_path, ownership_index, prepared=prepared,
+                                output_is_current=output_is_current)
     except OSError as exc:
         logging.error(
             'BAZARR subtitle change completed for %s, but obsolete generated subtitle cleanup failed (%s). '
@@ -1158,7 +1201,7 @@ class SubsyncEngineRunner:
                         guard = path_publication_guard(str(destination))
                     else:
                         guard = publication_guard() if publication_guard is not None else nullcontext()
-                    with guard, destination_guard(destination) if destination_guard is not None else nullcontext():
+                    with guard, (destination_guard(destination) if destination_guard is not None else nullcontext()):
                         if before_publish:
                             before_publish()
                         if source_version is not None and not source_is_unchanged(srt_path, source_version):

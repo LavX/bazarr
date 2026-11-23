@@ -93,7 +93,7 @@ def apply_sports_mapping(path, mapping, reverse=False, *, ignore_case=False):
     for pair in sorted(validate_sports_mappings(mapping), key=lambda pair: len(pair[source]), reverse=True):
         prefix = pair[source].replace('\\', '/').rstrip('/')
         if ignore_case:
-            # Locate the original boundary before folding, which can change the prefix length.
+            # Folding can change the length, so find the boundary in the original text.
             components = prefix.count('/') + 1
             original_prefix = '/'.join(normalized.split('/', components)[:components])
             matches = windows_path_casefold(original_prefix) == windows_path_casefold(prefix)

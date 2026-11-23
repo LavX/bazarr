@@ -6,6 +6,7 @@ import re
 import stat
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from subtitles.tools.subsync_engines import (capture_subtitle_versions, local_subtitle_owner_is_clear,
                                              plan_sync_output_cleanup, quarantine_sync_outputs_after_mutation,
                                              read_regular_subtitle,
@@ -17,7 +18,7 @@ from sportarr.connection import check_cancelled
 
 from .composer import compose
 from .naming import compose_combined_filename, external_subtitles_dir
-from .rules import resolve_source_paths
+from .rules import SourcePaths, resolve_source_paths
 
 _TWO_LETTER_RE = re.compile(r"^[a-z]{2}$")
 
@@ -38,7 +39,7 @@ class CombineResult:
 def try_combine_for_video(video_path, media_type, sonarr_series_id=None,
                             sonarr_episode_id=None, radarr_id=None,
                             languages=None, format=None, arr_instance_id=None,
-                            sports_operation=None, cancel=None, source=None):
+                            sports_operation=None, cancel=None, source=None, selected_inputs=None):
     """Single entry point: build (or rebuild) a combined subtitle file
     for the given video. Best-effort, never raises.
 
@@ -48,7 +49,9 @@ def try_combine_for_video(video_path, media_type, sonarr_series_id=None,
     try:
         owner_kwargs = {}
         if source is not None:
+            from media_sources import repository
             from media_sources.indexer import SourcePublicationOwnerIndex
+            from media_sources.subtitle_tools import _native_managed
             if sports_operation is not None or arr_instance_id is not None:
                 raise ValueError('A source composition requires source media metadata')
             video_version = subtitle_source_version(video_path)
@@ -97,10 +100,17 @@ def try_combine_for_video(video_path, media_type, sonarr_series_id=None,
                 error=f"invalid combine format: {rule['format']!r}",
             )
 
-        sources = resolve_source_paths(
-            video_path=video_path,
-            languages=langs,
-        )
+        selected = {}
+        if selected_inputs is not None:
+            if source is None or len(selected_inputs) != len(langs):
+                raise ValueError('An exact subtitle selection requires a source item and each requested language')
+            selected = {tool.sidecar.path: tool for tool in selected_inputs}
+            paths = list(selected)
+            if len(paths) != len(langs):
+                raise ValueError('Choose a different subtitle file for each requested language')
+            sources = SourcePaths(paths[0], paths[1:])
+        else:
+            sources = resolve_source_paths(video_path=video_path, languages=langs)
         if sources is None:
             return CombineResult(
                 status="skipped",
@@ -110,8 +120,10 @@ def try_combine_for_video(video_path, media_type, sonarr_series_id=None,
         inputs = (sources.primary, *sources.secondaries)
         input_versions = {}
         if source is not None:
-            input_versions = {path: regular_subtitle_version(path) for path in inputs}
-            if any(version is None or not sync_output_owner_is_unique(video_path, path, **owner_kwargs)
+            input_versions = ({path: tool.sidecar.version for path, tool in selected.items()} if selected else
+                              {path: regular_subtitle_version(path) for path in inputs})
+            if any(version is None or regular_subtitle_version(path) != version
+                   or not sync_output_owner_is_unique(video_path, path, **owner_kwargs)
                    for path, version in input_versions.items()):
                 return CombineResult(status="skipped", reason="combined subtitle input has no unique regular-file owner")
 
@@ -166,6 +178,7 @@ def try_combine_for_video(video_path, media_type, sonarr_series_id=None,
 
             if source is not None:
                 owners = owner_kwargs['ownership_index'] = SourcePublicationOwnerIndex()
+                publication_paths = (*inputs, out_path)
 
                 def prepare():
                     if not sync_output_owner_is_unique(video_path, out_path, **owner_kwargs):
@@ -174,27 +187,45 @@ def try_combine_for_video(video_path, media_type, sonarr_series_id=None,
                         if (regular_subtitle_version(path) != version
                                 or not sync_output_owner_is_unique(video_path, path, **owner_kwargs)):
                             raise ValueError('A combined subtitle input changed or lost its unique owner')
-                    return _plan_source_alternates(out_path, video_path, owners)
+                    publication_proof = owners.prepare_registered_ownership(video_path, publication_paths)
+                    alternates = _plan_source_alternates(out_path, video_path, owners)
+                    alternate_paths = tuple(path for sibling, _, generated in alternates
+                                            for path in (sibling, *(output for output, _ in generated)))
+                    alternate_proof = (owners.prepare_registered_ownership(video_path, alternate_paths)
+                                       if alternate_paths else None)
+                    return publication_proof, alternates, alternate_proof
 
                 @contextmanager
                 def publication():
-                    with owners.publication(source, prepare, destination=out_path, cleanup_outputs=True) as (
-                            current, _, alternates):
+                    with owners.publication(source, prepare, destination=out_path, cleanup_outputs=True,
+                                            native_owners=True) as (current, connection, prepared):
                         if current is None or current.path != video_path:
                             raise ValueError('The source item moved or was removed during composition')
                         if subtitle_source_version(video_path) != video_version:
                             raise ValueError('The source media file changed during composition')
-                        # The prepared registry owners are pinned here. Recheck
-                        # media-folder videos for inputs in either subtitle folder.
-                        if any(not sync_output_owner_is_unique(video_path, path, owners) for path in inputs):
+                        if not selected:
+                            item = repository.get_item(current.item_id, connection)
+                            if item is None or item.server_missing:
+                                raise ValueError('The source recording is no longer available')
+                            if _native_managed(current, item, connection):
+                                raise ValueError('The source recording is now managed by an Arr owner')
+                        for tool in selected.values():
+                            tool.check_current(current, connection)
+                        publication_proof, alternates, alternate_proof = prepared
+                        if not all(local_subtitle_owner_is_clear(video_path, path, owners) for path in inputs):
                             raise ValueError('A combined subtitle input lost its unique owner before publication')
+                        if not owners.registered_ownership_is_current(publication_proof):
+                            raise ValueError('A combined subtitle input or destination lost its unique owner')
                         yield
-                        _retire_source_alternates(video_path, alternates, owners, notify)
+                        _retire_source_alternates(video_path, alternates, owners, notify,
+                                                  partial(owners.registered_ownership_is_current, alternate_proof))
 
                 write_kwargs['publication_guard'] = publication
                 write_kwargs['invalidate_outputs'] = False
 
                 def read_input(path):
+                    if path in selected:
+                        selected[path].validate()
                     if not sync_output_owner_is_unique(video_path, path, owners):
                         raise ValueError('A combined subtitle input lost its unique owner before reading')
                     return read_regular_subtitle(path, input_versions[path])
@@ -294,11 +325,12 @@ def _plan_source_alternates(out_path, video_path, owners):
     return alternates
 
 
-def _retire_source_alternates(video_path, alternates, owners, notify):
+def _retire_source_alternates(video_path, alternates, owners, notify, output_is_current):
     for sibling, version, generated in alternates:
         try:
             with subtitle_mutation(video_path, sibling, invalidate_outputs=False):
-                if not local_subtitle_owner_is_clear(video_path, sibling, owners):
+                if (not output_is_current(sibling)
+                        or not local_subtitle_owner_is_clear(video_path, sibling, owners)):
                     continue
                 if version is None:
                     if os.path.lexists(sibling):
@@ -309,7 +341,8 @@ def _retire_source_alternates(video_path, alternates, owners, notify):
                         notify(sibling)
                 else:
                     continue
-            quarantine_sync_outputs_after_mutation(video_path, sibling, owners, prepared=generated)
+            quarantine_sync_outputs_after_mutation(video_path, sibling, owners, prepared=generated,
+                                                   output_is_current=output_is_current)
         except OSError:
             logging.exception('BAZARR combine could not remove stale sibling %s', sibling)
 

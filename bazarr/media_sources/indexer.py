@@ -10,7 +10,9 @@ import logging
 import os
 import sqlite3
 from contextlib import contextmanager, nullcontext
-from functools import partial
+from dataclasses import dataclass
+from functools import cache, partial
+from itertools import chain
 from time import sleep
 
 import sqlalchemy as sa
@@ -36,6 +38,7 @@ from subtitles.tools.combine.naming import parse_combined_filename
 from subtitles.tools.combine.rules import _dotted_custom_aliases
 from subtitles.tools.subsync_engines import (SYNC_ENGINE_LANGUAGE_MODIFIERS, SubtitleDestinationChanged,
                                              SubtitleSourceChanged, SyncOutputOwnerIndex, _normalized_media_stem,
+                                             _subtitle_owner_claims,
                                              local_subtitle_owner_is_clear, plan_sync_output_cleanup,
                                              quarantine_sync_outputs_after_mutation,
                                              read_regular_subtitle, regular_subtitle_version, subtitle_write_locks,
@@ -119,6 +122,13 @@ class SourcePublicationBusy(SourcePublicationOwnersChanged):
     """The registry lock remained busy after bounded publication retries."""
 
 
+@dataclass(frozen=True)
+class _RegisteredSubtitleClaims:
+    video: str
+    output_folders: dict[str, str]
+    candidates: dict[str, set[tuple[str, str]]]
+
+
 class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
     """Source writes in shared subtitle folders must account for all media stored there."""
 
@@ -171,10 +181,86 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
     def _map_owners(self, snapshot):
         source_paths, registry_rows = snapshot
         destination, mappings = self._publication_settings or self._settings_snapshot()
-        owners = self._map_source_owners(source_paths, destination)
-        for key, paths in self._map_registry_rows(registry_rows, mappings=mappings, destination=destination).items():
-            owners.setdefault(key, set()).update(paths)
-        return owners
+        return self._map_source_owners(chain(source_paths, self._mapped_registry_paths(registry_rows, mappings)),
+                                       destination)
+
+    @staticmethod
+    def _registered_owner_path(path):
+        allow_missing = getattr(os.path, 'ALLOW_MISSING', None)
+        if allow_missing is not None:
+            return os.path.normcase(os.path.realpath(path, strict=allow_missing))
+        try:
+            return os.path.normcase(os.path.realpath(path, strict=True))
+        except FileNotFoundError:
+            # On older runtimes a missing component ends strict resolution.
+            # Check the resulting path for errors a non-strict retry can hide.
+            resolved = os.path.realpath(path)
+            try:
+                os.stat(resolved)
+            except FileNotFoundError:
+                pass
+            return os.path.normcase(resolved)
+
+    def prepare_registered_ownership(self, video_path, subtitle_paths):
+        """Capture the output locations that the guarded claim check must verify."""
+        if self._prepared_owners is None:
+            return None
+
+        resolve = cache(self._registered_owner_path)
+        destination = self.subtitle_destination()
+        try:
+            video = resolve(os.fspath(video_path))
+            output_folders = {parent: resolve(parent) for parent in {os.path.dirname(path) for path in subtitle_paths}}
+            candidates = {}
+            for path in subtitle_paths:
+                directory = output_folders[os.path.dirname(path)]
+                stems = self.matching_stems(video_path, directory, path, destination, resolve=resolve)
+                candidates[os.fspath(path)] = {(directory, stem) for stem in stems}
+            return _RegisteredSubtitleClaims(video, output_folders, candidates)
+        except (OSError, ValueError) as error:
+            raise SourcePublicationOwnersChanged('Registered subtitle ownership could not be prepared') from error
+
+    def registered_ownership_is_current(self, proof, output=None):
+        """Resolve registered claims afresh under the writer guard before touching files."""
+        if proof is None:
+            return True
+
+        source_paths, registry_rows = self._prepared_owners
+        destination, mappings = self._publication_settings
+        resolve = cache(self._registered_owner_path)
+        folders = proof.output_folders.items()
+        candidates = proof.candidates.values()
+        if output is not None:
+            parent = os.path.dirname(output)
+            folders = ((parent, proof.output_folders[parent]),)
+            candidates = (proof.candidates[os.fspath(output)],)
+        try:
+            if any(resolve(folder) != version for folder, version in folders):
+                return False
+            keys = set().union(*candidates)
+            stems = {stem for _, stem in keys}
+            owned = set()
+            paths = chain(source_paths, self._mapped_registry_paths(registry_rows, mappings))
+            for path in paths:
+                # A regular path can become an alias to any stem within one timestamp tick.
+                canonical = resolve(path)
+                for directory, stem, _ in _subtitle_owner_claims(
+                        path, canonical, destination, stems=stems, resolve=resolve):
+                    key = directory, stem
+                    if key in keys:
+                        if canonical != proof.video:
+                            return False
+                        owned.add(key)
+            return all(owned & candidate for candidate in candidates)
+        except (OSError, ValueError):
+            return False
+
+    def require_current_ownership(self, video_path, subtitle_paths, proof):
+        """Check local siblings and any prepared registry claims under the writer guard."""
+        if not all(local_subtitle_owner_is_clear(video_path, path, self) for path in subtitle_paths):
+            raise SourcePublicationOwnersChanged('Another video now owns a subtitle destination')
+        if not self.registered_ownership_is_current(proof):
+            raise SourcePublicationOwnersChanged('Registered subtitle ownership changed before publication')
 
     def refresh_mapped_owners(self):
         """Resolve current filesystem claims from the rows pinned by publication."""
@@ -204,7 +290,7 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
 
     @contextmanager
     def publication(self, source, prepare=None, *, destination=None, cleanup_outputs=False, cleanup_matches=None,
-                    release=None, guard_registry=False):
+                    release=None, native_owners=False, recheck_registered=False, guard_registry=False):
         """Keep slow ownership and subtitle discovery outside the writer transaction."""
         for _ in range(2):
             self._loaded = False
@@ -225,6 +311,14 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
                 outputs = tuple((path, version) for path, version in outputs if cleanup_matches(path, version=version))
             if shared and self._prepared_owners is None:
                 raise SourcePublicationOwnersChanged('The shared subtitle owners could not be verified')
+            paths = (destination,) if destination is not None else ()
+            output_paths = tuple(path for path, _ in outputs)
+            if recheck_registered:
+                paths += output_paths
+            # A planned sibling still needs its own registered proof at retirement.
+            registered_paths = paths if recheck_registered else output_paths
+            proof = (self.prepare_registered_ownership(source.path, registered_paths)
+                     if shared and registered_paths else None)
             # A scanner with the conflicting lock finishes outside this transaction.
             # Retrying after rollback leaves it free to finish any remaining row writes.
             for delay in (0, 0.025, 0.05, 0.10, 0.20, 0.40, 0.40):
@@ -233,6 +327,8 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
                 publishing = False
                 try:
                     options = {'release': release} if release is not None else {}
+                    if native_owners:
+                        options['native_owners'] = True
                     settings_guard = self._settings_guard() if pin_settings else nullcontext()
                     with (settings_guard,
                           source_item_publication(source, shared=shared or guard_registry, **options) as (
@@ -247,13 +343,14 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
                             if (state is None or not state.source_enabled or not state.library_enabled
                                     or not os.path.isfile(current.path)):
                                 current = None
-                        if (current is not None and destination is not None
-                                and not local_subtitle_owner_is_clear(current.path, destination, self)):
-                            raise SourcePublicationOwnersChanged('Another video now owns the subtitle destination')
+                        if current is not None and paths:
+                            self.require_current_ownership(current.path, paths, proof if recheck_registered else None)
                         publishing = True
                         yield current, connection, prepared
                         if current is not None and outputs:
-                            quarantine_sync_outputs_after_mutation(current.path, destination, self, prepared=outputs)
+                            output_is_current = partial(self.registered_ownership_is_current, proof) if proof else None
+                            quarantine_sync_outputs_after_mutation(current.path, destination, self, prepared=outputs,
+                                                                   output_is_current=output_is_current)
                         return
                 except sa.exc.OperationalError as error:
                     if publishing or not postgres_lock_unavailable(error):
@@ -432,7 +529,7 @@ def effective_profile_id(item, group=None, library=None):
 
 
 def _missing(item, listing, audio_language, target):
-    group = repository.get_group(item.group_id, target) if item.group_id is not None else None
+    group = repository.get_item_group(item, target)
     library = repository.get_library(item.library_id, target)
     profile_id = effective_profile_id(item, group, library)
     if profile_id is None:
@@ -674,24 +771,25 @@ def index_and_notify_item(source, *, uploaded_entry=None):
     return indexed
 
 
-def recalculate_missing_subtitles(*, library_id=None, group_id=None, cancel=None):
+def recalculate_missing_subtitles(*, library_id=None, group_id=None, item_id=None, cancel=None):
     """Re-evaluate profile and settings rules against stored tracks, without a folder walk or probe."""
     items = repository.Items
     scope = []
     if library_id is not None:
         scope.append(items.c.library_id == library_id)
     if group_id is not None:
-        scope.append(items.c.group_id == group_id)
+        scope.append(repository.group_item_scope(group_id))
+    if item_id is not None:
+        scope.append(items.c.id == item_id)
     item_ids = handle().execute(sa.select(items.c.id).where(*scope, items.c.subtitles.is_not(None))).scalars().all()
-    for item_id in item_ids:
+    for current_id in item_ids:
         if cancel is not None:
             cancel()
         with source_transaction() as connection:
-            item = repository.get_item(item_id, connection, for_update=True)
+            item = repository.get_item(current_id, connection, group_id=group_id, for_update=True)
             if item is None or item.subtitles is None:
                 continue
-            if ((library_id is not None and library_id != item.library_id)
-                    or (group_id is not None and group_id != item.group_id)):
+            if library_id is not None and library_id != item.library_id:
                 continue
             external = [entry for entry in ast.literal_eval(item.subtitles) if entry[1]]
             data = read_metadata(item.ffprobe_cache)
@@ -702,4 +800,13 @@ def recalculate_missing_subtitles(*, library_id=None, group_id=None, cancel=None
             subtitles = str(listing)
             missing = str(_missing(item, listing, item.audio_language, connection))
             if (subtitles, missing) != (item.subtitles, item.missing_subtitles):
-                repository.write_item_index(item_id, subtitles, missing, connection, indexed=False)
+                repository.write_item_index(current_id, subtitles, missing, connection, indexed=False)
+    from app.event_handler import event_stream, socketio
+
+    if socketio.server is not None:
+        # A broad pass can consume pending item and group refreshes in the job queue.
+        broad = item_id is None and group_id is None
+        if broad or item_id is not None:
+            event_stream(type='source-item', payload=item_id)
+        if broad or group_id is not None:
+            event_stream(type='source-group', payload=group_id)

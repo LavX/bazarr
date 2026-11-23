@@ -53,6 +53,7 @@ export function usePaginationQuery<
   // individual cache the detail pages read.
   includeScores = false,
   isolateScopes = false,
+  individualKey?: (item: TObject) => QueryKey,
 ): UsePaginationQueryResult<TObject> {
   const client = useQueryClient();
 
@@ -65,9 +66,13 @@ export function usePaginationQuery<
   const urlPage =
     Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) - 1 : 0;
   const [page, setIndex] = useState(urlPage);
-  useEffect(() => {
+  const [lastUrlPage, setLastUrlPage] = useState(urlPage);
+  if (lastUrlPage !== urlPage) {
+    // A filter can change its scope and clear the URL page in one navigation.
+    // Apply that page before committing a request for the new scope.
+    setLastUrlPage(urlPage);
     setIndex(urlPage);
-  }, [urlPage]);
+  }
 
   // The global setting is the default; a per-table selection (null = unset)
   // overrides it so the same size drives the fetch, page count and clamp.
@@ -132,9 +137,11 @@ export function usePaginationQuery<
   useEffect(() => {
     if (results.isSuccess && results.data && cacheIndividual) {
       results.data.data.forEach((item) => {
-        const id = GetItemId(item);
-        if (id) {
-          client.setQueryData([...queryKey, id], item);
+        if (individualKey) {
+          client.setQueryData(individualKey(item), item);
+        } else {
+          const id = GetItemId(item);
+          if (id) client.setQueryData([...queryKey, id], item);
         }
       });
     }
@@ -143,6 +150,7 @@ export function usePaginationQuery<
     results.data,
     client,
     cacheIndividual,
+    individualKey,
     queryKey,
     page,
   ]);

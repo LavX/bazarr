@@ -36,6 +36,23 @@ def _item(db, tmp_path, kind, *, folder='source'):
     return resolve_item(item)
 
 
+def _record_provider_sidecar(db, source, path, provider, subs_id, *, publication_proof=True):
+    from media_sources import repository
+    from subtitles.tools.subsync_engines import regular_subtitle_version
+
+    return repository.insert_history(db, item_id=source.item_id, source_id=source.source_id, item_kind=source.kind,
+                                     video_path=source.path, subtitles_path=str(path), language='en', action=2,
+                                     provider=provider, subs_id=subs_id, description='Fixture acquisition',
+                                     published_file_version=list(regular_subtitle_version(path))
+                                     if publication_proof else None)
+
+
+def _history_id(client, url):
+    results = client.get(f'{url}/history', headers=HEADERS)
+    assert results.status_code == 200
+    return results.get_json()['data'][0]['history_id']
+
+
 @pytest.fixture
 def writes(client, arr_library, isolated_jobs, monkeypatch):
     from media_servers import dispatcher
@@ -112,6 +129,7 @@ def test_manual_search_download_and_delete_blacklist(client, arr_library, writes
 
     response = client.post(f'{url}/blacklist', headers=HEADERS, json={
         'subtitles_path': str(saved), 'language': 'en', 'provider': 'fake', 'subs_id': candidate.id,
+        'history_id': _history_id(client, url),
     })
     assert response.status_code == 204
     assert not saved.exists()
@@ -137,7 +155,7 @@ def _search_for_download(client, monkeypatch, source, during_search=None):
     from subtitles import manual
 
     candidate = pipeline.FakeSubtitle()
-    candidate.matches = {'title', 'year'}
+    candidate.matches = {'series', 'season', 'episode'} if source.kind == 'episode' else {'title', 'year'}
     candidate.page_link = 'https://example.invalid/release'
 
     def listing(videos, *args, **kwargs):
@@ -333,6 +351,7 @@ def test_exclude_while_manual_provider_download_is_in_flight(
     indexer.index_item(source.item_id)
     url = f'/api/sources/items/{source.item_id}'
     payload, release_id = _search_for_download(client, monkeypatch, source)
+    acquired = _record_provider_sidecar(arr_library, source, sidecar, payload['provider'], release_id)
     download_paused, download_may_continue = Event(), Event()
     write_locks = manual.subtitle_write_locks
 
@@ -371,7 +390,7 @@ def test_exclude_while_manual_provider_download_is_in_flight(
                     patch.setattr(delete.os, 'remove', unlink_fails)
                 excluded = client.post(f'{url}/blacklist', headers=HEADERS, json={
                     'subtitles_path': str(sidecar), 'language': 'en', 'provider': payload['provider'],
-                    'subs_id': release_id,
+                    'subs_id': release_id, 'history_id': acquired,
                 })
             assert excluded.status_code == (204 if exclude_succeeds else 409)
             assert sidecar.exists() is not exclude_succeeds
@@ -386,13 +405,13 @@ def test_exclude_while_manual_provider_download_is_in_flight(
         assert 'has been excluded' in job.error['message']
         assert not sidecar.exists()
         assert exclusions == [release_id]
-        assert actions == [0]
+        assert actions == [2, 0]
         assert [event.operation for event in writes] == ['delete']
         assert 'en' in repository.get_item(source.item_id).missing_subtitles
     else:
         assert sidecar.read_bytes() == pipeline.CONTENT
         assert exclusions == []
-        assert actions == [2]
+        assert actions == [2, 2]
         assert [event.operation for event in writes] == ['download']
 
 
@@ -472,6 +491,7 @@ def test_source_removal_preserves_a_subtitle_uploaded_while_waiting_for_the_writ
         client, arr_library, writes, isolated_jobs, tmp_path, monkeypatch, exclude):
     from media_sources import indexer, repository
     from subtitles.tools import delete
+    from subtitles.tools.subsync_engines import regular_subtitle_version
 
     source = _item(arr_library, tmp_path, 'movie')
     item_url = f'/api/sources/items/{source.item_id}'
@@ -500,7 +520,12 @@ def test_source_removal_preserves_a_subtitle_uploaded_while_waiting_for_the_writ
     monkeypatch.setattr(delete, 'subtitle_write_locks', wait_for_writer)
     payload = {'subtitles_path': str(sidecar), 'language': 'en'}
     if exclude:
-        payload.update(provider='fake', subs_id='earlier-release')
+        history_id = repository.insert_history(
+            arr_library, item_id=source.item_id, source_id=source.source_id, item_kind=source.kind,
+            video_path=source.path, subtitles_path=str(sidecar), language='en', action=1,
+            provider='fake', subs_id='earlier-release', description='Original subtitle',
+            published_file_version=list(regular_subtitle_version(sidecar)))
+        payload.update(provider='fake', subs_id='earlier-release', history_id=history_id)
         response = client.post(f'{item_url}/blacklist', headers=HEADERS, json=payload)
     else:
         response = client.delete(f'{item_url}/subtitles', headers=HEADERS, json=payload)
@@ -508,7 +533,8 @@ def test_source_removal_preserves_a_subtitle_uploaded_while_waiting_for_the_writ
     assert uploaded
     assert response.status_code == 409
     assert sidecar.read_bytes() == replacement
-    assert arr_library.execute(sa.select(repository.History.c.action)).scalars().all() == [4]
+    history = arr_library.execute(sa.select(repository.History.c.action).order_by(repository.History.c.id))
+    assert history.scalars().all() == ([1, 4] if exclude else [4])
     assert arr_library.execute(sa.select(repository.Blacklist.c.id)).scalars().all() == []
     assert [event.operation for event in writes] == ['upload']
 
@@ -637,6 +663,7 @@ def test_admitted_symlink_supports_download_exclude_upload_and_delete(
     assert saved.read_bytes() == pipeline.CONTENT
     response = client.post(f'{url}/blacklist', headers=HEADERS, json={
         'subtitles_path': str(saved), 'language': 'en', 'provider': 'fake', 'subs_id': candidate.id,
+        'history_id': _history_id(client, url),
     })
     assert response.status_code == 204, response.get_json()
     assert not saved.exists()
@@ -898,12 +925,74 @@ def test_blacklist_cannot_delete_a_different_items_subtitle(client, arr_library,
 
     response = client.post(f'/api/sources/items/{source.item_id}/blacklist', headers=HEADERS, json={
         'subtitles_path': str(other_subtitle), 'language': 'en', 'provider': 'fake', 'subs_id': 'sub-1',
+        'history_id': 1,
     })
     assert response.status_code == 403
     assert other_subtitle.read_bytes() == pipeline.CONTENT
     assert arr_library.scalar(sa.select(sa.func.count()).select_from(repository.Blacklist)) == 0
     assert arr_library.scalar(sa.select(sa.func.count()).select_from(repository.History)) == 0
     assert writes == []
+
+
+@pytest.mark.parametrize(('kind', 'pending_history'), [('movie', False), ('episode', True)])
+def test_exclude_protects_the_replacement_of_a_selected_provider_subtitle(
+        client, arr_library, writes, isolated_jobs, tmp_path, monkeypatch, kind, pending_history):
+    from media_sources import indexer, repository
+    from subtitles import upload
+
+    source = _item(arr_library, tmp_path, kind)
+    other = _item(arr_library, tmp_path, 'movie', folder='Different item')
+    subtitle = Path(source.path).with_suffix('.en.srt')
+    subtitle.write_bytes(pipeline.CONTENT)
+    other_subtitle = Path(other.path).with_suffix('.en.srt')
+    other_subtitle.write_bytes(pipeline.CONTENT)
+    indexer.index_item(source.item_id)
+    acquired = _record_provider_sidecar(arr_library, source, subtitle, 'fixture', 'ours')
+    foreign = _record_provider_sidecar(arr_library, other, other_subtitle, 'fixture', 'theirs')
+    url = f'/api/sources/items/{source.item_id}'
+    assert acquired == _history_id(client, url)
+    evidence = {'subtitles_path': str(subtitle), 'language': 'en', 'provider': 'fixture', 'subs_id': 'ours',
+                'history_id': acquired}
+    for wrong_evidence in ({'history_id': foreign}, {'provider': 'wrong'}, {'subs_id': 'theirs'}):
+        assert client.post(f'{url}/blacklist', headers=HEADERS, json=evidence | wrong_evidence).status_code == 409
+        assert subtitle.read_bytes() == pipeline.CONTENT
+
+    new_subtitle = pipeline.CONTENT.replace(b'Downloaded', b'Uploaded replacement')
+    response = client.post(f'{url}/subtitles', headers=HEADERS, data={
+        'file': (BytesIO(new_subtitle), 'edition.srt'), 'language': 'en',
+    })
+    assert response.status_code == 202
+    job = isolated_jobs._reserve_next_job()
+
+    if pending_history:
+        write_finished, record_history = Event(), Event()
+        finish = upload._finish_source_upload
+
+        def pause_before_history(*args, **kwargs):
+            write_finished.set()
+            assert record_history.wait(10)
+            return finish(*args, **kwargs)
+
+        monkeypatch.setattr(upload, '_finish_source_upload', pause_before_history)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            running = executor.submit(isolated_jobs._run_job, job)
+            try:
+                assert write_finished.wait(10), job.error
+                assert subtitle.read_bytes() == new_subtitle
+                assert acquired == _history_id(client, url)
+                response = client.post(f'{url}/blacklist', headers=HEADERS, json=evidence)
+            finally:
+                record_history.set()
+            assert running.result(timeout=10), job.error
+    else:
+        assert isolated_jobs._run_job(job), job.error
+        response = client.post(f'{url}/blacklist', headers=HEADERS, json=evidence)
+
+    assert response.status_code == 409
+    assert subtitle.read_bytes() == new_subtitle
+    assert other_subtitle.read_bytes() == pipeline.CONTENT
+    assert arr_library.scalar(sa.select(sa.func.count()).select_from(repository.Blacklist)) == 0
+    assert not any(event.operation == 'delete' for event in writes)
 
 
 @pytest.mark.parametrize('folder_mode', ['current', 'relative'])
@@ -934,6 +1023,7 @@ def test_postgres_release_exclusion_orders_writes_across_different_items(
 
     payload, release = _search_for_download(client, monkeypatch, downloading)
     excluded_release = release if same_release else f'{release}-other'
+    acquired = _record_provider_sidecar(arr_library, excluding, exclude_path, payload['provider'], excluded_release)
     monkeypatch.setattr(manual, 'download_subtitles', lambda subtitles, pool: None)
     response = client.post(f'/api/sources/items/{downloading.item_id}/manual', headers=HEADERS, json=payload)
     job = isolated_jobs._reserve_next_job()
@@ -958,7 +1048,7 @@ def test_postgres_release_exclusion_orders_writes_across_different_items(
     def exclude():
         return exclusion_client.post(f'/api/sources/items/{excluding.item_id}/blacklist', headers=HEADERS, json={
             'subtitles_path': str(exclude_path), 'language': 'en', 'provider': payload['provider'],
-            'subs_id': excluded_release,
+            'subs_id': excluded_release, 'history_id': acquired,
         })
 
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -1003,3 +1093,310 @@ def test_postgres_release_exclusion_orders_writes_across_different_items(
     row = arr_library.execute(sa.select(repository.Blacklist)).one()
     assert (row.item_id, row.subs_id) == (excluding.item_id, excluded_release)
     assert [event.operation for event in writes] == (['download', 'delete'] if same_release else ['delete', 'download'])
+
+
+@pytest.mark.parametrize('kind', ['movie', 'episode'])
+def test_provider_history_recorded_after_a_source_editor_save_cannot_claim_the_edited_file(
+        client, arr_library, writes, isolated_jobs, tmp_path, monkeypatch, kind):
+    from media_sources import repository
+    from media_sources.subtitle_tools import SOURCE_SUBTITLE_EDITED_ACTION
+    from subtitles import manual
+    from subtitles.tools.subsync_engines import regular_subtitle_version
+
+    source = _item(arr_library, tmp_path, kind)
+    payload, release = _search_for_download(client, monkeypatch, source)
+    monkeypatch.setattr(manual, 'download_subtitles', lambda subtitles, pool: None)
+    subtitle = Path(source.path).with_suffix('.en.srt')
+    edited = pipeline.CONTENT.replace(b'Downloaded', b'Editor saved this cue')
+    url = f'/api/sources/items/{source.item_id}'
+    download = manual.manual_download_subtitle
+    editor_saves = []
+    provider_versions = []
+
+    def edit_after_provider_publication(*args, **kwargs):
+        result = download(*args, **kwargs)
+        assert result is not None
+        assert subtitle.read_bytes() == pipeline.CONTENT
+        provider_versions.append(list(regular_subtitle_version(subtitle)))
+        assert arr_library.scalar(sa.select(sa.func.count()).select_from(repository.History)) == 0
+        opened = client.get(f'{url}/subtitles/en/content', headers=HEADERS)
+        assert opened.status_code == 200 and opened.json['content'] == pipeline.CONTENT.decode()
+        saved = client.put(f'{url}/subtitles/en/content',
+                           headers={**HEADERS, 'If-Match': opened.headers['ETag']},
+                           json={'content': edited.decode()})
+        assert saved.status_code == 204
+        editor_saves.append(saved.status_code)
+        return result
+
+    monkeypatch.setattr(manual, 'manual_download_subtitle', edit_after_provider_publication)
+    response = client.post(f'{url}/manual', headers=HEADERS, json=payload)
+    assert response.status_code == 202
+    job = isolated_jobs._reserve_next_job()
+    assert job.job_id == response.json['job_id']
+    assert isolated_jobs._run_job(job), job.error
+    assert editor_saves == [204]
+    rows = arr_library.execute(sa.select(repository.History).order_by(repository.History.c.id)).all()
+    assert [row.action for row in rows] == [SOURCE_SUBTITLE_EDITED_ACTION, 2]
+    acquired = rows[-1]
+    assert acquired.timestamp >= rows[0].timestamp
+    assert acquired.published_file_version == provider_versions[0]
+    assert acquired.published_file_version != list(regular_subtitle_version(subtitle))
+    assert subtitle.read_bytes() == edited
+    evidence = {'subtitles_path': str(subtitle), 'language': 'en', 'provider': payload['provider'],
+                'subs_id': release, 'history_id': acquired.id}
+
+    refused = client.post(f'{url}/blacklist', headers=HEADERS, json=evidence)
+    assert refused.status_code == 409, refused.get_data(as_text=True)
+    assert refused.json['code'] == 'source_release_changed'
+    assert subtitle.read_bytes() == edited
+    assert arr_library.scalar(sa.select(sa.func.count()).select_from(repository.Blacklist)) == 0
+    assert not any(event.operation == 'delete' for event in writes)
+
+    excluded = client.post(f'{url}/blacklist', headers=HEADERS, json={
+        'delete_file': False, 'provider': payload['provider'], 'subs_id': release, 'history_id': acquired.id,
+    })
+    assert excluded.status_code == 204
+    assert subtitle.read_bytes() == edited
+    (blacklisted,) = arr_library.execute(sa.select(repository.Blacklist)).all()
+    assert (blacklisted.item_id, blacklisted.provider, blacklisted.subs_id) == (
+        source.item_id, payload['provider'], release)
+    assert [row.action for row in arr_library.execute(
+        sa.select(repository.History).order_by(repository.History.c.id))] == [SOURCE_SUBTITLE_EDITED_ACTION, 2]
+    assert not any(event.operation == 'delete' for event in writes)
+
+
+def _inline_source_sync(monkeypatch, source, jobs, content):
+    from app.config import settings
+    from subtitles import processing, sync
+    from subtitles.tools import subsyncer
+
+    monkeypatch.setattr(processing, '_defaul_sync_checker', lambda subtitle: True)
+    monkeypatch.setattr(settings.general, 'use_postprocessing', False)
+    monkeypatch.setattr(settings.subsync, 'use_subsync', True)
+    monkeypatch.setattr(settings.subsync, 'use_subsync_threshold', False)
+    monkeypatch.setattr(settings.subsync, 'use_subsync_movie_threshold', False)
+    monkeypatch.setattr(settings.subsync, 'enabled_engines', ['alass'])
+    monkeypatch.setattr(settings.subsync, 'output_mode', 'overwrite')
+    monkeypatch.setattr(settings.subsync, 'debug', False)
+    monkeypatch.setattr(sync, 'jobs_queue', jobs)
+    calls = []
+
+    def align(self, engine, output_path, video_path, no_fix_framerate):
+        assert video_path == source.path
+        calls.append((engine, Path(self.srtin).read_bytes()))
+        output_path.write_bytes(content)
+        return {'offset_seconds': 0.25, 'framerate_scale_factor': 1.0, 'quality_of_fit': 0.9}
+
+    monkeypatch.setattr(subsyncer.SubSyncer, '_run_external_engine', align)
+    return calls
+
+
+@pytest.mark.parametrize('kind', ['movie', 'episode'])
+def test_manual_download_inline_sync_records_its_publication_for_delete_and_exclude(
+        client, arr_library, writes, isolated_jobs, tmp_path, monkeypatch, kind):
+    from media_sources import repository
+    from subtitles import manual
+    from subtitles.tools.subsync_engines import regular_subtitle_version
+
+    source = _item(arr_library, tmp_path, kind)
+    subtitle = Path(source.path).with_suffix('.en.srt')
+    synced = pipeline.CONTENT.replace(b'Downloaded', b'Synchronized acquisition')
+    engines = _inline_source_sync(monkeypatch, source, isolated_jobs, synced)
+    payload, release = _search_for_download(client, monkeypatch, source)
+    monkeypatch.setattr(manual, 'download_subtitles', lambda subtitles, pool: None)
+    url = f'/api/sources/items/{source.item_id}'
+
+    response = client.post(f'{url}/manual', headers=HEADERS, json=payload)
+    assert response.status_code == 202
+    job = isolated_jobs._reserve_next_job()
+    assert job.job_id == response.json['job_id']
+    assert isolated_jobs._run_job(job), job.error
+    assert engines == [('alass', pipeline.CONTENT)]
+    assert subtitle.read_bytes() == synced
+    (acquired,) = arr_library.execute(sa.select(repository.History).where(repository.History.c.action == 2)).all()
+    assert acquired.published_file_version == list(regular_subtitle_version(subtitle))
+
+    excluded = client.post(f'{url}/blacklist', headers=HEADERS, json={
+        'subtitles_path': str(subtitle), 'language': 'en', 'provider': payload['provider'],
+        'subs_id': release, 'history_id': acquired.id,
+    })
+    assert excluded.status_code == 204, excluded.get_data(as_text=True)
+    assert not subtitle.exists()
+    (blacklisted,) = arr_library.execute(sa.select(repository.Blacklist)).all()
+    assert (blacklisted.item_id, blacklisted.provider, blacklisted.subs_id) == (
+        source.item_id, payload['provider'], release)
+    assert [event.operation for event in writes].count('delete') == 1
+
+
+@pytest.mark.parametrize('kind', ['movie', 'episode'])
+@pytest.mark.parametrize('replacement', ['before_processing', 'after_sync'])
+def test_editor_save_between_manual_publication_and_inline_processing_keeps_user_bytes(
+        client, arr_library, writes, isolated_jobs, tmp_path, monkeypatch, kind, replacement):
+    from media_sources import indexer, repository
+    from media_sources.subtitle_tools import SOURCE_SUBTITLE_EDITED_ACTION
+    from subtitles import manual, sync
+    from subtitles.tools.subsync_engines import regular_subtitle_version
+
+    source = _item(arr_library, tmp_path, kind)
+    subtitle = Path(source.path).with_suffix('.en.srt')
+    synced = pipeline.CONTENT.replace(b'Downloaded', b'Synchronized acquisition')
+    edited = pipeline.CONTENT.replace(b'Downloaded', b'User saved this cue while acquiring')
+    engines = _inline_source_sync(monkeypatch, source, isolated_jobs, synced)
+    payload, release = _search_for_download(client, monkeypatch, source)
+    monkeypatch.setattr(manual, 'download_subtitles', lambda subtitles, pool: None)
+    url = f'/api/sources/items/{source.item_id}'
+    process = manual.process_subtitle
+    synchronize = sync.sync_subtitles
+    published_versions = []
+
+    def edit_published_subtitle(expected):
+        assert subtitle.read_bytes() == expected
+        published_versions.append(list(regular_subtitle_version(subtitle)))
+        indexer.index_item(source.item_id)
+        opened = client.get(f'{url}/subtitles/en/content', headers=HEADERS)
+        assert opened.status_code == 200 and opened.json['content'] == expected.decode()
+        saved = client.put(f'{url}/subtitles/en/content',
+                           headers={**HEADERS, 'If-Match': opened.headers['ETag']},
+                           json={'content': edited.decode()})
+        assert saved.status_code == 204
+        assert subtitle.read_bytes() == edited
+
+    def edit_before_processing(*args, **kwargs):
+        assert subtitle.read_bytes() == pipeline.CONTENT
+        assert arr_library.scalar(sa.select(sa.func.count()).select_from(repository.History)) == 0
+        if replacement == 'before_processing':
+            edit_published_subtitle(pipeline.CONTENT)
+        return process(*args, **kwargs)
+
+    def edit_after_sync(*args, **kwargs):
+        result = synchronize(*args, **kwargs)
+        assert result is True
+        edit_published_subtitle(synced)
+        return result
+
+    monkeypatch.setattr(manual, 'process_subtitle', edit_before_processing)
+    if replacement == 'after_sync':
+        monkeypatch.setattr(sync, 'sync_subtitles', edit_after_sync)
+    response = client.post(f'{url}/manual', headers=HEADERS, json=payload)
+    assert response.status_code == 202
+    job = isolated_jobs._reserve_next_job()
+    assert job.job_id == response.json['job_id']
+    assert isolated_jobs._run_job(job), job.error
+    assert len(published_versions) == 1
+    assert engines == ([('alass', pipeline.CONTENT)] if replacement == 'after_sync' else [])
+    assert subtitle.read_bytes() == edited
+    rows = arr_library.execute(sa.select(repository.History).order_by(repository.History.c.id)).all()
+    assert [row.action for row in rows] == ([5] if replacement == 'after_sync' else []) + [
+        SOURCE_SUBTITLE_EDITED_ACTION, 2]
+    acquired = rows[-1]
+    assert acquired.published_file_version == published_versions[0]
+    assert acquired.published_file_version != list(regular_subtitle_version(subtitle))
+    evidence = {'subtitles_path': str(subtitle), 'language': 'en', 'provider': payload['provider'],
+                'subs_id': release, 'history_id': acquired.id}
+    refused = client.post(f'{url}/blacklist', headers=HEADERS, json=evidence)
+    assert refused.status_code == 409
+    assert refused.json['code'] == 'source_release_changed'
+    assert subtitle.read_bytes() == edited
+    assert arr_library.scalar(sa.select(sa.func.count()).select_from(repository.Blacklist)) == 0
+    assert not any(event.operation == 'delete' for event in writes)
+
+    excluded = client.post(f'{url}/blacklist', headers=HEADERS, json=evidence | {'delete_file': False})
+    assert excluded.status_code == 204
+    assert subtitle.read_bytes() == edited
+    assert arr_library.scalar(sa.select(sa.func.count()).select_from(repository.Blacklist)) == 1
+    assert not any(event.operation == 'delete' for event in writes)
+
+
+@pytest.mark.parametrize('changes_bytes', [False, True], ids=['unchanged-bytes', 'changed-bytes'])
+def test_manual_download_custom_command_retains_exclusion_without_claiming_file_ownership(
+        client, arr_library, writes, isolated_jobs, tmp_path, monkeypatch, changes_bytes):
+    from app.config import settings
+    from media_sources import repository
+    from subtitles import manual, post_processing
+
+    source = _item(arr_library, tmp_path, 'movie')
+    subtitle = Path(source.path).with_suffix('.en.srt')
+    processed = pipeline.CONTENT.replace(b'Downloaded', b'Custom command output') if changes_bytes else pipeline.CONTENT
+    payload, release = _search_for_download(client, monkeypatch, source)
+    monkeypatch.setattr(manual, 'download_subtitles', lambda subtitles, pool: None)
+    monkeypatch.setattr(settings.general, 'use_postprocessing', True)
+    monkeypatch.setattr(settings.general, 'postprocessing_cmd', 'fixture-command {{subtitles}}')
+    monkeypatch.setattr(settings.general, 'use_postprocessing_threshold_movie', False)
+    monkeypatch.setattr(settings.general, 'chmod_enabled', True)
+    monkeypatch.setattr(settings.general, 'chmod', '0640')
+    commands = []
+
+    def command(command, path):
+        assert path == source.path
+        assert command == ['fixture-command', str(subtitle)]
+        assert subtitle.read_bytes() == pipeline.CONTENT
+        commands.append(command)
+        if changes_bytes:
+            subtitle.write_bytes(processed)
+
+    monkeypatch.setattr(post_processing, '_postprocessing_locked', command)
+    url = f'/api/sources/items/{source.item_id}'
+    response = client.post(f'{url}/manual', headers=HEADERS, json=payload)
+    assert response.status_code == 202
+    job = isolated_jobs._reserve_next_job()
+    assert job.job_id == response.json['job_id']
+    assert isolated_jobs._run_job(job), job.error
+    assert len(commands) == 1 and commands[0][0] == 'fixture-command'
+    assert subtitle.read_bytes() == processed
+    (acquired,) = arr_library.execute(sa.select(repository.History)).all()
+    assert acquired.published_file_version is None
+    evidence = {'subtitles_path': str(subtitle), 'language': 'en', 'provider': payload['provider'],
+                'subs_id': release, 'history_id': acquired.id}
+    refused = client.post(f'{url}/blacklist', headers=HEADERS, json=evidence)
+    assert refused.status_code == 409
+    assert refused.json['code'] == 'source_release_changed'
+    assert subtitle.read_bytes() == processed
+
+    excluded = client.post(f'{url}/blacklist', headers=HEADERS, json=evidence | {'delete_file': False})
+    assert excluded.status_code == 204
+    assert subtitle.read_bytes() == processed
+    (blacklisted,) = arr_library.execute(sa.select(repository.Blacklist)).all()
+    assert (blacklisted.item_id, blacklisted.provider, blacklisted.subs_id) == (
+        source.item_id, payload['provider'], release)
+    assert not any(event.operation == 'delete' for event in writes)
+
+
+def test_legacy_release_exclusion_requires_matching_history_and_keeps_the_current_file(
+        client, arr_library, writes, tmp_path):
+    from media_sources import indexer, repository
+
+    source = _item(arr_library, tmp_path, 'movie')
+    other = _item(arr_library, tmp_path, 'movie', folder='Different item')
+    subtitle = Path(source.path).with_suffix('.en.srt')
+    other_subtitle = Path(other.path).with_suffix('.en.srt')
+    subtitle.write_bytes(pipeline.CONTENT)
+    other_subtitle.write_bytes(pipeline.CONTENT)
+    indexer.index_item(source.item_id)
+    acquired = _record_provider_sidecar(arr_library, source, subtitle, 'fixture', 'ours', publication_proof=False)
+    foreign = _record_provider_sidecar(arr_library, other, other_subtitle, 'fixture', 'theirs')
+    url = f'/api/sources/items/{source.item_id}/blacklist'
+    evidence = {'subtitles_path': str(subtitle), 'language': 'en', 'provider': 'fixture', 'subs_id': 'ours',
+                'history_id': acquired}
+
+    refused = client.post(url, headers=HEADERS, json=evidence)
+    assert refused.status_code == 409
+    assert refused.json['code'] == 'source_release_changed'
+    assert subtitle.read_bytes() == pipeline.CONTENT
+    for changed in ({'history_id': foreign}, {'provider': 'wrong'}, {'subs_id': 'theirs'}):
+        rejected = client.post(url, headers=HEADERS, json=evidence | {'delete_file': False} | changed)
+        assert rejected.status_code == 409
+        assert subtitle.read_bytes() == pipeline.CONTENT
+        assert arr_library.scalar(sa.select(sa.func.count()).select_from(repository.Blacklist)) == 0
+
+    excluded = client.post(url, headers=HEADERS, json=evidence | {'delete_file': False, 'language': 'de'})
+    assert excluded.status_code == 204
+    assert subtitle.read_bytes() == other_subtitle.read_bytes() == pipeline.CONTENT
+    (blacklisted,) = arr_library.execute(sa.select(repository.Blacklist)).all()
+    assert (blacklisted.item_id, blacklisted.provider, blacklisted.subs_id, blacklisted.language) == (
+        source.item_id, 'fixture', 'ours', 'en')
+    repeated = client.post(url, headers=HEADERS, json=evidence | {'delete_file': False})
+    assert repeated.status_code == 204
+    assert arr_library.scalar(sa.select(sa.func.count()).select_from(repository.Blacklist)) == 1
+    assert subtitle.read_bytes() == pipeline.CONTENT
+    assert list(arr_library.scalars(sa.select(repository.History.c.action))) == [2, 2]
+    assert not any(event.operation == 'delete' for event in writes)

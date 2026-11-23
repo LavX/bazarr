@@ -364,6 +364,56 @@ declare namespace History {
       episode_number: string;
     };
 
+  type SourceOwner = {
+    origin: "source";
+    source_key: MediaSourceKey;
+    source_id: number | null;
+    source_name: string | null;
+    source_kind: Wanted.SourceRow["source_kind"] | null;
+  };
+
+  type OriginalEvent = {
+    origin: "arr" | "source";
+    source_key: MediaSourceKey | null;
+    history_id: number;
+    timestamp_iso: string | null;
+    action: number;
+    provider: string | null;
+    description: string | null;
+  };
+
+  type UpgradeLink = {
+    upgradedFromId?: number | null;
+    original_id?: number | null;
+    original?: OriginalEvent | null;
+  };
+
+  type SourceRow = Omit<Base, "monitored" | "description" | "subtitles_path"> &
+    SourceOwner &
+    UpgradeLink & {
+      id: number | null;
+      item_id: number | null;
+      item_title: string | null;
+      group_title: string | null;
+      video_path: string | null;
+      description: string | null;
+      subtitles_path: string | null;
+      history_id: number;
+    };
+
+  type MovieRow = (Movie & ArrRowOwner & UpgradeLink) | SourceRow;
+  type EpisodeRow =
+    | (Episode & ArrRowOwner & UpgradeLink)
+    | (SourceRow & { episode_number: string | null });
+
+  type PageOptions = {
+    includeSources?: boolean;
+    sourceKeys?: MediaSourceKey[];
+  };
+
+  type Range = Parameter.Range & { includeEmbedded?: boolean } & PageOptions;
+  type Page<T> = DataWrapperWithTotal<T> & { source_keys?: MediaSourceKey[] };
+
   type StatItem = {
     count: number;
     date: string;
@@ -373,6 +423,7 @@ declare namespace History {
     movies: StatItem[];
     series: StatItem[];
     sports?: StatItem[];
+    sources?: StatItem[];
   };
 
   type MetricsTotals = {
@@ -380,6 +431,7 @@ declare namespace History {
     series: number;
     movies: number;
     sports: number;
+    sources?: number;
     dailyAverage: number;
     /** Local calendar date of the busiest day, or null when nothing matched. */
     peakDate: string | null;
@@ -599,7 +651,18 @@ type ItemSearchResult = Partial<SeriesIdType> &
     /** Present on a sports league. A league has a sport, not a year. */
     sportarrLeagueId?: number;
     sport?: string | null;
-  };
+  } & (
+    | { origin?: "arr"; source_kind?: never }
+    | {
+        origin: "source";
+        source_kind: "show" | "movie" | "league";
+        id: number;
+        arr_instance_id?: never;
+        sonarrSeriesId?: never;
+        radarrId?: never;
+        sportarrLeagueId?: never;
+      }
+  );
 
 type BackendError = {
   code: number;
@@ -610,6 +673,7 @@ declare namespace Api {
   interface CombineRequest {
     languages?: string[];
     format?: "srt" | "ass";
+    inputs?: { path: string; language: string }[];
   }
 
   interface CombineResult {

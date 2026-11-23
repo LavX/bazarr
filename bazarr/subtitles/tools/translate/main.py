@@ -104,8 +104,9 @@ def _source_retry_scope(source, source_srt_file, source_tool=None, from_lang=Non
     identity = _source_translation_identity(source, source_srt_file)
     if source_tool is not None:
         return 'source-editor', f"{from_lang}:{source_tool.sidecar.language}:{identity}"
-    namespace = 'source-wanted' if source.wanted_file_stamp is not None else 'source'
-    return namespace, identity
+    if source.wanted_file_stamp is not None:
+        return 'source-wanted', identity
+    return 'source', identity
 
 
 def _job_source_key(video_path, source_srt_file, embedded_source, source=None, source_video_version=None,
@@ -113,12 +114,12 @@ def _job_source_key(video_path, source_srt_file, embedded_source, source=None, s
     """What the runtime keys a translation job by as its source: the file, or the embedded track it is read from."""
     if source is not None:
         namespace, identity = _source_retry_scope(source, source_srt_file, source_tool, from_lang)
-        if source_tool is not None:
+        if namespace == 'source-wanted':
+            # The retry must retain the admitted Wanted file and its fallback rules.
+            namespace += ':' + ':'.join(str(value) for value in source.wanted_file_stamp)
+        elif source_tool is not None:
             sidecar = ",".join(map(str, source_tool.sidecar.version))
             namespace += f":sidecar:{sidecar}"
-        if source.wanted_file_stamp is not None:
-            # Wanted jobs must retain their publication and fallback rules when the same subtitle is queued manually.
-            namespace += ':' + ':'.join(str(value) for value in source.wanted_file_stamp)
         if source_video_version is not None:
             recording = ",".join(map(str, source_video_version))
             namespace += f":video:{recording}"

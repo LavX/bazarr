@@ -3,6 +3,7 @@
 
 import os
 import sys
+import tempfile
 import logging
 from copy import deepcopy
 from functools import partial
@@ -10,30 +11,37 @@ from media_servers.events import publication_callback
 from arr_instances.resolution import scoped
 import subliminal
 import ast
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from subzero.language import Language
 from subliminal_patch.core import save_subtitles
-from subtitles.tools.subsync_engines import (SubtitleDestinationChanged, subtitle_write_locks,
-                                             regular_subtitle_version, subtitle_mutation, subtitle_source_version,
-                                             sync_output_owner_is_unique, write_subtitle_file)
+from subtitles.tools.subsync_engines import (
+    SubtitleDestinationChanged, SubtitleSourceChanged, _report_subtitle_publication,
+    plan_sync_output_cleanup, regular_subtitle_version, subtitle_mutation,
+    subtitle_source_version, subtitle_write_locks, sync_output_owner_is_unique, write_subtitle_file,
+)
 from subliminal_patch.core_persistent import download_best_subtitles
 
 from app.config import settings
 from app.database import TableEpisodes, TableMovies, database, select, get_profiles_list
-from app.jobs_queue import JobCancelled
+from app.jobs_queue import JobCancelled, JobFailed
 from utilities.path_mappings import path_mappings
-from utilities.helper import get_target_folder, force_unicode
+from utilities.helper import force_unicode, get_subtitle_destination_folder, get_target_folder
 from languages.get_languages import alpha3_from_alpha2
 
 from .mismatch import clear_mismatch_for_video, report_release_type_mismatch
 from .pool import update_pools, _get_pool
 from .utils import get_video, _get_lang_obj, _get_scores
-from .processing import process_subtitle
+from .processing import describe_subtitle_download, process_subtitle
 
 
 class SourceMissingLanguagesUnavailable(OSError):
     """The source publication cannot verify whether the target language is missing."""
+
+
+class SourceUpgradeHistoryFailed(JobFailed):
+    """An upgrade lost the transaction needed to record its replacement."""
 
 
 @update_pools
@@ -41,7 +49,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                        forced_minimum_score=None, is_upgrade=False, check_if_still_required=False,
                        previous_subtitles_to_delete=None, job_id=None, fallback_allowed=False,
                        arr_instance_id=None, source=None, auto_translate=True, source_wanted_stamp=None,
-                       source_wanted_deferred=None):
+                       source_upgrade=None, source_wanted_deferred=None):
     if not languages:
         return None
 
@@ -199,7 +207,15 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                             subtitle_formats.add(s.format)
 
                         try:
-                            fld = get_target_folder(path)
+                            destination_setting = (
+                                _source_subtitle_destination_setting() if source is not None else None
+                            )
+                            if destination_setting is None:
+                                fld = get_target_folder(path)
+                                single = settings.general.single_language
+                            else:
+                                subfolder, custom_folder, single = destination_setting
+                                fld = get_target_folder(path, destination_setting=(subfolder, custom_folder))
                             chmod = int(settings.general.chmod, 8) if not sys.platform.startswith(
                                 'win') and settings.general.chmod_enabled else None
                             publish = publication_callback(publication_type, path, 'download', arr_instance_id,
@@ -208,35 +224,36 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                       previous_subtitles_to_delete or path):
                                 written_paths = []
                                 published_versions = {}
-                                writer_options = {'write_subtitle': partial(
-                                    write_subtitle_file, path, written_paths=written_paths, on_publish=publish)}
+                                writer = partial(write_subtitle_file, path, written_paths=written_paths,
+                                                 on_publish=publish)
+                                writer_arg = 'write_subtitle'
+                                upgrade_history = {}
                                 owner_kwargs = {}
                                 if source is not None:
                                     writer = partial(_write_source_download, path, source=source,
                                                      language=source_language, recheck_missing=check_if_still_required,
                                                      is_upgrade=is_upgrade, written_paths=written_paths,
                                                      on_publish=publish, wanted_stamp=source_wanted_stamp,
-                                                     wanted_profile=wanted_profile, video_version=video_version,
+                                                     wanted_profile=wanted_profile, upgrade=source_upgrade,
+                                                     video_version=video_version,
                                                      published_versions=published_versions, mode=chmod or None,
-                                                     wanted_deferred=source_wanted_deferred)
-
-                                    def writer_for(subtitle):
-                                        return partial(writer, release=(source.kind, subtitle.provider_name, subtitle.id))
-
-                                    writer_options = {'write_subtitle_for': writer_for}
-                                    if is_upgrade:
+                                                     destination_setting=destination_setting,
+                                                     wanted_deferred=source_wanted_deferred,
+                                                     upgrade_history=upgrade_history, max_score=max_score)
+                                    writer_arg = 'write_selected_subtitle'
+                                    if is_upgrade and source_upgrade is None:
                                         from media_sources.indexer import SourcePublicationOwnerIndex
 
                                         owner_kwargs['ownership_index'] = SourcePublicationOwnerIndex()
                                 saved_subtitles = save_subtitles(video.original_path, subtitles,
-                                                                 single=settings.general.single_language,
+                                                                 single=single,
                                                                  tags=None,  # fixme
                                                                  directory=fld,
                                                                  chmod=chmod if source is None else None,
                                                                  formats=subtitle_formats,
                                                                  path_decoder=force_unicode,
-                                                                 **writer_options)
-                                if is_upgrade and previous_subtitles_to_delete and written_paths and (
+                                                                 **{writer_arg: writer})
+                                if is_upgrade and source_upgrade is None and previous_subtitles_to_delete and written_paths and (
                                         os.path.normcase(os.path.realpath(previous_subtitles_to_delete)) not in
                                         {os.path.normcase(os.path.realpath(written)) for written in written_paths}):
                                     try:
@@ -248,9 +265,8 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                           previous_subtitles_to_delete)
                                 saved_subtitles = [saved for saved in saved_subtitles if saved.storage_path in written_paths]
 
-                        except SourceMissingLanguagesUnavailable:
-                            # The source job must fail rather than report a completed search
-                            # when its final missing-language check could not be performed.
+                        except (SourceMissingLanguagesUnavailable, SourceUpgradeHistoryFailed):
+                            # Unverified source admission or an unavailable History write must fail the job.
                             raise
                         except Exception as e:
                             logging.exception(
@@ -281,10 +297,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                          arr_instance_id=arr_instance_id)
                             languages_that_landed = []
                             for subtitle in saved_subtitles:
-                                if "hash" in subtitle.matches:
-                                    # make matches set cleaner for history purpose when hash matches
-                                    subtitle.matches = {match for match in subtitle.matches
-                                                        if match in ("hash", "hearing_impaired")}
+                                _retain_hash_match_fields(subtitle)
                                 processed_subtitle = process_subtitle(subtitle=subtitle, media_type=media_type,
                                                                       audio_language=audio_language,
                                                                       is_upgrade=is_upgrade, is_manual=False,
@@ -295,6 +308,9 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                                           'published_file_version': published_versions.get(
                                                                               subtitle.storage_path),
                                                                       }),
+                                                                      **({'source_upgrade_history_id':
+                                                                          upgrade_history[subtitle.storage_path]}
+                                                                         if source_upgrade is not None else {}),
                                                                       **({} if auto_translate else {'auto_translate': False}))
                                 if not processed_subtitle:
                                     logging.debug(f"BAZARR unable to process this subtitles: {subtitle}")  # noqa: G004
@@ -337,6 +353,11 @@ def _get_language_obj(languages):
     return language_set
 
 
+def _retain_hash_match_fields(subtitle):
+    if "hash" in subtitle.matches:
+        subtitle.matches = {match for match in subtitle.matches if match in ("hash", "hearing_impaired")}
+
+
 def _wanted_source_can_publish(source, language, stamp, profile, *, target=None):
     """Recheck the item and destination after the provider, under the subtitle write lock."""
     from media_sources import repository
@@ -373,21 +394,126 @@ def check_missing_languages_source(source, *, stored=False, external_subtitles=N
     return _get_language_obj(languages=candidates)
 
 
+def _restore_upgrade_file(backup, path):
+    from subtitles.new_subtitle import _restore_backup
+
+    try:
+        if not _restore_backup(backup, path):
+            logging.error('BAZARR could not restore %s because the path is occupied. Kept %s', path, backup)
+    except OSError:
+        logging.exception('BAZARR could not restore %s from %s', path, backup)
+
+
+@contextmanager
+def _preserve_source_subtitle(path, expected_version, *, retire, keep_backup):
+    """Back up the old bytes until the transaction commits."""
+    from subtitles.new_subtitle import _backup_for_replacement, _discard
+
+    try:
+        backup = _backup_for_replacement(path, expected_version=expected_version)
+    except (OSError, SubtitleSourceChanged) as error:
+        raise SubtitleDestinationChanged(f'Unable to back up the previous source subtitle: {error}') from error
+    if backup is None:
+        raise SubtitleDestinationChanged('The previous subtitle disappeared during publication')
+
+    try:
+        if regular_subtitle_version(path) != expected_version:
+            raise SubtitleDestinationChanged('The previous subtitle changed during publication')
+        if retire:
+            os.remove(path)
+    except OSError as error:
+        _discard(backup)
+        raise SubtitleDestinationChanged(f'Unable to retire the previous source subtitle: {error}') from error
+    except BaseException:
+        _discard(backup)
+        raise
+
+    try:
+        yield
+    except BaseException:
+        if regular_subtitle_version(path) == expected_version:
+            _discard(backup)
+        else:
+            _restore_upgrade_file(backup, path)
+        raise
+    else:
+        if keep_backup():
+            logging.warning('BAZARR retained the previous source subtitle at %s for History recovery', backup)
+        else:
+            _discard(backup)
+
+
+@contextmanager
+def _quarantine_upgrade_output(path, expected_version):
+    """Keep a generated sibling recoverable until its replacement commits."""
+    if regular_subtitle_version(path) != expected_version:
+        raise SubtitleDestinationChanged('A generated subtitle changed during publication')
+    fd, backup = tempfile.mkstemp(prefix=f'.bazarr-sync-obsolete-{path.name[:40]}-',
+                                 suffix='.bak', dir=path.parent)
+    os.close(fd)
+    try:
+        os.replace(path, backup)
+    except BaseException:
+        os.unlink(backup)
+        raise
+    try:
+        yield
+    except BaseException:
+        _restore_upgrade_file(backup, path)
+        raise
+
+
+def _source_subtitle_destination_setting():
+    return settings.general.subfolder, get_subtitle_destination_folder(), settings.general.single_language
+
+
 def _write_source_download(video_path, destination, content, *, source, language, recheck_missing, is_upgrade,
-                           written_paths, on_publish, wanted_stamp=None, wanted_profile=None, video_version=None,
-                           published_versions=None, mode=None, release=None, wanted_deferred=None):
+                           written_paths, on_publish, wanted_stamp=None, wanted_profile=None, upgrade=None,
+                           video_version=None, destination_setting=None, published_versions=None, mode=None,
+                           selected_subtitle=None, wanted_deferred=None, upgrade_history=None, max_score=None):
     """Publish the actual provider-selected file only while its destination is still eligible."""
-    from media_sources.history import get_blacklist_source
+    from media_sources import repository
     from media_sources.indexer import SourcePublicationBusy, SourcePublicationOwnerIndex
     from media_sources.translation import prepare_source_sidecars
+    from media_sources.wanted import arr_claim_blocks_wanted
 
     ownership_index = SourcePublicationOwnerIndex()
+    old_path = upgrade.subtitles_path if upgrade is not None else None
+    upgrade_history_id = None
+    upgrade_file_version = None
+    upgrade_commit_uncertain = False
+
+    def record_upgrade_version(version):
+        nonlocal upgrade_file_version
+        upgrade_file_version = version
+
+    same_destination = old_path is not None and os.path.normcase(os.path.realpath(old_path)) == (
+        os.path.normcase(os.path.realpath(destination)))
+    remove_previous = old_path is not None and not same_destination
+    registry_destination = destination
+    if old_path is not None and os.path.dirname(old_path) != os.path.dirname(video_path):
+        registry_destination = old_path
+    release = None
+    if selected_subtitle is not None:
+        release = source.kind, str(selected_subtitle.provider_name), str(selected_subtitle.id)
 
     def prepare():
         if wanted_stamp is not None and not _wanted_source_can_publish(source, language, wanted_stamp, wanted_profile):
             raise SubtitleDestinationChanged('Wanted source eligibility changed during search')
+        if old_path is not None:
+            if arr_claim_blocks_wanted(source):
+                raise SubtitleDestinationChanged('Arr claimed the source video during the upgrade search')
+            if remove_previous and not sync_output_owner_is_unique(
+                    video_path, old_path, ownership_index=ownership_index):
+                raise SubtitleDestinationChanged('The previous subtitle does not have one media owner')
         if not sync_output_owner_is_unique(video_path, destination, ownership_index=ownership_index):
             raise SubtitleDestinationChanged('The source subtitle destination does not have one media owner')
+        if old_path is not None:
+            paths = (old_path, destination) if remove_previous else (destination,)
+            outputs = tuple(output for path in paths
+                            for output in plan_sync_output_cleanup(video_path, path, ownership_index))
+            proof = ownership_index.prepare_registered_ownership(video_path, (*paths, *(path for path, _ in outputs)))
+            return paths, outputs, proof
         if recheck_missing or wanted_stamp is not None:
             try:
                 return prepare_source_sidecars(source, ownership_index, written_paths)
@@ -399,36 +525,110 @@ def _write_source_download(video_path, destination, content, *, source, language
         return None
 
     @contextmanager
-    def publication():
-        with ownership_index.publication(
-                source, prepare, destination=destination, cleanup_outputs=True, release=release,
-                guard_registry=wanted_stamp is not None) as (current, connection, external_subtitles):
+    def check_history_commit():
+        nonlocal upgrade_commit_uncertain
+        try:
+            yield
+        except DBAPIError as error:
+            if upgrade_history_id is None:
+                raise
+            if error.connection_invalidated:
+                from media_sources.history import source_upgrade_history_committed
+
+                # The file backups are still held. Check the exact History row on a fresh connection before rollback.
+                try:
+                    committed = source_upgrade_history_committed(
+                        upgrade_history_id, upgrade.original_id, video_path, destination)
+                except SQLAlchemyError:
+                    committed = False
+                if committed:
+                    logging.info('BAZARR confirmed a source upgrade after losing the database acknowledgement')
+                    return
+                # An unconfirmed commit cannot authorize restoring a file that History may already supersede.
+                upgrade_commit_uncertain = True
+                return
+            raise SourceUpgradeHistoryFailed(
+                'Unable to commit the upgraded subtitle in History', reason='save_failed') from error
+
+    @contextmanager
+    def publication(files):
+        nonlocal upgrade_history_id
+        with (check_history_commit(),
+              ownership_index.publication(
+                  source, prepare, destination=registry_destination, cleanup_outputs=upgrade is None,
+                  release=release, native_owners=upgrade is not None,
+                  recheck_registered=wanted_stamp is not None,
+                  guard_registry=wanted_stamp is not None) as (current, connection, prepared)):
             if current is None or current.path != video_path:
                 raise SubtitleDestinationChanged('The source item moved or was removed')
             if video_version is not None and subtitle_source_version(video_path) != video_version:
                 raise SubtitleDestinationChanged('The media file changed while searching for subtitles')
-            if os.path.lexists(destination) and (not is_upgrade or regular_subtitle_version(destination) is None):
+            if destination_setting is not None and destination_setting != _source_subtitle_destination_setting():
+                raise SubtitleDestinationChanged('The subtitle destination setting changed before publication')
+            overwrite = is_upgrade if upgrade is None else same_destination
+            if os.path.lexists(destination) and (not overwrite or regular_subtitle_version(destination) is None):
                 raise SubtitleDestinationChanged('The source subtitle destination is already occupied')
-            if release is not None and (release[1], str(release[2])) in get_blacklist_source(
-                    current.kind, target=connection):
+            if release is not None and repository.is_release_blacklisted(release, connection):
                 raise SubtitleDestinationChanged('The source subtitle release has been excluded')
-            if wanted_stamp is not None:
-                if not _wanted_source_can_publish(current, language, wanted_stamp, wanted_profile, target=connection):
+            if upgrade is not None:
+                if current.profile_id != source.profile_id or not upgrade.can_publish(current, target=connection):
+                    raise SubtitleDestinationChanged('Source upgrade eligibility changed during search')
+                paths, outputs, proof = prepared
+                output_paths = tuple(path for path, _ in outputs)
+                ownership_index.require_current_ownership(video_path, (*paths, *output_paths), proof)
+                files.enter_context(subtitle_mutation(video_path, old_path, *output_paths, invalidate_outputs=False))
+                files.enter_context(_preserve_source_subtitle(
+                    old_path, upgrade.subtitle_version, retire=remove_previous,
+                    keep_backup=lambda: upgrade_commit_uncertain))
+                for output, version in outputs:
+                    files.enter_context(_quarantine_upgrade_output(output, version))
+            else:
+                if wanted_stamp is not None and not _wanted_source_can_publish(
+                        current, language, wanted_stamp, wanted_profile, target=connection):
                     raise SubtitleDestinationChanged('Wanted source eligibility changed during search')
-            if (recheck_missing or wanted_stamp is not None) and language not in check_missing_languages_source(
-                    current, external_subtitles=external_subtitles, target=connection):
-                raise SubtitleDestinationChanged('The source language is no longer missing')
+                if (recheck_missing or wanted_stamp is not None) and language not in check_missing_languages_source(
+                        current, external_subtitles=prepared, target=connection):
+                    raise SubtitleDestinationChanged('The source language is no longer missing')
             yield
+            if upgrade is not None:
+                from media_sources.history import history_log_source
+
+                upgrade_result = describe_subtitle_download(
+                    selected_subtitle, source.kind, video_path, destination, max_score, is_upgrade=True,
+                    published_file_version=upgrade_file_version)
+                try:
+                    upgrade_history_id = history_log_source(
+                        3, current, upgrade_result, upgraded_from_id=upgrade.original_id, target=connection)
+                except Exception as error:
+                    raise SourceUpgradeHistoryFailed(
+                        'Unable to record the upgraded subtitle in History', reason='save_failed') from error
 
     try:
-        version = write_subtitle_file(video_path, destination, content, written_paths=written_paths,
-                                      on_publish=on_publish, publication_guard=publication, invalidate_outputs=False,
-                                      mode=mode, capture_version=published_versions is not None)
+        with ExitStack() as files:
+            if upgrade is not None:
+                files.enter_context(subtitle_write_locks(video_path, destination, old_path))
+            version = write_subtitle_file(video_path, destination, content,
+                                          written_paths=written_paths if upgrade is None else None,
+                                          on_publish=on_publish if upgrade is None else None,
+                                          publication_guard=partial(publication, files),
+                                          rollback_new_on_guard_error=upgrade is not None, invalidate_outputs=False,
+                                          mode=mode, capture_version=published_versions is not None,
+                                          on_version=record_upgrade_version if upgrade is not None else None)
     except SubtitleDestinationChanged as error:
         if wanted_deferred is not None and isinstance(error, SourcePublicationBusy):
             wanted_deferred.add(language)
         logging.info('BAZARR skipped saving a subtitle for source item %s: %s', source.item_id, error)
         return False
+    if upgrade is not None:
+        upgrade_history[destination] = upgrade_history_id
+        written_paths.append(destination)
+        _report_subtitle_publication(on_publish, destination)
+        if remove_previous:
+            _report_subtitle_publication(on_publish, old_path)
+        if upgrade_commit_uncertain:
+            raise SourceUpgradeHistoryFailed(
+                'The subtitle was replaced, but its History commit could not be confirmed. '
+                'The previous subtitle was retained for recovery.', reason='history_unverified', retryable=False)
     if published_versions is not None:
         published_versions[destination] = version
     return True

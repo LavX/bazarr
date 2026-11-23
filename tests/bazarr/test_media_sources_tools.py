@@ -94,7 +94,10 @@ def _request(toolbox, source, subtitle, action, **extra):
 
 
 def _run(toolbox, response):
+    from api.queued_job import PROCESS_SESSION
+
     assert response.status_code == 202, response.get_data(as_text=True)
+    assert response.get_json()['session'] == PROCESS_SESSION
     job = toolbox.jobs._reserve_next_job()
     assert job.job_id == response.get_json()['job_id']
     assert toolbox.jobs._run_job(job)
@@ -111,6 +114,7 @@ def test_source_tools_write_files_history_and_index_for_each_media_kind(toolbox,
     from media_sources import repository
     from media_sources.subtitle_tools import SOURCE_SUBTITLE_EDITED_ACTION
     from subtitles.tools import subsyncer
+    from subtitles.tools.subsync_engines import engine_output_path
 
     seen = []
     monkeypatch.setattr(events, 'notify_subtitle_mutation', seen.append)
@@ -137,10 +141,13 @@ def test_source_tools_write_files_history_and_index_for_each_media_kind(toolbox,
     assert references.status_code == 200
     assert [r['path'] for r in references.json['data']['external_subtitles_tracks']] == [str(ref)]
 
+    generated = engine_output_path(path, 'ffsubsync')
+    generated.write_text(SRT)
     response = _request(toolbox, context, path, 'sync', reference=str(ref), output_mode='overwrite',
                         enabled_engines='alass')
     _run(toolbox, response)
     assert path.read_text() == SYNCED
+    assert not generated.exists()
 
     response = _request(toolbox, context, path, 'remove_tags')
     _run(toolbox, response)
@@ -181,6 +188,166 @@ def test_source_tools_write_files_history_and_index_for_each_media_kind(toolbox,
     assert {entry[0] for entry in ast.literal_eval(repository.get_item(context.item_id).subtitles)} == {'en', 'de', 'hu'}
     status = toolbox.client.get(f'/api/sources/items/{context.item_id}/subtitles/en/sync-status', headers=HEADERS)
     assert status.status_code == 200 and status.json['synced'] is True
+
+
+def test_forced_source_subtitle_is_not_queued_for_sync(toolbox):
+    from media_sources.indexer import index_item
+
+    context = pipeline._episode(toolbox.world)
+    forced = Path(context.path).with_suffix('.en.forced.srt')
+    forced.write_text(SRT)
+    index_item(context.item_id)
+    response = _request(toolbox, context, forced, 'sync')
+    assert response.status_code == 400
+    assert 'Forced subtitles' in response.get_data(as_text=True)
+    assert not toolbox.jobs.jobs_pending_queue
+
+
+def test_source_combine_route_builds_only_the_selected_items_subtitle(toolbox):
+    from media_sources import repository
+    from subtitles.tools.combine.naming import compose_combined_filename
+
+    context = pipeline._movie(toolbox.world)
+    _sidecars(toolbox, context)
+    before = table_counts(toolbox.db, ARR_AND_SPORTS_TABLES)
+    endpoint = f'/api/sources/items/{context.item_id}/subtitles/combine'
+
+    invalid = toolbox.client.post(endpoint, headers=HEADERS, json={'languages': ['en', 'en'], 'format': 'srt'})
+    assert invalid.status_code == 400
+    assert toolbox.client.post('/api/sources/items/99999/subtitles/combine', headers=HEADERS).status_code == 404
+    missing = toolbox.client.post(endpoint, headers=HEADERS, json={'languages': ['en', 'hu'], 'format': 'srt'})
+    assert missing.status_code == 200 and missing.json['status'] == 'skipped'
+    response = toolbox.client.post(endpoint, headers=HEADERS, json={'languages': ['en', 'de'], 'format': 'srt'})
+    assert response.status_code == 200 and response.json['status'] == 'built'
+    path = Path(compose_combined_filename(video_path=context.path, primary='en', secondaries=['de'], format='srt'))
+    assert response.json['path'] == str(path)
+    assert path.is_file()
+    assert any(item[1] == str(path) for item in ast.literal_eval(repository.get_item(context.item_id).subtitles))
+    assert table_counts(toolbox.db, ARR_AND_SPORTS_TABLES) == before
+
+
+@pytest.mark.parametrize(('kind', 'variant'), [('movie', 'hi'), ('episode', 'forced')])
+def test_source_combine_route_pins_explicit_indexed_variants(toolbox, kind, variant):
+    from media_sources.indexer import index_item
+
+    context = pipeline._episode(toolbox.world) if kind == 'episode' else pipeline._movie(toolbox.world)
+    media = Path(context.path)
+    selected, reference = media.with_suffix(f'.en.{variant}.srt'), media.with_suffix('.de.srt')
+    selected.write_text(SRT.replace('Original cue', 'Selected English cue'))
+    reference.write_text(SRT.replace('Original cue', 'Selected German cue'))
+    assert index_item(context.item_id) is not None
+    plain = media.with_suffix('.en.srt')
+    plain.write_text(SRT.replace('Original cue', 'Unindexed neighbor cue'))
+
+    endpoint = f'/api/sources/items/{context.item_id}/subtitles/combine'
+    inputs = [{'path': str(selected), 'language': f'en:{variant}'}, {'path': str(reference), 'language': 'de'}]
+    body = {'languages': ['en', 'de'], 'format': 'srt', 'inputs': inputs}
+    foreign = [inputs[0] | {'path': str(plain)}, inputs[1]]
+    assert toolbox.client.post(endpoint, headers=HEADERS, json=body | {'inputs': foreign}).status_code == 403
+    assert toolbox.client.post(endpoint, headers=HEADERS, json=body | {'inputs': inputs[::-1]}).status_code == 400
+    response = toolbox.client.post(endpoint, headers=HEADERS, json=body)
+    assert response.status_code == 200 and response.json['status'] == 'built', response.json
+    combined = Path(response.json['path']).read_text()
+    assert 'Selected English cue' in combined and 'Selected German cue' in combined
+    assert 'Unindexed neighbor cue' not in combined
+    assert 'Unindexed neighbor cue' in plain.read_text()
+
+
+def test_source_combine_route_preserves_output_when_a_selected_input_is_replaced(toolbox, monkeypatch):
+    from subtitles.tools.combine import main as combine
+
+    context = pipeline._episode(toolbox.world)
+    source, reference = _sidecars(toolbox, context)
+    output = Path(context.path).with_suffix('.en.combined-de.srt')
+    output.write_text('Existing combination')
+    original = combine.compose
+
+    def compose_then_replace(**options):
+        result = original(**options)
+        replacement = source.with_suffix('.tmp')
+        replacement.write_text(SRT.replace('Original cue', 'Replacement cue'))
+        replacement.replace(source)
+        return result
+
+    monkeypatch.setattr(combine, 'compose', compose_then_replace)
+    response = toolbox.client.post(f'/api/sources/items/{context.item_id}/subtitles/combine', headers=HEADERS, json={
+        'languages': ['en', 'de'], 'format': 'srt',
+        'inputs': [{'path': str(source), 'language': 'en'}, {'path': str(reference), 'language': 'de'}],
+    })
+    assert response.status_code == 500
+    assert response.json['status'] == 'failed' and 'changed' in response.json['error']
+    assert output.read_text() == 'Existing combination'
+    assert 'Replacement cue' in source.read_text()
+    assert not toolbox.world.published
+
+
+def _assigned_combine_profile(toolbox):
+    from app.database import TableLanguagesProfiles, update_profile_id_list
+
+    items = [{'id': number, 'language': code, 'forced': 'False', 'hi': 'False',
+              'audio_exclude': 'False', 'audio_only_include': 'False'}
+             for number, code in enumerate(('en', 'de'), start=1)]
+    toolbox.db.execute(sa.update(TableLanguagesProfiles)
+                       .where(TableLanguagesProfiles.profileId == toolbox.world.profile)
+                       .values(items=json.dumps(items),
+                               combine=json.dumps({'languages': ['en', 'de'], 'format': 'srt'})))
+    update_profile_id_list.invalidate()
+
+
+def test_source_combine_route_builds_from_assigned_profile_with_empty_body(toolbox):
+    _assigned_combine_profile(toolbox)
+    context = pipeline._movie(toolbox.world)
+    _sidecars(toolbox, context)
+
+    response = toolbox.client.post(f'/api/sources/items/{context.item_id}/subtitles/combine', headers=HEADERS)
+
+    assert response.status_code == 200 and response.json['status'] == 'built', response.json
+    assert Path(response.json['path']) == Path(context.path).with_suffix('.en.combined-de.srt')
+    assert 'Original cue' in Path(response.json['path']).read_text()
+
+
+@pytest.mark.parametrize('owner', ['radarr', 'sportarr'])
+@pytest.mark.parametrize('selection', ['assigned-profile', 'explicit'])
+def test_source_combine_route_preserves_outputs_when_native_owner_claims_during_composition(
+        toolbox, monkeypatch, owner, selection):
+    from app.config import settings
+    from media_sources import repository
+    from subtitles.tools.combine import main as combine
+    from subtitles.tools.subsync_engines import engine_output_path
+
+    monkeypatch.setattr(settings.general, f'use_{owner}', True)
+    _assigned_combine_profile(toolbox)
+    context = pipeline._movie(toolbox.world)
+    source, reference = _sidecars(toolbox, context)
+    output = Path(context.path).with_suffix('.en.combined-de.srt')
+    alternate = output.with_suffix('.ass')
+    generated = engine_output_path(output, 'ffsubsync')
+    for path in (output, alternate, generated):
+        path.write_text('Existing output')
+    original = combine.compose
+    composed = []
+
+    def compose_then_claim(**options):
+        result = original(**options)
+        toolbox.db.execute(pipeline._legacy_owner_insert(toolbox.world, owner, context.path))
+        assert not repository.get_item(context.item_id).arr_shadow
+        composed.append(result)
+        return result
+
+    monkeypatch.setattr(combine, 'compose', compose_then_claim)
+    options = {}
+    if selection == 'explicit':
+        options['json'] = {'languages': ['en', 'de'], 'format': 'srt', 'inputs': [
+            {'path': str(source), 'language': 'en'}, {'path': str(reference), 'language': 'de'}]}
+    response = toolbox.client.post(f'/api/sources/items/{context.item_id}/subtitles/combine',
+                                   headers=HEADERS, **options)
+
+    assert len(composed) == 1
+    assert response.status_code == 500, response.json
+    assert response.json['status'] == 'failed' and 'Arr owner' in response.json['error']
+    assert all(path.read_text() == 'Existing output' for path in (output, alternate, generated))
+    assert source.read_text() == reference.read_text() == SRT
+    assert not toolbox.world.published
 
 
 @pytest.mark.parametrize('quoted', [True, False])
@@ -374,6 +541,28 @@ def test_source_tools_refuse_unindexed_sidecars_and_foreign_instances(toolbox):
     assert unrelated.read_text() == 'Unrelated'
     assert reference.read_text() == SRT
     assert not toolbox.db.execute(sa.select(repository.History)).all()
+
+
+
+def test_source_sports_tools_require_authentication_and_the_selected_recording(toolbox):
+    event = pipeline._sports(toolbox.world)
+    path, _ = _sidecars(toolbox, event)
+    foreign = pipeline._episode(toolbox.world)
+    foreign_path, _ = _sidecars(toolbox, foreign)
+    url = f'/api/sources/items/{event.item_id}/subtitles/en/content'
+    sync_params = {'sourceItemId': event.item_id, 'subtitlesPath': str(path)}
+    mod = {'type': 'source', 'id': event.item_id, 'path': str(path), 'language': 'en', 'action': 'remove_tags'}
+
+    assert toolbox.client.get(url).status_code == 401
+    assert toolbox.client.put(url, json={'content': SRT}).status_code == 401
+    assert toolbox.client.get('/api/subtitles', query_string=sync_params).status_code == 401
+    assert toolbox.client.patch('/api/subtitles', json=mod).status_code == 401
+    assert _request(toolbox, event, foreign_path, 'remove_tags').status_code == 403
+    assert _request(toolbox, event, path, 'sync', reference=str(foreign_path)).status_code == 403
+    assert _request(toolbox, event, path, 'remove_tags', arr_instance_id=event.item_id).status_code == 400
+    assert _request(toolbox, event, path, 'ocr').status_code == 400
+    assert not toolbox.jobs.jobs_pending_queue
+    assert path.read_text() == foreign_path.read_text() == SRT
 
 
 def test_source_stream_token_cannot_reopen_a_replaced_video(toolbox, monkeypatch):

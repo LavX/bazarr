@@ -10,7 +10,7 @@ from subtitles.tools.subsync_engines import (SubtitleSourceChanged, read_regular
                                              is_sync_engine_output, is_sync_stream_reference, sync_output_owner_is_unique)
 from utilities.security_guards import SUBTITLE_FILE_EXTENSIONS
 
-from . import repository
+from . import identity, repository
 from .analysis import _content_stamp, local_stat
 from .context import SourceItemContext, SourceItemGone, resolve_item
 from .indexer import SourcePublicationOwnerIndex, source_subtitle_directories
@@ -43,6 +43,15 @@ def _video_in_roots(source, target=None):
             and _path_under_any_root(path, roots))
 
 
+def _native_managed(source, item, target=None):
+    # An Arr sync can claim this path before the queued shadow refresh runs.
+    if item.arr_shadow:
+        return True
+    owners = identity.ArrOwners.load(target)
+    return (owners.path_stage(source.path) is not None
+            or owners.stat_stage(source.path, identity.stat_file(source.path)) is not None)
+
+
 def tool_item(item_id, arr_instance_id=None):
     if arr_instance_id is not None:
         raise SourceToolError('Source items do not have an Arr instance', 400)
@@ -55,6 +64,10 @@ def tool_item(item_id, arr_instance_id=None):
     item = repository.get_item(item_id)
     if item is None or not source.same_item(item) or item.path != source.path:
         raise SourceToolError('Source item not found', 404)
+    if item.server_missing:
+        raise SourceToolError('The source recording is unavailable', 404)
+    if _native_managed(source, item):
+        raise SourceToolError('The source recording is managed by an Arr owner', 409)
     return source, item
 
 
@@ -120,6 +133,48 @@ def indexed_sidecar(source, item, *, path=None, language=None):
     raise SourceToolError('The listed subtitle is unavailable or has ambiguous ownership', 409)
 
 
+def indexed_combine_inputs(source, item, languages, selection):
+    """Capture the exact SRTs accepted for an interactive composition."""
+    from subtitles.tools.combine.main import _normalize_language_codes
+
+    def variant_priority(key, code):
+        language, *variants = key.split(':')
+        if _normalize_language_codes([language]) != [code]:
+            return None
+        if not variants:
+            return 0
+        if variants == ['hi']:
+            return 1
+        if variants == ['forced']:
+            return 2
+        return None
+
+    if selection is None:
+        # Keep language-only clients on the current index. A file appearing
+        # beside the video during this request cannot supersede that choice.
+        selection = []
+        stored = indexed_subtitles(item)
+        for code in languages:
+            choices = [(priority, path, key) for key, path in stored
+                       if path.lower().endswith('.srt') and (priority := variant_priority(key, code)) is not None]
+            if not choices:
+                return None
+            _, path, key = min(choices)
+            selection.append({'path': path, 'language': key})
+    if not isinstance(selection, list) or len(selection) != len(languages):
+        raise SourceToolError('Choose one source subtitle for each requested language.', 400)
+
+    inputs = []
+    for code, selected in zip(languages, selection):
+        if (not isinstance(selected, dict) or set(selected) != {'path', 'language'}
+                or not isinstance(selected['path'], str) or not os.path.isabs(selected['path'])
+                or not selected['path'].lower().endswith('.srt') or not isinstance(selected['language'], str)
+                or variant_priority(selected['language'], code) is None):
+            raise SourceToolError('A selected subtitle does not match its requested language.', 400)
+        inputs.append(indexed_sidecar(source, item, path=selected['path'], language=selected['language']))
+    return tuple(SourceSubtitleTool.capture(source, sidecar) for sidecar in inputs)
+
+
 @dataclass(frozen=True)
 class SourceSubtitleTool:
     source: SourceItemContext
@@ -139,6 +194,8 @@ class SourceSubtitleTool:
         """Resolve the reference and capture the identities used by either sync entry point."""
         if is_sync_engine_output(sidecar.path):
             raise SourceToolError('Generated sync output files cannot be synchronized again.', 400)
+        if 'forced' in sidecar.language.split(':')[1:]:
+            raise SourceToolError('Forced subtitles cannot be synchronized.', 400)
         external = None
         if reference in empty_values or reference == source.path:
             reference = source.path
@@ -157,6 +214,10 @@ class SourceSubtitleTool:
         if (item is None or not self.sidecar.now_listed(current, item)
                 or (self.reference is not None and not self.reference.now_listed(current, item))):
             raise SubtitleSourceChanged('The source subtitle or reference changed')
+        if item.server_missing:
+            raise SubtitleSourceChanged('The source recording is no longer available')
+        if _native_managed(current, item, target):
+            raise SubtitleSourceChanged('The source recording is now managed by an Arr owner')
 
     def validate(self):
         self.check_current(live_source(self.source))
@@ -179,7 +240,7 @@ class SourceSubtitleTool:
                 raise SubtitleSourceChanged('The source subtitle or output has ambiguous ownership')
 
         with owners.publication(self.source, prepare, destination=output_path,
-                                cleanup_matches=cleanup_matches) as (current, connection, _):
+                                cleanup_matches=cleanup_matches, native_owners=True) as (current, connection, _):
             self.check_current(current, connection)
             if os.path.lexists(output_path) and regular_subtitle_version(output_path) is None:
                 raise SubtitleSourceChanged('The output is no longer a regular subtitle file')

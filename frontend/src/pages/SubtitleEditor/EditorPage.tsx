@@ -278,18 +278,30 @@ export default function EditorPage() {
   // Load cues into document state when data arrives. Placeholder data is the
   // subtitle the editor just left, shown until the new one answers; it is
   // never loaded as the new one.
+  const serverEtag = queryResult?.etag?.replace(/^"|"$/g, "");
   useEffect(() => {
+    if (!queryResult || !fetchedParseResult || isPlaceholderData) return;
+    const sourceReplaced =
+      mediaType === "source" && serverEtag && serverEtag !== etagRef.current;
     if (
-      queryResult &&
-      fetchedParseResult &&
-      !loadedRef.current &&
-      !isPlaceholderData
+      !loadedRef.current ||
+      (sourceReplaced && !docState.dirty && !hasSaveConflict)
     ) {
+      if (loadedRef.current) reloadVersionRef.current += 1;
       loadFetchedDocument(queryResult, fetchedParseResult);
       loadedRef.current = true;
       setLoaded(true);
     }
-  }, [queryResult, fetchedParseResult, isPlaceholderData, loadFetchedDocument]);
+  }, [
+    queryResult,
+    fetchedParseResult,
+    isPlaceholderData,
+    loadFetchedDocument,
+    mediaType,
+    serverEtag,
+    docState.dirty,
+    hasSaveConflict,
+  ]);
 
   // Auto-save to localStorage on every change (debounced 2s)
   const autoSaveKey = buildEditorAutosaveKey(
@@ -397,10 +409,8 @@ export default function EditorPage() {
 
   // Keep legacy ETags in sync on refetches, including after POST create.
   useEffect(() => {
-    if (mediaType !== "source" && queryResult?.etag) {
-      etagRef.current = queryResult.etag.replace(/^"|"$/g, "");
-    }
-  }, [mediaType, queryResult?.etag]);
+    if (mediaType !== "source" && serverEtag) etagRef.current = serverEtag;
+  }, [mediaType, serverEtag]);
 
   // Selection state
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -489,7 +499,8 @@ export default function EditorPage() {
   // Save mutations
   const saveMutation = useSubtitleSave();
   const sourceSaveDisabled =
-    mediaType === "source" && (hasSaveConflict || saveMutation.isPending);
+    mediaType === "source" &&
+    (!serverEtag || hasSaveConflict || saveMutation.isPending);
   const createMutation = useSubtitleCreate();
 
   // Save As modal state
@@ -2081,7 +2092,12 @@ export default function EditorPage() {
   }
 
   // Real error (not "create new" mode)
-  if (error && !isNewSubtitle && !hasSaveConflict) {
+  if (
+    error &&
+    !isNewSubtitle &&
+    !hasSaveConflict &&
+    !(mediaType === "source" && loaded && docState.dirty && data)
+  ) {
     return (
       <Alert color="red" title="Error" m="md">
         {error.message || "Failed to load subtitle content"}

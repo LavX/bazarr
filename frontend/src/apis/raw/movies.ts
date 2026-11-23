@@ -1,5 +1,6 @@
 import BaseApi from "./base";
 import { blacklistParams, blacklistRemovalRequest } from "./blacklist";
+import { libraryParams, LibraryRow, LibraryScope } from "./library";
 
 class MovieApi extends BaseApi {
   constructor() {
@@ -50,6 +51,13 @@ class MovieApi extends BaseApi {
     return response;
   }
 
+  library(range: Parameter.Range, includeScores: boolean, scope: LibraryScope) {
+    return this.get<DataWrapperWithTotal<LibraryRow<Item.Movie>>>(
+      "",
+      libraryParams(range, includeScores, scope),
+    );
+  }
+
   async modify(form: FormType.ModifyItem) {
     await this.post("", { id: form.id, profileid: form.profileid });
   }
@@ -80,12 +88,18 @@ class MovieApi extends BaseApi {
     return response;
   }
 
-  async history(params: Parameter.Range & { include_embedded?: boolean }) {
-    const response = await this.get<DataWrapperWithTotal<History.Movie>>(
-      "/history",
-      params,
-    );
-    return response;
+  async history({
+    includeEmbedded,
+    includeSources,
+    sourceKeys,
+    ...params
+  }: History.Range) {
+    return this.get<History.Page<History.MovieRow>>("/history", {
+      ...params,
+      include_embedded: includeEmbedded,
+      sources: includeSources ? 1 : undefined,
+      source_key: sourceKeys,
+    });
   }
 
   async historyBy(id: number) {

@@ -6,6 +6,7 @@ import os
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from app.config import settings
 from app.database import get_audio_profile_languages
 from app.jobs_queue import JobFailed, jobs_queue
 from subtitles.tools.subsync_engines import (SubtitleDestinationChanged, regular_subtitle_version,
@@ -37,6 +38,16 @@ def validate_source_candidate(candidate, source, provider, *, target=None):
         raise JobFailed('The source video changed since the search. Search again.')
     if (provider, str(candidate.subtitle.id)) in get_blacklist_source(source.kind, target):
         raise JobFailed('This release has been excluded. Search again.')
+    if source.kind == 'sports_event':
+        from subtitles.utils import _get_scores
+
+        identity = ('title', 'year', 'group_title', 'event_date', 'season', 'episode')
+        if any(getattr(candidate.source, field) != getattr(source, field) for field in identity):
+            raise JobFailed('The sports event identity has changed. Search again.', reason='identity_changed')
+        minimum, _, _ = _get_scores('movie', settings.general.minimum_score_sports)
+        if candidate.subtitle.score is None or candidate.subtitle.score < int(minimum):
+            raise JobFailed('This release is below the current sports minimum score. Search again.',
+                            reason='below_minimum_score')
     return candidate.subtitle
 
 
@@ -67,7 +78,6 @@ def queue_source_download(source, provider, subtitle, hi, forced, original_forma
 
 
 def download_source_subtitle(source, provider, subtitle, hi, forced, original_format, job_id=None):
-    from app.config import settings
     from app.notifier import send_notifications_source
     from subtitles.manual import manual_download_subtitle
 
@@ -88,7 +98,9 @@ def download_source_subtitle(source, provider, subtitle, hi, forced, original_fo
 
 
 @contextmanager
-def manual_source_publication(source, destination, ownership_index, *, release=None, cleanup_outputs=False):
+def manual_source_publication(source, destination, ownership_index, *, release=None, cleanup_outputs=False,
+                              reject_native_owner=False):
+    """Guard source writes, with native-owner rejection reserved for per-file deletion."""
     def prepare():
         video_directory = os.path.dirname(source.path)
         custom_directory = get_target_folder(source.path, create=False)
@@ -100,11 +112,17 @@ def manual_source_publication(source, destination, ownership_index, *, release=N
             raise SubtitleDestinationChanged('The subtitle destination does not have one media owner')
 
     with ownership_index.publication(source, prepare, destination=destination, release=release,
-                                     cleanup_outputs=cleanup_outputs) as (
+                                     cleanup_outputs=cleanup_outputs, native_owners=reject_native_owner) as (
             current, connection, _):
         state = repository.item_state(current.item_id, connection) if current is not None else None
         if state is None or state.server_missing:
             raise SubtitleDestinationChanged('The source item is no longer available')
+        if reject_native_owner:
+            from .subtitle_tools import _native_managed
+
+            item = repository.get_item(current.item_id, connection)
+            if item is None or _native_managed(current, item, connection):
+                raise SubtitleDestinationChanged('The source recording is now managed by an Arr owner')
         stamp = local_content_stamp(current.path)
         if stamp is None or any(recorded is not None and recorded != actual
                                 for recorded, actual in zip((state.file_dev, state.file_ino), stamp[:2])):
