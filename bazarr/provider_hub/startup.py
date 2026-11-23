@@ -85,15 +85,16 @@ def start_after_migrations() -> bool:
             # A retired id still needs a verified floor or an installation of its own.
             official = state["catalog_sources"].get(OFFICIAL_CATALOG_SOURCE_ID) or {}
             cached_ids = set()
+            cached_other_ids = set()
             if official.get("trusted") and not official.get("dev_ref"):
                 # Reserved catalog ids can include translators and refused plugins.
-                cached_ids = {
-                    entry["provider_id"] for entry in state["catalog_entries"].values()
-                    if isinstance(entry, dict) and entry.get("source") == OFFICIAL_CATALOG_SOURCE_ID
-                    and isinstance(entry.get("provider_id"), str) and isinstance(entry.get("manifest"), dict)
-                    and catalog_kind_of(entry) == SUBTITLE_PROVIDER
-                }
-            floor_ids = (OFFICIAL_CATALOG_PROVIDER_IDS | cached_ids) - RETIRED_BUILT_IN_PROVIDER_IDS
+                for entry in state["catalog_entries"].values():
+                    if (isinstance(entry, dict) and entry.get("source") == OFFICIAL_CATALOG_SOURCE_ID
+                            and isinstance(entry.get("provider_id"), str) and isinstance(entry.get("manifest"), dict)):
+                        target = cached_ids if catalog_kind_of(entry) == SUBTITLE_PROVIDER else cached_other_ids
+                        target.add(entry["provider_id"])
+            known_ids = OFFICIAL_CATALOG_PROVIDER_IDS - (cached_other_ids - cached_ids)
+            floor_ids = (known_ids | cached_ids) - RETIRED_BUILT_IN_PROVIDER_IDS
         configured = set(enabled_providers) | set(disabled_providers)
         registration_incomplete_ids = registration_incomplete() | awaiting_activation | (
             (configured & floor_ids) - set(existing_providers))

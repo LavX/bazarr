@@ -205,6 +205,39 @@ def test_seed_startup_preserves_provider_choices(signed_seed, boot, smoke_calls,
             remove_settings_section(retired)
 
 
+def test_unavailable_floor_prunes_allowlisted_non_provider_but_keeps_provider_and_absent_choices(
+    signed_seed, boot, smoke_calls, monkeypatch, tmp_path,
+):
+    from app.config import settings
+    from provider_hub import floor, service, state
+    from test_provider_hub_floor import FLOOR_COMMIT
+
+    catalog = floor.load_floor(signed_seed).signed_catalog()
+    catalog["providers"] = [entry for entry in catalog["providers"]
+                            if entry["manifest"]["provider_id"] == "fansubs"]
+    translator = next(entry for entry in catalog["plugins"]
+                      if entry["manifest"]["id"] == "google_translate")
+    translator["manifest"]["id"] = "bollynook"
+    with monkeypatch.context() as refresh:
+        refresh.setattr(service, "_fetch_official_catalog", lambda *args, **kwargs: (catalog, FLOOR_COMMIT, None))
+        service.refresh_catalog(source_ids={"official"})
+    entries = list(state.load_state()["catalog_entries"].values())
+    assert any(entry["provider_id"] == "bollynook" and entry["manifest"].get("kind") == "translator"
+               for entry in entries)
+    assert any(entry["provider_id"] == "fansubs" for entry in entries)
+    assert all(entry["provider_id"] != "subtitlecat" for entry in entries)
+    monkeypatch.setenv("BAZARR_CATALOG_FLOOR", str(tmp_path / "missing"))
+    settings.general.enabled_providers = ["bollynook", "fansubs", "subtitlecat"]
+    settings.general.disabled_providers = ["bollynook", "fansubs", "subtitlecat"]
+
+    start, providers = boot
+    assert start()
+    assert not providers.names() and not smoke_calls
+    persisted = yaml.safe_load((tmp_path / "config.yaml").read_text())
+    assert persisted["general"]["enabled_providers"] == ["fansubs", "subtitlecat"]
+    assert persisted["general"]["disabled_providers"] == ["fansubs", "subtitlecat"]
+
+
 def _search(provider_pool, provider_id, video=None):
     from subliminal.video import Movie
     from subzero.language import Language
