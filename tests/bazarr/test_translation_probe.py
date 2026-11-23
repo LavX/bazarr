@@ -268,10 +268,12 @@ def test_a_plugin_with_no_worker_to_start_is_not_sent():
         port.call("engine", "test", {}, {}, timeout=5)
 
 
-@pytest.mark.parametrize("scenario", ["free", "priced", "over_budget", "cancelled", "unsettled"])
+@pytest.mark.parametrize("scenario", ["free", "priced", "over_budget", "cancelled", "unsettled",
+                                       "failed_after_usage", "cancelled_after_usage", "timed_out_after_usage",
+                                       "invalid_reply"])
 def test_the_short_worker_reports_usage_inside_the_saved_test_reservation(app_service, scenario):
     from app.database import TableTranslationBudget, TableTranslationUsage
-    from provider_hub.runtime.errors import HostCallError, RequestCancelled
+    from provider_hub.runtime.errors import HostCallError, RequestCancelled, RequestFailed, RequestTimeout
     from subtitles.tools.translate.runtime.host_calls import reserve, usage
 
     class Metered(_Pool):
@@ -289,6 +291,12 @@ def test_the_short_worker_reports_usage_inside_the_saved_test_reservation(app_se
             if scenario != "unsettled":
                 usage(SimpleNamespace(context=context, params={"tokens": 24, "cost": 0 if scenario == "free"
                                                                     else 0.000008, "reservations": holds}))
+            terminal_errors = {"failed_after_usage": RequestFailed, "cancelled_after_usage": RequestCancelled,
+                               "timed_out_after_usage": RequestTimeout}
+            if scenario in terminal_errors:
+                raise terminal_errors[scenario](f"provider reply failed near {KEY}")
+            if scenario == "invalid_reply":
+                return SimpleNamespace(result=[], data=b"")
             return SimpleNamespace(result={"ok": scenario != "unsettled"}, data=b"")
 
     service = app_service.service
@@ -310,6 +318,9 @@ def test_the_short_worker_reports_usage_inside_the_saved_test_reservation(app_se
             assert result["ok"] and (row.input_tokens, row.output_tokens, row.actual_micros) == (24, 0, 8)
         elif scenario == "over_budget":
             assert result["outcome"] == "refused" and row.actual_micros == 0
+        elif scenario.endswith("_after_usage") or scenario == "invalid_reply":
+            assert result["outcome"] == "failed" and KEY not in result["message"]
+            assert (row.input_tokens, row.output_tokens, row.actual_micros) == (24, 0, 8)
         else:
             assert result["outcome"] == "failed" and row.actual_micros == 32
 

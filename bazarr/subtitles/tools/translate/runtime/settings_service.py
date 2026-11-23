@@ -1164,9 +1164,8 @@ class TranslatorSettingsService:
                      limits: "CostLimits") -> None:
         """Replace the test's worst-case charge with what it used, when that is known.
 
-        The provider may bill a request whose answer never arrived, so a call that failed, raised or reported
-        no usage keeps its worst-case charge. It is settled at nothing only when the probe says the request
-        never left (``sent`` is false), which is the one definite free result besides reported usage.
+        The provider may bill a request whose answer never arrived, so a call with unknown usage keeps its
+        worst-case charge. A request the probe confirms never left (``sent`` is false) settles at nothing.
         """
         from .usage import UsageError, worst_case_micros
 

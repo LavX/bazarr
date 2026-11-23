@@ -21,11 +21,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Mapping
 
-from provider_hub.runtime.errors import RequestCancelled, RequestFailed
+from provider_hub.runtime.errors import RequestError
 
 from . import wire, workers
 from .host_calls import ProbeUsage
-from .settings_service import OPEN_TEST, ProbeRequest
+from .settings_service import OPEN_TEST, UNFINISHED_TEST, ProbeRequest
 
 logger = logging.getLogger(__name__)
 
@@ -79,15 +79,19 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
             minutes = max(1, round(refused.retry_after / 60))
             return {"ok": False, "sent": False, "message": PAUSED_TEST.format(minutes=minutes)}
         return {"ok": False, "sent": False, "message": BUSY_TEST if refused.busy else UNSTARTED_TEST}
-    except (RequestCancelled, RequestFailed):
+    except RequestError as error:
         if not meter.refused_before_send:
-            raise
+            if not meter.reported or meter.hold is not None:
+                raise
+            logger.debug("The connection test ended after reporting usage: %s", type(error).__name__)
+        value = {"ok": False, "message": UNFINISHED_TEST}
+    else:
+        value = None if meter.refused_before_send else wire.unwrap(outcome.result, outcome.data)
     if meter.refused_before_send:
         return {"ok": False, "sent": False, "cost_refused": True,
                 "message": "The connection test's cost budget does not cover this request."}
-    value = wire.unwrap(outcome.result, outcome.data)
     if not isinstance(value, Mapping):
-        return {"ok": False, "message": ""}
+        value = {}
     answer: dict[str, Any] = {"ok": value.get("ok") is True,
                               "message": value.get("message") if isinstance(value.get("message"), str) else ""}
     for key in _TOKEN_KEYS:
