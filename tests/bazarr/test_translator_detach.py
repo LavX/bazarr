@@ -164,11 +164,11 @@ def test_a_finished_removal_clears_the_folders_of_the_plugin_that_is_gone(monkey
     from provider_hub.kinds.translator import TranslatorKind
 
     swept = []
-    monkeypatch.setattr(worker_binding, "sweep_removed_plugins", lambda: swept.append(True) or [])
+    monkeypatch.setattr(worker_binding, "sweep_removed_plugins", lambda plugin_id: swept.append(plugin_id) or [])
 
     TranslatorKind().removal_finished(PLUGIN)
 
-    assert swept == [True]
+    assert swept == [PLUGIN]
 
 
 @pytest.mark.parametrize("pending_restart, running", [(False, False), (True, True)])

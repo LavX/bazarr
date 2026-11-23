@@ -45,14 +45,15 @@ def may_select_google_default(store) -> bool:
     """Honor a prior seed selection, a user choice, and explicit removal or disabling."""
     from provider_hub.kinds import TRANSLATOR, kind_of
     from provider_hub.seed import GOOGLE_PLUGIN_ID
-    from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, load_state_strict
+    from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, TRANSLATOR_MIGRATION_SUPPRESSED, load_state_strict
 
     from .legacy_migration import google_default_settled
 
     if store.pointers() != (None, None):
         return False
     state = load_state_strict()
-    if state.get(_GOOGLE_SEED_SELECTED) or google_default_settled(store):
+    if (state.get(_GOOGLE_SEED_SELECTED) or GOOGLE_PLUGIN_ID in (state.get(TRANSLATOR_MIGRATION_SUPPRESSED) or {})
+            or google_default_settled(store)):
         return False
     source = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID) or {}
     if source.get("dev_ref") or source.get("enabled") is False:

@@ -246,16 +246,18 @@ class TranslatorWorkers:
         if _PLUGIN_ID.match(plugin_id):
             shutil.rmtree(Path(self._hub_dir()) / "run" / plugin_id, ignore_errors=True)
 
-    def sweep_orphans(self) -> list[str]:
+    def sweep_orphans(self, plugin_id: str | None = None) -> list[str]:
         """Remove the writable folders of plugins that are not installed at all, left by a removal that was saved
         after the process that made it had stopped clearing. Every row of the Plugin Hub's inventory counts as
         installed, whatever its state: a plugin that is held back, switched off or only staged keeps its data. When the
         inventory cannot be read nothing is removed. Returns the plugin ids whose folders went."""
         run = Path(self._hub_dir()) / "run"
         removed: list[str] = []
+        if plugin_id is not None and not _PLUGIN_ID.fullmatch(plugin_id):
+            return removed
         try:
             known = set(self._known_ids())
-            children = sorted(run.iterdir())
+            children = [run / plugin_id] if plugin_id is not None else sorted(run.iterdir())
         except OSError:
             return removed
         except Exception:
@@ -465,6 +467,17 @@ def settle_plugin_data(plugin_id: str, timeout: float) -> bool:
     return port is None or port.settle_data(plugin_id, timeout)
 
 
+def removal_workers_idle(plugin_id: str, _timeout: float) -> bool:
+    """Check worker teardown under the data admission fence without retiring any worker."""
+    from provider_hub.detach import snapshot_workers
+    from provider_hub.worker import _client_gone
+
+    with _lock:
+        port = _port
+    return ((port is None or port.idle(plugin_id))
+            and all(_client_gone(client, 0) for client in snapshot_workers(plugin_id)))
+
+
 def plugin_changed(plugin_id: str) -> None:
     """A new release of the plugin is active, or it was turned off or removed: its worker is retired once the jobs it
     holds are done, and the next start reads what is installed then. Nothing happens while no binding is in place."""
@@ -583,7 +596,7 @@ def _sweep_removed(from_timer: bool = False) -> None:
             _removal_timer.start()
 
 
-def sweep_removed_plugins() -> list[str]:
+def sweep_removed_plugins(plugin_id: str | None = None) -> list[str]:
     """Clear the folders of translators that are not installed any more. Run after the staged installations have been
     activated at start, which is when a removal made in the last run is finished. Nothing happens while no binding is in
     place."""
@@ -591,9 +604,9 @@ def sweep_removed_plugins() -> list[str]:
         definitions = _definitions
     if definitions is None:
         return []
-    removed = definitions.sweep_orphans()
-    for plugin_id in removed:
-        logger.info("Cleared the folders of translator %s, which is no longer installed", plugin_id)
+    removed = definitions.sweep_orphans(plugin_id)
+    for removed_id in removed:
+        logger.info("Cleared the folders of translator %s, which is no longer installed", removed_id)
     return removed
 
 
