@@ -272,13 +272,11 @@ def test_sportarr_claim_matches_the_local_filesystem(
 def test_wanted_checks_translation_before_asking_providers(world, isolated_jobs, monkeypatch, state):
     from app.config import settings
     from app.database import TableLanguagesProfiles, update_profile_id_list
-    from media_sources import repository, translation, wanted
+    from media_sources import indexer, repository, wanted
     from subtitles import download
     from subtitles.tools.translate import availability, failure_record
 
     monkeypatch.setattr(wanted, 'jobs_queue', isolated_jobs)
-    index_computation = Mock(side_effect=AssertionError('Wanted must use indexed missing subtitles'))
-    monkeypatch.setattr(translation, '_current_missing', index_computation)
     monkeypatch.setattr(settings.translator, 'runtime_v2', False)
     monkeypatch.setattr(availability, 'translation_available', lambda: SimpleNamespace(available=True))
     monkeypatch.setattr(settings.translator, 'min_source_wait_minutes', 10 if state == 'waiting' else 0)
@@ -294,6 +292,8 @@ def test_wanted_checks_translation_before_asking_providers(world, isolated_jobs,
     update_profile_id_list.invalidate()
     repository.update_item(context.item_id, world.db, subtitles=str([['en', str(source_subtitle), 100]]),
                            missing_subtitles="['hu']")
+    sidecar_scan = Mock(side_effect=AssertionError('Wanted must use indexed subtitle tracks'))
+    monkeypatch.setattr(indexer, 'list_external_subtitles', sidecar_scan)
     if state in ('translated', 'moved translation'):
         recorded_video = Path(context.path)
         if state == 'moved translation':
@@ -326,7 +326,7 @@ def test_wanted_checks_translation_before_asking_providers(world, isolated_jobs,
             assert len(isolated_jobs.jobs_pending_queue) == 1
         else:
             assert not pending
-        index_computation.assert_not_called()
+        sidecar_scan.assert_not_called()
         assert providers.call_count == (1 if state in ('recent failure', 'low score') else 0)
     finally:
         failure_record.clear_failed_translation(*failure_args, source_created_at=context.created_at)
@@ -422,6 +422,58 @@ def test_wanted_waits_for_the_index_of_a_replaced_recording(world, monkeypatch):
     assert indexer.index_item(item.item_id) is not None
     wanted.wanted_search_missing_subtitles_sources(kind='movie', job_id=2)
     providers.assert_called_once()
+
+
+@pytest.mark.parametrize('change', ['language', 'cutoff'])
+def test_wanted_respects_profile_saved_before_missing_index_refresh(world, monkeypatch, change):
+    from flask import Flask
+    from subzero.language import Language
+
+    from api import api_bp
+    from api.system import settings as settings_api
+    from app.config import settings
+    from app.database import get_profiles_list
+    from media_sources import indexer, repository, wanted
+
+    item = pipeline._movie(world)
+    video_path = Path(item.path)
+    profile = get_profiles_list(world.profile)
+    english = dict(profile['items'][0])
+    hungarian = dict(english, id=2, language='hu')
+    if change == 'cutoff':
+        video_path.with_suffix('.hu.srt').write_bytes(pipeline.CONTENT)
+        assert indexer.index_item(item.item_id) is not None
+        profile = dict(profile, items=[hungarian, english], cutoff=hungarian['id'])
+    else:
+        profile = dict(profile, items=[hungarian])
+    assert ast.literal_eval(repository.get_item(item.item_id).missing_subtitles) == ['en']
+
+    queued_refresh = Mock(return_value='missing-refresh')
+    monkeypatch.setattr(settings_api, 'database', world.db)
+    monkeypatch.setattr(settings_api, 'save_settings', Mock())
+    monkeypatch.setattr(settings_api, 'queue_missing_subtitles_recalculation', queued_refresh)
+    monkeypatch.setitem(settings.auth, 'apikey', HEADERS['X-API-KEY'])
+    app = Flask(__name__)
+    app.register_blueprint(api_bp)
+    response = app.test_client().post('/api/system/settings', headers=HEADERS,
+                                      data={'languages-profiles': json.dumps([profile])})
+    assert response.status_code == 204
+    queued_refresh.assert_called_once_with()
+    assert ast.literal_eval(repository.get_item(item.item_id).missing_subtitles) == ['en']
+
+    provider = pipeline._download(monkeypatch)
+    wanted.wanted_search_missing_subtitles_sources(kind='movie', job_id=1)
+
+    assert not video_path.with_suffix('.en.srt').exists()
+    assert not provider
+    assert world.db.scalar(sa.select(sa.func.count()).select_from(repository.History)) == 0
+    assert repository.get_item(item.item_id).failed_attempts is None
+
+    if change == 'language':
+        assert indexer.index_item(item.item_id) is not None
+        pipeline._download(monkeypatch, pipeline.FakeSubtitle(Language('hun')))
+        wanted.wanted_search_missing_subtitles_sources(kind='movie', job_id=2)
+        assert video_path.with_suffix('.hu.srt').read_bytes() == pipeline.CONTENT
 
 
 def test_wanted_adjacent_subtitle_publication_blocks_arr_admission(world, monkeypatch):
@@ -578,7 +630,8 @@ def test_automatic_search_leaves_a_subtitle_that_arrived_during_provider_search(
     assert world.db.execute(sa.select(repository.History.c.id)).all() == []
 
 
-@pytest.mark.parametrize('change', ['file removed', 'video replaced', 'profile edited', 'arr claimed',
+@pytest.mark.parametrize('change', ['file removed', 'video replaced', 'profile edited', 'library profile changed',
+                                   'arr claimed',
                                    'arr claimed after preparation'])
 def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch, change):
     from app.config import settings
@@ -588,6 +641,27 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch,
 
     context = pipeline._movie(world)
     video_path = Path(context.path)
+    if change == 'library profile changed':
+        from flask import Flask
+
+        from api import api_bp
+        from media_sources import service
+
+        other_profile = add_profile(world.db, [('hu', 'False', 'False')], profile_id=2)
+        monkeypatch.setitem(settings.auth, 'apikey', HEADERS['X-API-KEY'])
+        app = Flask(__name__)
+        app.register_blueprint(api_bp)
+        browser = app.test_client()
+        queued_refresh = Mock()
+        monkeypatch.setattr(service, 'queue_missing_subtitles_recalculation', queued_refresh)
+
+        def change_profile():
+            url = f'/api/system/media-sources/{context.source_id}/libraries/{context.library_id}'
+            response = browser.patch(url, headers=HEADERS, json={'profile_id': other_profile})
+            assert response.status_code == 200
+            queued_refresh.assert_called_once_with(source_scope={'library_id': context.library_id})
+            assert ast.literal_eval(repository.get_item(context.item_id).missing_subtitles) == ['en']
+
     def claim_media():
         monkeypatch.setattr(settings.general, 'use_radarr', True)
         world.db.execute(sa.insert(TableArrInstances).values(
@@ -615,6 +689,8 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch,
             profile = json.dumps([{'id': 1, 'language': 'hu', 'forced': 'False', 'hi': 'False'}])
             world.db.execute(sa.update(TableLanguagesProfiles).values(items=profile))
             update_profile_id_list.invalidate()
+        elif change == 'library profile changed':
+            change_profile()
         elif change == 'arr claimed':
             claim_media()
         return {found: [pipeline.FakeSubtitle()]}
@@ -626,8 +702,7 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch,
     assert world.db.execute(sa.select(repository.History.c.id)).all() == []
     refreshed = repository.get_item(context.item_id)
     assert bool(refreshed.arr_shadow) == change.startswith('arr claimed')
-    if change != 'profile edited':
-        assert refreshed.failed_attempts is None
+    assert refreshed.failed_attempts is None
 
 
 @pytest.mark.parametrize('new_claim', [None, 'destination', 'generated', 'generated-after-primary'])

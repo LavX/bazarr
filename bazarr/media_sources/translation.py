@@ -95,7 +95,7 @@ def prepare_source_sidecars(source, ownership_index, written_paths):
         publication=True, written_paths=written_paths)
 
 
-def _current_missing(item, profile_id, profile, *, external_subtitles=None):
+def _current_missing(item, profile_id, profile, *, external_subtitles=None, indexed_only=False):
     # Profile saves queue an index refresh. While that work waits, evaluate the live
     # policy against the indexed tracks instead of trusting its old missing list.
     from .indexer import compute_missing_subtitles
@@ -105,7 +105,7 @@ def _current_missing(item, profile_id, profile, *, external_subtitles=None):
     indexed = ast.literal_eval(item.subtitles or '[]')
     listing = [entry for entry in indexed if not entry[1] and not ignored.get(entry_codec(entry))]
     if external_subtitles is None:
-        listing.extend(entry for entry in indexed if entry[1] and os.path.isfile(entry[1]))
+        listing.extend(entry for entry in indexed if entry[1] and (indexed_only or os.path.isfile(entry[1])))
     else:
         listing.extend(external_subtitles)
     audio_codes = {entry['code2'] for entry in get_audio_profile_languages(item.audio_language)}
@@ -123,8 +123,19 @@ def _stored_missing_codes(item):
     return [code for code in ast.literal_eval(item.missing_subtitles or '[]') if not is_search_given_up(code, attempts)]
 
 
-def stored_missing_language_candidates(item):
-    return _language_candidates(_stored_missing_codes(item))
+def _wanted_missing_codes(item, profile_id, profile):
+    # A settings save can change the profile before its queued missing refresh runs. The index still caps Wanted.
+    indexed = _stored_missing_codes(item)
+    if not indexed:
+        return []
+    current = set(_current_missing(item, profile_id, profile, indexed_only=True))
+    return [code for code in indexed if code in current]
+
+
+def wanted_missing_language_candidates(item, profile_id, *, profile=None):
+    if profile is None:
+        profile = get_profiles_list(profile_id=profile_id)
+    return _language_candidates(_wanted_missing_codes(item, profile_id, profile))
 
 
 def missing_language_candidates(source, *, external_subtitles=None, target=None):
@@ -198,7 +209,7 @@ def queue_missing_translations(source, *, downloaded_path=None, downloaded_langu
     rules = build_translate_from_map(profile)
     if not rules:
         return set()
-    missing = set(_stored_missing_codes(item) if wanted
+    missing = set(_wanted_missing_codes(item, source.profile_id, profile) if wanted
                   else _current_missing(item, source.profile_id, profile))
     owners = SourcePublicationOwnerIndex()
     covered = set()
