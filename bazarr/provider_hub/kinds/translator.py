@@ -113,7 +113,7 @@ class TranslatorKind(Kind):
         try:
             from subtitles.tools.translate.runtime import worker_binding
 
-            worker_binding.sweep_removed_plugins()
+            worker_binding.sweep_removed_plugins(plugin_id)
         except Exception:
             logger.warning("Could not clear the folders of translator %s", plugin_id, exc_info=True)
 

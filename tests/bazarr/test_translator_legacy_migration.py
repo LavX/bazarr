@@ -740,7 +740,8 @@ def translator_hub(migration_store, boot, tmp_path, monkeypatch):
     return hub_path, start
 
 
-def _development_translator_removal(hub_path, manifest, *, source_id, source_bound=True, delete_data=None):
+def _development_translator_removal(hub_path, manifest, *, source_id, source_bound=True, delete_data=None,
+                                    removed=True):
     from provider_hub import state
 
     saved = state.default_state()
@@ -751,7 +752,7 @@ def _development_translator_removal(hub_path, manifest, *, source_id, source_bou
     plugin_id = manifest["id"]
     row = {
         "provider_id": plugin_id, "name": manifest["name"], "kind": "translator",
-        "state": "removed", "pending_restart": True,
+        "state": "removed" if removed else "active", "pending_restart": removed,
         "active_version": manifest["version"], "manifest": manifest,
         "active_path": str(hub_path.parent / "old-bundle"), "python_path": str(hub_path.parent / "old-python"),
         "staged_version": None, "staged_path": None, "staged_python_path": None,
@@ -851,12 +852,49 @@ def test_explicit_reinstall_respects_development_removal_ownership(
                      destinations=frozenset({ORIGINS["gemini"]}))
     hub_path, start = translator_hub
     worker_data = _development_translator_removal(
-        hub_path, manifest(), source_id=source_id, source_bound=source_bound)
+        hub_path, manifest(), source_id=source_id, source_bound=source_bound,
+        delete_data=None if source_bound else False)
     same_owner = source_id == "official" and source_bound
     translator.register_when_enabled()
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda: False)
     if not before_cleanup:
         start()
+    replacement, checked_data = _replacement_translator(hub_path, monkeypatch)
+
+    if before_cleanup:
+        with pytest.raises(service.ProviderHubInstallError, match="removal is still being cleaned up"):
+            service.stage_install(replacement, source_id="official")
+        assert (worker_data / "fixture").is_file()
+        assert store.get_connection(connection_id, fresh=True) is not None
+    monkeypatch.setattr(service, "_previous_workers_stopped", lambda: True)
+    if not before_cleanup:
+        start()
+        kept = state.load_state_strict()["kept_data"]["ai_translator"]
+        assert kept.get("source_id") == (source_id if source_bound else None)
+    row = service.stage_install(replacement, source_id="official")
+    assert (row["state"], row["active_version"], row["enabled"]) == ("staged", None, True)
+    store.session.remove()
+    current, = store.list_instances("ai_translator")
+    if same_owner:
+        kept, = store.list_connections(current.id)
+        assert kept.id == connection_id
+        _assert_secret_matches(store, kept, "api_keys", json.dumps(keys))
+        assert (worker_data / "fixture").is_file()
+    else:
+        assert not store.list_connections(current.id)
+        assert not store.secret_summary((CONNECTION, connection_id), frozenset())
+        assert not worker_data.exists()
+    start()
+    assert state.load_state_strict()["installations"]["ai_translator"]["state"] == "active"
+    assert checked_data == [same_owner] * 2
+    assert store.pointers() == (None, None)
+
+
+def _replacement_translator(hub_path, monkeypatch):
+    from provider_hub import service, state
+    from provider_hub.kinds import translator
+    from translator_dispatch_helpers import manifest
+
     replacement = {**manifest(), "permissions": ["data_dir"]}
     state.mutate_state(lambda saved: saved["catalog_entries"].update({
         "official:ai_translator": {"provider_id": "ai_translator", "version": replacement["version"],
@@ -886,34 +924,161 @@ def test_explicit_reinstall_respects_development_removal_ownership(
         checked_data.append((data_dir / "fixture").is_file())
 
     monkeypatch.setattr(translator.TranslatorKind, "smoke_test", smoke_test)
+    return replacement, checked_data
 
-    if before_cleanup:
-        with pytest.raises(service.ProviderHubInstallError, match="removal is still being cleaned up"):
-            service.stage_install(replacement, source_id="official")
-        assert (worker_data / "fixture").is_file()
-        assert store.get_connection(connection_id, fresh=True) is not None
+
+def _run_queued_uninstall(monkeypatch, *, keep_data):
+    from importlib import import_module
+
+    from provider_hub import jobs
+
+    queue_module = import_module("app.jobs_queue")
+    monkeypatch.setattr(queue_module, "_job_event", lambda *_: None)
+    monkeypatch.setattr(queue_module, "settings", SimpleNamespace(general=SimpleNamespace(concurrent_jobs=1)))
+    monkeypatch.setattr(queue_module.JobsQueue, "_flush_progress_loop", lambda self: None)
+    queue = queue_module.JobsQueue()
+    monkeypatch.setattr(jobs, "jobs_queue", queue)
+    job_id = jobs.queue_uninstall("ai_translator", keep_data=keep_data)
+    assert queue._run_job(queue._reserve_next_job())
+    assert queue.get_job_status(job_id) == "completed"
+
+
+@pytest.mark.parametrize(("before_callback", "layout"), [(False, "release"), (True, "legacy"), (True, "tmp-only")],
+                         ids=["completed", "before-callback", "tmp-only"])
+def test_queued_delete_clears_translator_runtime_before_reinstall(
+        translator_hub, monkeypatch, before_callback, layout):
+    from provider_hub import datadir, detach, service, state
+    from provider_hub.kinds import translator
+    from provider_hub.runtime.pool import WorkerDefinition, WorkerPool, WorkerState
+    from provider_hub.runtime.testing.fake_translator import fake_translator_command, fake_translator_env
+    from subtitles.tools.translate.runtime import worker_binding, workers
+    from test_translator_worker_binding import _translate
+    from translator_dispatch_helpers import manifest
+
+    hub_path, _ = translator_hub
+    old = manifest()
+    if layout == "release":
+        old["permissions"] = ["data_dir"]
+    worker_data = _development_translator_removal(hub_path, old, source_id="development", removed=False)
+    if layout == "release":
+        key = "a" * 32
+        active_data = datadir.release_path(hub_path.parent, "ai_translator", key)
+        active_data.mkdir(parents=True)
+        (active_data / "fixture").touch()
+        state.mutate_state(lambda saved: saved["installations"]["ai_translator"].update(active_data_key=key))
+        assert state.load_state_strict()["installations"]["ai_translator"]["active_data_key"] == key
+    if layout == "tmp-only":
+        datadir.remove(worker_data)
+    temp = worker_data.parent / "tmp"
+    temp.mkdir()
+    (temp / "fixture").write_text("synthetic worker temp", encoding="utf-8")
+    translator.register_when_enabled()
+    replacement, checked_data = _replacement_translator(hub_path, monkeypatch)
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda: True)
-    if not before_cleanup:
-        start()
-        kept = state.load_state_strict()["kept_data"]["ai_translator"]
-        assert kept.get("source_id") == (source_id if source_bound else None)
-    row = service.stage_install(replacement, source_id="official")
-    assert (row["state"], row["active_version"], row["enabled"]) == ("staged", None, True)
-    store.session.remove()
-    current, = store.list_instances("ai_translator")
-    if same_owner:
-        kept, = store.list_connections(current.id)
-        assert kept.id == connection_id
-        _assert_secret_matches(store, kept, "api_keys", json.dumps(keys))
-        assert (worker_data / "fixture").is_file()
-    else:
-        assert not store.list_connections(current.id)
-        assert not store.secret_summary((CONNECTION, connection_id), frozenset())
+    callbacks = []
+    if before_callback:
+        def delay_callback(drains, finish, *, name):
+            callbacks.append((drains, finish))
+
+        monkeypatch.setattr(detach, "when_drained", delay_callback)
+
+    with WorkerPool() as pool:
+        definition = WorkerDefinition("ai_translator", kind="translator", command=fake_translator_command(),
+                                      env=fake_translator_env({"*": [{"wait_cancel": True}]}))
+        port = workers.PoolWorkers(pool, lambda _: definition)
+        monkeypatch.setattr(worker_binding, "_port", port)
+        monkeypatch.setattr(worker_binding, "_definitions", worker_binding.TranslatorWorkers())
+        pool.register(WorkerDefinition("innocent", kind="translator", command=fake_translator_command()))
+        pool.warm("innocent")
+        innocent_pid = pool.status()["workers"]["innocent"]["pid"]
+        unrelated_file = worker_data.parent.parent / "innocent" / "tmp" / "fixture"
+        unrelated_file.parent.mkdir(parents=True)
+        unrelated_file.write_text("another worker", encoding="utf-8")
+        held = _translate(port, plugin="ai_translator") if layout == "tmp-only" else None
+        _run_queued_uninstall(monkeypatch, keep_data=False)
+        assert detach.wait_idle(timeout=5)
+        if held is not None:
+            with pytest.raises(service.ProviderHubInstallError, match="removal is still being cleaned up"):
+                service.stage_install(replacement, source_id="official")
+            assert not held.done()
+            assert (temp / "fixture").is_file()
+            held.cancel("test finished with old worker")
+        if before_callback:
+            assert state.load_state_strict()["installations"]["ai_translator"]["state"] == "removed"
+            for drains, _ in callbacks:
+                for drain in drains:
+                    drain.join(5)
+                    assert not drain.is_alive()
+        else:
+            assert "ai_translator" not in state.load_state_strict()["installations"]
+        if layout == "tmp-only":
+            with monkeypatch.context() as patch:
+                patch.setattr(service, "_previous_workers_stopped", lambda: False)
+                with pytest.raises(service.ProviderHubInstallError, match="removal is still being cleaned up"):
+                    service.stage_install(replacement, source_id="official")
+                assert (temp / "fixture").is_file()
+        assert service.stage_install(replacement, source_id="official")["state"] == "staged"
+        assert not temp.exists()
         assert not worker_data.exists()
-    start()
-    assert state.load_state_strict()["installations"]["ai_translator"]["state"] == "active"
-    assert checked_data == [same_owner] * 2
-    assert store.pointers() == (None, None)
+        if layout == "release":
+            assert not active_data.exists()
+        assert checked_data == [False]
+        # A delayed callback must leave a new release's runtime files alone.
+        temp.mkdir(parents=True)
+        sample = temp / "new"
+        sample.write_text("replacement", encoding="utf-8")
+        for _, finish in callbacks:
+            finish()
+        assert sample.read_text(encoding="utf-8") == "replacement"
+        assert unrelated_file.read_text(encoding="utf-8") == "another worker"
+        assert pool.state("innocent") == WorkerState.READY
+        assert pool.status()["workers"]["innocent"]["pid"] == innocent_pid
+
+
+@pytest.mark.parametrize(("source_id", "source_bound", "removed", "old_keep"), [
+    ("official", True, False, None), ("development", True, False, None),
+    ("official", False, True, None), (None, True, True, None), ("official", False, True, False),
+], ids=["same-owner", "different-owner", "unbound-retry", "unknown-retry", "old-unbound-record"])
+def test_queued_keep_records_only_the_proven_translator_owner(
+        migration_store, boot, translator_hub, monkeypatch, source_id, source_bound, removed, old_keep):
+    from provider_hub import detach, service, state
+    from provider_hub.kinds import translator
+    from translator_dispatch_helpers import manifest
+
+    store, _ = migration_store
+    engine = store.create_instance("ai_translator")
+    connection = store.add_connection(engine.id, "gemini", model="example/user-model")
+    connection_id = connection.id
+    keys = json.dumps(boot.gemini_keys)
+    store.set_secret((CONNECTION, connection_id), "api_keys", keys, destinations=frozenset({ORIGINS["gemini"]}))
+    hub_path, _ = translator_hub
+    worker_data = _development_translator_removal(hub_path, manifest(), source_id=source_id,
+                                                 source_bound=source_bound, removed=removed, delete_data=old_keep)
+    temp = worker_data.parent / "tmp"
+    temp.mkdir()
+    (temp / "fixture").touch()
+    translator.register_when_enabled()
+    monkeypatch.setattr(service, "_previous_workers_stopped", lambda: True)
+
+    _run_queued_uninstall(monkeypatch, keep_data=True)
+    assert detach.wait_idle(timeout=5)
+    saved = state.load_state_strict()
+    assert "ai_translator" not in saved["installations"]
+    assert saved["kept_data"]["ai_translator"].get("source_id") == (source_id if source_bound else None)
+    assert (worker_data / "fixture").exists()
+    assert (temp / "fixture").exists()
+    replacement, checked_data = _replacement_translator(hub_path, monkeypatch)
+    assert service.stage_install(replacement, source_id="official")["state"] == "staged"
+
+    store.session.remove()
+    same_owner = source_id == "official" and source_bound
+    if same_owner:
+        _assert_secret_matches(store, store.get_connection(connection_id), "api_keys", keys)
+    else:
+        assert not store.secret_summary((CONNECTION, connection_id), frozenset())
+    assert (worker_data / "fixture").exists() is same_owner
+    assert (temp / "fixture").exists() is same_owner
+    assert checked_data == [same_owner]
 
 
 def test_install_rollback_does_not_suppress_legacy_migration(migration_store, translator_hub):
