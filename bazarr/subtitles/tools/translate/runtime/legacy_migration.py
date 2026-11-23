@@ -111,14 +111,15 @@ def _verified_scope(schema, settings, legacy):
                     for item in schema.fields))
 
 
-def _fits_connection(store, row, schema, settings, host, *, credential=None):
+def _fits_connection(store, row, schema, settings, host, *, credential=None, cleared_secret=None):
     owner = (CONNECTION, row.id)
     known = {item["key"] for item in schema.fields if not is_secret_field(item)} - HOST_KEYS
     values = {name: value for name, value in settings.items() if name in known}
     destinations = effective_destinations(schema, settings)
     held = {name for name, status in store.secret_summary(owner, destinations).items()
             if not status["stale"] and not status.get("decrypt_failed")}
-    exclude = ()
+    exclude = (cleared_secret,) if cleared_secret is not None else ()
+    held.difference_update(exclude)
     if credential is not None:
         name, value = credential
         candidate = json.loads(value) if name == "api_keys" else value
@@ -208,10 +209,12 @@ def _sync_connection(store, row, legacy, record, key, schema):
         next_settings = {**settings, **{name: value for name, value in changes.items() if name != "model"}}
         host = {**host_of(row), "model": model}
         if changes:
-            fits = _fits_connection(store, row, schema, next_settings, host)
-            if (not fits and legacy.secret and not record.get("retired")
-                    and _verified_scope(schema, next_settings, legacy)
-                    and not _legacy_secret_edited(store, row, legacy, record.get("bound"), key)):
+            bound = record.get("bound")
+            may_write_secret = (not record.get("retired") and _verified_scope(schema, next_settings, legacy)
+                                and not _legacy_secret_edited(store, row, legacy, bound, key))
+            cleared_secret = legacy.secret_field if may_write_secret and bound and not legacy.secret else None
+            fits = _fits_connection(store, row, schema, next_settings, host, cleared_secret=cleared_secret)
+            if not fits and legacy.secret and may_write_secret:
                 # A pending key can satisfy the proposed settings when this transaction can bind it.
                 fits = _fits_connection(store, row, schema, next_settings, host,
                                         credential=(legacy.secret_field, legacy.secret))
@@ -311,7 +314,8 @@ def pending_secret_field(store, row) -> str | None:
 
 
 def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: bytes, schema_lookup=_official_schema,
-                            defer_google: bool = False, google_default_allowed: bool = True) -> dict:
+                            defer_google: bool = False, google_default_allowed: bool = True,
+                            removing_plugins: frozenset[str] = frozenset()) -> dict:
     """Write records once, then reconcile only changed fields still owned by the migration."""
     with store.transaction():
         entry = _lock_receipt(store)
@@ -326,6 +330,8 @@ def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: byte
         kinds = sorted(sources, key=lambda backend: backend != active)
         if entry is None:
             target = _LEGACY_ENGINES.get(active)
+            if target in removing_plugins:
+                return {}
             if (target and selected is None and fallback is None
                     and (target != GOOGLE_PLUGIN_ID or google_default_allowed)):
                 existing = store.list_instances(target) if target == GOOGLE_PLUGIN_ID else ()
@@ -335,8 +341,8 @@ def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: byte
                 receipt["select"] = True
                 if target == GOOGLE_PLUGIN_ID:
                     receipt["google_default"] = True
-        if "ai" not in receipt and ((entry is None and active in sources)
-                                    or any(legacy.secret for legacy in sources.values())):
+        if (_AI not in removing_plugins and "ai" not in receipt
+                and ((entry is None and active in sources) or any(legacy.secret for legacy in sources.values()))):
             engine = store.ensure_instance(_AI)
             # A preexisting connection belongs to its user, even when its type matches.
             if engine.id not in (selected, fallback) and not store.list_connections(engine.id):
@@ -348,7 +354,7 @@ def migrate_legacy_settings(section, store: TranslatorStore, *, digest_key: byte
                 _retire_ai(receipt)
             elif active == "openrouter" and receipt.get("engine") == instance.id:
                 receipt["drain"] = instance.id
-        if "ai_created_at" in receipt and not receipt.get("ai_retired"):
+        if _AI not in removing_plugins and "ai_created_at" in receipt and not receipt.get("ai_retired"):
             existing_types = {row.backend_type for row in store.list_connections(receipt["ai"])}
             for backend in kinds:
                 legacy = sources[backend]
@@ -489,6 +495,7 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
     """Run from application boot, before jobs can use a migrated engine."""
     from app.config import settings
     from app.database import database
+    from provider_hub.state import load_state_strict
     from secret_store import get_master_key, persist_master_key
 
     from . import runtime_v2_enabled
@@ -498,13 +505,18 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
         return
     store = TranslatorStore(database)
     with store._pointer_cycle():
+        removing_plugins = frozenset(
+            plugin_id for plugin_id, row in (load_state_strict().get("installations") or {}).items()
+            if isinstance(row, dict) and row.get("state") == "removed"
+        )
         # The receipt and any imported ciphertext must survive a restart with the same key.
         persist_master_key()
         key = get_master_key().encode()
         google_default_allowed = (getattr(settings.translator, "translator_type", None) == GOOGLE_PLUGIN_ID
                                   and may_select_google_default(store))
         receipt = migrate_legacy_settings(settings.translator, store, digest_key=key, schema_lookup=_official_schema,
-                                          defer_google=defer_google, google_default_allowed=google_default_allowed)
+                                          defer_google=defer_google, google_default_allowed=google_default_allowed,
+                                          removing_plugins=removing_plugins)
         _clear_retired_credentials(store, settings.translator, receipt, key)
         google_default = receipt.get("google_default")
         if google_default and defer_google and google_default_allowed:
@@ -514,6 +526,9 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
         if engine is None:
             return
         instance = store.get_instance(engine, fresh=True)
+        if instance is not None and instance.plugin_id in removing_plugins:
+            # Hub cleanup owns this pending selection while the removal is in flight.
+            return
         if (_same_row(instance, engine, receipt.get("engine_created_at"))
                 and not (receipt.get("ai_retired") and engine == receipt.get("ai"))):
             if receipt.get("drain") == engine and _owns_ai(receipt, instance):

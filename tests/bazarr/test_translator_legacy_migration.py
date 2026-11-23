@@ -390,24 +390,46 @@ def test_crash_after_engine_deletion_cannot_attach_to_reused_id(migration_store,
     assert store.pointers() == (None, None)
 
 
-def test_a_local_id_only_receipt_does_not_reclaim_rows(migration_store, boot):
+@pytest.mark.parametrize("old_state", ["pending", "bound", "retired"])
+def test_a_local_id_only_receipt_does_not_reclaim_rows(migration_store, boot, old_state):
+    from secret_store import get_master_key
+
     store, run = migration_store
     boot.openrouter_api_key = ""
-    saved = run(boot, lambda _kind: None)
+    bound = old_state != "pending"
+    saved = run(boot, _schema if bound else lambda _kind: None)
     connection, = store.list_connections(saved["ai"])
     record = saved["connections"]["gemini"]
-    # The intermediate worktree build had field fingerprints but no row identity stamps.
+    original = list(boot.gemini_keys)
+    source = migration._fingerprint(get_master_key().encode(), "api_keys", json.dumps(original))
+    # The first local writer stored the normalized source and, if applied, its bound hash.
     with store.transaction():
         entry = store.session.get(database.TableTranslatorLegacyMigration, 1)
         entry.receipt = json.dumps({
             "ai": saved["ai"], "engine": saved["engine"], "select": True,
-            "connections": {"gemini": {"id": record["id"], "fields": record["fields"]}},
+            "connections": {"gemini": {
+                "id": record["id"], "fields": record["fields"], "source": source,
+                **({"bound": source} if bound else {}),
+                **({"retired": True} if old_state == "retired" else {}),
+            }},
         })
     store.session.remove()
     assert migration.pending_secret_field(store, store.get_connection(connection.id)) is None
-    migration.start_legacy_migration()
+    boot.gemini_model = "example/legacy-change"
+    if old_state == "retired":
+        # This still has the old normalized hash but is a different raw snapshot.
+        boot.gemini_keys = [*original, original[0]]
+    expected_fallback = list(boot.gemini_keys)
+    for _ in range(2):
+        migration.start_legacy_migration()
+    row = store.get_connection(connection.id, fresh=True)
     assert store.pointers() == (None, None)
-    assert not store.secret_summary((CONNECTION, connection.id), frozenset())
+    assert row.model != boot.gemini_model
+    if bound:
+        _assert_secret_matches(store, row, "api_keys", json.dumps(original))
+    else:
+        assert not store.secret_summary((CONNECTION, row.id), frozenset())
+    _assert_equal_credentials(boot.gemini_keys, expected_fallback)
     assert "select" not in _receipt(store)
 
 
@@ -553,7 +575,45 @@ def test_fallback_model_change_checks_the_complete_candidate(migration_store, bo
     assert not row.awaiting_secrets
 
 
-def test_unrelated_settings_save_holds_dispatch_until_credential_binding(migration_store, boot):
+@pytest.mark.parametrize("user_cleared", [False, True])
+def test_model_change_uses_cleared_credential_on_boot(migration_store, boot, monkeypatch, user_cleared):
+    store, _ = migration_store
+    boot.translator_type = "openrouter"
+    schema = _schema("openrouter")
+    secret, *fields = schema.fields
+    schema = DestinationSchema(fields=({
+        **secret, "required": True, "show_if": {"key": "model", "equals": "example/requires-key"},
+    }, *fields), endpoints=schema.endpoints)
+    monkeypatch.setattr(migration, "_official_schema", lambda kind: schema if kind == "openrouter" else _schema(kind))
+    migration.start_legacy_migration()
+    before = _receipt(store)["connections"]["openrouter"]
+    row = store.get_connection(before["id"])
+    original_model = row.model
+    service = _settings_service(store, "openrouter", schema)
+    service.update_connection(row.id, {"expected_revision": row.revision, "values": {"temperature": 0.8}})
+    if user_cleared:
+        service.update_connection(row.id, {"expected_revision": row.revision, "clear_secrets": ["api_key"]})
+        boot.openrouter_api_key = uuid4().hex
+    else:
+        boot.openrouter_api_key = ""
+    boot.openrouter_model, boot.openrouter_temperature = "example/requires-key", 0.2
+
+    for _ in range(2):
+        store.session.remove()
+        migration.start_legacy_migration()
+        row = store.get_connection(before["id"], fresh=True)
+        assert row.model == original_model
+        assert store.settings_of(row)["temperature"] == 0.8
+        assert not store.secret_summary((CONNECTION, row.id), frozenset())
+        record = _receipt(store)["connections"]["openrouter"]
+        assert record["fields"]["model"] == before["fields"]["model"]
+        assert "temperature" not in record["fields"]
+
+
+def test_unrelated_settings_save_holds_dispatch_until_credential_binding(migration_store, boot, monkeypatch):
+    from subtitles.tools.translate.runtime.dispatch import Dispatcher, GateClosed, JobSpec
+    from subtitles.tools.translate.runtime.usage import CostLimits
+
     store, run = migration_store
     boot.translator_type = "openrouter"
     schema = _schema("openrouter")
@@ -575,6 +635,20 @@ def test_unrelated_settings_save_holds_dispatch_until_credential_binding(migrati
     assert row.awaiting_secrets and row.enabled
     assert store.settings_of(row)["temperature"] == 0.8
     assert "api_key" not in store.secret_summary((CONNECTION, row.id), frozenset())
+
+    tables = [database.TableTranslatorJob.__table__, database.TableTranslatorCheckpoint.__table__,
+              database.TableTranslationHistory.__table__,
+              database.TableTranslationHistoryConnection.__table__, database.TableTranslationUsage.__table__,
+              database.TableTranslationBudget.__table__]
+    database.Base.metadata.create_all(store.session.get_bind(), tables=tables)
+    monkeypatch.setattr(store, "_plugin_active", lambda plugin_id: plugin_id == "ai_translator")
+    gemini = store.get_connection(receipt["connections"]["gemini"]["id"])
+    store.update_connection(gemini.id, schema=_schema("gemini"), enabled=True)
+    assert store.instance_configured(store.get_instance(row.instance_id))
+    dispatcher = Dispatcher(store.session, store=store, workers=object(), holds=gate.GateHolds(), limits=CostLimits)
+    with pytest.raises(GateClosed, match="back end that was picked cannot be used") as closed:
+        dispatcher.run(JobSpec("source", "target", ["line"], "en", pinned_connection_id=row.id))
+    assert closed.value.cause == gate.NOT_CONFIGURED
 
     user_key = uuid4().hex[:16]
     service.update_connection(row.id, {"expected_revision": row.revision, "values": {"api_key": user_key}})
@@ -600,6 +674,98 @@ def test_late_fallback_does_not_duplicate_a_user_connection(migration_store, boo
         assert (gemini.id, gemini.model, store.settings_of(gemini)["batch_size"]) == (
             row_id, "example/user-model", 45)
         assert not store.secret_summary((CONNECTION, gemini.id), frozenset())
+
+
+@pytest.mark.parametrize("delete_data", [None, False, True], ids=["development", "keep", "delete"])
+def test_startup_recovers_removed_translator_with_an_old_hub_row(
+        migration_store, boot, tmp_path, monkeypatch, delete_data):
+    from app import config, startup
+    from provider_hub import kinds, registry, service, state, state_store
+    from provider_hub.kinds import translator
+    from subtitles.tools.translate import runtime
+    from subtitles.tools.translate.runtime import startup as translator_startup
+    from subtitles.tools.translate.runtime.worker_binding import KEPT_MARKER
+
+    store, run = migration_store
+    boot.openrouter_api_key = ""
+    original = list(boot.gemini_keys)
+    if delete_data is None:
+        # Development could have directly configured v2 rows, but did not write migration receipts.
+        boot.translator_type, boot.gemini_keys = "none", []
+        engine = store.create_instance("ai_translator")
+        connection = store.add_connection(engine.id, "gemini", model="example/user-model")
+        store.set_secret((CONNECTION, connection.id), "api_keys", json.dumps(original),
+                         destinations=frozenset({ORIGINS["gemini"]}))
+        assert _receipt(store) is None
+    else:
+        receipt = run(boot)
+        connection, = store.list_connections(receipt["ai"])
+    connection_id = connection.id
+    old_installation = {"kind": "translator", "state": "removed", "active_version": "1.0.0",
+                        "pending_restart": False, "config": {}}
+    if delete_data is not None:
+        old_installation.update(delete_release_data=delete_data, data_worker_cleanup_pending=True)
+    hub_path = tmp_path / "hub" / "state.json"
+    worker_home = hub_path.parent / "run" / "ai_translator"
+    worker_data = worker_home / "data"
+    worker_data.mkdir(parents=True)
+    (worker_data / "fixture").write_text("synthetic worker data")
+    monkeypatch.delenv("BAZARR_PROVIDER_HUB_STATE", raising=False)
+    monkeypatch.setattr(state_store, "_engine_override", store.session.get_bind())
+    monkeypatch.setattr(state_store, "_ready", {})
+    monkeypatch.setattr(state_store, "legacy_state_path", lambda: hub_path)
+    monkeypatch.setattr(state, "state_file", lambda: hub_path)
+    saved = state.default_state()
+    saved["installations"]["ai_translator"] = old_installation
+    state.save_state(saved)
+
+    for name in ("migrate_db", "upgrade_languages_profile_values", "fix_languages_profiles_with_duplicate_ids"):
+        monkeypatch.setattr(database, name, lambda *_: None)
+    for name in ("autoinstall_enabled_builtins", "reconcile_plugin_environments",
+                 "enforce_activation_needs", "discard_local_package_uploads"):
+        monkeypatch.setattr(service, name, lambda: None)
+    monkeypatch.setattr(registry, "register_active_provider_classes", lambda: [])
+    monkeypatch.setattr(runtime, "run_startup_tasks", lambda: None)
+    monkeypatch.setattr(translator_startup, "start_google_from_seed", lambda: True)
+    monkeypatch.setattr(config.settings, "general", SimpleNamespace(enabled_providers=[]), raising=False)
+    monkeypatch.setattr(kinds, "_KINDS", {key: value for key, value in kinds._KINDS.items() if key != "translator"})
+    monkeypatch.setattr(service, "_previous_workers_stopped", lambda: False)
+
+    boot.runtime_v2 = False
+    assert not translator.register_when_enabled()
+    startup.prepare_database_and_plugins(None)
+    assert "ai_translator" in state.load_state_strict()["installations"]
+    assert store.pointers() == (None, None)
+    _assert_secret_matches(store, store.get_connection(connection_id), "api_keys", json.dumps(original))
+
+    boot.runtime_v2 = True
+    assert translator.register_when_enabled()
+    startup.prepare_database_and_plugins(None)
+    assert "ai_translator" in state.load_state_strict()["installations"]
+    assert store.pointers() == (None, None)
+    assert bool(_receipt(store).get("select")) == (delete_data is not None)
+    assert (worker_data / "fixture").is_file()
+
+    monkeypatch.setattr(service, "_previous_workers_stopped", lambda: True)
+    startup.prepare_database_and_plugins(None)
+    assert "ai_translator" not in state.load_state_strict()["installations"]
+    assert store.pointers() == (None, None)
+    assert "select" not in _receipt(store)
+    if delete_data:
+        assert not store.list_instances("ai_translator")
+        assert not store.secret_summary((CONNECTION, connection_id), frozenset())
+        assert not worker_data.exists()
+        _assert_equal_credentials(boot.gemini_keys, [])
+    else:
+        kept = store.get_connection(connection_id)
+        _assert_secret_matches(store, kept, "api_keys", json.dumps(original))
+        assert (worker_data / "fixture").is_file()
+        assert (worker_home / KEPT_MARKER).exists()
+        if delete_data is None:
+            assert kept.model == "example/user-model"
+            _assert_equal_credentials(boot.gemini_keys, [])
+        else:
+            _assert_equal_credentials(boot.gemini_keys, original)
 
 
 @pytest.mark.parametrize("active", [True, False])
