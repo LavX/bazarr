@@ -66,7 +66,7 @@ def start_after_migrations() -> bool:
     # are not "gone": nothing below may drop their ids or their settings. When the set
     # cannot be read, nothing is dropped at all.
     try:
-        from provider_hub.kinds import SUBTITLE_PROVIDER, kind_of
+        from provider_hub.kinds import SUBTITLE_PROVIDER, catalog_kind_of, kind_of
         from provider_hub.migration import OFFICIAL_CATALOG_PROVIDER_IDS, RETIRED_BUILT_IN_PROVIDER_IDS
         from provider_hub.registry import registration_incomplete, settings_cleanup_plan
         from provider_hub.seed import signed_provider_ids
@@ -84,8 +84,15 @@ def start_after_migrations() -> bool:
             # Keep known catalog choices when the image catalog cannot be verified.
             # A retired id still needs a verified floor or an installation of its own.
             official = state["catalog_sources"].get(OFFICIAL_CATALOG_SOURCE_ID) or {}
-            published = official.get("provider_ids") if official.get("trusted") and not official.get("dev_ref") else ()
-            cached_ids = {item for item in published if isinstance(item, str)} if isinstance(published, list) else set()
+            cached_ids = set()
+            if official.get("trusted") and not official.get("dev_ref"):
+                # Reserved catalog ids can include translators and refused plugins.
+                cached_ids = {
+                    entry["provider_id"] for entry in state["catalog_entries"].values()
+                    if isinstance(entry, dict) and entry.get("source") == OFFICIAL_CATALOG_SOURCE_ID
+                    and isinstance(entry.get("provider_id"), str) and isinstance(entry.get("manifest"), dict)
+                    and catalog_kind_of(entry) == SUBTITLE_PROVIDER
+                }
             floor_ids = (OFFICIAL_CATALOG_PROVIDER_IDS | cached_ids) - RETIRED_BUILT_IN_PROVIDER_IDS
         configured = set(enabled_providers) | set(disabled_providers)
         registration_incomplete_ids = registration_incomplete() | awaiting_activation | (

@@ -527,6 +527,8 @@ def owns_provider_backoff(registry, name, owner, error):
     remote = getattr(error, "remote_class_name", None) if getattr(error, "code", None) == "provider" else None
     retry_after = getattr(error, "retry_after", None)
     limit = (isinstance(error, _UPSTREAM_LIMITS)
+             or (isinstance(error, requests.exceptions.HTTPError)
+                 and getattr(error.response, "status_code", None) == 429)
              or (isinstance(remote, str) and remote in _UPSTREAM_LIMIT_NAMES)
              or (isinstance(retry_after, (int, float)) and retry_after > 0))
     return limit and registry.shares_backoff(name, owner)
