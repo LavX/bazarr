@@ -45,6 +45,18 @@ def _subrip_style_tag(match: re.Match[str]) -> str:
     return f"<{tag}>" if enabled == "1" else f"</{tag}>"
 
 
+def _subrip_worker_text(cue: pysubs2.SSAEvent) -> str:
+    plain = cue.plaintext
+    if not plain.strip():
+        return plain
+    # pysubs2 reads supported SRT tags as SSA overrides. Convert only those standalone
+    # markers for the worker, keeping the original cue for an untranslated fallback.
+    styled = _SUBRIP_STYLE_MARKER.sub(_subrip_style_tag, cue.text)
+    if styled == cue.text or cue.OVERRIDE_SEQUENCE.search(styled):
+        return plain
+    return pysubs2.SSAEvent(text=styled).plaintext
+
+
 class TranslationRuntimeError(JobFailed):
     """A translation job the runtime could not finish. ``reason`` is its error class; ``retry_later`` says
     whether it will be tried again, so the item is not held back from the next scan."""
@@ -173,13 +185,7 @@ class RuntimeTranslatorService:
         self._versions = capture_subtitle_versions(self.video_path, (self._source_real, self.dest_srt_file),
                                                    self.cancel)
         subs = pysubs2.load(self.source_srt_file, encoding="utf-8")
-        if subs.format == "srt":
-            # pysubs2 reads these SRT tags as SSA overrides. Put them back into SRT syntax
-            # before collecting text so the worker can restore them around its translation.
-            for cue in subs:
-                if _SUBRIP_STYLE_MARKER.search(cue.text) and cue.plaintext.strip():
-                    cue.text = _SUBRIP_STYLE_MARKER.sub(_subrip_style_tag, cue.text)
-        lines = [x.plaintext for x in subs]
+        lines = [_subrip_worker_text(cue) if subs.format == "srt" else cue.plaintext for cue in subs]
         if not lines:
             if self.sports_operation:
                 raise RuntimeError("The source has no subtitle cues")

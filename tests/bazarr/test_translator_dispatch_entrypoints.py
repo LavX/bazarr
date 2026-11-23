@@ -455,12 +455,13 @@ def test_a_partial_answer_is_published_as_partial_and_says_so(env, media, monkey
     from app.config import settings
 
     monkeypatch.setattr(settings.translator, "translator_info", True)
+    media.source.write_text(SRT.replace("Two", r"<i>Two{\r} ordinary."), encoding="utf-8")
     env.ai_engine()
     env.scripts[PLUGIN] = {"*": [{"partial": [1]}]}
     service = build_service(env, media)
     service.translate(job_id=None)
     written = media.dest.read_text(encoding="utf-8")
-    assert "[fr] One" in written and "Two" in written and "[fr] Two" not in written
+    assert "[fr] One" in written and "<i>Two</i> ordinary." in written and "[fr] Two" not in written
     assert "partially translated with AI Subtitle Translator" in written
     assert service.partial_error == "No translated text was returned for 1 of 3 cues."
     assert "Some lines may remain in the source language" in media.logged[0]["result"].message
