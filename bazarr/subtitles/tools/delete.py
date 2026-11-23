@@ -209,6 +209,7 @@ def _delete_source_subtitle(source, subtitle_path, language_code, language_name,
     from subtitles.tools.subsync_engines import SubtitleDestinationChanged, regular_subtitle_version
 
     ownership_index = SourcePublicationOwnerIndex()
+    selected_version = regular_subtitle_version(subtitle_path)
     with subtitle_write_locks(source.path, subtitle_path):
         def require_indexed(item):
             try:
@@ -230,18 +231,20 @@ def _delete_source_subtitle(source, subtitle_path, language_code, language_name,
                                            reject_native_owner=True) as (
                     current, connection):
                 require_indexed(repository.get_item(current.item_id, connection))
-                revalidate = None
                 if blacklist is not None:
                     version = current_source_release_version(current, subtitle_path, language_code, *blacklist,
                                                              target=connection)
-                    if version is None:
+                    if version is None or version != selected_version:
                         raise SubtitleDeletionError('The current subtitle could not be verified for this release.',
                                                     409, code='source_release_changed')
 
-                    def revalidate():
-                        if regular_subtitle_version(subtitle_path) != version:
-                            raise SubtitleDeletionError('The selected subtitle changed before deletion.',
-                                                        409, code='source_release_changed')
+                def revalidate():
+                    if regular_subtitle_version(subtitle_path) == selected_version:
+                        return
+                    if blacklist is not None:
+                        raise SubtitleDeletionError('The selected subtitle changed before deletion.',
+                                                    409, code='source_release_changed')
+                    raise SubtitleDeletionError('The subtitle changed before it could be deleted.', 409)
 
                 removed = _delete_subtitle_file(
                     current.path, subtitle_path,

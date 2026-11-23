@@ -633,15 +633,18 @@ def test_automatic_search_leaves_a_subtitle_that_arrived_during_provider_search(
 
 
 @pytest.mark.parametrize('kind', ['movie', 'episode'])
-@pytest.mark.parametrize('exclude_at', ['provider', 'publication', 'automatic'])
+@pytest.mark.parametrize('exclude_at,multiple', [('provider', False), ('publication', False), ('automatic', False),
+                                                  ('provider', True), ('publication', True)])
 def test_wanted_rechecks_a_release_excluded_on_another_source_item(
-        world, everything_uses_the_test_database, monkeypatch, kind, exclude_at):
+        world, everything_uses_the_test_database, monkeypatch, kind, exclude_at, multiple):
     from flask import Flask
     from api import api_bp
     from app.config import settings
+    from app.database import TableLanguagesProfiles, update_profile_id_list
     from media_sources import indexer, repository, wanted
     from media_source_helpers import add_group
     from media_sources.context import resolve_item
+    from subzero.language import Language
     from subtitles import download
     from subtitles.tools.subsync_engines import regular_subtitle_version
 
@@ -660,12 +663,21 @@ def test_wanted_rechecks_a_release_excluded_on_another_source_item(
     sidecar.write_bytes(pipeline.CONTENT)
     indexer.index_item(other_id)
     assert repository.get_item(other_id).missing_subtitles == '[]'
+    if multiple:
+        world.db.execute(sa.update(TableLanguagesProfiles).values(items=json.dumps([
+            {'id': 1, 'language': 'en', 'forced': 'True', 'hi': 'False'},
+        ])))
+        update_profile_id_list.invalidate()
+        indexer.index_item(context.item_id)
     other = resolve_item(other_id)
     monkeypatch.setitem(settings.auth, 'apikey', 'synthetic-bazarr-key')
     monkeypatch.setattr('subtitles.tools.delete.call_external_webhook', Mock())
     app = Flask(__name__)
     app.register_blueprint(api_bp)
-    candidate = pipeline.FakeSubtitle()
+    candidate = pipeline.FakeSubtitle(Language('eng', forced=multiple))
+    regular = pipeline.FakeSubtitle()
+    regular.id = 'regular-release'
+    candidates = [regular, candidate] if multiple else [candidate]
     history_id = repository.insert_history(
         world.db, item_id=other.item_id, source_id=other.source_id, item_kind=other.kind,
         video_path=other.path, subtitles_path=str(sidecar), language='en', action=1,
@@ -687,16 +699,18 @@ def test_wanted_rechecks_a_release_excluded_on_another_source_item(
     def observe_publication(source, **kwargs):
         if source.item_id == context.item_id:
             releases.append(kwargs.get('release'))
-            if exclude_at == 'publication':
+            if exclude_at == 'publication' and len(releases) == 1:
                 exclude()
         with publication(source, **kwargs) as result:
             yield result
 
     def download_best(videos, **kwargs):
         (found,) = videos
+        if found.original_path != context.path:
+            return {}
         if exclude_at in ('provider', 'automatic'):
             exclude()
-        return {found: [candidate]}
+        return {found: candidates}
 
     monkeypatch.setattr(indexer, 'source_item_publication', observe_publication)
     monkeypatch.setattr(download, 'download_best_subtitles', download_best)
@@ -705,11 +719,13 @@ def test_wanted_rechecks_a_release_excluded_on_another_source_item(
     else:
         wanted.wanted_search_missing_subtitles_sources(kind=kind, job_id=1)
 
-    assert not Path(context.path).with_suffix('.en.srt').exists()
-    assert releases == [(context.kind, candidate.provider_name, candidate.id)]
+    assert not Path(context.path).with_suffix('.en.forced.srt').exists()
+    assert Path(context.path).with_suffix('.en.srt').exists() == multiple
+    assert releases == [(context.kind, subtitle.provider_name, subtitle.id) for subtitle in candidates]
     assert world.db.execute(sa.select(repository.Blacklist.c.item_id)).scalars().all() == [other.item_id]
-    assert world.db.execute(sa.select(repository.History.c.action).order_by(repository.History.c.id)).scalars().all() == [1, 0]
-    assert [event.operation for event in world.published] == ['delete']
+    assert world.db.execute(sa.select(repository.History.c.action).order_by(repository.History.c.id)).scalars().all() == (
+        [1, 0, 1] if multiple else [1, 0])
+    assert [event.operation for event in world.published] == (['delete', 'download'] if multiple else ['delete'])
 
 
 def test_keyed_wanted_publication_keeps_the_subtitle_folder_stable(world, monkeypatch):
@@ -1026,6 +1042,107 @@ def test_single_language_upload_keeps_its_role_after_queued_sync_overwrites_it(w
     assert indexed.missing_subtitles == '[]'
     assert [entry[:3] for entry in ast.literal_eval(indexed.subtitles) if entry[1]] == [
         ['en:hi', str(destination), len(aligned)]]
+
+
+@pytest.mark.parametrize('boundary', ['episode publication', 'movie attempt'])
+def test_wanted_serializes_effective_profile_changes_at_mutation(world, monkeypatch, boundary):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from time import monotonic, sleep
+
+    from flask import Flask
+
+    from api import api_bp
+    from app.config import settings
+    from media_sources import repository, service, wanted
+    from media_sources.context import resolve_item
+    from subtitles import adaptive_searching, download
+    from subtitles.tools import subsync_engines
+
+    engine = world.db.get_bind()
+    if engine.dialect.name != 'postgresql':
+        pytest.skip('SQLite serializes these writes at transaction entry')
+
+    episode = boundary == 'episode publication'
+    item = pipeline._episode(world) if episode else pipeline._movie(world)
+    profile_id = add_profile(world.db, [('hu', 'False', 'False')], profile_id=2)
+    monkeypatch.setitem(settings.auth, 'apikey', HEADERS['X-API-KEY'])
+    queued_refresh = Mock()
+    monkeypatch.setattr(service, 'queue_missing_subtitles_recalculation', queued_refresh)
+    app = Flask(__name__)
+    app.register_blueprint(api_bp)
+    if episode:
+        table = repository.Groups.name
+        url = f'/api/sources/groups/{item.group_id}'
+    else:
+        table = repository.Libraries.name
+        url = f'/api/system/media-sources/{item.source_id}/libraries/{item.library_id}'
+
+    started = Event()
+    writer_pid = []
+    expected_order = []
+    with ThreadPoolExecutor(max_workers=1) as browser:
+        def change_profile():
+            return app.test_client().patch(url, headers=HEADERS, json={'profile_id': profile_id}).status_code
+
+        def observe_statement(_connection, cursor, statement, _parameters, _context, _many):
+            statement = statement.lstrip().lower()
+            updating = statement.startswith(f'update {table.lower()}')
+            locking_group = episode and f'from {table.lower()}' in statement and 'for no key update' in statement
+            if not started.is_set() and (updating or locking_group):
+                writer_pid.append(cursor.connection.get_backend_pid())
+                started.set()
+
+        def request_profile_at_mutation():
+            edit = browser.submit(change_profile)
+            observed = False
+            if started.wait(3):
+                until = monotonic() + 3
+                with engine.connect() as observer:
+                    while not edit.done() and monotonic() < until:
+                        if observer.exec_driver_sql('SELECT pg_blocking_pids(%s)', (writer_pid[0],)).scalar():
+                            observed = True
+                            break
+                        sleep(0.01)
+            expected_order.append((edit, observed))
+
+        if episode:
+            pipeline._download(monkeypatch)
+            destination = Path(item.path).with_suffix('.en.srt')
+            replace = subsync_engines.os.replace
+
+            def publish(staged, installed):
+                if Path(installed) == destination:
+                    request_profile_at_mutation()
+                return replace(staged, installed)
+
+            monkeypatch.setattr(subsync_engines.os, 'replace', publish)
+        else:
+            monkeypatch.setattr(download, 'download_best_subtitles', Mock(return_value={}))
+            update = adaptive_searching.updateFailedAttempts
+
+            def attempt(language, attempts):
+                request_profile_at_mutation()
+                return update(language, attempts)
+
+            monkeypatch.setattr(adaptive_searching, 'updateFailedAttempts', attempt)
+
+        sa.event.listen(engine, 'before_cursor_execute', observe_statement)
+        try:
+            wanted.wanted_search_missing_subtitles_sources(kind=item.kind, job_id=1)
+            ((edit, waited_for_mutation),) = expected_order
+            assert edit.result(timeout=5) == 200
+        finally:
+            sa.event.remove(engine, 'before_cursor_execute', observe_statement)
+
+    assert waited_for_mutation
+    assert resolve_item(item.item_id).profile_id == profile_id
+    queued_refresh.assert_called_once()
+    if episode:
+        assert destination.read_bytes() == pipeline.CONTENT
+    else:
+        attempts = ast.literal_eval(repository.get_item(item.item_id).failed_attempts)
+        assert [code for code, _ in attempts] == ['en']
 
 
 @pytest.mark.parametrize('change', ['file removed', 'video replaced', 'profile edited', 'library profile changed',
