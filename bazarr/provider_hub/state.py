@@ -26,6 +26,8 @@ OFFICIAL_CATALOG_REPO = "LavX/bazarr-provider-catalog"
 ORIGIN_BUNDLED = "bundled"
 # The trust reason of an official source whose catalog came from that snapshot.
 RELEASE_FLOOR_TRUST_REASON = "release floor"
+# Translator ids explicitly removed by the user, for legacy startup migration.
+TRANSLATOR_MIGRATION_SUPPRESSED = "translator_migration_suppressed"
 _STATE_LOCK = threading.RLock()
 # The mutate_state calls this thread is inside, each as the store it edits and
 # the document it holds. A nested call coalesces only into one on the same store.
@@ -857,6 +859,8 @@ def _normalized_state(data: dict[str, Any]) -> dict[str, Any]:
     data.setdefault("plugin_secret_paths", [])
     if not isinstance(data.get("kept_data"), dict):
         data["kept_data"] = {}
+    if TRANSLATOR_MIGRATION_SUPPRESSED in data and not isinstance(data[TRANSLATOR_MIGRATION_SUPPRESSED], dict):
+        data[TRANSLATOR_MIGRATION_SUPPRESSED] = {}
     data.setdefault("plugin_envs", {})
     return data
 

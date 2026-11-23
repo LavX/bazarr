@@ -54,6 +54,7 @@ from .state import (
     OFFICIAL_CATALOG_SOURCE_ID,
     OFFICIAL_CATALOG_URL,
     ORIGIN_BUNDLED,
+    TRANSLATOR_MIGRATION_SUPPRESSED,
     catalog_source_for_entry,
     load_state,
     load_state_strict,
@@ -2200,6 +2201,7 @@ def _redact_installation(installation: dict[str, Any]) -> dict[str, Any]:
     redacted.pop("delete_release_data", None)
     redacted.pop("data_worker_cleanup_pending", None)
     redacted.pop("translator_cleanup_pending", None)
+    redacted.pop("translator_removal_rollback", None)
     redacted.pop("previous_source", None)
     provider_id = redacted.get("provider_id")
     if provider_id:
@@ -4128,19 +4130,25 @@ def _stage_validated(
     data_fingerprint = None
     data_from_active = False
     data_deferred = False
-    state = load_state()
-    current = (state.get("installations") or {}).get(validated.provider_id)
-    if _translator_removal_pending(current):
-        ready, _ = _boot_data_workers_ready(validated.provider_id, current)
-        if not ready:
-            raise ProviderHubInstallError("The translator removal is still being cleaned up. Retry the install.")
-        _finish_translator_removal(validated.provider_id)
+    with datadir.release_lock if validated.kind == TRANSLATOR else contextlib.nullcontext():
         state = load_state()
+        current = (state.get("installations") or {}).get(validated.provider_id)
+        if _translator_removed(current) and validated.kind == TRANSLATOR:
+            _check_catalog_registration(state, source_id, expected_registration)
+            if expected_installation is not _ANY_INSTALLATION and current != expected_installation:
+                raise ProviderHubInstallError(f"{validated.provider_id} changed while the seed was being chosen")
+            ready, previous_stopped = _boot_data_workers_ready(validated.provider_id, current)
+            # Finish the old owner's removal before preparing the new release's worker data.
+            if not ready or not _drop_removed_row(validated.provider_id, previous_stopped=previous_stopped):
+                raise ProviderHubInstallError("The translator removal is still being cleaned up. Retry the install.")
+            state = load_state()
+            if expected_installation is not _ANY_INSTALLATION:
+                expected_installation = None
 
     def check_catalog(state):
         _check_catalog_registration(state, source_id, expected_registration)
         current = (state.get("installations") or {}).get(validated.provider_id)
-        if _translator_removal_pending(current):
+        if _translator_removed(current):
             raise ProviderHubInstallError("The translator removal is still being cleaned up. Retry the install.")
 
     check_catalog(state)
@@ -5965,11 +5973,14 @@ def rollback_release(provider_id: str, consent_digest: str | None = None) -> Act
     return activate_release(provider_id)
 
 
+def _translator_removed(row) -> bool:
+    return isinstance(row, dict) and row.get("state") == "removed" and kind_of(row) == TRANSLATOR
+
+
 def _translator_removal_pending(row) -> bool:
     # Older writers had no completion marker. Even an ambiguous removal needs its data protected
     # and its selection settled before the Hub can forget about it.
-    return (isinstance(row, dict) and row.get("state") == "removed" and kind_of(row) == TRANSLATOR
-            and row.get("translator_cleanup_pending") is not False)
+    return _translator_removed(row) and row.get("translator_cleanup_pending") is not False
 
 
 def _translator_cleanup_enabled() -> bool:
@@ -5982,11 +5993,11 @@ def _boot_data_workers_ready(
         provider_id: str, installation: dict[str, Any], previous_stopped: bool | None = None,
 ) -> tuple[bool, bool | None]:
     removal = installation.get("state") == "removed"
-    translator_cleanup = _translator_removal_pending(installation)
-    if translator_cleanup and not _translator_cleanup_enabled():
+    translator_removal = _translator_removed(installation)
+    if translator_removal and not _translator_cleanup_enabled():
         return False, previous_stopped
     has_previous_data = (
-        translator_cleanup or installation.get("data_worker_cleanup_pending")
+        translator_removal or installation.get("data_worker_cleanup_pending")
         or installation.get("data_activation_waiting") or installation.get("staged_data_rollback")
         or (not removal and _active_data_path(provider_id, installation) is not None)
     )
@@ -6568,6 +6579,11 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
                 item["data_worker_cleanup_pending"] = True
             if translator_removal:
                 item["translator_cleanup_pending"] = True
+                if rollback:
+                    item["translator_removal_rollback"] = True
+                else:
+                    item.pop("translator_removal_rollback", None)
+                    state.setdefault(TRANSLATOR_MIGRATION_SUPPRESSED, {})[provider_id] = True
             item["staged_version"] = None
             item["staged_path"] = None
             item["staged_python_path"] = None
@@ -6764,6 +6780,20 @@ def _drop_removed_row(provider_id: str, *, previous_stopped: bool | None = None)
     def drop(state: dict[str, Any]) -> bool:
         row = (state.get("installations") or {}).get(provider_id)
         if isinstance(row, dict) and row.get("state") == "removed":
+            if _translator_removed(row):
+                if not row.get("translator_removal_rollback"):
+                    # Older writers recorded removal only in the installation row.
+                    state.setdefault(TRANSLATOR_MIGRATION_SUPPRESSED, {})[provider_id] = True
+                kept = state.setdefault("kept_data", {})
+                if row.get("delete_release_data") is True:
+                    kept.pop(provider_id, None)
+                elif not isinstance(kept.get(provider_id), dict):
+                    if (row.get("source_bound", True) is True
+                            and _release_slots(state, provider_id).get(releases.ACTIVE) is not None):
+                        _record_kept_data(state, provider_id, row, get_kind(TRANSLATOR), True)
+                    # Retained data with no recorded owner must go through claim_kept_data too.
+                    if not isinstance(kept.get(provider_id), dict):
+                        kept[provider_id] = {"kind": TRANSLATOR}
             del state["installations"][provider_id]
             return True
         return False

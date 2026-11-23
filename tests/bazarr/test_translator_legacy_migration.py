@@ -610,11 +610,22 @@ def test_model_change_uses_cleared_credential_on_boot(migration_store, boot, mon
         assert "temperature" not in record["fields"]
 
 
-def test_unrelated_settings_save_holds_dispatch_until_credential_binding(migration_store, boot, monkeypatch):
-    from subtitles.tools.translate.runtime.dispatch import Dispatcher, GateClosed, JobSpec
-    from subtitles.tools.translate.runtime.usage import CostLimits
+def test_unrelated_settings_save_holds_dispatch_until_credential_binding(
+        migration_store, boot, translator_hub, tmp_path, monkeypatch):
+    from provider_hub import service as hub_service, state
+    from provider_hub.kinds.translator import register_when_enabled
+    from subtitles.tools.translate.runtime.dispatch import GateClosed, JobSpec
+    from subtitles.tools.translate.runtime.store import default_plugin_active
+    from translator_dispatch_helpers import Env, manifest, tables
 
     store, run = migration_store
+    register_when_enabled()
+    saved = state.default_state()
+    saved["installations"]["ai_translator"] = {
+        "kind": "translator", "state": "active", "active_version": "1.0.0", "manifest": manifest(),
+        "source_id": "official", "origin": "catalog", "enabled": True,
+    }
+    state.save_state(saved)
     boot.translator_type = "openrouter"
     schema = _schema("openrouter")
     api_key, *fields = schema.fields
@@ -636,27 +647,47 @@ def test_unrelated_settings_save_holds_dispatch_until_credential_binding(migrati
     assert store.settings_of(row)["temperature"] == 0.8
     assert "api_key" not in store.secret_summary((CONNECTION, row.id), frozenset())
 
-    tables = [database.TableTranslatorJob.__table__, database.TableTranslatorCheckpoint.__table__,
-              database.TableTranslationHistory.__table__,
-              database.TableTranslationHistoryConnection.__table__, database.TableTranslationUsage.__table__,
-              database.TableTranslationBudget.__table__]
-    database.Base.metadata.create_all(store.session.get_bind(), tables=tables)
-    monkeypatch.setattr(store, "_plugin_active", lambda plugin_id: plugin_id == "ai_translator")
+    database.Base.metadata.create_all(store.session.get_bind(), tables=tables())
+    monkeypatch.setattr(store, "_plugin_active", default_plugin_active)
     gemini = store.get_connection(receipt["connections"]["gemini"]["id"])
     store.update_connection(gemini.id, schema=_schema("gemini"), enabled=True)
     assert store.instance_configured(store.get_instance(row.instance_id))
-    dispatcher = Dispatcher(store.session, store=store, workers=object(), holds=gate.GateHolds(), limits=CostLimits)
-    with pytest.raises(GateClosed, match="back end that was picked cannot be used") as closed:
-        dispatcher.run(JobSpec("source", "target", ["line"], "en", pinned_connection_id=row.id))
-    assert closed.value.cause == gate.NOT_CONFIGURED
 
-    user_key = uuid4().hex[:16]
-    service.update_connection(row.id, {"expected_revision": row.revision, "values": {"api_key": user_key}})
-    store.session.remove()
-    run(boot)
-    row = store.get_connection(connection_id)
-    assert not row.awaiting_secrets
-    _assert_secret_matches(store, row, "api_key", user_key)
+    def pinned(source):
+        return JobSpec(source, "target", ["line"], "en", pinned_connection_id=connection_id)
+
+    env = Env(store.session, tmp_path)
+    try:
+        dispatcher = env.dispatcher(store=store)
+        with pytest.raises(GateClosed, match="back end that was picked cannot be used") as closed:
+            dispatcher.run(pinned("pending"))
+        assert closed.value.cause == gate.NOT_CONFIGURED
+        assert env.served() == []
+
+        user_key = uuid4().hex[:16]
+        service.update_connection(row.id, {"expected_revision": row.revision, "values": {"api_key": user_key}})
+        store.session.remove()
+        run(boot)
+        row = store.get_connection(connection_id)
+        assert not row.awaiting_secrets
+        _assert_secret_matches(store, row, "api_key", user_key)
+        outcome = dispatcher.run(pinned("bound"))
+        outcome.complete()
+        assert outcome.lines == ["[en] line"]
+
+        assert hub_service.update_provider("ai_translator", enabled=False)["enabled"] is False
+        with pytest.raises(GateClosed, match="plugin is not installed or is turned off") as closed:
+            dispatcher.run(pinned("disabled"))
+        assert closed.value.cause == gate.NOT_CONFIGURED
+        assert env.served() == [str(connection_id)]
+
+        assert hub_service.update_provider("ai_translator", enabled=True)["enabled"] is True
+        outcome = dispatcher.run(pinned("reenabled"))
+        outcome.complete()
+        assert outcome.lines == ["[en] line"]
+        assert env.served() == [str(connection_id)] * 2
+    finally:
+        env.close()
 
 
 def test_late_fallback_does_not_duplicate_a_user_connection(migration_store, boot):
@@ -676,49 +707,21 @@ def test_late_fallback_does_not_duplicate_a_user_connection(migration_store, boo
         assert not store.secret_summary((CONNECTION, gemini.id), frozenset())
 
 
-@pytest.mark.parametrize("delete_data", [None, False, True], ids=["development", "keep", "delete"])
-def test_startup_recovers_removed_translator_with_an_old_hub_row(
-        migration_store, boot, tmp_path, monkeypatch, delete_data):
+@pytest.fixture
+def translator_hub(migration_store, boot, tmp_path, monkeypatch):
     from app import config, startup
     from provider_hub import kinds, registry, service, state, state_store
     from provider_hub.kinds import translator
     from subtitles.tools.translate import runtime
-    from subtitles.tools.translate.runtime import startup as translator_startup
-    from subtitles.tools.translate.runtime.worker_binding import KEPT_MARKER
 
-    store, run = migration_store
-    boot.openrouter_api_key = ""
-    original = list(boot.gemini_keys)
-    if delete_data is None:
-        # Development could have directly configured v2 rows, but did not write migration receipts.
-        boot.translator_type, boot.gemini_keys = "none", []
-        engine = store.create_instance("ai_translator")
-        connection = store.add_connection(engine.id, "gemini", model="example/user-model")
-        store.set_secret((CONNECTION, connection.id), "api_keys", json.dumps(original),
-                         destinations=frozenset({ORIGINS["gemini"]}))
-        assert _receipt(store) is None
-    else:
-        receipt = run(boot)
-        connection, = store.list_connections(receipt["ai"])
-    connection_id = connection.id
-    old_installation = {"kind": "translator", "state": "removed", "active_version": "1.0.0",
-                        "pending_restart": False, "config": {}}
-    if delete_data is not None:
-        old_installation.update(delete_release_data=delete_data, data_worker_cleanup_pending=True)
+    store, _ = migration_store
     hub_path = tmp_path / "hub" / "state.json"
-    worker_home = hub_path.parent / "run" / "ai_translator"
-    worker_data = worker_home / "data"
-    worker_data.mkdir(parents=True)
-    (worker_data / "fixture").write_text("synthetic worker data")
+    hub_path.parent.mkdir()
     monkeypatch.delenv("BAZARR_PROVIDER_HUB_STATE", raising=False)
     monkeypatch.setattr(state_store, "_engine_override", store.session.get_bind())
     monkeypatch.setattr(state_store, "_ready", {})
     monkeypatch.setattr(state_store, "legacy_state_path", lambda: hub_path)
     monkeypatch.setattr(state, "state_file", lambda: hub_path)
-    saved = state.default_state()
-    saved["installations"]["ai_translator"] = old_installation
-    state.save_state(saved)
-
     for name in ("migrate_db", "upgrade_languages_profile_values", "fix_languages_profiles_with_duplicate_ids"):
         monkeypatch.setattr(database, name, lambda *_: None)
     for name in ("autoinstall_enabled_builtins", "reconcile_plugin_environments",
@@ -726,46 +729,213 @@ def test_startup_recovers_removed_translator_with_an_old_hub_row(
         monkeypatch.setattr(service, name, lambda: None)
     monkeypatch.setattr(registry, "register_active_provider_classes", lambda: [])
     monkeypatch.setattr(runtime, "run_startup_tasks", lambda: None)
-    monkeypatch.setattr(translator_startup, "start_google_from_seed", lambda: True)
     monkeypatch.setattr(config.settings, "general", SimpleNamespace(enabled_providers=[]), raising=False)
     monkeypatch.setattr(kinds, "_KINDS", {key: value for key, value in kinds._KINDS.items() if key != "translator"})
-    monkeypatch.setattr(service, "_previous_workers_stopped", lambda: False)
 
+    def start():
+        store.session.remove()
+        translator.register_when_enabled()
+        assert startup.prepare_database_and_plugins(None)
+
+    return hub_path, start
+
+
+def _development_translator_removal(hub_path, manifest, *, source_id, source_bound=True, delete_data=None):
+    from provider_hub import state
+
+    saved = state.default_state()
+    if source_id == "development":
+        catalog_url = "https://catalog.example.test/development.json"
+        saved["catalog_sources"][source_id] = {"url": catalog_url, "enabled": True, "trusted": False}
+        manifest = {**manifest, "source": {**manifest["source"], "catalog_url": catalog_url}}
+    plugin_id = manifest["id"]
+    row = {
+        "provider_id": plugin_id, "name": manifest["name"], "kind": "translator",
+        "state": "removed", "pending_restart": True,
+        "active_version": manifest["version"], "manifest": manifest,
+        "active_path": str(hub_path.parent / "old-bundle"), "python_path": str(hub_path.parent / "old-python"),
+        "staged_version": None, "staged_path": None, "staged_python_path": None,
+        "staged_manifest": None, "last_error": None,
+        "origin": "catalog", "source_id": source_id, "source_bound": source_bound,
+        "trusted": source_id == "official", "config": {},
+    }
+    if delete_data is not None:
+        row.update(delete_release_data=delete_data, data_worker_cleanup_pending=True, pending_restart=False)
+        if not delete_data:
+            saved["kept_data"][plugin_id] = {"kind": "translator", "source_id": source_id, "origin": "catalog"}
+    else:
+        saved.pop("kept_data", None)
+        saved.pop("plugin_envs", None)
+    saved["installations"][plugin_id] = row
+    # The development writer stored this row inline in state.json. The first real boot imports it.
+    hub_path.write_text(json.dumps(saved), encoding="utf-8")
+    data = hub_path.parent / "run" / plugin_id / "data"
+    data.mkdir(parents=True)
+    (data / "fixture").write_text("synthetic worker data", encoding="utf-8")
+    return data
+
+
+@pytest.mark.parametrize("active", ["gemini", "openrouter"])
+@pytest.mark.parametrize("delete_data", [None, False, True], ids=["development", "keep", "delete"])
+def test_startup_recovers_removed_translator_with_an_old_hub_row(
+        migration_store, boot, translator_hub, monkeypatch, active, delete_data):
+    from provider_hub import kinds, service, state
+    from subtitles.tools.translate.runtime.worker_binding import KEPT_MARKER
+    from translator_dispatch_helpers import manifest
+
+    store, _ = migration_store
+    boot.translator_type = active
+    gemini_keys, openrouter_key = list(boot.gemini_keys), boot.openrouter_api_key
+    engine = store.create_instance("ai_translator")
+    connection = store.add_connection(engine.id, "gemini", model="example/user-model")
+    connection_id = connection.id
+    store.set_secret((CONNECTION, connection_id), "api_keys", json.dumps(gemini_keys),
+                     destinations=frozenset({ORIGINS["gemini"]}))
+    assert _receipt(store) is None
+
+    hub_path, start = translator_hub
+    worker_data = _development_translator_removal(hub_path, manifest(), source_id="official", delete_data=delete_data)
+    monkeypatch.setattr(service, "_previous_workers_stopped", lambda: False)
     boot.runtime_v2 = False
-    assert not translator.register_when_enabled()
-    startup.prepare_database_and_plugins(None)
+    start()
+    assert "translator" not in kinds._KINDS
     assert "ai_translator" in state.load_state_strict()["installations"]
-    assert store.pointers() == (None, None)
-    _assert_secret_matches(store, store.get_connection(connection_id), "api_keys", json.dumps(original))
+    _assert_secret_matches(store, store.get_connection(connection_id), "api_keys", json.dumps(gemini_keys))
 
     boot.runtime_v2 = True
-    assert translator.register_when_enabled()
-    startup.prepare_database_and_plugins(None)
+    start()
     assert "ai_translator" in state.load_state_strict()["installations"]
     assert store.pointers() == (None, None)
-    assert bool(_receipt(store).get("select")) == (delete_data is not None)
+    assert _receipt(store) is None
     assert (worker_data / "fixture").is_file()
 
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda: True)
-    startup.prepare_database_and_plugins(None)
-    assert "ai_translator" not in state.load_state_strict()["installations"]
-    assert store.pointers() == (None, None)
-    assert "select" not in _receipt(store)
-    if delete_data:
-        assert not store.list_instances("ai_translator")
+    for _ in range(2):
+        start()
+        saved = state.load_state_strict()
+        assert "ai_translator" not in saved["installations"]
+        assert saved[state.TRANSLATOR_MIGRATION_SUPPRESSED]["ai_translator"] is True
+        assert store.pointers() == (None, None)
+        assert not (_receipt(store) or {}).get("select")
+        if delete_data:
+            assert not store.list_instances("ai_translator")
+            assert not store.secret_summary((CONNECTION, connection_id), frozenset())
+            assert not worker_data.exists()
+        else:
+            kept = store.get_connection(connection_id)
+            assert kept.model == "example/user-model"
+            _assert_secret_matches(store, kept, "api_keys", json.dumps(gemini_keys))
+            assert (worker_data / "fixture").is_file()
+            assert (worker_data.parent / KEPT_MARKER).exists()
+        # With no import receipt there is no proof either legacy field was bound to a deleted row.
+        _assert_equal_credentials(boot.gemini_keys, gemini_keys)
+        _assert_equal_credentials(boot.openrouter_api_key, openrouter_key)
+
+
+@pytest.mark.parametrize("before_cleanup", [False, True], ids=["after-boot", "before-boot"])
+@pytest.mark.parametrize(("source_id", "source_bound"),
+                         [("official", True), ("development", True), (None, True), ("official", False)],
+                         ids=["same-owner", "different-owner", "unknown-owner", "unbound-source"])
+def test_explicit_reinstall_respects_development_removal_ownership(
+        migration_store, boot, translator_hub, monkeypatch, before_cleanup, source_id, source_bound):
+    from provider_hub import service, state
+    from provider_hub.kinds import translator
+    from translator_dispatch_helpers import manifest
+
+    store, _ = migration_store
+    engine = store.create_instance("ai_translator")
+    connection = store.add_connection(engine.id, "gemini", model="example/user-model")
+    connection_id = connection.id
+    keys = boot.gemini_keys
+    store.set_secret((CONNECTION, connection_id), "api_keys", json.dumps(keys),
+                     destinations=frozenset({ORIGINS["gemini"]}))
+    hub_path, start = translator_hub
+    worker_data = _development_translator_removal(
+        hub_path, manifest(), source_id=source_id, source_bound=source_bound)
+    same_owner = source_id == "official" and source_bound
+    translator.register_when_enabled()
+    monkeypatch.setattr(service, "_previous_workers_stopped", lambda: False)
+    if not before_cleanup:
+        start()
+    replacement = {**manifest(), "permissions": ["data_dir"]}
+    state.mutate_state(lambda saved: saved["catalog_entries"].update({
+        "official:ai_translator": {"provider_id": "ai_translator", "version": replacement["version"],
+                                   "manifest": replacement, "source": "official", "trusted": True},
+    }))
+    hub = hub_path.parent
+    bundle = hub / "bundles" / "ai_translator" / replacement["version"] / replacement["source"]["commit"]
+    python = hub / "envs" / "ai_translator" / "fixture" / "bin" / "python"
+    bundle.mkdir(parents=True)
+    (bundle / "service.py").write_bytes(b"class Service: pass\n")
+    python.parent.mkdir(parents=True)
+    python.touch()
+
+    class SyntheticEnvironment:
+        def __init__(self, _root):
+            pass
+
+        def install(self, _validated, **_kwargs):
+            return python.parent.parent
+
+    monkeypatch.setattr(service.seed, "select_release", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(service, "_fetch_bundle", lambda *_args: bundle)
+    monkeypatch.setattr(service, "PluginEnvironment", SyntheticEnvironment)
+    checked_data = []
+
+    def smoke_test(*_args, data_dir, **_kwargs):
+        checked_data.append((data_dir / "fixture").is_file())
+
+    monkeypatch.setattr(translator.TranslatorKind, "smoke_test", smoke_test)
+
+    if before_cleanup:
+        with pytest.raises(service.ProviderHubInstallError, match="removal is still being cleaned up"):
+            service.stage_install(replacement, source_id="official")
+        assert (worker_data / "fixture").is_file()
+        assert store.get_connection(connection_id, fresh=True) is not None
+    monkeypatch.setattr(service, "_previous_workers_stopped", lambda: True)
+    if not before_cleanup:
+        start()
+        kept = state.load_state_strict()["kept_data"]["ai_translator"]
+        assert kept.get("source_id") == (source_id if source_bound else None)
+    row = service.stage_install(replacement, source_id="official")
+    assert (row["state"], row["active_version"], row["enabled"]) == ("staged", None, True)
+    store.session.remove()
+    current, = store.list_instances("ai_translator")
+    if same_owner:
+        kept, = store.list_connections(current.id)
+        assert kept.id == connection_id
+        _assert_secret_matches(store, kept, "api_keys", json.dumps(keys))
+        assert (worker_data / "fixture").is_file()
+    else:
+        assert not store.list_connections(current.id)
         assert not store.secret_summary((CONNECTION, connection_id), frozenset())
         assert not worker_data.exists()
-        _assert_equal_credentials(boot.gemini_keys, [])
-    else:
-        kept = store.get_connection(connection_id)
-        _assert_secret_matches(store, kept, "api_keys", json.dumps(original))
-        assert (worker_data / "fixture").is_file()
-        assert (worker_home / KEPT_MARKER).exists()
-        if delete_data is None:
-            assert kept.model == "example/user-model"
-            _assert_equal_credentials(boot.gemini_keys, [])
-        else:
-            _assert_equal_credentials(boot.gemini_keys, original)
+    start()
+    assert state.load_state_strict()["installations"]["ai_translator"]["state"] == "active"
+    assert checked_data == [same_owner] * 2
+    assert store.pointers() == (None, None)
+
+
+def test_install_rollback_does_not_suppress_legacy_migration(migration_store, translator_hub):
+    from provider_hub import service, state
+    from provider_hub.kinds.translator import register_when_enabled
+    from translator_dispatch_helpers import manifest
+
+    store, _ = migration_store
+    _, start = translator_hub
+    register_when_enabled()
+    saved = state.default_state()
+    saved["installations"]["ai_translator"] = {
+        "kind": "translator", "state": "staged", "staged_version": "1.0.0", "staged_manifest": manifest(),
+        "source_id": "official", "origin": "catalog",
+    }
+    state.save_state(saved)
+
+    assert service.remove_installation("ai_translator", keep_data=False, rollback=True)
+    assert "ai_translator" not in state.load_state_strict().get(state.TRANSLATOR_MIGRATION_SUPPRESSED, {})
+    start()
+    engine, = store.list_instances("ai_translator")
+    assert store.pointers() == (engine.id, None)
 
 
 @pytest.mark.parametrize("active", [True, False])
@@ -813,6 +983,7 @@ def test_boot_finishes_translator_removal_interrupted_after_hub_commit(
         patch.setattr(runtime_status, "clear", crash)
         with pytest.raises(InjectedCrash):
             service.remove_installation("ai_translator", keep_data=keep_data)
+    assert state.load_state_strict()[state.TRANSLATOR_MIGRATION_SUPPRESSED]["ai_translator"] is True
     store.session.remove()
     assert store.pointers() == (None, None)
     assert store.secret_summary((CONNECTION, connection_id), frozenset())

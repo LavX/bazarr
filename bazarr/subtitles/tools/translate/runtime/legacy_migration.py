@@ -495,7 +495,8 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
     """Run from application boot, before jobs can use a migrated engine."""
     from app.config import settings
     from app.database import database
-    from provider_hub.state import load_state_strict
+    from provider_hub.kinds import TRANSLATOR, kind_of
+    from provider_hub.state import TRANSLATOR_MIGRATION_SUPPRESSED, load_state_strict
     from secret_store import get_master_key, persist_master_key
 
     from . import runtime_v2_enabled
@@ -505,10 +506,11 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
         return
     store = TranslatorStore(database)
     with store._pointer_cycle():
-        removing_plugins = frozenset(
-            plugin_id for plugin_id, row in (load_state_strict().get("installations") or {}).items()
-            if isinstance(row, dict) and row.get("state") == "removed"
-        )
+        state = load_state_strict()
+        removing_plugins = frozenset(state.get(TRANSLATOR_MIGRATION_SUPPRESSED) or ()) | {
+            plugin_id for plugin_id, row in (state.get("installations") or {}).items()
+            if isinstance(row, dict) and row.get("state") == "removed" and kind_of(row) == TRANSLATOR
+        }
         # The receipt and any imported ciphertext must survive a restart with the same key.
         persist_master_key()
         key = get_master_key().encode()
@@ -527,7 +529,7 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
             return
         instance = store.get_instance(engine, fresh=True)
         if instance is not None and instance.plugin_id in removing_plugins:
-            # Hub cleanup owns this pending selection while the removal is in flight.
+            # A removal supersedes the migration's pending selection.
             return
         if (_same_row(instance, engine, receipt.get("engine_created_at"))
                 and not (receipt.get("ai_retired") and engine == receipt.get("ai"))):
