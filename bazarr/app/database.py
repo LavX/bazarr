@@ -1383,7 +1383,7 @@ class TableTranslatorSecret(Base):
 
 
 class TableTranslatorLegacyMigration(Base):
-    """One upgrade receipt, committed together with the engine and connection rows it owns."""
+    """Receipts for the legacy settings import and the sidecar drain."""
 
     __tablename__ = 'translator_legacy_migration'
 

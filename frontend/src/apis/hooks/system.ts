@@ -322,6 +322,26 @@ export function useSystemAnnouncementsAddDismiss() {
   });
 }
 
+export function useConfirmLegacyTranslatorStopped() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (notice: string) =>
+      api.system.confirmLegacyTranslatorStopped(notice),
+    onError: () => {
+      showNotification(
+        notification.error(
+          "Could not confirm the old translator stopped",
+          "Check the current notice and try again.",
+        ),
+      );
+    },
+    onSettled: () =>
+      client.invalidateQueries({
+        queryKey: [QueryKeys.System],
+      }),
+  });
+}
+
 export function useSystemTasks() {
   return useQuery({
     queryKey: [QueryKeys.System, QueryKeys.Tasks],

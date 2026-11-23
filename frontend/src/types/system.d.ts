@@ -5,6 +5,8 @@ declare namespace System {
     hash: string;
     dismissible: boolean;
     timestamp: string;
+    action?: "confirm_legacy_translator_stopped";
+    action_token?: string;
   }
 
   interface Task {

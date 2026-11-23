@@ -531,8 +531,6 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
             return
         if (_same_row(instance, engine, receipt.get("engine_created_at"))
                 and not (receipt.get("ai_retired") and engine == receipt.get("ai"))):
-            if receipt.get("drain") == engine and _owns_ai(receipt, instance):
-                HOLDS.pause_for_drain(engine)
             if instance.plugin_id != LINGARR_PLUGIN_ID and not store.plugin_active(instance.plugin_id):
                 HOLDS.hold_for_install(engine)
             else:

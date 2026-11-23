@@ -198,6 +198,42 @@ describe("System Announcements", () => {
     expect(within(card).getByText(RUN_ON)).toBeVisible();
   });
 
+  it("confirms the stopped sidecar using the current notice token", async () => {
+    const notice = {
+      text: "AI translation is paused\n\nThe old translator is still draining.",
+      dismissible: false,
+      hash: "drain",
+      link: "",
+      timestamp: "now",
+      action: "confirm_legacy_translator_stopped",
+      action_token: "current-notice", // eslint-disable-line camelcase -- API field name
+    };
+    serve([notice]);
+    const post = vi.fn();
+    server.use(
+      http.post(
+        "/api/system/announcements/legacy-translator-stopped",
+        async ({ request }) => {
+          post(await request.json());
+          serve([]);
+          return new HttpResponse(null, { status: 204 });
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<SystemAnnouncementsView />);
+    expect(await screen.findByLabelText("Dismiss announcement")).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", {
+        name: "Confirm sidecar is stopped for good",
+      }),
+    );
+    expect(await screen.findByText(/No announcements for now/i)).toBeVisible();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith({ notice: "current-notice" });
+  });
+
   it("dismisses an announcement by its hash", async () => {
     const bodies: string[] = [];
     serve([

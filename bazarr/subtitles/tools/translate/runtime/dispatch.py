@@ -304,7 +304,14 @@ class Dispatcher:
         jobs = TranslationJobs(self.session, clock=self.clock)
         history = HistoryStore(self.session, clock=self.clock)
         ledger = UsageLedger(self.session, clock=self.clock)
-        row = self._ensure_job(jobs, spec)
+        with self.holds.drain_admission():
+            pin = spec.pinned_connection_id
+            if pin is None and spec.pin_from_job and self.holds.has_drain_pauses():
+                pending = jobs.active_for(spec.source_key, spec.target_key)
+                pin = pending.pinned_connection_id if pending is not None else None
+            if gate_module.drain_blocks(self.store, self.holds, pin):
+                raise GateClosed(gate_module.REASONS[gate_module.SIDECAR_DRAIN], gate_module.SIDECAR_DRAIN)
+            row = self._ensure_job(jobs, spec)
         if row is None:
             return DispatchOutcome("skipped")
         _maintain_when_due(self.session, self.clock, self.monotonic, self.limits)
@@ -321,7 +328,10 @@ class Dispatcher:
             jobs.cancel(state.job_id)
             self._finish_history(history, state, "cancelled")
             raise
-        except (DispatchFailed, Declined, GateClosed):
+        except GateClosed as closed:
+            self._end_gate_closed(jobs, history, spec, state, closed)
+            raise
+        except (DispatchFailed, Declined):
             raise  # already recorded
         except Exception as error:
             # A bug or a database fault: the job must not stay "running" for a worker that is no longer on it.
@@ -433,13 +443,15 @@ class Dispatcher:
             legacy = legacy_engines.legacy_engine_for(instance.plugin_id)
             info = None if legacy is not None else self.plugins(instance.plugin_id)
             release = "" if info is None else info.digest
-            if position == 0:
-                if not jobs.start(state.job_id, source_digest=digest, engine_instance_id=instance.id,
-                                  settings_revision=instance.revision, release_digest=release):
+            with self.holds.drain_admission():
+                self._check_drain(instance)
+                if position == 0:
+                    if not jobs.start(state.job_id, source_digest=digest, engine_instance_id=instance.id,
+                                      settings_revision=instance.revision, release_digest=release):
+                        return DispatchOutcome("skipped", job_id=state.job_id)
+                elif not jobs.switch_engine(state.job_id, engine_instance_id=instance.id,
+                                            settings_revision=instance.revision, release_digest=release):
                     return DispatchOutcome("skipped", job_id=state.job_id)
-            elif not jobs.switch_engine(state.job_id, engine_instance_id=instance.id,
-                                        settings_revision=instance.revision, release_digest=release):
-                return DispatchOutcome("skipped", job_id=state.job_id)
             plugin_id = legacy.plugin_id if legacy is not None else instance.plugin_id
             history.open_job(
                 state.ledger_id, **{key: value for key, value in spec.history_media.items() if value is not None},
@@ -472,6 +484,10 @@ class Dispatcher:
             output.notices = list(state.notices)
             return output
         raise Declined(state.declines)  # pragma: no cover - the loop returns or raises
+
+    def _check_drain(self, instance) -> None:
+        if self.holds.paused(instance.id, instance.plugin_id):
+            raise GateClosed(gate_module.REASONS[gate_module.SIDECAR_DRAIN], gate_module.SIDECAR_DRAIN)
 
     # ------------------------------------------------------------------------------------------ endings
     def _complete(self, jobs, history, state, output) -> None:
@@ -508,7 +524,10 @@ class Dispatcher:
             logger.warning("A translation history row could not be finished", exc_info=True)
 
     def _end_gate_closed(self, jobs, history, spec, state, closed: GateClosed) -> None:
-        jobs.cancel(state.job_id, fail.GATE_CLOSED, closed.reason)
+        if closed.cause == gate_module.SIDECAR_DRAIN:
+            jobs.await_retry(state.job_id, fail.GATE_CLOSED, closed.reason)
+        else:
+            jobs.cancel(state.job_id, fail.GATE_CLOSED, closed.reason)
         history.open_job(state.ledger_id, **{key: value for key, value in spec.history_media.items()
                                              if value is not None},
                          source_language=spec.source_language, target_language=spec.target_language)
@@ -729,7 +748,11 @@ class Dispatcher:
                     logger.debug("A translation progress callback failed", exc_info=True)
 
         try:
-            handle = self.workers.submit(serving_id, request, secrets, context=context, on_progress=on_progress)
+            with self.holds.drain_admission():
+                self._check_drain(instance)
+                handle = self.workers.submit(serving_id, request, secrets, context=context, on_progress=on_progress)
+        except GateClosed:
+            raise
         except JobCancelled:
             raise
         except BaseException as error:
