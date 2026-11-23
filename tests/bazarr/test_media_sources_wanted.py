@@ -575,6 +575,7 @@ def test_search_all_queues_both_jobs_and_source_job_saves_through_shared_pipelin
     monkeypatch.setattr('media_sources.indexer.get_language_set', lambda: {Language('eng')})
     monkeypatch.setattr(download, '_get_pool', lambda *args, **kwargs: SimpleNamespace(
         providers=['fake'], discarded_providers=[]))
+    monkeypatch.setattr(download.subliminal, 'region', Mock())
     monkeypatch.setattr(processing, '_defaul_sync_checker', lambda subtitle: False)
     monkeypatch.setattr(processing, 'call_external_webhook', Mock())
     monkeypatch.setattr(sync, '_resolve_subsync_overrides', lambda *args, **kwargs: (True, False, 0, None, '60'))
@@ -654,13 +655,12 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch,
         browser = app.test_client()
         queued_refresh = Mock()
         monkeypatch.setattr(service, 'queue_missing_subtitles_recalculation', queued_refresh)
+        profile_changes = []
 
         def change_profile():
             url = f'/api/system/media-sources/{context.source_id}/libraries/{context.library_id}'
             response = browser.patch(url, headers=HEADERS, json={'profile_id': other_profile})
-            assert response.status_code == 200
-            queued_refresh.assert_called_once_with(source_scope={'library_id': context.library_id})
-            assert ast.literal_eval(repository.get_item(context.item_id).missing_subtitles) == ['en']
+            profile_changes.append(response.status_code)
 
     def claim_media():
         monkeypatch.setattr(settings.general, 'use_radarr', True)
@@ -703,6 +703,11 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch,
     refreshed = repository.get_item(context.item_id)
     assert bool(refreshed.arr_shadow) == change.startswith('arr claimed')
     assert refreshed.failed_attempts is None
+    if change == 'library profile changed':
+        assert profile_changes == [200]
+        queued_refresh.assert_called_once_with(source_scope={'library_id': context.library_id})
+        assert repository.get_library(context.library_id).profile_id == other_profile
+        assert ast.literal_eval(refreshed.missing_subtitles) == ['en']
 
 
 @pytest.mark.parametrize('new_claim', [None, 'destination', 'generated', 'generated-after-primary'])
