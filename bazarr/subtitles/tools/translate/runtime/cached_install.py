@@ -126,17 +126,21 @@ def _legacy(store, row, manifest):
     return legacy, schema
 
 
-def _draft_fits(store, row, manifest):
+def _draft_credential_presence(store, row, manifest, record):
+    """Return whether a valid draft has its key, or None if it cannot install."""
     match = _legacy(store, row, manifest)
     if match is None:
-        return False
+        return None
     legacy, schema = match
-    settings, host = cached_draft_settings(store, row, legacy, schema)
-    # A sidecar-only key cannot be read. It can be entered after an install.
-    missing = legacy.secret_field if row.awaiting_secrets and not legacy.secret and row.enabled else None
+    settings, host, missing = cached_draft_settings(store, row, legacy, schema)
+    approved_with_key = (record.get("approved_with_key") or {}).get(row.backend_type) == _owner(row)
+    if not legacy.secret and (missing is None or approved_with_key):
+        return None
     credential = (legacy.secret_field, legacy.secret) if row.awaiting_secrets and legacy.secret else None
-    return _verified_scope(schema, settings, legacy) and _fits_connection(
-        store, row, schema, settings, host, credential=credential, pending=missing)
+    if _verified_scope(schema, settings, legacy) and _fits_connection(
+            store, row, schema, settings, host, credential=credential, pending=missing):
+        return bool(legacy.secret)
+    return None
 
 
 def _may_install(state):
@@ -205,7 +209,8 @@ def view(store, instance):
     staged_owner = _stage_owner(state, staged, store, offer) if staged is not None else None
     connections = []
     for row in rows:
-        can_install = offer is not None and _draft_fits(store, row, offer.entry["manifest"])
+        can_install = (offer is not None
+                       and _draft_credential_presence(store, row, offer.entry["manifest"], record) is not None)
         declined = _declined(record, row)
         # A request can still be withdrawn after its draft or release stops qualifying.
         connections.append({
@@ -241,8 +246,11 @@ def request_install(store, row, instance, digest):
                 service._abandon_staged_release(state, PLUGIN, stage, "The translator install was cancelled.")
             return
         offer = candidate(state) if stage is not None or _may_install(state) else None
-        if offer is None or not _draft_fits(store, row, offer.entry["manifest"]):
+        if offer is None:
             raise service.ProviderHubInstallError("A verified compatible AI translator release is not available in the catalog cache.")
+        presence = _draft_credential_presence(store, row, offer.entry["manifest"], record)
+        if presence is None:
+            raise service.ProviderHubInstallError("Check this back end's saved settings and credential before installing.")
         if digest != offer.digest:
             raise service.ProviderHubConsentError(service.CONSENT_CHANGED_REASON, changed=True)
         request = {"connection": stamp, **_identity(offer)}
@@ -250,6 +258,10 @@ def request_install(store, row, instance, digest):
                                   or stage.get("staged_manifest") != offer.entry["manifest"]):
             service._abandon_staged_release(state, PLUGIN, stage, "A new translator install was reviewed.")
         record["request"] = request
+        if presence:
+            # Keep the owner stamp through withdrawal. A clear after this approval
+            # cannot turn the same connection back into a first-key draft.
+            record.setdefault("approved_with_key", {})[row.backend_type] = owner
         if record.get("declined") == owner:
             record.pop("declined")
         if owner in record.get("declined_connections", []):
@@ -289,7 +301,7 @@ def _stage_owner(state, installation, store, offer, *, lock=False):
             or row not in owned_ai_connections(store, instance)
             or (not explicit and (not offer.automatic or _request_for(request, row)
                                   or not selected_migration_connection(store, instance, row)))
-            or not _draft_fits(store, row, offer.entry["manifest"])):
+            or _draft_credential_presence(store, row, offer.entry["manifest"], record) is None):
         return None
     return row
 
@@ -409,7 +421,8 @@ def retry_at_boot(store):
     offer = candidate(load_state_strict())
     explicit = reviewed is not None
     if (offer is None or (explicit and not _request_matches(request, row, offer))
-            or (not explicit and not offer.automatic) or not _draft_fits(store, row, offer.entry["manifest"])):
+            or (not explicit and not offer.automatic)
+            or _draft_credential_presence(store, row, offer.entry["manifest"], record) is None):
         return
     HOLDS.hold_for_install(row.instance_id)
     authorization = {"connection": _stamp(row), **_identity(offer), "explicit": explicit}

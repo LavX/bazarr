@@ -153,6 +153,9 @@ def _legacy_secret_edited(store, row, legacy, applied, key):
 def _write_secret(store, row, legacy, record, key, schema):
     if record.get("retired"):
         return
+    if legacy.secret:
+        # Remember that Bazarr saw a key even if the engine could not bind it yet.
+        record["saw_legacy_key"] = True
     owner = (CONNECTION, row.id)
     origin = frozenset({legacy.origin})
     source = _fingerprint(key, legacy.secret_field, legacy.secret)
@@ -213,14 +216,23 @@ def _with_setting_changes(store, row, changes):
     return settings, host
 
 
+def _first_key_pending(row, legacy, record):
+    # Older receipts without this marker may have seen a key they could not bind.
+    if (row.enabled and row.awaiting_secrets and not legacy.secret
+            and record.get("saw_legacy_key") is False and not record.get("bound")):
+        return legacy.secret_field
+    return None
+
+
 def cached_draft_settings(store, row, legacy, schema):
-    """Preview legacy-owned changes without editing the revision that carries consent."""
+    """Preview legacy-owned changes and a first-key prompt without editing the reviewed row."""
     from secret_store import get_master_key
 
     entry = store.session.get(TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True)
     record = json.loads(entry.receipt)["connections"][row.backend_type]
     changes = _owned_setting_changes(store, row, legacy, record["fields"], get_master_key().encode(), schema)
-    return _with_setting_changes(store, row, changes)
+    settings, host = _with_setting_changes(store, row, changes)
+    return settings, host, _first_key_pending(row, legacy, record)
 
 
 def _sync_connection(store, row, legacy, record, key, schema, *, pending=None):
@@ -256,7 +268,7 @@ def _create_connection(store, instance_id, backend, legacy, enabled, schema, key
                  if field.get("destination") or is_secret_field(field)} if schema else set()
     settings = {name: value for name, value in legacy.settings.items() if name not in protected}
     row = store.add_connection(instance_id, backend, model=legacy.model, settings=settings, enabled=enabled)
-    return row, {"id": row.id, "created_at": _created_at(row), "fields": {
+    return row, {"id": row.id, "created_at": _created_at(row), "saw_legacy_key": bool(legacy.secret), "fields": {
         name: _fingerprint(key, name, value) for name, value in {"model": legacy.model, **settings}.items()
     }}
 
@@ -374,8 +386,8 @@ def reconcile_cached_connections(store, instance, manifest):
     for row in owned_ai_connections(store, instance):
         schema = schema_for_backend(manifest, row.backend_type)
         source = legacy[row.backend_type]
-        pending = source.secret_field if row.enabled and row.awaiting_secrets and not source.secret else None
-        _sync_connection(store, row, source, receipt["connections"][row.backend_type], key, schema, pending=pending)
+        record = receipt["connections"][row.backend_type]
+        _sync_connection(store, row, source, record, key, schema, pending=_first_key_pending(row, source, record))
     entry.receipt = json.dumps(receipt, sort_keys=True)
 
 
