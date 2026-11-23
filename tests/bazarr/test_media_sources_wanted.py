@@ -466,6 +466,7 @@ def test_wanted_respects_profile_saved_before_missing_index_refresh(world, monke
     assert not video_path.with_suffix('.en.srt').exists()
     assert not provider
     assert world.db.scalar(sa.select(sa.func.count()).select_from(repository.History)) == 0
+    assert repository.get_item(item.item_id).failed_attempts is None
 
     if change == 'language':
         assert indexer.index_item(item.item_id) is not None
@@ -628,7 +629,8 @@ def test_automatic_search_leaves_a_subtitle_that_arrived_during_provider_search(
     assert world.db.execute(sa.select(repository.History.c.id)).all() == []
 
 
-@pytest.mark.parametrize('change', ['file removed', 'video replaced', 'profile edited', 'arr claimed',
+@pytest.mark.parametrize('change', ['file removed', 'video replaced', 'profile edited', 'library profile changed',
+                                   'arr claimed',
                                    'arr claimed after preparation'])
 def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch, change):
     from app.config import settings
@@ -638,6 +640,27 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch,
 
     context = pipeline._movie(world)
     video_path = Path(context.path)
+    if change == 'library profile changed':
+        from flask import Flask
+
+        from api import api_bp
+        from media_sources import service
+
+        other_profile = add_profile(world.db, [('hu', 'False', 'False')], profile_id=2)
+        monkeypatch.setitem(settings.auth, 'apikey', HEADERS['X-API-KEY'])
+        app = Flask(__name__)
+        app.register_blueprint(api_bp)
+        browser = app.test_client()
+        queued_refresh = Mock()
+        monkeypatch.setattr(service, 'queue_missing_subtitles_recalculation', queued_refresh)
+
+        def change_profile():
+            url = f'/api/system/media-sources/{context.source_id}/libraries/{context.library_id}'
+            response = browser.patch(url, headers=HEADERS, json={'profile_id': other_profile})
+            assert response.status_code == 200
+            queued_refresh.assert_called_once_with(source_scope={'library_id': context.library_id})
+            assert ast.literal_eval(repository.get_item(context.item_id).missing_subtitles) == ['en']
+
     def claim_media():
         monkeypatch.setattr(settings.general, 'use_radarr', True)
         world.db.execute(sa.insert(TableArrInstances).values(
@@ -665,6 +688,8 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch,
             profile = json.dumps([{'id': 1, 'language': 'hu', 'forced': 'False', 'hi': 'False'}])
             world.db.execute(sa.update(TableLanguagesProfiles).values(items=profile))
             update_profile_id_list.invalidate()
+        elif change == 'library profile changed':
+            change_profile()
         elif change == 'arr claimed':
             claim_media()
         return {found: [pipeline.FakeSubtitle()]}
@@ -676,8 +701,7 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(world, monkeypatch,
     assert world.db.execute(sa.select(repository.History.c.id)).all() == []
     refreshed = repository.get_item(context.item_id)
     assert bool(refreshed.arr_shadow) == change.startswith('arr claimed')
-    if change != 'profile edited':
-        assert refreshed.failed_attempts is None
+    assert refreshed.failed_attempts is None
 
 
 def test_explicit_api_opt_in_controls_search_all_but_not_the_source_schedule(

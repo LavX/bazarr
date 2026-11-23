@@ -571,9 +571,10 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
         failed -= {_language_code(*entry) for entry in languages if deferred & _get_language_obj(entry)}
     if failed and local_content_stamp(context.path) == stamp and not arr_claim_blocks_wanted(wanted_source):
         with source_transaction() as connection:
-            current = repository.get_item(item_id, connection, for_update=True)
-            if (current is None or not context.same_item(current) or current.path != context.path
-                    or current.arr_shadow or current.server_missing or not current.monitored):
+            current = connection.execute(wanted_items(*items.c, profile_id=context.profile_id).where(
+                *same_row, items.c.source_id == context.source_id, items.c.library_id == context.library_id,
+                items.c.path == context.path).with_for_update(of=items)).first()
+            if current is None:
                 return
             failed &= {_language_code(*entry) for entry in wanted_missing_language_candidates(current, context.profile_id)}
             if failed:
