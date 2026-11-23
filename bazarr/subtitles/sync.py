@@ -305,7 +305,7 @@ def _refresh_current_sports_outputs(context, signature, result, versions):
     _index_sports_outputs(context)
 
 
-def _prepare_source_tool_overwrite(staged_path):
+def _prepare_source_overwrite(staged_path):
     if not sys.platform.startswith('win') and settings.general.chmod_enabled:
         mode = int(settings.general.chmod, 8)
         if mode:
@@ -543,8 +543,9 @@ def sync_subtitles(video_path,
                         nonlocal overwrite_version
                         overwrite_version = version
 
-                    sync_kwargs.update(before_overwrite=_prepare_source_tool_overwrite,
-                                       on_overwrite_version=track_overwrite)
+                    sync_kwargs['on_overwrite_version'] = track_overwrite
+            if source is not None and sync_kwargs.get('on_overwrite_version') is not None:
+                sync_kwargs['before_overwrite'] = _prepare_source_overwrite
             if context is not None:
                 from sportarr.subtitles import candidate_signature
                 sports_signature = candidate_signature(context)
