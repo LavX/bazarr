@@ -99,7 +99,9 @@ class SourceOutputOwnerIndex(SyncOutputOwnerIndex):
 
     @staticmethod
     def _source_owner_paths(target):
-        return tuple(handle(target).execute(sa.select(repository.Items.c.path).order_by(repository.Items.c.path)).scalars())
+        paths = handle(target).execute(sa.select(repository.Items.c.path).order_by(repository.Items.c.path)).scalars()
+        # Scanner placeholders such as displaced:<id>:<path> do not own subtitle filenames.
+        return tuple(filter(os.path.isabs, paths))
 
     def _load_owners(self):
         return self._map_source_owners(self._source_owner_paths(self._target))
@@ -110,9 +112,7 @@ class SourceOutputOwnerIndex(SyncOutputOwnerIndex):
             destination = settings.general.subfolder, get_subtitle_destination_folder()
         owners = {}
         for path in paths:
-            # Scanner placeholders such as displaced:<id>:<path> do not own subtitle filenames.
-            if os.path.isabs(path):
-                SyncOutputOwnerIndex._record_owner(owners, path, destination)
+            SyncOutputOwnerIndex._record_owner(owners, path, destination)
         return owners
 
 
@@ -244,9 +244,6 @@ class SourcePublicationOwnerIndex(SourceOutputOwnerIndex):
             owned = set()
             paths = chain(source_paths, self._mapped_registry_paths(registry_rows, mappings))
             for path in paths:
-                # The preliminary ownership map also excludes non-file scanner placeholders.
-                if not os.path.isabs(path):
-                    continue
                 # A regular path can become an alias to any stem within one timestamp tick.
                 canonical = resolve(path)
                 for directory, stem, _ in _subtitle_owner_claims(

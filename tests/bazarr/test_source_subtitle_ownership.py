@@ -84,15 +84,28 @@ def test_source_tools_reject_listed_paths_without_exact_directory_and_video_owne
     assert path.read_text() == tools.SRT
 
 
-def test_shared_relative_folder_refuses_sidecar_with_two_video_owners(toolbox, monkeypatch):
+@pytest.mark.parametrize('second_owner', ['source', 'relative-radarr'])
+def test_shared_relative_folder_refuses_sidecar_with_two_video_owners(toolbox, monkeypatch, second_owner):
+    from json import dumps
+
     from app.config import settings
+    from app.database import TableArrInstances, TableMovies
     from media_sources import repository
+    from sqlalchemy import insert
 
     monkeypatch.setattr(settings.general, 'subfolder', 'relative')
     monkeypatch.setattr(settings.general, 'subfolder_custom', '../Subs')
     context = tools.pipeline._movie(toolbox.world, 'A/Film.mkv')
     second = video(toolbox.world.root / 'B' / 'Film.mkv')
-    add_item(toolbox.db, context.source_id, context.library_id, second)
+    if second_owner == 'relative-radarr':
+        monkeypatch.chdir(toolbox.world.root)
+        toolbox.db.execute(insert(TableArrInstances).values(
+            id=42, kind='radarr', name='Cinema', stable_key='cinema', port=9800, enabled=1,
+            path_mappings=dumps([['/remote', 'B']])))
+        toolbox.db.execute(insert(TableMovies).values(
+            id=73, arr_instance_id=42, radarrId=9000, title='Film', path='/remote/Film.mkv', tmdbId='73'))
+    else:
+        add_item(toolbox.db, context.source_id, context.library_id, second)
     directory = toolbox.world.root / 'Subs'
     directory.mkdir()
     path = directory / 'Film.en.srt'
