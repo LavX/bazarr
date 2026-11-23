@@ -16,7 +16,8 @@ from provider_hub.state import OFFICIAL_CATALOG_REPO, OFFICIAL_CATALOG_SOURCE_ID
 from .destinations import schema_for_backend
 from .gate import HOLDS
 from .legacy_migration import (LEGACY_ORIGINS, _fits_connection, _legacy_connections, _verified_scope,
-                               bind_cached_connections, owned_ai_connections, selected_migration_connection)
+                               cached_draft_settings, owned_ai_connections, reconcile_cached_connections,
+                               selected_migration_connection)
 from .store import CONNECTION, OFFICIAL_ENGINE_PLUGIN_ID
 
 PLUGIN = OFFICIAL_ENGINE_PLUGIN_ID
@@ -126,17 +127,16 @@ def _legacy(store, row, manifest):
 
 
 def _draft_fits(store, row, manifest):
-    from .host_fields import host_of
-
     match = _legacy(store, row, manifest)
     if match is None:
         return False
     legacy, schema = match
+    settings, host = cached_draft_settings(store, row, legacy, schema)
     # A sidecar-only key cannot be read. It can be entered after an install.
     missing = legacy.secret_field if row.awaiting_secrets and not legacy.secret and row.enabled else None
     credential = (legacy.secret_field, legacy.secret) if row.awaiting_secrets and legacy.secret else None
-    return _fits_connection(store, row, schema, store.settings_of(row), host_of(row),
-                            credential=credential, pending=missing)
+    return _verified_scope(schema, settings, legacy) and _fits_connection(
+        store, row, schema, settings, host, credential=credential, pending=missing)
 
 
 def _may_install(state):
@@ -196,8 +196,9 @@ def view(store, instance):
         return None
     record = state.get(STATE_KEY) or {}
     request = record.get("request")
+    retry_at = _retry_at(record, _now())
     offer = candidate(state)
-    return {"offer": offer.view() if offer else None, "connections": [
+    return {"offer": offer.view() if offer else None, "retry_at": retry_at, "connections": [
         {"id": row.id, "revision": row.revision, "backend_type": row.backend_type,
          "pending": _request_for(request, row) and request.get("connection") == _stamp(row)
          and (offer is None or request == {"connection": _stamp(row), **_identity(offer)}),
@@ -300,12 +301,12 @@ def apply_activation(state, installation, store, manifest):
     if row is None:
         raise service.ProviderHubInstallError("The cached translator release or its migration authorization changed.")
     explicit = installation["migration_install"]["explicit"]
-    attention = bring_up_to_date(store, PLUGIN, manifest, preserve_pointers=True)
     match = _legacy(store, row, manifest)
     if match is None or (not explicit and not row.enabled):
         raise service.ProviderHubInstallError("The migrated back end does not fit the cached release.")
     legacy, schema = match
-    bind_cached_connections(store, store.get_instance(row.instance_id), manifest)
+    reconcile_cached_connections(store, store.get_instance(row.instance_id), manifest)
+    attention = bring_up_to_date(store, PLUGIN, manifest, preserve_pointers=True)
     if explicit and not row.enabled:
         if (row.awaiting_secrets or not _fits_connection(store, row, schema, store.settings_of(row), host_of(row))
                 or not store.secrets_for_request((CONNECTION, row.id), frozenset({legacy.origin})).get(legacy.secret_field)):
@@ -344,12 +345,16 @@ def promote_with_settings(promote):
     return result
 
 
+def _retry_at(record, now):
+    next_attempt = record.get("next_attempt")
+    return next_attempt if type(next_attempt) in (float, int) and now < next_attempt <= now + MAX_BACKOFF else None
+
+
 def _reserve(state, expected, now):
     if state["installations"].get(PLUGIN) != expected:
         return False
     record = state.setdefault(STATE_KEY, {})
-    next_attempt = record.get("next_attempt", 0)
-    if type(next_attempt) in (float, int) and now < next_attempt <= now + MAX_BACKOFF:
+    if _retry_at(record, now) is not None:
         return False
     attempts = record.get("attempts", 0)
     attempts = min(max(attempts, 0) + 1, 7) if type(attempts) is int else 1

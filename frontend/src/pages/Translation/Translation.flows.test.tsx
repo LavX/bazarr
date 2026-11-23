@@ -146,6 +146,7 @@ const editNames = () =>
     .map((item) => item.getAttribute("aria-label"));
 
 it("reviews a failed install and cancels it after it is staged", async () => {
+  const retryAt = 2_000_000_000;
   state.instances = [
     {
       ...engine(),
@@ -157,6 +158,7 @@ it("reviews a failed install and cancels it after it is staged", async () => {
       },
       schema: null,
       legacy_install: {
+        retry_at: retryAt,
         offer: {
           plugin_id: "ai_translator",
           name: "AI Subtitle Translator",
@@ -219,7 +221,9 @@ it("reviews a failed install and cancels it after it is staged", async () => {
   expect(calls).toEqual([]);
   await agree(user, dialog);
   expect(
-    await screen.findByText("Install approved. Restart Bazarr+ to continue."),
+    await screen.findByText(
+      `Install approved. Restart Bazarr+ at or after ${new Date(retryAt * 1000).toLocaleString()} to retry.`,
+    ),
   ).toBeInTheDocument();
   expect(calls).toEqual([
     {

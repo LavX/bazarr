@@ -22,7 +22,13 @@ WORKER = b"""from bazarr_plugin_sdk.translator.v1 import TranslatorPlugin
 import cachedfixture
 
 class Service(TranslatorPlugin):
-    pass
+    async def translate(self, request, ctx):
+        config = request["config"]["connection"]
+        settings = config["settings"]
+        text = "{model} | {parallel_batches} | {temperature}".format(**settings)
+        return {"status": "complete", "lines": [
+            {"position": line["position"], "text": text} for line in request["lines"]
+        ]}
 """
 
 
@@ -213,12 +219,32 @@ def test_dormant_consent_survives_revision_bump_caused_by_its_own_activation(wor
 
 
 def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world):
+    from app.config import settings
+    from app.database import Base
+    from provider_hub.runtime.pool import WorkerPool
+    from subtitles.tools.translate.runtime.dispatch import Dispatcher
+    from subtitles.tools.translate.runtime.worker_binding import TranslatorWorkers
+    from subtitles.tools.translate.runtime.workers import PoolWorkers
+    from translator_dispatch_helpers import make_spec, tables
+
     offer, payloads = world.publish(wheels=False)
-    world.boot("gemini")
+    world.boot("openrouter")
+    instance, rows = world.rows()
+    openrouter = rows["openrouter"]
+    initial_model = openrouter.model
+    world.store.update_connection(openrouter.id, schema=_schema("openrouter"),
+                                  settings={**world.store.settings_of(openrouter), "temperature": 0.8})
+    revision = world.rows()[1]["openrouter"].revision
     assert installation()["state"] == "failed"
     assert "not cached" in installation()["last_error"]
     assert install_view(world)["offer"]
+    assert HOLDS.awaiting_install(instance.id)
     assert record()["attempts"] == 1
+    settings.translator.openrouter_model = "fixture/latest-model"
+    settings.translator.openrouter_parallel_batches = 11
+    settings.translator.openrouter_temperature = 0.2
+    assert settings.translator.gemini_keys
+    settings.translator.gemini_keys = []
     world.cache(offer, payloads)
     world.boot()
     assert record()["attempts"] == 1
@@ -232,9 +258,33 @@ def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world):
     world.cache(new_offer, new_payloads)
     world.boot()
     assert installation()["state"] == "failed"
+    openrouter = world.rows()[1]["openrouter"]
+    assert (openrouter.model, openrouter.revision) == (initial_model, revision)
     world.now[0] = record()["next_attempt"]
     world.boot()
     assert installation()["active_version"] == "1.0.1"
+    instance, rows = world.rows()
+    openrouter, gemini = rows["openrouter"], rows["gemini"]
+    assert world.store.pointers() == (instance.id, None)
+    assert not HOLDS.awaiting_install(instance.id)
+    assert openrouter.enabled and not openrouter.awaiting_secrets
+    assert (openrouter.model, world.store.settings_of(openrouter)["parallel_batches"]) == ("fixture/latest-model", 11)
+    assert world.store.settings_of(openrouter)["temperature"] == 0.8
+    assert world.store.secrets_for_request((CONNECTION, openrouter.id),
+                                           frozenset({cached_install.LEGACY_ORIGINS["openrouter"]}))
+    assert not gemini.enabled
+    assert not world.store.secret_summary((CONNECTION, gemini.id), frozenset())
+    assert settings.translator.gemini_keys == []
+
+    Base.metadata.create_all(world.store.session.get_bind(), tables=tables())
+    assert HOLDS.paused(instance.id)
+    HOLDS.resume_after_drain(instance.id)
+    definitions = TranslatorWorkers()
+    with WorkerPool() as pool:
+        dispatcher = Dispatcher(world.store.session, workers=PoolWorkers(pool, definitions.definition_for))
+        result = dispatcher.run(make_spec(lines=["fixture subtitle line"]))
+        assert result.lines == ["fixture/latest-model | 11 | 0.8"]
+        result.complete()
 
 
 @pytest.mark.parametrize("interruption", ["resume", "decline", "revision", "manifest", "ordinary"])
@@ -294,12 +344,16 @@ def test_decline_during_final_worker_check_leaves_settings_and_release_unmodifie
 def test_failure_to_commit_promotion_rolls_back_settings(world, monkeypatch):
     import json
 
+    from app.config import settings
+
     offer, payloads = world.publish(omit_batch=True)
     world.cache(offer, payloads)
     world.boot("google_translate")
     gemini = world.rows()[1]["gemini"]
-    before = world.store.settings_of(gemini), gemini.revision, world.store.pointers()
+    before = gemini.model, world.store.settings_of(gemini), gemini.revision, world.store.pointers()
     assert review(world, gemini, offer).status_code == 204
+    authorization = record()["request"]
+    settings.translator.gemini_model = "fixture/latest-gemini"
     commit = state_store._commit_document
     refusals = []
 
@@ -314,6 +368,21 @@ def test_failure_to_commit_promotion_rolls_back_settings(world, monkeypatch):
     world.boot()
     fresh = world.rows()[1]["gemini"]
     assert refusals and installation()["state"] == "failed"
-    assert not fresh.enabled and record().get("request")
-    assert (world.store.settings_of(fresh), fresh.revision, world.store.pointers()) == before
+    assert not fresh.enabled and record()["request"] == authorization
+    assert (fresh.model, world.store.settings_of(fresh), fresh.revision, world.store.pointers()) == before
     assert not world.store.secret_summary((CONNECTION, fresh.id), frozenset())
+    view = install_view(world)
+    actions = next(row for row in view["connections"] if row["id"] == gemini.id)
+    assert actions["pending"] and actions["can_decline"]
+    assert view["retry_at"] == record()["next_attempt"]
+    assert review(world, fresh, offer).status_code == 204
+    assert install_view(world)["retry_at"] == view["retry_at"]
+    monkeypatch.setattr(state_store, "_commit_document", commit)
+    world.boot()
+    assert installation()["state"] == "failed"
+    world.now[0] = record()["next_attempt"]
+    world.boot()
+    assert installation()["state"] == "active"
+    fresh = world.rows()[1]["gemini"]
+    assert fresh.enabled and fresh.model == "fixture/latest-gemini"
+    assert not record().get("request")

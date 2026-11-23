@@ -192,7 +192,38 @@ def _write_secret(store, row, legacy, record, key, schema):
     record["bound_source"] = _fingerprint(key, _LEGACY_CREDENTIALS[row.backend_type][0], legacy.raw_secret)
 
 
-def _sync_connection(store, row, legacy, record, key, schema):
+def _owned_setting_changes(store, row, legacy, baseline, key, schema):
+    current = {**store.settings_of(row), "model": row.model}
+    definitions = {item["key"]: item for item in schema.fields}
+    definitions["model"] = host_definitions(schema.fields)["model"]
+    changes = {}
+    for name, value in {**legacy.settings, "model": legacy.model}.items():
+        definition = definitions.get(name)
+        if (name in baseline and value != current.get(name) and definition is not None
+                and baseline[name] == _fingerprint(key, name, current.get(name))
+                and not definition.get("destination") and not is_secret_field(definition)
+                and not validate_draft([definition], {name: value})):
+            changes[name] = value
+    return changes
+
+
+def _with_setting_changes(store, row, changes):
+    settings = {**store.settings_of(row), **{name: value for name, value in changes.items() if name != "model"}}
+    host = {**host_of(row), "model": changes.get("model", row.model)}
+    return settings, host
+
+
+def cached_draft_settings(store, row, legacy, schema):
+    """Preview legacy-owned changes without editing the revision that carries consent."""
+    from secret_store import get_master_key
+
+    entry = store.session.get(TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True)
+    record = json.loads(entry.receipt)["connections"][row.backend_type]
+    changes = _owned_setting_changes(store, row, legacy, record["fields"], get_master_key().encode(), schema)
+    return _with_setting_changes(store, row, changes)
+
+
+def _sync_connection(store, row, legacy, record, key, schema, *, pending=None):
     settings = store.settings_of(row)
     baseline = record["fields"]
     current = {**settings, "model": row.model}
@@ -200,30 +231,21 @@ def _sync_connection(store, row, legacy, record, key, schema):
         if _fingerprint(key, name, current.get(name)) != fingerprint:
             del baseline[name]
     if schema is not None:
-        definitions = {item["key"]: item for item in schema.fields}
-        definitions["model"] = host_definitions(schema.fields)["model"]
-        changes = {}
-        for name, value in {**legacy.settings, "model": legacy.model}.items():
-            definition = definitions.get(name)
-            if (name in baseline and value != current.get(name) and definition is not None
-                    and not definition.get("destination") and not is_secret_field(definition)
-                    and not validate_draft([definition], {name: value})):
-                changes[name] = value
-        model = changes.get("model", row.model)
-        next_settings = {**settings, **{name: value for name, value in changes.items() if name != "model"}}
-        host = {**host_of(row), "model": model}
+        changes = _owned_setting_changes(store, row, legacy, baseline, key, schema)
         if changes:
+            next_settings, host = _with_setting_changes(store, row, changes)
             bound = record.get("bound")
             may_write_secret = (not record.get("retired") and _verified_scope(schema, next_settings, legacy)
                                 and not _legacy_secret_edited(store, row, legacy, bound, key))
             cleared_secret = legacy.secret_field if may_write_secret and bound and not legacy.secret else None
-            fits = _fits_connection(store, row, schema, next_settings, host, cleared_secret=cleared_secret)
+            fits = _fits_connection(store, row, schema, next_settings, host, cleared_secret=cleared_secret,
+                                    pending=pending if may_write_secret else None)
             if not fits and legacy.secret and may_write_secret:
                 # A pending key can satisfy the proposed settings when this transaction can bind it.
                 fits = _fits_connection(store, row, schema, next_settings, host,
                                         credential=(legacy.secret_field, legacy.secret))
             if fits:
-                store.update_connection(row.id, schema=schema, model=model, settings=next_settings,
+                store.update_connection(row.id, schema=schema, model=host["model"], settings=next_settings,
                                         preserve_secrets=True)
                 baseline.update({name: _fingerprint(key, name, value) for name, value in changes.items()})
     _write_secret(store, row, legacy, record, key, schema)
@@ -340,8 +362,8 @@ def selected_migration_connection(store, instance, row):
             and row.enabled and store.pointers()[0] == instance.id)
 
 
-def bind_cached_connections(store, instance, manifest):
-    """Bind the migration's saved keys inside the promotion, leaving disabled back ends off."""
+def reconcile_cached_connections(store, instance, manifest):
+    """Reconcile retained settings and keys inside the authorized promotion."""
     from app.config import settings
     from secret_store import get_master_key
 
@@ -351,7 +373,9 @@ def bind_cached_connections(store, instance, manifest):
     key = get_master_key().encode()
     for row in owned_ai_connections(store, instance):
         schema = schema_for_backend(manifest, row.backend_type)
-        _write_secret(store, row, legacy[row.backend_type], receipt["connections"][row.backend_type], key, schema)
+        source = legacy[row.backend_type]
+        pending = source.secret_field if row.enabled and row.awaiting_secrets and not source.secret else None
+        _sync_connection(store, row, source, receipt["connections"][row.backend_type], key, schema, pending=pending)
     entry.receipt = json.dumps(receipt, sort_keys=True)
 
 

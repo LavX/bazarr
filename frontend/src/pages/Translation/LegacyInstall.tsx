@@ -1,4 +1,3 @@
-/* eslint-disable camelcase -- transport names. */
 import { useState } from "react";
 import { Alert, Button, Group, Stack, Text } from "@mantine/core";
 import { useFreshState } from "@/apis/hooks/translation";
@@ -17,6 +16,9 @@ export default function LegacyInstall({ install }: { install: Install }) {
   const [saving, setSaving] = useState(false);
   const fresh = useFreshState();
   const offer = install.offer;
+  const retryAt = install.retry_at
+    ? new Date(install.retry_at * 1000).toLocaleString()
+    : null;
 
   const decline = async (row: Connection) => {
     setProblem("");
@@ -50,7 +52,9 @@ export default function LegacyInstall({ install }: { install: Install }) {
             <Text size="sm">{name}</Text>
             {row.pending ? (
               <Text size="sm">
-                Install approved. Restart Bazarr+ to continue.
+                {retryAt
+                  ? `Install approved. Restart Bazarr+ at or after ${retryAt} to retry.`
+                  : "Install approved. Restart Bazarr+ to continue."}
               </Text>
             ) : (
               offer &&

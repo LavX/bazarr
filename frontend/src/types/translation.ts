@@ -76,6 +76,7 @@ export interface TranslationEngine {
   connections: TranslationConnection[];
   legacy_install?: {
     offer: TranslationAvailableEngine | null;
+    retry_at?: number | null;
     connections: {
       id: number;
       revision: number;
