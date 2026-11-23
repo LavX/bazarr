@@ -1018,6 +1018,7 @@ jobs:
             tests/bazarr/test_sportarr_release_mismatch.py \
             tests/bazarr/test_sportarr_manual_toolbox.py \
             tests/bazarr/test_history_blacklist_scope.py \
+            tests/bazarr/test_catalog_blacklist_upgrade.py \
             tests/bazarr/test_history_metrics_postgres.py \
             tests/bazarr/test_movies_history_scoping.py \
             tests/bazarr/test_list_subtitle_scores.py \

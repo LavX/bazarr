@@ -8,9 +8,8 @@ whose id is ``<provider>:<worker id>``, with the worker id chosen by the plugin.
 So not one old id equals a new one, even when the raw id is unchanged: an old
 blacklist entry stops suppressing its release after the switch.
 
-This module is the parity table for the migrated built-ins and the one-time
-rewrite rules for the rows that can follow. It reads nothing and writes
-nothing: a caller owns the rows and decides when to rewrite them.
+This module is the parity table for the migrated built-ins. The blacklist
+lookup uses confirmed rules to recognize old rows without rewriting them.
 
 Classes (``LEGACY_ID_CLASS``):
 
@@ -184,7 +183,22 @@ _WITH_ALPHA3 = frozenset({
     "betaseries", "opensubtitlescom", "titlovi", "titulky", "tvsubtitles",
 })
 
-_DIGITS = re.compile(r"\d+")
+_DIGITS = re.compile(r"[0-9]+")
+_DECIMAL_IDS = _WITH_ALPHA3 | {"bsplayer", "subsource", "subsro", "supersubtitles", "wizdom"}
+
+
+def _confirmed_shape(provider_id: str, subs_id: str, language: str | None) -> bool:
+    if provider_id in PREFIX_UNCONFIRMED or subs_id.startswith(f"{provider_id}:"):
+        return False
+    if provider_id == "subdl":
+        # Exact single-file identity only. The parent name cannot identify an
+        # archive member or an AI result.
+        return re.fullmatch(r"sd[0-9]+", subs_id) is not None
+    if provider_id in _DECIMAL_IDS and not _DIGITS.fullmatch(subs_id):
+        return False
+    if isinstance(language, str) and ":" in language:
+        return language.partition(":")[2].strip().lower() in {"forced", "hi"}
+    return True
 
 
 def host_subtitle_id(provider_id: str, worker_id: str) -> str:
@@ -219,22 +233,22 @@ def rewrite_legacy_subs_id(
     built-in stored as ``subs_id``, or None when the row cannot be followed.
 
     ``language`` is the row's language column. None is returned, never a
-    guess, for a provider whose class is not ``prefix`` or ``derived``, for an
-    id that does not have the built-in's shape, and for a derived rule whose
-    language is missing or unreadable. ``confirmed_only`` also withholds the
-    rules in ``PREFIX_UNCONFIRMED``.
+    guess, for a provider whose class is not ``prefix`` or ``derived`` or for
+    a derived rule whose language is missing or unreadable. The blacklist
+    lookup uses ``confirmed_only`` to restrict matching to established legacy
+    shapes and to leave already-namespaced IDs alone.
     """
     kind = LEGACY_ID_CLASS.get(provider_id)
     if kind not in (PREFIX, DERIVED) or not isinstance(subs_id, str) or not subs_id:
         return None
-    if confirmed_only and provider_id in PREFIX_UNCONFIRMED:
+    if confirmed_only and not _confirmed_shape(provider_id, subs_id, language):
         return None
     if kind == PREFIX:
         return host_subtitle_id(provider_id, subs_id)
 
     if provider_id == "hdbits":
         # The built-in wrote ``hdbits_<n>``; the plugin writes ``hdbits-<n>``.
-        match = re.fullmatch(r"hdbits_(\d+)", subs_id)
+        match = re.fullmatch(r"hdbits_([0-9]+)", subs_id)
         return host_subtitle_id(provider_id, f"hdbits-{match.group(1)}") if match else None
     if provider_id in ("wizdom", "bsplayer", "greeksubs"):
         return host_subtitle_id(provider_id, f"{provider_id}-{subs_id}")
@@ -250,3 +264,17 @@ def rewrite_legacy_subs_id(
     alpha3, forced = parsed
     suffix = "-forced" if provider_id == "supersubtitles" and forced else ""
     return host_subtitle_id(provider_id, f"{provider_id}-{subs_id}-{alpha3}{suffix}")
+
+
+def blacklist_from_rows(rows):
+    """Keep exact pairs and derive in-memory matches for official catalog candidates."""
+    from subliminal_patch.core import _Blacklist
+
+    pairs = []
+    aliases = set()
+    for provider, subs_id, language in rows:
+        pairs.append((provider, subs_id))
+        catalog_id = rewrite_legacy_subs_id(provider, subs_id, language, confirmed_only=True)
+        if catalog_id is not None:
+            aliases.add((provider, catalog_id))
+    return _Blacklist(pairs, catalog_aliases=aliases)

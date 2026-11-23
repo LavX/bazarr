@@ -359,8 +359,17 @@ class _Banlist:
 
 
 class _Blacklist(list):
+    def __init__(self, entries=(), *, catalog_aliases=()):
+        super().__init__(entries)
+        self._catalog_aliases = frozenset(catalog_aliases)
+
     def is_valid(self, provider, subtitle):
-        blacklisted = (str(provider), str(subtitle.id)) in self
+        key = str(provider), str(subtitle.id)
+        blacklisted = key in self or (
+            getattr(subtitle, "_official_catalog_ids", False)
+            and subtitle.source_provider == key[0]
+            and key in self._catalog_aliases
+        )
         if blacklisted:
             logger.debug("Blacklisted subtitle: %s", subtitle)
 
@@ -707,7 +716,7 @@ class SZProviderPool(ProviderPool):
         #: Discarded providers
         self.discarded_providers = set()
 
-        self.blacklist = _Blacklist(blacklist or [])
+        self.blacklist = blacklist if isinstance(blacklist, _Blacklist) else _Blacklist(blacklist or [])
 
         #: Should be a dict of 2 lists of strings
         self.ban_list = _Banlist(**(ban_list or {'must_contain': [], 'must_not_contain': []}))
@@ -791,7 +800,7 @@ class SZProviderPool(ProviderPool):
         # self.provider_configs = provider_configs
         self.provider_configs.update(provider_configs)
 
-        self.blacklist = _Blacklist(blacklist or [])
+        self.blacklist = blacklist if isinstance(blacklist, _Blacklist) else _Blacklist(blacklist or [])
         self.ban_list = _Banlist(**ban_list or {'must_contain': [], 'must_not_contain': []})
         self.lang_equals = _LanguageEquals(language_equals or [])
 

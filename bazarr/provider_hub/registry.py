@@ -130,6 +130,7 @@ class HubProxyProvider(Provider):
     # host searches the base language unless the provider lists that variant;
     # see _hub_search_languages in custom_libs/subliminal_patch/core.py.
     hub_proxy = True
+    _official_catalog_ids = False
     #: Set by the pool that owns this instance: a callable answering whether
     #: the pool may still call this provider. Searches and downloads recheck it
     #: once they get their turn on the worker; None sends them ungated.
@@ -452,6 +453,8 @@ class HubProxyProvider(Provider):
         subtitles = []
         for item in result.payload.get("candidates", []):
             subtitle = candidate_from_worker(self.provider_name, item)
+            # Provenance comes from the active installation, never the worker payload.
+            subtitle._official_catalog_ids = self._official_catalog_ids
             subtitle.source_context = getattr(video, "source_context", None)
             # Request context belongs to this candidate, separate from provider
             # display metadata and opaque payloads used for scoring and download.
@@ -557,6 +560,11 @@ def _make_provider_class(manifest, worker_client=None, installation=None):
     if worker_client is not None:
         attrs["worker_client"] = worker_client
     if installation is not None:
+        attrs["_official_catalog_ids"] = (
+            getattr(installation, "trusted", False)
+            and getattr(installation, "origin", None) == "catalog"
+            and getattr(installation, "source_id", None) == OFFICIAL_CATALOG_SOURCE_ID
+        )
         data_key = getattr(installation, "active_data_key", None)
         from . import datadir
 
