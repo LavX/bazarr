@@ -109,7 +109,7 @@ LEGACY_ID_CLASS: dict[str, str] = {
     "shooter": DERIVABLE,
     "soustitreseu": LOST,  # digest over a URL the old row lacks
     "subclub": DERIVABLE,
-    "subdl": PREFIX,  # single files only; pack members and AI rows are lost
+    "subdl": PREFIX,  # pure ID parity for single files; unsafe for runtime aliases
     "subf2m": DERIVABLE,
     "subs4free": DERIVABLE,
     # sha1 over the detail URL (the link the built-in stored as its id) and the
@@ -191,9 +191,9 @@ def _confirmed_shape(provider_id: str, subs_id: str, language: str | None) -> bo
     if provider_id in PREFIX_UNCONFIRMED or subs_id.startswith(f"{provider_id}:"):
         return False
     if provider_id == "subdl":
-        # Exact single-file identity only. The parent name cannot identify an
-        # archive member or an AI result.
-        return re.fullmatch(r"sd[0-9]+", subs_id) is not None
+        # The worker can reuse a listing name for packs and published AI.
+        # Missing mode metadata can look the same as a known individual file.
+        return False
     if provider_id in _DECIMAL_IDS and not _DIGITS.fullmatch(subs_id):
         return False
     if isinstance(language, str) and ":" in language:

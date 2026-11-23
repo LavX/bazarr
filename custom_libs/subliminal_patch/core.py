@@ -365,11 +365,10 @@ class _Blacklist(list):
 
     def is_valid(self, provider, subtitle):
         key = str(provider), str(subtitle.id)
-        blacklisted = key in self or (
-            getattr(subtitle, "_official_catalog_ids", False)
-            and subtitle.source_provider == key[0]
-            and key in self._catalog_aliases
-        )
+        blacklisted = key in self
+        if not blacklisted and key in self._catalog_aliases and getattr(subtitle, "source_provider", None) == key[0]:
+            allowed = getattr(subtitle, "_official_catalog_ids_allowed", None)
+            blacklisted = callable(allowed) and allowed()
         if blacklisted:
             logger.debug("Blacklisted subtitle: %s", subtitle)
 

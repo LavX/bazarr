@@ -27,7 +27,8 @@ from .migration import (
 )
 from .protocol import candidate_from_worker, language_to_payload, video_to_payload, worker_download_to_content
 from .state import (
-    OFFICIAL_CATALOG_REPO, OFFICIAL_CATALOG_SOURCE_ID, active_installations, blocked_installations, provider_hub_dir,
+    OFFICIAL_CATALOG_REPO, OFFICIAL_CATALOG_SOURCE_ID, active_installations, blocked_installations, load_state,
+    provider_hub_dir,
 )
 from . import leases, runtime_status
 from .env_registry import env_dir_of
@@ -130,7 +131,7 @@ class HubProxyProvider(Provider):
     # host searches the base language unless the provider lists that variant;
     # see _hub_search_languages in custom_libs/subliminal_patch/core.py.
     hub_proxy = True
-    _official_catalog_ids = False
+    _registered_from_official_catalog = False
     #: Set by the pool that owns this instance: a callable answering whether
     #: the pool may still call this provider. Searches and downloads recheck it
     #: once they get their turn on the worker; None sends them ungated.
@@ -429,6 +430,32 @@ class HubProxyProvider(Provider):
         base = min(max(declared), _MAX_WORKER_REQUEST_TIMEOUT)
         return max(base + _HOST_TIMEOUT_MARGIN_SECONDS, global_default)
 
+    @classmethod
+    def _official_catalog_ids_allowed(cls):
+        """Check the running release and its catalog at the point of an alias match."""
+        from .capabilities import live_row
+
+        try:
+            state = load_state()
+        except Exception as error:
+            logger.warning("Could not read Provider Hub ID provenance (%s)", type(error).__name__)
+            return False
+        row = live_row(cls.provider_name, installations=state.get("installations") or {})
+        # A staged row can describe the incoming release's trust rather than the one still running.
+        if (row is None or row.get("state") != "active" or not row.get("active_version")
+                or row.get("enabled") is False or row.get("trusted") is not True
+                or row.get("origin") != "catalog" or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID):
+            return False
+        manifest = row.get("manifest")
+        if not isinstance(manifest, dict) or str(manifest.get("bundle_sha256", "")).lower() != cls.release_key:
+            return False
+        origin = manifest.get("source")
+        if not isinstance(origin, dict) or origin.get("repo") != OFFICIAL_CATALOG_REPO:
+            return False
+        source = state.get("catalog_sources", {}).get(OFFICIAL_CATALOG_SOURCE_ID)
+        return (isinstance(source, dict) and source.get("official") is True
+                and source.get("enabled") is True and source.get("trusted") is True)
+
     def list_subtitles(self, video, languages):
         timeout = self._request_timeout()
         status_generation = runtime_status.generation(self.provider_name)
@@ -453,8 +480,8 @@ class HubProxyProvider(Provider):
         subtitles = []
         for item in result.payload.get("candidates", []):
             subtitle = candidate_from_worker(self.provider_name, item)
-            # Provenance comes from the active installation, never the worker payload.
-            subtitle._official_catalog_ids = self._official_catalog_ids
+            if self._registered_from_official_catalog:
+                subtitle._official_catalog_ids_allowed = self._official_catalog_ids_allowed
             subtitle.source_context = getattr(video, "source_context", None)
             # Request context belongs to this candidate, separate from provider
             # display metadata and opaque payloads used for scoring and download.
@@ -560,8 +587,8 @@ def _make_provider_class(manifest, worker_client=None, installation=None):
     if worker_client is not None:
         attrs["worker_client"] = worker_client
     if installation is not None:
-        attrs["_official_catalog_ids"] = (
-            getattr(installation, "trusted", False)
+        attrs["_registered_from_official_catalog"] = (
+            getattr(installation, "trusted", False) is True
             and getattr(installation, "origin", None) == "catalog"
             and getattr(installation, "source_id", None) == OFFICIAL_CATALOG_SOURCE_ID
         )

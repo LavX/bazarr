@@ -13,26 +13,69 @@ from subzero.language import Language
 
 PROVIDER = "subsource"
 STAMP = datetime(2026, 1, 2, 12)
+RELEASE = "a" * 64
+
+
+@pytest.fixture(autouse=True)
+def local_hub_state(monkeypatch, tmp_path):
+    from provider_hub import state
+
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "hub.json"))
+    state.save_state(state.default_state())
+    return state
+
+
+def _candidate(provider, worker_id, **fields):
+    return {
+        "provider": provider, "id": worker_id, "language": {"alpha3": "eng"},
+        "provider_payload": {}, "display": {"_official_catalog_ids_allowed": True}, **fields,
+    }
 
 
 def _worker_proxy(monkeypatch, provider=PROVIDER, worker_ids=("501", "502"), *,
-                  origin="catalog", source="official", trusted=True):
-    from provider_hub import registry
+                  origin="catalog", source="official", trusted=True, candidates=None, languages=("eng",)):
+    from provider_hub import registry, state
 
-    manifest = SimpleNamespace(provider_id=provider, languages=("eng",), raw={}, supported_media=("movie", "episode"))
+    raw = {"bundle_sha256": RELEASE, "source": {"repo": state.OFFICIAL_CATALOG_REPO}}
+    manifest = SimpleNamespace(
+        provider_id=provider, languages=languages, raw=raw, supported_media=("movie", "episode"),
+        bundle_sha256=RELEASE,
+    )
     installation = SimpleNamespace(
         trusted=trusted, source_id=source, origin=origin, active_path=None, python_path=None,
     )
+    document = state.load_state()
+    document["installations"][provider] = {
+        **vars(installation), "manifest": raw, "state": "active", "active_version": "1",
+        "source_bound": True, "enabled": True,
+    }
+    state.save_state(document)
     proxy = registry._make_provider_class(manifest, installation=installation)
-    candidates = [
-        {"provider": provider, "id": worker_id, "language": {"alpha3": "eng"},
-         "provider_payload": {}, "display": {"_official_catalog_ids": True}}
-        for worker_id in worker_ids
-    ]
+    if candidates is None:
+        candidates = [_candidate(provider, worker_id) for worker_id in worker_ids]
     monkeypatch.setattr(proxy, "_operation", lambda self: nullcontext(SimpleNamespace(config=lambda cfg: cfg)))
     monkeypatch.setattr(proxy, "_gated_request", lambda *args, **kwargs:
                         SimpleNamespace(payload={"candidates": candidates}, events=[]))
     return proxy
+
+
+@pytest.fixture
+def register_proxy():
+    from subliminal_patch.extensions import provider_registry
+
+    registered = []
+
+    def register(proxy):
+        provider = proxy.provider_name
+        registered.append((provider, provider_registry[provider], proxy))
+        provider_registry.register(provider, proxy)
+
+    yield register
+    for provider, previous, proxy in reversed(registered):
+        if previous is None:
+            provider_registry.unregister(provider, expected=proxy)
+        else:
+            provider_registry.register(provider, previous)
 
 
 @pytest.fixture
@@ -93,14 +136,17 @@ def test_upgrade_uses_existing_rows_after_restart_and_removal(source_db, search_
         id=30, series_id=20, sonarrEpisodeId=300, sonarrSeriesId=200, arr_instance_id=4,
         title="Episode", path="/media/series/episode.mkv", season=1, episode=1, subtitles="[]",
     ))
-    src.execute(sa.insert(TableBlacklistMovie).values(
-        id=11, movie_id=10, radarr_id=100, arr_instance_id=3, provider=PROVIDER, subs_id="501",
-        language="en", timestamp=STAMP,
-    ))
-    src.execute(sa.insert(TableBlacklist).values(
-        id=21, series_id=20, episode_id=30, sonarr_series_id=200, sonarr_episode_id=300, arr_instance_id=4,
-        provider=PROVIDER, subs_id="502", language="en", timestamp=STAMP,
-    ))
+    exclusion = dict(provider=PROVIDER, language="en", timestamp=STAMP)
+    movie_exclusion = dict(**exclusion, movie_id=10, radarr_id=100, arr_instance_id=3)
+    episode_exclusion = dict(**exclusion, series_id=20, episode_id=30, sonarr_series_id=200,
+                             sonarr_episode_id=300, arr_instance_id=4)
+    exact_id = f"{PROVIDER}:503"
+    src.execute(sa.insert(TableBlacklistMovie), [
+        dict(**movie_exclusion, id=11, subs_id="501"), dict(**movie_exclusion, id=13, subs_id=exact_id),
+    ])
+    src.execute(sa.insert(TableBlacklist), [
+        dict(**episode_exclusion, id=21, subs_id="502"), dict(**episode_exclusion, id=23, subs_id=exact_id),
+    ])
     history_fields = dict(provider=PROVIDER, language="en", action=1, description="Downloaded", timestamp=STAMP)
     src.execute(sa.insert(TableHistoryMovie).values(
         **history_fields, id=12, movie_id=10, radarrId=100, arr_instance_id=3, subs_id="501",
@@ -117,7 +163,7 @@ def test_upgrade_uses_existing_rows_after_restart_and_removal(source_db, search_
         return [src.execute(sa.select(table.__table__)).all() for table in tables]
 
     before = snapshot()
-    proxy = _worker_proxy(monkeypatch)
+    proxy = _worker_proxy(monkeypatch, worker_ids=("501", "502", "503"))
     previous = provider_registry[PROVIDER]
     provider_registry.register(PROVIDER, proxy)
     try:
@@ -140,7 +186,9 @@ def test_upgrade_uses_existing_rows_after_restart_and_removal(source_db, search_
         for media, path, video, blocked, allowed, owner in targets:
             response = movie_episode_api.get(f"{path}/blacklist")
             assert response.status_code == 200
-            row, = response.get_json()["data"]
+            entries = {row["subs_id"]: row for row in response.get_json()["data"]}
+            assert set(entries) == {blocked, exact_id}
+            row = entries[blocked]
             assert (row["provider"], row["subs_id"], row["arr_instance_id"]) == (PROVIDER, blocked, owner)
             history_row, = movie_episode_api.get(f"{path}/history").get_json()["data"]
             assert (history_row["subs_id"], history_row["blacklisted"]) == (blocked, True)
@@ -148,8 +196,15 @@ def test_upgrade_uses_existing_rows_after_restart_and_removal(source_db, search_
             # Same identifier and instance submitted by the Excluded page.
             form = {key: row[key] for key in ("provider", "subs_id", "arr_instance_id")}
             expected_status = 200 if media == "movie" else 204
+            assert movie_episode_api.delete(
+                f"{path}/blacklist?all=false", data={**form, "arr_instance_id": 99},
+            ).status_code == expected_status
+            assert {item["subs_id"] for item in movie_episode_api.get(f"{path}/blacklist").get_json()["data"]} == {
+                blocked, exact_id,
+            }
             assert movie_episode_api.delete(f"{path}/blacklist?all=false", data=form).status_code == expected_status
-            assert movie_episode_api.get(f"{path}/blacklist").get_json()["data"] == []
+            remaining, = movie_episode_api.get(f"{path}/blacklist").get_json()["data"]
+            assert remaining["subs_id"] == exact_id
             history_row, = movie_episode_api.get(f"{path}/history").get_json()["data"]
             assert (history_row["subs_id"], history_row["blacklisted"]) == (blocked, False)
 
@@ -159,6 +214,9 @@ def test_upgrade_uses_existing_rows_after_restart_and_removal(source_db, search_
             assert {item.id for item in pool.list_subtitles_provider(PROVIDER, video, {Language("eng")})} == {
                 f"{PROVIDER}:{blocked}", f"{PROVIDER}:{allowed}",
             }
+            assert movie_episode_api.delete(
+                f"{path}/blacklist?all=false", data={**form, "subs_id": exact_id},
+            ).status_code == expected_status
         assert snapshot() == [[], [], *before[2:]]
     finally:
         if previous is None:
@@ -172,8 +230,8 @@ def test_upgrade_uses_existing_rows_after_restart_and_removal(source_db, search_
     ("bsplayer", "1056176", "en", "bsplayer-1056176", True),
     ("greeksubs", "tok3n", "el", "greeksubs-tok3n", True),
     ("hdbits", "hdbits_5519", "en", "hdbits-5519", True),
+    ("opensubtitlescom", "3344", "de", "opensubtitlescom-3344-deu", True),
     ("opensubtitlescom", "3345", "de:hi", "opensubtitlescom-3345-deu", True),
-    ("subdl", "sd1234567", "en", "sd1234567", True),
     ("subsource", "501", "en", "501", True),
     ("subsro", "6001", "ro", "subsro-6001-ron", True),
     ("supersubtitles", "77", "hu", "supersubtitles-77-hun", True),
@@ -191,15 +249,98 @@ def test_upgrade_uses_existing_rows_after_restart_and_removal(source_db, search_
     ("opensubtitles", "4312", "en", "opensubtitles-native-4312", False),
     ("ktuvit", "91827", "he", "91827", False),
 ])
-def test_only_confirmed_catalog_ids_match(monkeypatch, provider, old, language, raw, blocked):
+def test_only_confirmed_catalog_ids_match(monkeypatch, register_proxy, provider, old, language, raw, blocked):
     from provider_hub.legacy_subs_id import blacklist_from_rows
+    from provider_hub.protocol import language_to_payload
+    from subliminal_patch.core import SZProviderPool
 
+    tag, _, variant = language.partition(":")
+    requested = Language.fromietf(tag)
+    reported = Language.rebuild(requested, hi=variant == "hi", forced=raw.endswith("-forced"))
+    payload = language_to_payload(reported)
     rows = blacklist_from_rows([(provider, old, language)])
-    worker = _worker_proxy(monkeypatch, provider, (raw,))()
-    candidate, = worker.list_subtitles(Movie("/movie.mkv", "Movie", year=2026), {Language("eng")})
-    assert rows.is_valid(provider, candidate) is not blocked
+    register_proxy(_worker_proxy(monkeypatch, provider, languages=(tag,), candidates=[
+        _candidate(provider, raw, language=payload),
+        _candidate(provider, "unrelated", language=payload),
+        _candidate("different-provider", raw, language=payload),
+    ]))
+    pool = SZProviderPool(providers=[provider], blacklist=rows)
+    video = Movie("/movie.mkv", "Movie", year=2026)
+    assert [item.id for item in pool.list_subtitles_provider(provider, video, {requested})] == [
+        *([] if blocked else [f"{provider}:{raw}"]),
+        f"{provider}:unrelated",
+        f"different-provider:{raw}",
+    ]
     assert not rows.is_valid(provider, SimpleNamespace(id=old))
     assert list(rows) == [(provider, old)]
+
+
+@pytest.mark.parametrize(("worker_id", "payload", "flags"), [
+    pytest.param("sd1234567", {"is_pack": False}, {}, id="individual-or-unmarked"),
+    pytest.param("sd1234567", {}, {}, id="unknown"),
+    pytest.param("sd1234567", {"is_pack": True}, {}, id="pack-without-members"),
+    pytest.param("sd1234567", {"is_pack": True, "archive_download_url": "fixture.zip"}, {}, id="member-collision"),
+    pytest.param("782", {"is_pack": True, "archive_download_url": "fixture.zip"}, {}, id="member"),
+    pytest.param("sd1234567", {"is_pack": False}, {"ai_translated": True}, id="published-ai"),
+    pytest.param("ai:782:EN:plain", {"kind": "ai_translation"}, {"ai_translated": True}, id="generated-ai"),
+])
+def test_subdl_legacy_individual_id_never_aliases(monkeypatch, register_proxy, worker_id, payload, flags):
+    from provider_hub.legacy_subs_id import blacklist_from_rows
+    from subliminal_patch.core import SZProviderPool
+
+    provider = "subdl"
+    video = Movie("/movie.mkv", "Movie")
+    languages = {Language("eng")}
+    register_proxy(_worker_proxy(monkeypatch, provider, candidates=[
+        _candidate(provider, worker_id, provider_payload=payload, **flags),
+        _candidate(provider, "unrelated"),
+    ]))
+    old_id = "sd1234567"
+    pool = SZProviderPool(providers=[provider], blacklist=blacklist_from_rows([(provider, old_id, "en")]))
+    assert [item.id for item in pool.list_subtitles_provider(provider, video, languages)] == [
+        f"{provider}:{worker_id}", f"{provider}:unrelated",
+    ]
+    pool.blacklist = blacklist_from_rows([(provider, f"{provider}:{worker_id}", "en")])
+    assert [item.id for item in pool.list_subtitles_provider(provider, video, languages)] == [f"{provider}:unrelated"]
+
+
+@pytest.mark.parametrize(("section", "changes"), [
+    ("installation", {"trusted": False, "source_id": None}),
+    ("installation", {"source_id": "community"}),
+    ("installation", {"enabled": False}),
+    ("installation", {"state": "staged", "pending_restart": True}),
+    ("installation", {"manifest": {
+        "bundle_sha256": "b" * 64, "source": {"repo": "LavX/bazarr-provider-catalog"},
+    }}),
+    ("source", {"trusted": False}),
+    ("source", {"enabled": False}),
+])
+def test_running_worker_rechecks_official_trust_at_match(
+    monkeypatch, register_proxy, local_hub_state, section, changes,
+):
+    from provider_hub.legacy_subs_id import blacklist_from_rows
+    from subliminal_patch.core import SZProviderPool
+
+    register_proxy(_worker_proxy(monkeypatch, worker_ids=("501", "502", "503")))
+    rows = blacklist_from_rows([(PROVIDER, "501", "en"), (PROVIDER, f"{PROVIDER}:503", "en")])
+    pool = SZProviderPool(providers=[PROVIDER], blacklist=rows)
+    video = Movie("/movie.mkv", "Movie")
+    languages = {Language("eng")}
+    worker = pool[PROVIDER]
+    candidate = worker.list_subtitles(video, languages)[0]
+    assert not rows.is_valid(PROVIDER, candidate)
+    assert [item.id for item in pool.list_subtitles_provider(PROVIDER, video, languages)] == [f"{PROVIDER}:502"]
+
+    document = local_hub_state.load_state()
+    target = (document["installations"][PROVIDER] if section == "installation"
+              else document["catalog_sources"]["official"])
+    target.update(changes)
+    local_hub_state.save_state(document)
+    assert pool[PROVIDER] is worker
+    assert rows.is_valid(PROVIDER, candidate)
+    assert [item.id for item in pool.list_subtitles_provider(PROVIDER, video, languages)] == [
+        f"{PROVIDER}:501", f"{PROVIDER}:502",
+    ]
 
 
 @pytest.mark.parametrize("provenance", [
@@ -237,12 +378,13 @@ def test_source_rows_keep_their_kind_and_exact_ids(source_db, search_pool, monke
     assert not episodes.is_valid(PROVIDER, exact_episode)
 
 
-def test_sportarr_legacy_exclusions_stay_with_the_owner(source_db, search_pool, monkeypatch, tmp_path):
+def test_sportarr_legacy_exclusions_stay_with_the_owner(source_db, search_pool, monkeypatch, tmp_path, register_proxy):
     from app.database import TableArrInstances, TableBlacklistSports, TableSportsEvents, TableSportsLeagues
-    from sportarr import subtitles
+    from sportarr import history, subtitles
     from sportarr.identity import resolve_event_in_session
 
     monkeypatch.setattr(subtitles, "database", source_db)
+    monkeypatch.setattr(history, "notify", lambda *_: None)
     event_path = tmp_path / "event.mkv"
     event_path.touch()
     for owner in (1, 2):
@@ -262,15 +404,26 @@ def test_sportarr_legacy_exclusions_stay_with_the_owner(source_db, search_pool, 
     ))
     source_db.commit()
 
-    worker = _worker_proxy(monkeypatch, worker_ids=("501",))()
-    subtitle, = worker.list_subtitles(Movie(str(event_path), "Event"), {Language("eng")})
-    for owner in (1, 2):
+    register_proxy(_worker_proxy(monkeypatch))
+    video = Movie(str(event_path), "Event")
+    languages = {Language("eng")}
+    assert not history.remove_blacklist(source_db, 1, 2)
+    # Check the other owner while the original exclusion is still present.
+    for owner in (2, 1):
         context = resolve_event_in_session(source_db, owner, owner)
-        blacklist = search_pool._init_pool("sports", context=context).blacklist
-        assert blacklist.is_valid(PROVIDER, subtitle) == (owner == 2)
+        pool = search_pool._get_pool("sports", context=context)
+        expected = ["subsource:502"] if owner == 1 else ["subsource:501", "subsource:502"]
+        assert [item.id for item in pool.list_subtitles_provider(PROVIDER, video, languages)] == expected
+        subtitle = pool[PROVIDER].list_subtitles(video, languages)[0]
         candidate = subtitles.bind_candidate(context, subtitle)
         if owner == 1:
             with pytest.raises(ValueError, match="blacklisted"):
                 subtitles.validate_candidate(candidate, context, source_db)
+            assert history.remove_blacklist(source_db, 1, 1)
+            search_pool._update_pool("sports", context=context)
+            assert [item.id for item in pool.list_subtitles_provider(PROVIDER, video, languages)] == [
+                "subsource:501", "subsource:502",
+            ]
+            subtitles.validate_candidate(candidate, context, source_db)
         else:
             subtitles.validate_candidate(candidate, context, source_db)
