@@ -331,30 +331,32 @@ def _wanted_source_can_publish(source, language, stamp, profile, *, target=None)
     from media_sources import repository
     from media_sources.analysis import local_content_stamp
     from media_sources.db import handle
-    from media_sources.translation import stored_missing_language_candidates
+    from media_sources.translation import wanted_missing_language_candidates
     from media_sources.wanted import arr_claim_blocks_wanted, wanted_items
 
     if local_content_stamp(source.path) != stamp or get_profiles_list(profile_id=source.profile_id) != profile:
         return False
     items = repository.Items.c
     live = handle(target).execute(wanted_items(
-        items.missing_subtitles, items.failed_attempts, kind=source.kind, profile_id=source.profile_id).where(
+        items.missing_subtitles, items.failed_attempts, items.subtitles, items.audio_language,
+        kind=source.kind, profile_id=source.profile_id).where(
             items.id == source.item_id, items.created_at == source.created_at, items.path == source.path,
             items.source_id == source.source_id, items.library_id == source.library_id)).first()
-    if live is None or language not in _get_language_obj(languages=stored_missing_language_candidates(live)):
+    if live is None or language not in _get_language_obj(
+            languages=wanted_missing_language_candidates(live, source.profile_id, profile=profile)):
         return False
     return not arr_claim_blocks_wanted(source, target=target)
 
 
 def check_missing_languages_source(source, *, stored=False, external_subtitles=None, target=None):
     from media_sources import repository
-    from media_sources.translation import missing_language_candidates, stored_missing_language_candidates
+    from media_sources.translation import missing_language_candidates, wanted_missing_language_candidates
 
     if stored:
         item = repository.get_item(source.item_id, target)
         if item is None or not source.same_item(item) or item.path != source.path:
             return set()
-        candidates = stored_missing_language_candidates(item)
+        candidates = wanted_missing_language_candidates(item, source.profile_id)
     else:
         candidates = missing_language_candidates(source, external_subtitles=external_subtitles, target=target)
     return _get_language_obj(languages=candidates)

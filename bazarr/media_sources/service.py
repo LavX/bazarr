@@ -511,7 +511,7 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
                        target_language=None):
     """Search only stored missing languages, after rechecking eligibility and the current Arr path."""
     from .shadows import path_stage_shadow
-    from .translation import stored_missing_language_candidates
+    from .translation import wanted_missing_language_candidates
     from .wanted import arr_claim_blocks_wanted, notify_wanted_changes, wanted_items
     from .db import handle
     from subtitles.adaptive_searching import is_search_active, updateFailedAttempts
@@ -538,7 +538,7 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
     if not context.same_item(item) or context.path != item.path or not context.profile_id:
         return
 
-    candidates = stored_missing_language_candidates(item)
+    candidates = wanted_missing_language_candidates(item, context.profile_id)
     if target_language is not None:
         candidates = [entry for entry in candidates if _language_code(*entry) == target_language]
     wanted_source = replace(context, wanted_file_stamp=stamp)
@@ -555,7 +555,8 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
         return
     if indexed_local_content_stamp(current) != stamp:
         return
-    languages = [entry for entry in languages if entry in stored_missing_language_candidates(current)]
+    still_missing = wanted_missing_language_candidates(current, context.profile_id)
+    languages = [entry for entry in languages if entry in still_missing]
     if not languages:
         return
     deferred = set()
@@ -574,7 +575,7 @@ def search_wanted_item(item_id, created_at, job_id, *, translation_gate=True, ex
             if (current is None or not context.same_item(current) or current.path != context.path
                     or current.arr_shadow or current.server_missing or not current.monitored):
                 return
-            failed &= {_language_code(*entry) for entry in stored_missing_language_candidates(current)}
+            failed &= {_language_code(*entry) for entry in wanted_missing_language_candidates(current, context.profile_id)}
             if failed:
                 attempts = current.failed_attempts or '[]'
                 for language in sorted(failed):
