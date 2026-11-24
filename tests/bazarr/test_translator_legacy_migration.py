@@ -552,7 +552,9 @@ def test_fallback_model_change_checks_the_complete_candidate(migration_store, bo
         "key": "extra", "type": "text", "required": True,
         "show_if": {"key": "model", "equals": "example/special"},
     }), endpoints=schema.endpoints)
-    lookup = lambda kind: schema if kind == "openrouter" else _schema(kind)
+    def lookup(kind):
+        return schema if kind == "openrouter" else _schema(kind)
+
     receipt = run(boot, lookup)
     connection_id = receipt["connections"]["openrouter"]["id"]
     row = store.get_connection(connection_id)
