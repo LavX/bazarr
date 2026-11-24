@@ -436,12 +436,10 @@ def development_upgrade(source_db):
     import flask_migrate
     from alembic.migration import MigrationContext
     from app.database import metadata as models, migrations_directory
-    from test_media_sources_schema import PREVIOUS, REVISION, _heads, _migration, _run
+    from test_media_sources_schema import (POSTERS, PREVIOUS, PUBLISHED_FILE_VERSION, REMOVAL_KEYS, REVISION,
+                                           _migration, _run)
 
     engine = source_db.get_bind()
-    # Legacy revision modules require an active Alembic context when imported.
-    # Read the revision graph without importing them.
-    head, = _heads()[1]
     # Recreate the sources schema at the actual released development revision
     # through the same Alembic environment that startup calls.
     _run(engine, _migration(REVISION).downgrade)
@@ -455,10 +453,15 @@ def development_upgrade(source_db):
         assert MigrationContext.configure(connection).get_current_revision() == REVISION
 
     def upgrade():
+        # Stop at the revision that repairs the source rows: the translator revision after it
+        # creates a table the fixture already built from the current models.
         with migration_app.app_context():
-            flask_migrate.upgrade(directory=migrations_directory)
+            flask_migrate.upgrade(directory=migrations_directory, revision=POSTERS)
         with engine.connect() as connection:
-            assert MigrationContext.configure(connection).get_current_revision() == head
+            assert MigrationContext.configure(connection).get_current_revision() == POSTERS
+        # The later source revisions only add columns, so the source tables match the models again.
+        _run(engine, _migration(REMOVAL_KEYS).upgrade)
+        _run(engine, _migration(PUBLISHED_FILE_VERSION).upgrade)
 
     return upgrade
 

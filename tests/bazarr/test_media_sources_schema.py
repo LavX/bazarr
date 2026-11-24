@@ -49,6 +49,18 @@ def _heads():
     return parent_of, set(parent_of) - {parent for parents in parent_of.values() for parent in parents}
 
 
+def _descends_from(parent_of, revision, ancestor):
+    pending, seen = [revision], set()
+    while pending:
+        current = pending.pop()
+        if current == ancestor:
+            return True
+        if current not in seen:
+            seen.add(current)
+            pending.extend(parent_of.get(current, ()))
+    return False
+
+
 def _models_without_the_source_tables(metadata, engine):
     """The database the previous revision left: every model table except the seven."""
     others = [table for table in metadata.sorted_tables if table.name not in SOURCE_TABLES]
@@ -88,9 +100,12 @@ def test_the_revision_follows_the_previous_head_and_is_the_one_head():
     parent_of, heads = _heads()
     assert parent_of[REVISION] == (PREVIOUS,)
     assert parent_of[POSTERS] == (REVISION,)
-    assert parent_of[REMOVAL_KEYS] == (POSTERS,)
+    # Revisions of other features may land between the source revisions.
+    assert _descends_from(parent_of, REMOVAL_KEYS, POSTERS)
     assert parent_of[PUBLISHED_FILE_VERSION] == (REMOVAL_KEYS,)
-    assert heads == {PUBLISHED_FILE_VERSION}, f"expected the source history revision to be the single head, found {sorted(heads)}"
+    assert len(heads) == 1, f"expected a single head, found {sorted(heads)}"
+    head, = heads
+    assert _descends_from(parent_of, head, PUBLISHED_FILE_VERSION), f"the head {head} does not follow the source revisions"
     migration = _migration()
     assert (migration.revision, migration.down_revision) == (REVISION, PREVIOUS)
 
