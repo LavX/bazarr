@@ -2,6 +2,7 @@
 from __future__ import absolute_import
 
 from collections import defaultdict
+import contextvars
 from concurrent.futures import (
     ThreadPoolExecutor,
     as_completed,
@@ -18,7 +19,7 @@ from subliminal.core import check_video
 logger = logging.getLogger(__name__)
 
 # list_all_subtitles, list_supported_languages, list_supported_video_types, download_subtitles, download_best_subtitles
-def list_all_subtitles(videos, languages, pool_instance, min_score=0, cancel=None):
+def list_all_subtitles(videos, languages, pool_instance, min_score=0, cancel=None, on_outcome=None):
     listed_subtitles = defaultdict(list)
 
     # return immediatly if no video passed the checks
@@ -29,14 +30,83 @@ def list_all_subtitles(videos, languages, pool_instance, min_score=0, cancel=Non
         logger.info("Listing subtitles for %r", video)
         # Only a caller that can be stopped passes a check, so a pool that has no use for one is not asked.
         stoppable = {'cancel': cancel} if cancel is not None else {}
-        subtitles = pool_instance.list_subtitles_prioritized(
-            video, languages - video.subtitle_languages, min_score=min_score,
-            exhaustive=True, **stoppable,
-        )
+        if on_outcome is None:
+            subtitles = pool_instance.list_subtitles_prioritized(
+                video, languages - video.subtitle_languages, min_score=min_score,
+                exhaustive=True, **stoppable,
+            )
+        else:
+            subtitles = _list_with_outcomes(pool_instance, video, languages - video.subtitle_languages,
+                                            cancel, on_outcome)
         listed_subtitles[video].extend(subtitles)
         logger.info("Found %d subtitle(s)", len(subtitles))
 
     return listed_subtitles
+
+
+def _list_with_outcomes(pool, video, languages, cancel, on_outcome):
+    from .core import ProviderSearchResult
+    from .score import compute_score
+
+    subtitles = []
+    for name in list(pool.providers):
+        if name in pool.discarded_providers:
+            on_outcome(ProviderSearchResult(name, status="skipped", reason="provider_excluded"))
+            continue
+        result = _list_provider_with_outcome(pool, name, video, languages, cancel)
+        on_outcome(result)
+        valid = [subtitle for subtitle in result.subtitles if hasattr(subtitle, 'get_matches')]
+        # Match methods can cache their set on the subtitle. Preserve the
+        # exhaustive listing's preliminary scoring before the manual rows
+        # read those matches, even though its early-exit score is unused.
+        for subtitle in valid:
+            try:
+                matches = subtitle.get_matches(video)
+            except AttributeError:
+                logger.exception("%r: Match computation failed", subtitle)
+                continue
+            compute_score(matches, subtitle, video, False)
+        subtitles.extend(valid)
+    return subtitles
+
+
+def _list_provider_with_outcome(pool, name, video, languages, cancel):
+    from .core import LISTING_STOP_POLL_SECONDS, ListingStopped, SZProviderPool
+
+    def ask():
+        return SZProviderPool.list_subtitles_provider(pool, name, video, languages,
+                                                     detailed=True, discard_on_failure=True)
+
+    if cancel is None:
+        return ask()
+
+    def check():
+        try:
+            cancel()
+        except ListingStopped:
+            raise
+        except Exception:
+            logger.debug('The stop check of the listing failed; the listing goes on', exc_info=True)
+
+    check()
+    outcome = {}
+    done = threading.Event()
+
+    def run():
+        try:
+            outcome['value'] = ask()
+        except BaseException as error:
+            outcome['error'] = error
+        finally:
+            done.set()
+
+    threading.Thread(target=contextvars.copy_context().run, args=(run,), name=f'listing-{name}',
+                     daemon=True).start()
+    while not done.wait(LISTING_STOP_POLL_SECONDS):
+        check()
+    if 'error' in outcome:
+        raise outcome['error']
+    return outcome['value']
 
 
 def list_supported_languages(pool_instance):
@@ -398,7 +468,7 @@ def list_all_subtitles_parallel(videos, languages, pool_instance,
         wall is enforced by cpython itself, not by a per-iteration check.
       - On wall expiry, any future that finished before the wall but was
         not yet yielded is harvested (no results dropped); futures still
-        running are reported as "abandoned" via on_result and registered
+        running are reported as "abandoned" via on_outcome and registered
         in the module-level abandoned set so they remain observable.
       - A future still queued when the wall fires is cancelled and
         reported as "not_started". It never reached a worker, so it made
@@ -426,7 +496,9 @@ def list_all_subtitles_parallel(videos, languages, pool_instance,
       wall_timeout: hard budget for the whole fanout, in seconds.
       exclude_providers: iterable of provider names to skip entirely.
       on_result: optional callable ``(name, outcome, latency_ms) -> None``
-        invoked exactly once per non-excluded provider. Outcomes:
+        reports health when there is an outcome for the current owner.
+        Skipped searches and abandonment before a provider is called have no
+        health outcome. Outcomes:
         ``"ok"`` (returned within per_provider_timeout),
         ``"slow"`` (returned, but over threshold),
         ``"exception"`` (raised),
@@ -447,7 +519,8 @@ def list_all_subtitles_parallel(videos, languages, pool_instance,
         if on_outcome is not None:
             on_outcome(result, latency_ms)
 
-    from .core import ProviderSearchResult, provider_search_failure
+    from .core import ProviderSearchResult, _provider_attempt_observer, provider_search_failure
+    from .extensions import provider_registry
 
     if on_outcome is not None:
         for name in pool_instance.providers:
@@ -493,11 +566,27 @@ def list_all_subtitles_parallel(videos, languages, pool_instance,
 
             futures: Dict[Future, str] = {}
             start_times: Dict[Future, float] = {}
+            owners = {}
+            attempted = {}
+            # Health needs the detailed status too: a skipped search (including
+            # an interrupted release) says nothing about the provider's health.
+            options = {"detailed": True} if on_outcome is not None or on_result is not None else {}
+            def search_provider(name, video, languages, attempts=attempted, **options):
+                def observe(provider, owner):
+                    if provider == name:
+                        attempts[name] = owner
+
+                token = _provider_attempt_observer.set(observe)
+                try:
+                    return pool_instance.list_subtitles_provider(name, video, languages, **options)
+                finally:
+                    _provider_attempt_observer.reset(token)
+
+            search = search_provider if on_result is not None else pool_instance.list_subtitles_provider
             for p in providers:
-                options = {"detailed": True} if on_outcome is not None else {}
-                fut = _safe_submit(executor,
-                                   pool_instance.list_subtitles_provider,
-                                   p, video, languages, **options)
+                if on_result is not None:
+                    owners[p] = provider_registry.owner(p)
+                fut = _safe_submit(executor, search, p, video, languages, **options)
                 futures[fut] = p
                 start_times[fut] = time.monotonic()
 
@@ -507,7 +596,15 @@ def list_all_subtitles_parallel(videos, languages, pool_instance,
             def _emit(name, outcome, latency_s):
                 if on_result is not None:
                     try:
-                        on_result(name, outcome, int(latency_s * 1000))
+                        # A detached call still has an outcome for its caller,
+                        # but it cannot change the health of the new owner.
+                        with provider_registry.lock:
+                            owner = attempted.get(name)
+                            if outcome == "abandoned" and name in attempted and owner is None:
+                                # The search reached the pool but had yet to call a provider.
+                                return
+                            if provider_registry.owner(name) == (owner or owners[name]):
+                                on_result(name, outcome, int(latency_s * 1000))
                     except Exception:
                         logger.debug("on_result callback raised", exc_info=True)
 

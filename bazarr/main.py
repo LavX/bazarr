@@ -44,10 +44,9 @@ else:
     # there's missing embedded packages after a commit
     check_if_new_update(startup=True)
 
-from app.database import (System, database, update, migrate_db, create_db_revision, upgrade_languages_profile_values,  # noqa: E402
-                          fix_languages_profiles_with_duplicate_ids)
+from app.database import System, database, update, create_db_revision  # noqa: E402
 from app.notifier import update_notifier  # noqa: E402
-from provider_hub.service import activate_staged_installations  # noqa: E402
+from app.startup import prepare_database_and_plugins  # noqa: E402
 from languages.get_languages import load_language_in_db  # noqa: E402
 from app.jobs_queue import jobs_queue  # noqa: E402
 from app.signalr_client import start_sonarr_signalr, start_radarr_signalr  # noqa: E402
@@ -60,10 +59,23 @@ if args.create_db_revision:
     create_db_revision(app)
     stop_bazarr(EXIT_NORMAL)
 else:
-    migrate_db(app)
-    upgrade_languages_profile_values()
-    fix_languages_profiles_with_duplicate_ids()
-    activate_staged_installations()
+    prepare_database_and_plugins(app)
+
+# Sweep leftovers not involved in a pending plugin-data operation. Init
+# already marked this run's workers and checked deferred data removals.
+try:
+    from provider_hub.sandbox import sweep as sandbox_sweep
+    sandbox_sweep.start_sweep_in_background(args.config_dir)
+except Exception:
+    logging.exception("BAZARR cannot start the leftover plugin process sweep")
+
+# Measure what confines plugin workers on this host without holding up boot or
+# the first System > Status request.
+try:
+    from provider_hub.sandbox import start_probe_in_background
+    start_probe_in_background()
+except Exception:
+    logging.exception("BAZARR cannot start the worker sandbox probe")
 
 configure_proxy_func()
 
@@ -88,6 +100,11 @@ jobs_queue_thread = Thread(target=jobs_queue.consume_jobs_pending_queue)
 jobs_queue_thread.daemon = True
 jobs_queue_thread.start()
 logging.info("Interactive jobs queue started and waiting for tasks")
+
+# Look for a FlareSolverr container once, so the settings page can offer it.
+# This only fills a hint; nothing is saved or used until the user accepts it.
+from provider_hub.endpoints import start_flaresolverr_hint_probe  # noqa: E402
+start_flaresolverr_hint_probe()
 
 # Drop editor preview sessions left by the previous run and start the reaper
 # that stops preview encoders once nothing is watching them.

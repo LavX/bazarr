@@ -67,7 +67,7 @@ def subtitle_source_version(path):
 class SubtitlePublication:
     """Hold a media coordinator while a queued sync watches exact destinations."""
 
-    def __init__(self, video_path, source_path, source_version):
+    def __init__(self, video_path, source_path, source_version, ownership_index=None):
         self.state = subtitle_write_lock(video_path, os.path.dirname(source_path))
         self.source_path = source_path
         self.source_version = source_version
@@ -80,7 +80,8 @@ class SubtitlePublication:
             # folder, so nothing else is relaxed.
             self.preview = is_preview_destination(source_path)
             self.owns_destinations = (self.preview
-                                      or sync_output_owner_is_unique(video_path, source_path))
+                                      or sync_output_owner_is_unique(video_path, source_path,
+                                                                     ownership_index=ownership_index))
             self.destinations = {
                 str(path): (self.state.revision(path), subtitle_source_version(path))
                 for path in (engine_output_path(source_path, engine) for engine in SYNC_ENGINES)
@@ -421,22 +422,24 @@ def sync_output_owner_is_unique(video_path, source_path, ownership_index=None):
         if ownership_index is None:
             ownership_index = SyncOutputOwnerIndex()
         return ownership_index.is_unique(video, directory, conflicting_stems)
-    except (OSError, ValueError):
-        return False
-    except Exception:
-        logging.exception('BAZARR unable to verify generated subtitle ownership')
+    except Exception as error:
+        if getattr(ownership_index, 'propagate_errors', False):
+            raise
+        if not isinstance(error, (OSError, ValueError)):
+            logging.exception('BAZARR unable to verify generated subtitle ownership')
         return False
 
 
-def quarantine_sync_outputs(video_path, source_path):
+def quarantine_sync_outputs(video_path, source_path, ownership_index=None):
     """Preserve proven generated siblings under names no subtitle scan accepts."""
-    if is_sync_engine_output(source_path) or not sync_output_owner_is_unique(video_path, source_path):
+    if is_sync_engine_output(source_path) or not sync_output_owner_is_unique(
+            video_path, source_path, ownership_index=ownership_index):
         return
     from subtitles.indexer.utils import add_sync_engine_outputs
 
     directory = os.path.dirname(source_path)
     with subtitle_write_lock(video_path, directory) as state:
-        owned = add_sync_engine_outputs(directory, {}, video_path=video_path)
+        owned = add_sync_engine_outputs(directory, {}, video_path=video_path, ownership_index=ownership_index)
         for engine in SYNC_ENGINES:
             output = engine_output_path(source_path, engine)
             if output.name not in owned:
@@ -456,10 +459,10 @@ def quarantine_sync_outputs(video_path, source_path):
             state.changed(output)
 
 
-def quarantine_sync_outputs_after_mutation(video_path, source_path):
+def quarantine_sync_outputs_after_mutation(video_path, source_path, ownership_index=None):
     """Report cleanup failure separately from an already completed file change."""
     try:
-        quarantine_sync_outputs(video_path, source_path)
+        quarantine_sync_outputs(video_path, source_path, ownership_index)
     except OSError as exc:
         logging.error(
             'BAZARR subtitle change completed for %s, but obsolete generated subtitle cleanup failed (%s). '
@@ -506,6 +509,7 @@ RESULT_SKIPPED = 'skipped'
 #   engine_declined   the engine ran to completion and rejected its own result
 #   result_rejected   the engine returned a result Bazarr refused to accept
 #   engine_failed     the engine errored out
+#   no_usable_engine  every enabled engine needs a CPU feature this machine lacks
 REASON_GENERATED_SOURCE = 'generated_source'
 REASON_OUTPUT_EXISTS = 'output_exists'
 REASON_MISSING_ENGINE = 'missing_engine'
@@ -516,6 +520,7 @@ REASON_ENGINE_FAILED = 'engine_failed'
 REASON_SOURCE_CHANGED = 'source_changed'
 REASON_DESTINATION_CHANGED = 'destination_changed'
 REASON_DESTINATION_AMBIGUOUS = 'destination_ambiguous'
+REASON_NO_USABLE_ENGINE = 'no_usable_engine'
 
 ENGINE_LABELS = {
     'ffsubsync': 'FFsubsync',

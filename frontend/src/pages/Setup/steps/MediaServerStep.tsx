@@ -1,6 +1,10 @@
 import { FC, useMemo, useState } from "react";
 import { Alert, Button, Checkbox, Group, Text } from "@mantine/core";
-import { useSettingsMutation, useSystemSettings } from "@/apis/hooks";
+import {
+  isSettingsFollowupError,
+  useSettingsMutation,
+  useSystemSettings,
+} from "@/apis/hooks";
 import { useMediaServerInstances } from "@/apis/hooks/mediaServers";
 import type {
   MediaServerInstance,
@@ -12,8 +16,9 @@ import StepLayout from "@/pages/Setup/StepLayout";
 import { useOnboardingSelection } from "@/pages/Setup/useOnboardingSelection";
 import { useReportStepBusy } from "@/pages/Setup/useStepBusy";
 import ConnectedServerRow from "./mediaServer/ConnectedServerRow";
+import { useMediaServerDisconnectPending } from "./mediaServer/operations";
 import StepActions from "./mediaServer/StepActions";
-import type { WizardStepProps } from "./types";
+import { NOTHING_WRITTEN, type WizardStepProps } from "./types";
 import styles from "./MediaServerStep.module.scss";
 
 // The same four kinds, in the same order, as the Connections tabs.
@@ -47,12 +52,17 @@ const ORDER: MediaServerKind[] = ["plex", "jellyfin", "emby", "silo"];
  * because Bazarr+ finds and downloads subtitles with no media server at all.
  * Skipping is the shell's control.
  */
-const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
+const MediaServerStep: FC<WizardStepProps> = ({
+  onNext,
+  onBack,
+  onWritten,
+}) => {
   const { drafts, addDraft, removeKind, removeDraft } =
     useOnboardingSelection();
 
   const { data: settings, isPending: settingsPending } = useSystemSettings();
   const settingsMutation = useSettingsMutation(false, { inlineErrors: true });
+  const disconnecting = useMediaServerDisconnectPending();
   useReportStepBusy(settingsMutation.isPending);
   // Which kind's switch write failed. The client keeps a restarting or
   // unreachable Bazarr+ out of its toasts, so it is said here or not at all.
@@ -209,8 +219,9 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
       layout="wide"
       actions={
         <StepActions
-          onNext={onNext}
+          onNext={() => onNext(NOTHING_WRITTEN)}
           onBack={onBack}
+          continuePending={settingsMutation.isPending || disconnecting}
           continueLabel={
             pendingTotal > 0
               ? `Set up ${pendingTotal} ${pendingTotal === 1 ? "server" : "servers"}`
@@ -313,6 +324,7 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
                       ownershipPending={kind === "plex" && settingsPending}
                       kindEnabled={kindOn}
                       onDisconnected={forgetInstance}
+                      onWritten={onWritten}
                     />
                   ))}
                   {/* One pending server is undone by unticking the card, so it
@@ -356,7 +368,15 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
                           setSwitchFailed(null);
                           settingsMutation.mutate(
                             { [`settings-general-use_${kind}`]: true },
-                            { onError: () => setSwitchFailed(kind) },
+                            {
+                              onSuccess: onWritten,
+                              onError: (error) => {
+                                if (isSettingsFollowupError(error)) {
+                                  onWritten?.();
+                                }
+                                setSwitchFailed(kind);
+                              },
+                            },
                           );
                         }}
                       >

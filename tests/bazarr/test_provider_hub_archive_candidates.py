@@ -11,6 +11,7 @@ import pytest
 from subzero.language import Language
 
 from provider_hub import protocol, registry, worker_runner
+from provider_hub.worker import RequestNotAdmitted
 from subliminal_patch import core, core_persistent
 from subliminal_patch.providers.utils import get_archive_from_bytes, get_subtitle_from_archive
 
@@ -127,6 +128,9 @@ def pool_for(monkeypatch, payload, selector=None):
     throttled = []
 
     class Provider:
+        # The registered class stands for the plugin's proxy: the candidates here are the plugin's own.
+        hub_proxy = True
+
         def initialize(self):
             pass
 
@@ -324,7 +328,9 @@ class ArchiveSearchWorker:
         self.selections = []
         self.searches = []
 
-    def request(self, operation, request, timeout):
+    def request(self, operation, request, timeout, *, admit=None):
+        if admit is not None and not admit():
+            raise RequestNotAdmitted()
         if operation == "search":
             self.searches.append(request["video"])
             payload = self.payload(request["video"]) if callable(self.payload) else self.payload
@@ -657,6 +663,9 @@ def test_malformed_selector_keeps_provider_error_handling(monkeypatch, response)
 @pytest.mark.parametrize("response", [None, [], {}, {"decision": "unknown"}])
 def test_runner_does_not_turn_malformed_selector_into_candidate_rejection(response):
     class Provider:
+        # The registered class stands for the plugin's proxy: the candidates here are the plugin's own.
+        hub_proxy = True
+
         def select_archive_member(self, **kwargs):
             return response
 
@@ -733,6 +742,9 @@ def selection_pool_for(monkeypatch):
     downloads, throttled = [], []
 
     class Provider:
+        # The registered class stands for the plugin's proxy: the candidates here are the plugin's own.
+        hub_proxy = True
+
         def initialize(self):
             pass
 
@@ -775,6 +787,9 @@ def test_selection_loop_keeps_absolute_context_after_rejected_archive(monkeypatc
     downloads, throttled = [], []
 
     class Provider:
+        # The registered class stands for the plugin's proxy: the candidates here are the plugin's own.
+        hub_proxy = True
+
         def initialize(self):
             pass
 

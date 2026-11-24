@@ -68,7 +68,7 @@ semver==3.1.0
 six==1.17.0
 sqlalchemy==2.1.4
 srt==3.5.3
-subliminal[rar]==2.6.0
+subliminal[rar]==2.7.1
 # OCR of bitmap subtitle tracks. Only the OCR worker process imports tesserocr
 # (bazarr/subtitles/tools/ocr/tesseract_worker.py): since 2.10.0 it loads
 # cysignals, which must be imported in a main thread and takes over the
@@ -88,7 +88,6 @@ subliminal[rar]==2.6.0
 # carries on without OCR if they fail.
 cysignals>=1.12.6; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64")
 tesserocr==2.11.0; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64") --only-binary=tesserocr
-textdistance==4.6.3
 tld==0.13.2
 tomlkit>=0.15.1
 tzlocal==5.4.4

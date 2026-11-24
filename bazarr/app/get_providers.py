@@ -208,6 +208,12 @@ _REMOTE_CONNECTION_FAILURES = {
 }
 
 
+def provider_is_throttled(name):
+    """Whether a provider is still in its recorded backoff period."""
+    reason, until, _ = tp.get(name, (None, None, None))
+    return bool(reason and until and datetime.datetime.now() < until)
+
+
 def provider_is_usable(name):
     """Adoption gate for the provider pools (see SZProviderPool.__getitem__):
     True only when the provider is enabled in settings, not currently
@@ -217,12 +223,23 @@ def provider_is_usable(name):
     withheld the credential of."""
     if name not in settings.general.enabled_providers:
         return False
-    reason, until, _ = tp.get(name, (None, None, None))
-    if reason and until and datetime.datetime.now() < until:
+    if provider_is_throttled(name):
         return False
     if name in _decrypt_blocked_provider_ids():
         return False
+    if _provider_detached(name):
+        return False
     return True
+
+
+def _provider_detached(name):
+    """Whether a plugin was detached from this provider id while Bazarr+ ran (revoked or removed), so a download
+    that names it from an earlier search is refused quietly instead of looking for a class that is gone."""
+    try:
+        from provider_hub.registry import is_withdrawn
+        return is_withdrawn(name)
+    except Exception:
+        return False
 
 
 def provider_pool():
@@ -317,7 +334,7 @@ def get_provider_language_hook(settings_=None):
     return provider_language_hook
 
 
-def get_providers():
+def get_providers(include_throttled=False):
     _ensure_provider_hub_registered()
     providers_list = []
     existing_providers = provider_registry.names()
@@ -330,7 +347,7 @@ def get_providers():
         reason, until, throttle_desc = tp.get(provider, (None, None, None))
         providers_list.append(provider)
 
-        if reason:
+        if reason and not include_throttled:
             now = datetime.datetime.now()
             if now < until:
                 # INFO rather than DEBUG: a provider being skipped until a later
@@ -374,9 +391,9 @@ def get_enabled_providers():
         return []
 
 
-def get_providers_sorted():
+def get_providers_sorted(include_throttled=False):
     """Get enabled providers sorted by priority (lower = higher priority)"""
-    providers_list = get_providers()
+    providers_list = get_providers(include_throttled=include_throttled)
     if not providers_list:
         return None
 
@@ -438,6 +455,11 @@ _FFMPEG_BINARY = get_binary("ffmpeg")
 
 
 def get_providers_auth():
+    from subliminal_patch.core import ConfigSnapshot
+
+    # Stamped first: a pool that is handed this later skips what it holds for an id that changed hands between a
+    # plugin and a built-in meanwhile. Only that moves the stamp, never a settings save.
+    ownership = provider_registry.ownership_generations()
     provider_configs = {
         'addic7ed': {
             'username': settings.addic7ed.username,
@@ -575,72 +597,36 @@ def get_providers_auth():
             'api_key': settings.subsro.api_key,
         }
     }
+    # Provider plugins read their credentials from their own stored config
+    # and from the settings section named after them; the subtitle provider
+    # kind owns that overlay.
     try:
-        from provider_hub.service import runtime_provider_configs
-        provider_configs.update(runtime_provider_configs())
-    except Exception:
-        logging.exception("Unable to load Provider Hub provider config")
-    try:
-        from provider_hub.manifest import reserved_settings_sections
-        from provider_hub.state import running_installations
-        reserved_sections = reserved_settings_sections()
+        from provider_hub.kinds.subtitle_provider import apply_settings_overlay
         blocked = _decrypt_blocked_provider_ids()
-        # The same active-version population the runtime configs admit, with
-        # the active manifest: the class stays keyed off active_version until
-        # a restart, so a pending update must not strip the section overlay,
-        # or a provider admitted on its settings-section credential runs
-        # without it. A staged schema's fields are not overlaid; the code
-        # that is running is the active version's.
-        for installation in running_installations():
-            if installation.provider_id in blocked:
-                # Configuration: a provider whose stored credential will not
-                # decrypt is not rebuilt here from its installation row, or
-                # the pool would query it anyway with the settings section's
-                # values for config. No config, no worker request.
-                continue
-            manifest = installation.manifest
-            schema = manifest.get("config_schema") if isinstance(manifest, dict) else {}
-            properties = schema.get("properties") if isinstance(schema, dict) else {}
-            if not isinstance(properties, dict):
-                continue
-            if installation.provider_id in reserved_sections:
-                # The section named after this plugin is one of Bazarr's own, not
-                # the plugin's. validate_manifest refuses such an id at install and
-                # at every boot, so getting here means a manifest slipped past it,
-                # and copying the section's keys into the worker config would hand
-                # the plugin that section's credentials (sonarr.apikey, plex.token,
-                # auth.password) on every search. Its own stored config and the
-                # schema defaults still apply.
-                if installation.provider_id not in _REPORTED_RESERVED_SECTION_PLUGINS:
-                    _REPORTED_RESERVED_SECTION_PLUGINS.add(installation.provider_id)
-                    logging.error("Refusing to read the %s settings section for Provider Hub plugin %s: "
-                                  "that section belongs to Bazarr, not to the plugin",
-                                  installation.provider_id, installation.provider_id)
-                section = {}
-            else:
-                section = settings.get(installation.provider_id, {}) if hasattr(settings, "get") else {}
-            config = dict(provider_configs.get(installation.provider_id, {}))
-            for key, field in properties.items():
-                if not isinstance(field, dict):
-                    continue
-                if "default" in field and key not in config:
-                    config[key] = field["default"]
-                value = section.get(key) if hasattr(section, "get") else getattr(section, key, None)
-                if value not in (None, "", [], {}):
-                    config[key] = value
-            provider_configs[installation.provider_id] = config
     except Exception:
         logging.exception("Unable to load Provider Hub settings config")
-    return provider_configs
+    else:
+        apply_settings_overlay(provider_configs, settings, _REPORTED_RESERVED_SECTION_PLUGINS, blocked)
+    snapshot = ConfigSnapshot(provider_configs)
+    snapshot.ownership = ownership
+    return snapshot
 
 
-def _handle_mgb(name, exception, ids, language, sports_context=None):
+def _handle_mgb(name, exception, ids, language, sports_context=None, source_context=None):
     if language.forced:
         language_str = f'{language.basename}:forced'
     elif language.hi:
         language_str = f'{language.basename}:hi'
     else:
         language_str = language.basename
+
+    if source_context is not None:
+        # A media source item records into its own blacklist and nothing else. This comes before the sports and
+        # arr branches: the release ids of its video are all None, which those would file as an unattributed
+        # movie or episode row.
+        from media_sources.history import blacklist_log_source_guarded
+        blacklist_log_source_guarded(source_context, name, exception.id, language_str)
+        return
 
     if sports_context is not None:
         # A sports search carries the event and its instance on the video, and
@@ -740,7 +726,7 @@ def _failure_class_name(exception):
 
 
 def provider_throttle(name, exception, ids=None, language=None, sports_context=None, wait=True,
-                      operation=None, announce=True):
+                      operation=None, announce=True, source_context=None, provider_owner=None):
     """Record a provider failure in the throttle table.
 
     ``wait`` is the caller's promise about its own deadline. The count gate
@@ -760,8 +746,10 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
     whether a backoff was recorded; False is the caller's signal that there is
     nothing to announce later.
     """
+    if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+        return False
     if isinstance(exception, MustGetBlacklisted) and isinstance(ids, dict) and isinstance(language, Language):
-        _handle_mgb(name, exception, ids, language, sports_context)
+        _handle_mgb(name, exception, ids, language, sports_context, source_context)
         return False
 
     cls = getattr(exception, "__class__")
@@ -815,8 +803,8 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
     throttle_until = datetime.datetime.now() + throttle_delta
 
     recorded = False
-    if cls_name not in VALID_COUNT_EXCEPTIONS or throttled_count(name, exception, wait=wait,
-                                                                 operation=operation):
+    if cls_name not in VALID_COUNT_EXCEPTIONS or throttled_count(
+            name, exception, wait=wait, operation=operation, provider_owner=provider_owner):
         if cls_name == 'ValueError' and isinstance(exception.args, tuple) and len(exception.args) and exception.args[
             0].startswith('unsupported pickle protocol'):
             for fn in subliminal_cache_region.backend.all_filenames:
@@ -828,6 +816,11 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
             # caller to announce either.
         else:
             with _THROTTLE_LOCK:
+                # The handover clears this table under the same lock. A write
+                # before that clear belongs to the old owner, and a late write
+                # must still match the class and stamp of the call that failed.
+                if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+                    return False
                 # Two searches can have the same provider in flight and compute
                 # their deadlines before either gets here, so the second writer
                 # is not necessarily the one with the most to say. Keep the
@@ -904,24 +897,20 @@ def _get_traceback_info(exc: Exception):
     return message + extra
 
 
-def throttled_count(name, exception=None, wait=True, operation=None):
-    global throttle_count
-    if name in list(throttle_count.keys()):
-        if 'count' in list(throttle_count[name].keys()):
-            for key, value in throttle_count[name].items():
-                if key == 'count':
-                    value += 1
-                    throttle_count[name]['count'] = value
-        else:
-            throttle_count[name] = {"count": 1, "time": (datetime.datetime.now() + datetime.timedelta(seconds=120))}
-
-    else:
-        throttle_count[name] = {"count": 1, "time": (datetime.datetime.now() + datetime.timedelta(seconds=120))}
-
-    if throttle_count[name]['count'] >= 5:
-        return True
-    if throttle_count[name]['time'] <= datetime.datetime.now():
-        throttle_count[name] = {"count": 1, "time": (datetime.datetime.now() + datetime.timedelta(seconds=120))}
+def throttled_count(name, exception=None, wait=True, operation=None, provider_owner=None):
+    with _THROTTLE_LOCK:
+        if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+            return False
+        now = datetime.datetime.now()
+        entry = throttle_count.setdefault(name, {})
+        entry.setdefault('time', now + datetime.timedelta(seconds=120))
+        count = entry.get('count', 0) + 1
+        entry['count'] = count
+        if count >= 5:
+            return True
+        if entry['time'] <= now:
+            entry.update(count=1, time=now + datetime.timedelta(seconds=120))
+            count = 1
 
     # Respect Retry-After from the exception if available, otherwise default to 5s
     wait_seconds = 5
@@ -936,7 +925,7 @@ def throttled_count(name, exception=None, wait=True, operation=None):
         # Below the default filter: the recorded backoff's own line follows at
         # once and says everything this one would.
         logging.debug("Provider %s throttle count %s of 5, recorded without waiting", name,
-                      throttle_count[name]['count'])
+                      count)
         return True
 
     # While the gate has not tripped, this is the one line for the event: the
@@ -948,7 +937,7 @@ def throttled_count(name, exception=None, wait=True, operation=None):
                     "out until the pool's next refresh",
                     name, f"{operation} failed" if operation else "failed",
                     _provider_failure_words(exception or Exception()), _failure_class_name(exception or Exception()),
-                    throttle_count[name]['count'])
+                    count)
     time.sleep(wait_seconds)
     return False
 
@@ -1072,6 +1061,19 @@ def reset_throttled_provider(name):
         set_throttled_providers(tp)
     event_stream(type='badges')
     logging.info('BAZARR throttle for %s has been reset (was: %s).', name, reason)
+    return True
+
+
+def forget_provider_throttle(name):
+    """Drop whatever backoff is recorded for a provider id, of any kind. For an id that now names another class (a
+    plugin detached while Bazarr+ runs gives its id back to a built-in): the backoff was the old class's to earn."""
+    with _THROTTLE_LOCK:
+        throttle_count.pop(name, None)
+        if tp.pop(name, None) is None:
+            return False
+        set_throttled_providers(tp)
+    event_stream(type='badges')
+    logging.info('BAZARR throttle for %s has been dropped, its id changed hands.', name)
     return True
 
 

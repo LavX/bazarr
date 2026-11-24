@@ -7,8 +7,10 @@ import files from "./files";
 import history from "./history";
 import mediaServerLinks from "./mediaServerLinks";
 import mediaServers from "./mediaServers";
+import mediaSources from "./mediaSources";
 import movies from "./movies";
 import plex from "./plex";
+import plugins from "./plugins";
 import providerHub from "./providerHub";
 import providers from "./providers";
 import seerr from "./seerr";
@@ -16,6 +18,7 @@ import series from "./series";
 import sports from "./sports";
 import subtitles from "./subtitles";
 import system from "./system";
+import translation from "./translation";
 import utils from "./utils";
 
 const api = {
@@ -26,6 +29,7 @@ const api = {
   movies,
   mediaServers,
   mediaServerLinks,
+  mediaSources,
   series,
   sports,
   providers,
@@ -35,9 +39,11 @@ const api = {
   utils,
   plex,
   providerHub,
+  plugins,
   distributionHub,
   arrInstances,
   seerr,
+  translation,
 };
 
 export default api;

@@ -34,7 +34,7 @@ from .tools.translate.availability import translation_available
 class ProcessSubtitlesResult:
     def __init__(self, message, reversed_path, downloaded_language_code2, downloaded_provider, score, forced,
                  subtitle_id, reversed_subtitles_path, hearing_impaired, matched=None, not_matched=None,
-                 ai_translated=None):
+                 ai_translated=None, *, source_indexed=False):
         self.message = message
         self.path = reversed_path
         self.provider = downloaded_provider
@@ -44,6 +44,7 @@ class ProcessSubtitlesResult:
         self.matched = matched
         self.not_matched = not_matched
         self.ai_translated = ai_translated if type(ai_translated) is bool else None
+        self.source_indexed = source_indexed
 
         if hearing_impaired:
             self.language_code = f"{downloaded_language_code2}:hi"
@@ -89,6 +90,7 @@ def _trigger_auto_translation(downloaded_lang, subtitle_path, video_path, media_
         from subtitles.tools.translate.core.translator_utils import translated_destination_path
         from subtitles.tools.translate.main import translate_subtitles_file
         from subtitles.download import check_missing_languages
+        from subtitles.wanted.utils import source_wait_enabled
         from app.database import (TableEpisodes, TableShows, TableMovies,
                                   database, select)
 
@@ -172,6 +174,18 @@ def _trigger_auto_translation(downloaded_lang, subtitle_path, video_path, media_
                 'BAZARR auto-translate skipped: source score %.1f%% '
                 'below threshold %.1f%% for %s',
                 source_score_percent, min_score, video_path,
+            )
+            return
+
+        # This trigger runs right after the save, so the source arrived just now and
+        # is always inside the wait. The file's own time is not consulted: a file
+        # system whose clock runs behind this one would date it in the past. The
+        # next wanted scan measures the wait from the history instead.
+        if source_wait_enabled():
+            logging.info(
+                'BAZARR auto-translate skipped: translator.min_source_wait_minutes holds a '
+                'just-saved source subtitle for %s',
+                video_path,
             )
             return
 
@@ -297,11 +311,16 @@ def _postprocessing_config(media_type, arr_instance_id):
 
 def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_upgrade=False, is_manual=False,
                      job_id=None, arr_instance_id=None, *,
-                     context=None, validate=None, cancel=None, publication_guard=None):
+                     context=None, validate=None, cancel=None, publication_guard=None, auto_translate=True,
+                     source=None) -> ProcessSubtitlesResult | None:
     if media_type == 'sports' and (context is None or validate is None or publication_guard is None):
         raise ValueError('Sports processing requires its owned publication guard')
     if context is not None and media_type != 'sports':
         raise ValueError('Sports context requires sports media type')
+    if source is not None and context is not None:
+        raise ValueError('A source item cannot be combined with a sports context')
+    # What the media servers hear about a write. A source sports event is scored as a movie and published as sports.
+    publication_type = media_type if source is None else source.publication_type
     downloaded_provider = subtitle.provider_name
     uploader = subtitle.uploader
     release_info = subtitle.release_info
@@ -335,7 +354,25 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
     sync_checker = _defaul_sync_checker
     logging.debug("Sync checker: %s", sync_checker)
 
-    if media_type == 'sports':
+    if source is not None:
+        # A media source item. The search that got here may have outlived its item, so it is resolved again by id.
+        from media_sources.context import SourceItemGone, resolve_item
+        try:
+            current_source = resolve_item(source.item_id)
+        except SourceItemGone:
+            logging.info('BAZARR source item %s was deleted while its subtitles were being fetched; the file '
+                         'was kept: %s', source.item_id, downloaded_path)
+            return
+        series_id = ''
+        episode_id = ''
+        owner_instance_id = None
+        if sync_checker(subtitle) is True:
+            from .sync import sync_subtitles
+            sync_subtitles(video_path=path, srt_path=downloaded_path, forced=subtitle.language.forced,
+                           hi=subtitle.language.hi, srt_lang=downloaded_language_code2,
+                           percent_score=percent_score, job_id=job_id, owns_job_progress=False,
+                           publication_operation='download', source=current_source)
+    elif media_type == 'sports':
         # A subtitle write does not change Sportarr's video inventory, so
         # Sportarr is not asked to rescan. The save that called this reports
         # the final file to the media servers once it releases its locks,
@@ -436,14 +473,23 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
                 lock_paths = (path, destination, downloaded_path)
                 # Match the command's complete lock set before observing any bytes.
                 with subtitle_write_locks(path, *lock_paths):
-                    with observe_subtitle_change(media_type, path, downloaded_path, 'download', owner_instance_id):
+                    with observe_subtitle_change(publication_type, path, downloaded_path, 'download',
+                                                 owner_instance_id):
                         postprocessing(command, path, subtitle_path=downloaded_path, lock_paths=lock_paths)
                         set_chmod(subtitles_path=downloaded_path)
         elif command is not None:
             logging.debug(f"BAZARR post-processing skipped because subtitles score isn't below this "  # noqa: G004
                           f"threshold value: {pp_threshold}%")
 
-    if media_type == 'sports':
+    source_indexed = False
+    if source is not None:
+        # The stored path is already the Bazarr-visible one: nothing is mapped, in either direction, and no arr
+        # is told to rescan.
+        from media_sources.indexer import index_saved_subtitle
+        reversed_path = path
+        reversed_subtitles_path = downloaded_path
+        source_indexed = index_saved_subtitle(source.item_id, expected_path=path)
+    elif media_type == 'sports':
         from utilities.path_mappings import apply_sports_mapping, read_sports_mappings
         if validate is not None:
             instance = validate()
@@ -483,24 +529,29 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
         subtitle_path=downloaded_path,
         media_path=path,
         language=downloaded_language,
-        media_type=media_type
+        media_type=publication_type
     )
 
-    if media_type != 'sports':
-        # Auto-translate: trigger translation to any profile language configured with translate_from
-        _trigger_auto_translation(
-            downloaded_lang=downloaded_language_code2,
-            subtitle_path=downloaded_path,
-            video_path=path,
-            media_type=media_type,
-            series_id=series_id if media_type == 'series' else None,
-            episode_id=episode_id if media_type == 'series' else None,
-            radarr_id=movie_metadata.radarrId if media_type != 'series' else None,
-            source_score_percent=percent_score,
-            forced=subtitle.language.forced,
-            arr_instance_id=(episode_metadata.arr_instance_id if media_type == 'series'
-                             else movie_metadata.arr_instance_id),
-        )
+    # Auto-translate and combine read and write arr rows by arr ids, so a source item does not take this block yet:
+    # they arrive with the after-download work for source items.
+    if media_type != 'sports' and source is None:
+        # Auto-translate: trigger translation to any profile language configured with translate_from.
+        # A caller that downloads on purpose to replace a source it distrusts (the forced duplicate search)
+        # turns it off, so the new file is not turned into translations of other languages.
+        if auto_translate:
+            _trigger_auto_translation(
+                downloaded_lang=downloaded_language_code2,
+                subtitle_path=downloaded_path,
+                video_path=path,
+                media_type=media_type,
+                series_id=series_id if media_type == 'series' else None,
+                episode_id=episode_id if media_type == 'series' else None,
+                radarr_id=movie_metadata.radarrId if media_type != 'series' else None,
+                source_score_percent=percent_score,
+                forced=subtitle.language.forced,
+                arr_instance_id=(episode_metadata.arr_instance_id if media_type == 'series'
+                                 else movie_metadata.arr_instance_id),
+            )
 
         # Combined subtitle: if the profile defines a combine rule and all sources
         # are now on disk, build or refresh the combined file.
@@ -524,7 +575,8 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
                                   hearing_impaired=subtitle.language.hi,
                                   matched=list(subtitle.matches or []),
                                   not_matched=_get_not_matched(subtitle, media_type),
-                                  ai_translated=getattr(subtitle, 'ai_translated', False) is True),
+                                  ai_translated=getattr(subtitle, 'ai_translated', False) is True,
+                                  source_indexed=source_indexed)
 
 
 def _get_not_matched(subtitle, media_type):

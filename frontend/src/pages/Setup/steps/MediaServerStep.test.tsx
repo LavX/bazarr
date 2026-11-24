@@ -15,6 +15,7 @@ import { StepBusyProvider, useStepBusy } from "@/pages/Setup/useStepBusy";
 import { act, customRender, renderHook, screen, waitFor } from "@/tests";
 import server from "@/tests/mocks/node";
 import MediaServerStep from "./MediaServerStep";
+import { NOTHING_WRITTEN } from "./types";
 
 // Keep the real barrel (AllProviders' ThemeLoader reads useSystemSettings from
 // it) and override only the settings mutation we assert on. The instance rows
@@ -31,9 +32,7 @@ const mockedSettingsMutation = vi.mocked(useSettingsMutation);
 
 const onNext = vi.fn();
 const mutate = vi.fn();
-// The Plex re-enable is awaited, so the row needs the promise-returning half
-// of the mutation as well: a failure there is the one the reader has to hear
-// about.
+// Disconnect waits for the switch write, including when Plex is re-enabled.
 const mutateAsync = vi.fn();
 
 const row = (kind: MediaServerKind, name: string, id: string) => ({
@@ -150,7 +149,7 @@ describe("MediaServerStep", () => {
     );
 
     expect(mutate).not.toHaveBeenCalled();
-    expect(onNext).toHaveBeenCalled();
+    expect(onNext).toHaveBeenCalledWith(NOTHING_WRITTEN);
   });
 
   it("the whole card is the hit area, not a label inside it", async () => {
@@ -183,6 +182,17 @@ describe("MediaServerStep", () => {
     expect(
       screen.getByRole("button", { name: /set up 2 servers/i }),
     ).toBeInTheDocument();
+  });
+
+  it("walks past the picker when a server is ticked and nothing is connected, since its own step answers for it", async () => {
+    const user = userEvent.setup();
+    withSelection(<MediaServerStep onNext={onNext} />);
+
+    await tick(user, /^Jellyfin$/);
+    await user.click(screen.getByRole("button", { name: /set up 1 server/i }));
+
+    expect(mutate).not.toHaveBeenCalled();
+    expect(onNext).toHaveBeenCalledWith(NOTHING_WRITTEN);
   });
 
   it("takes two servers of one kind and names them apart", async () => {
@@ -599,10 +609,12 @@ describe("MediaServerStep", () => {
 
   it("Disconnect asks first, then deletes the row and clears the switch", async () => {
     const deleted: string[] = [];
-    setInstances({ emby: [row("emby", "Living room", "row-1")] });
+    const emby = [row("emby", "Living room", "row-1")];
+    setInstances({ emby });
     server.use(
       http.delete("/api/system/media-server-instances/row-1", () => {
         deleted.push("row-1");
+        emby.pop();
         return new HttpResponse(null, { status: 204 });
       }),
     );
@@ -620,9 +632,11 @@ describe("MediaServerStep", () => {
     );
 
     await waitFor(() => expect(deleted).toEqual(["row-1"]));
-    expect(mutate).toHaveBeenCalledWith({
-      "settings-general-use_emby": false,
-    });
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({
+        "settings-general-use_emby": false,
+      }),
+    );
   });
 
   describe("before the instance lists settle", () => {

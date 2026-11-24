@@ -1,11 +1,16 @@
 interface Settings {
   general: Settings.General;
+  media_sources?: { visible: boolean };
   discover?: {
     tmdb_configured: boolean;
     /** Whether the reader saved a key of their own, never the key itself. */
     tmdb_token_stored?: boolean;
     metadata_revision: string;
     locale: string;
+  };
+  /** Host-wide service addresses, one `<capability>_url` key each. */
+  endpoints?: {
+    flaresolverr_v1_url: string;
   };
   log: Settings.Log;
   proxy: Settings.Proxy;
@@ -59,6 +64,7 @@ declare namespace Settings {
     dont_notify_manual_actions: boolean;
     embedded_subs_show_desired: boolean;
     enabled_providers: string[];
+    disabled_providers: string[];
     ignore_pgs_subs: boolean;
     ignore_vobsub_subs: boolean;
     instance_name: string;
@@ -96,6 +102,7 @@ declare namespace Settings {
     upgrade_frequency: number;
     upgrade_manual: boolean;
     upgrade_translated: boolean;
+    local_subtitle_score: number;
     use_embedded_subs: boolean;
     use_jellyfin?: boolean;
     use_emby?: boolean;
@@ -233,6 +240,8 @@ declare namespace Settings {
 
   interface Translator {
     default_score: number;
+    min_source_score?: number;
+    min_source_wait_minutes?: number;
     gemini_keys: string[];
     gemini_model: string;
     gemini_batch_size: number;

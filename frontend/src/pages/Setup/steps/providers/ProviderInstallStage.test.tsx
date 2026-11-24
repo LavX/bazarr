@@ -34,6 +34,7 @@ vi.mock("@/apis/hooks", async (importOriginal) => {
 const mockConfirmPassword = vi.fn();
 vi.mock("@/apis/raw", () => ({
   default: {
+    providerHub: { providers: vi.fn() },
     system: {
       status: vi.fn(),
       confirmPassword: (...args: unknown[]) => mockConfirmPassword(...args),
@@ -53,6 +54,7 @@ const mockedSettingsMutation = vi.mocked(useSettingsMutation);
 const mockedSystemSettings = vi.mocked(useSystemSettings);
 const mockedSystem = vi.mocked(useSystem);
 const mockedStatus = vi.mocked(api.system.status);
+const mockedProviders = vi.mocked(api.providerHub.providers);
 const mockedRedirect = vi.mocked(redirectToSetup);
 
 const mutateAsync = vi.fn();
@@ -261,6 +263,8 @@ describe("ProviderInstallStage", () => {
       isMutating: false,
     } as unknown as ReturnType<typeof useSystem>);
     mockedStatus.mockResolvedValue({} as never);
+    // The list is not readable unless a test says what the server reports: a restart is then assumed.
+    mockedProviders.mockRejectedValue(new Error("not answered"));
   });
 
   afterEach(() => {
@@ -512,6 +516,57 @@ describe("ProviderInstallStage", () => {
     expect(
       screen.getByText(/finishing provider installation/i),
     ).toBeInTheDocument();
+  });
+
+  it("restarts when the server says a staged provider needs one", async () => {
+    mockedProviders.mockResolvedValue([
+      {
+        provider_id: "opensubtitles",
+        state: "staged",
+        needs_restart: true,
+      },
+    ] as never);
+    const user = userEvent.setup();
+    customRender(
+      <ProviderInstallStage
+        hasInstalled={false}
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+    await user.click(screen.getByRole("checkbox", { name: /opensubtitles/i }));
+    await user.click(
+      screen.getByRole("button", { name: /install & restart/i }),
+    );
+    await waitFor(() => expect(restart).toHaveBeenCalled());
+    expect(onUseInstalled).not.toHaveBeenCalled();
+  });
+
+  it("does not restart, and goes on to configure, when the server says nothing waits on a restart", async () => {
+    mockedProviders.mockResolvedValue([
+      {
+        provider_id: "opensubtitles",
+        state: "active",
+        needs_restart: false,
+      },
+    ] as never);
+    const user = userEvent.setup();
+    customRender(
+      <ProviderInstallStage
+        hasInstalled={false}
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+    await user.click(screen.getByRole("checkbox", { name: /opensubtitles/i }));
+    await user.click(
+      screen.getByRole("button", { name: /install & restart/i }),
+    );
+    await waitFor(() => expect(onUseInstalled).toHaveBeenCalledTimes(1));
+    expect(restart).not.toHaveBeenCalled();
+    expect(onInstalledNeedsRestart).not.toHaveBeenCalled();
   });
 
   it("redirects to /setup once the post-restart health poll succeeds", async () => {
@@ -1125,6 +1180,85 @@ describe("ProviderInstallStage", () => {
     });
   });
 
+  it("saves the enabled and disabled lists together after recommended installs", async () => {
+    const user = userEvent.setup();
+    setCatalog([subtitlecatEntry, tvsubtitlesEntry]);
+    mockedSystemSettings.mockReturnValue({
+      data: {
+        general: {
+          enabled_providers: ["opensubtitlescom", "subtitlecat"],
+          disabled_providers: [
+            "subdl",
+            "opensubtitlescom",
+            "subtitlecat",
+            "tvsubtitles",
+            "gestdown",
+          ],
+        },
+      },
+    } as unknown as ReturnType<typeof useSystemSettings>);
+
+    customRender(
+      <ProviderInstallStage
+        hasInstalled
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /install 2 recommended providers/i }),
+    );
+
+    await waitFor(() => {
+      expect(restart).toHaveBeenCalledTimes(1);
+    });
+    expect(settingsMutateAsync).toHaveBeenCalledTimes(1);
+    expect(settingsMutateAsync).toHaveBeenCalledWith({
+      "settings-general-enabled_providers": [
+        "opensubtitlescom",
+        "subtitlecat",
+        "tvsubtitles",
+      ],
+      "settings-general-disabled_providers": [
+        "subdl",
+        "opensubtitlescom",
+        "gestdown",
+      ],
+    });
+  });
+
+  it("omits the disabled list from the enable save when it is unknown", async () => {
+    const user = userEvent.setup();
+    setCatalog([subtitlecatEntry]);
+    setEnabledProviders(["opensubtitlescom"]);
+
+    customRender(
+      <ProviderInstallStage
+        hasInstalled
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /install 1 recommended provider/i }),
+    );
+
+    await waitFor(() => {
+      expect(restart).toHaveBeenCalledTimes(1);
+    });
+    expect(settingsMutateAsync).toHaveBeenCalledTimes(1);
+    expect(settingsMutateAsync).toHaveBeenCalledWith({
+      "settings-general-enabled_providers": ["opensubtitlescom", "subtitlecat"],
+    });
+    expect(settingsMutateAsync.mock.calls[0][0]).not.toHaveProperty(
+      "settings-general-disabled_providers",
+    );
+  });
+
   it("reads the recommended set off the catalog, not off the search box", async () => {
     const user = userEvent.setup();
     setCatalog([subtitlecatEntry, tvsubtitlesEntry, subdlEntry]);
@@ -1180,6 +1314,53 @@ describe("ProviderInstallStage", () => {
     expect(
       screen.getByText(/installed, waiting for the restart/i),
     ).toBeInTheDocument();
+  });
+
+  it("keeps failed recommendations and unrelated ids disabled", async () => {
+    const user = userEvent.setup();
+    setCatalog([subtitlecatEntry, tvsubtitlesEntry]);
+    failOnly("tvsubtitles");
+    mockedSystemSettings.mockReturnValue({
+      data: {
+        general: {
+          enabled_providers: ["opensubtitlescom"],
+          disabled_providers: [
+            "subtitlecat",
+            "subdl",
+            "opensubtitlescom",
+            "tvsubtitles",
+            "gestdown",
+          ],
+        },
+      },
+    } as unknown as ReturnType<typeof useSystemSettings>);
+
+    customRender(
+      <ProviderInstallStage
+        hasInstalled
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /install 2 recommended providers/i }),
+    );
+
+    expect(
+      await screen.findByText(/some providers did not install/i),
+    ).toBeInTheDocument();
+    expect(settingsMutateAsync).toHaveBeenCalledTimes(1);
+    expect(settingsMutateAsync).toHaveBeenCalledWith({
+      "settings-general-enabled_providers": ["opensubtitlescom", "subtitlecat"],
+      "settings-general-disabled_providers": [
+        "subdl",
+        "opensubtitlescom",
+        "tvsubtitles",
+        "gestdown",
+      ],
+    });
   });
 
   it("reports an enable that failed, and restarts anyway", async () => {

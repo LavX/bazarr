@@ -97,11 +97,38 @@ class SystemStatus(Resource):
         system_status.update({'timezone': timezone})
         system_status.update({'cpu_cores': os.cpu_count()})
 
+        # The development plugin source, set only on a side container, is a standing warning.
+        from provider_hub.dev_source import dev_source_name
+        system_status.update({'dev_plugin_source': dev_source_name()})
+
+        # What confines plugin workers on this host. The probe starts at boot
+        # on its own thread; until it has stored a result this reports a
+        # pending status instead of running it here. A host that cannot answer
+        # reports nothing rather than failing the page. "declared" is never
+        # shown as protection.
+        try:
+            from provider_hub.sandbox import sandbox_status_nowait
+            system_status.update({'sandbox': sandbox_status_nowait()})
+        except Exception:
+            logging.debug('BAZARR cannot collect the worker sandbox status')
+
         try:
             from compat import compat_active
             system_status.update({'compat_active': compat_active})
         except Exception:
             system_status.update({'compat_active': False})
+
+        # Present only while the v2 translation runtime is switched on; that is what makes
+        # the Translation page exist. An install with it off sees no new field.
+        try:
+            from app.config import settings
+            # The switch is read from the settings first, so a switched-off install imports nothing from the runtime.
+            if getattr(settings.translator, 'runtime_v2', False) is True:
+                from subtitles.tools.translate.runtime import runtime_v2_enabled
+                if runtime_v2_enabled():
+                    system_status.update({'translation_runtime_v2': True})
+        except Exception:
+            pass
 
         # The gate every translate action asks, with its reason, so the UI can
         # disable its actions with the same answer the queue paths refuse with.

@@ -17,8 +17,10 @@ import hashlib
 import logging
 import os
 import re
+import socket
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 
 import pytest
@@ -115,9 +117,174 @@ def test_the_entrypoint_drops_privileges_by_number():
     succeeded would silently leave the process running as uid 1000 on a hardened
     host.
     """
-    assert 'gosu "$PUID:$PGID"' in _entrypoint(), (
-        'The entrypoint must hand gosu the numeric uid:gid, not a user name whose '
+    assert 'setpriv --reuid "$PUID" --regid "$PGID"' in _entrypoint(), (
+        'The entrypoint must use the numeric uid and gid, not a user name whose '
         'uid was only remapped if /etc was writable.')
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason='requires root to exercise the real privilege drop')
+@pytest.mark.parametrize('startup_gid,supplementary,allowed', [
+    (0, [0, 23456], True),
+    (0, [0], False),
+    (23457, [0, 23456, 23457], True),
+])
+def test_privilege_drop_preserves_only_supplied_nonroot_groups(startup_gid, supplementary, allowed):
+    """Exercise the real kernel credentials against a disposable local socket."""
+    with tempfile.TemporaryDirectory(prefix='bazarr-group-test-', dir='/tmp') as directory:
+        os.chmod(directory, 0o755)
+        path = os.path.join(directory, 'fixture.sock')
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(path)
+            os.chown(path, 0, 23456)
+            os.chmod(path, 0o660)
+            listener.listen(1)
+            text = _entrypoint()
+            drop = text[text.index('startup_gid=$(id -g)'):]
+            drop = drop.replace('/usr/bin/tini -s -- env HOME=/config "$@"', '"$@"')
+            client = ('import os,socket,sys; '
+                      'print(os.getuid(), os.getgid(), os.getgroups(), flush=True); '
+                      's=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])')
+
+            def set_groups():
+                os.setgroups(supplementary)
+                os.setgid(startup_gid)
+
+            result = subprocess.run(
+                ['bash', '-c', drop, 'drop-test', sys.executable, '-c', client, path],
+                env={**os.environ, 'PUID': '12345', 'PGID': '12346'},
+                preexec_fn=set_groups, text=True, capture_output=True, timeout=10)
+            assert result.stdout.splitlines()[-1] == f'12345 12346 {([23456] if allowed else [])}'
+            assert (result.returncode == 0) is allowed, result.stderr
+            if not allowed:
+                assert 'PermissionError' in result.stderr
+
+
+def test_the_entrypoint_has_a_non_root_branch_that_never_changes_identity():
+    """A container started with ``user:`` cannot change groups or identity.
+
+    The drop needs setgroups and setgid, which only root has, so it fails with
+    "operation not permitted" even when the ids already match. The branch has to
+    sit before every root-only step and exec the app directly.
+    """
+    text = _entrypoint()
+    branch = re.search(r'^if \[ "\$\(id -u\)" != "0" \]; then\n(.*?)^fi$', text, re.S | re.M)
+    assert branch, 'the entrypoint has no early branch for a non-root start'
+
+    body = branch.group(1)
+    assert 'setpriv' not in body, 'the non-root branch must not change identity'
+    assert 'exec /usr/bin/tini -s -- env HOME=/config "$@"' in body, (
+        'the non-root branch must exec the app without changing identity')
+
+    for step in ('usermod -o', 'groupmod -o', 'chown "$PUID:$PGID"', 'exec setpriv'):
+        later = text.find(step, branch.end())
+        assert later != -1, f'{step} should still run on the root path'
+
+    assert 'exit 1' in body, 'an unusable /config must stop the start, not warn and go on'
+
+
+def _non_root_branch():
+    text = _entrypoint()
+    branch = re.search(r'^if \[ "\$\(id -u\)" != "0" \]; then\n(.*?)^fi$', text, re.S | re.M)
+    assert branch
+    return branch.group(1)
+
+
+def _run_non_root_branch(tmp_path, config):
+    """Run the branch with /config pointed at ``config`` and tini replaced by a stub."""
+    stub = tmp_path / 'tini'
+    stub.write_text('#!/bin/sh\necho "TINI $*"\n')
+    stub.chmod(0o755)
+    body = _non_root_branch().replace('/usr/bin/tini', str(stub)).replace('/config', str(config))
+    program = f'id() {{ [ "$1" = -u ] && echo 5000 || echo 5000; }}\n{body}'
+    return subprocess.run(['bash', '-c', program, 'entry', 'python', 'app.py'],
+                          capture_output=True, text=True, timeout=30)
+
+
+def test_the_non_root_branch_runs_the_app_when_config_is_writable(tmp_path):
+    result = _run_non_root_branch(tmp_path, tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert 'TINI -s -- env HOME=' in result.stdout and 'python app.py' in result.stdout
+    assert not list(tmp_path.glob('.write-probe.*')), 'the write probe was left behind'
+
+
+def test_the_non_root_branch_names_a_missing_config(tmp_path):
+    result = _run_non_root_branch(tmp_path, tmp_path / 'nope')
+    assert result.returncode == 1
+    assert 'missing' in result.stderr and 'TINI' not in result.stdout
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason='root writes anywhere, so there is nothing to refuse')
+def test_the_non_root_branch_refuses_an_unwritable_config(tmp_path):
+    locked = tmp_path / 'locked'
+    locked.mkdir()
+    locked.chmod(0o555)
+    try:
+        result = _run_non_root_branch(tmp_path, locked)
+    finally:
+        locked.chmod(0o755)
+    assert result.returncode == 1
+    assert 'not writable' in result.stderr and 'TINI' not in result.stdout
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason='root writes anywhere, so there is nothing to refuse')
+def test_the_non_root_branch_refuses_a_stale_subdirectory(tmp_path):
+    (tmp_path / 'db').mkdir()
+    (tmp_path / 'db').chmod(0o555)
+    try:
+        result = _run_non_root_branch(tmp_path, tmp_path)
+    finally:
+        (tmp_path / 'db').chmod(0o755)
+    assert result.returncode == 1
+    assert f'{tmp_path}/db is not writable' in result.stderr
+
+
+def _dockerfile_instruction(name):
+    """The last ``name`` instruction of the Dockerfile, with its JSON argument list."""
+    import json
+
+    matches = re.findall(rf'^{name} (\[.*\])\s*$', _dockerfile(), re.M)
+    assert matches, f'the Dockerfile has no exec-form {name} instruction'
+    return json.loads(matches[-1])
+
+
+def test_the_entrypoint_makes_tini_pid_1_after_the_privilege_drop():
+    """Orphaned plugin worker processes need an init to reap them.
+
+    tini has to sit on the unprivileged side of the drop: a root tini cannot
+    signal a PUID process once CAP_KILL is dropped, which the hardened compose
+    files do, so `docker stop` would end in SIGKILL.
+    """
+    assert _dockerfile_instruction('ENTRYPOINT') == ['/entrypoint.sh']
+
+    last = _entrypoint().rstrip().splitlines()[-1]
+    assert last == 'exec setpriv --reuid "$PUID" --regid "$PGID" "${group_option[@]}" /usr/bin/tini -s -- env HOME=/config "$@"', (
+        f'the entrypoint no longer ends by exec-ing tini under the PUID:PGID drop: {last}')
+
+
+def test_the_command_chain_under_tini_is_unchanged():
+    assert _dockerfile_instruction('CMD') == [
+        'python', 'docker/supervisor.py', '--no-update', '--config', '/config']
+
+    assert _dockerfile_instruction('ENTRYPOINT') == ['/entrypoint.sh']
+    assert not re.search(r'^USER ', _dockerfile(), re.M)
+
+
+def test_tini_is_installed_from_a_pinned_package_and_checked_at_build_time():
+    dockerfile = _dockerfile()
+    assert re.search(r'^ARG TINI_VERSION=\d+\.\d+\.\d+-\d+$', dockerfile, re.M), (
+        'the tini package version is no longer pinned')
+    assert '"tini=${tini_candidate}"' in dockerfile, 'the tini install no longer uses the checked candidate'
+    assert '"^${tini_re}(\\+b[0-9]+)?\\$"' in dockerfile, (
+        'the tini candidate is no longer matched exactly against TINI_VERSION plus an optional +bN')
+    assert 'tini=${TINI_VERSION}*' not in dockerfile, 'the tini pin is a prefix glob again (0.19.0-3 matches 0.19.0-30)'
+    assert 'test -x /usr/bin/tini' in dockerfile, (
+        'the build no longer checks that tini is where the entrypoint expects it')
+
+
+def test_the_reference_compose_does_not_need_kill_for_tini():
+    """Signals reach tini from the daemon and tini runs as the app user, so no
+    extra capability may be added back for it."""
+    assert _compose()['services']['bazarr'].get('cap_add') == ['CHOWN', 'SETUID', 'SETGID']
 
 
 def test_the_reference_compose_hardens_the_bazarr_service():
@@ -137,7 +304,7 @@ def test_only_the_three_capabilities_the_startup_needs_are_added_back():
     """Nothing boots under a bare ``cap_drop: [ALL]``.
 
     The entrypoint starts as root: it needs CHOWN to hand /config to PUID:PGID
-    and SETUID/SETGID to become that user, and gosu fails outright without the
+    and SETUID/SETGID to become that user, and the privilege drop fails without the
     last two, which would leave the container dead rather than insecure. Every
     other default capability is gone, and the dropped-privilege process that
     runs Bazarr and the Provider Hub workers holds none at all.
@@ -589,7 +756,7 @@ def test_the_health_check_falls_back_to_6767_before_the_port_file_exists(where, 
 ])
 def test_a_port_file_that_is_not_a_port_number_fails_the_check_without_calling_curl(where, content, tmp_path):
     # The health check runs as root (the image has no USER; the entrypoint
-    # drops to PUID through gosu), while the port file sits in /tmp where the
+    # drops to PUID), while the port file sits in /tmp where the
     # app user, and so a provider plugin, can rewrite it.
     command = _healthchecks()[where]
 

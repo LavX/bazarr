@@ -17,6 +17,9 @@ for _document in ("releases.txt", "announcements.txt"):
 
 logging.getLogger("rebulk").setLevel(logging.WARNING)
 
+# The media source tests run on SQLite and on PostgreSQL through these two fixtures.
+from media_source_helpers import backend, source_db  # noqa: E402, F401
+
 
 @pytest.fixture
 def schema_session():
@@ -128,3 +131,143 @@ def _keep_the_session_generation():
     auth = live_auth()
     if auth is not None and before is not None:
         auth["session_generation"] = before
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    """A release that is detached while a test runs is finished on threads of its own (its row deleted once its
+    calls are done). They end before the test's fixtures are torn down, so a thread that ends late finishes against
+    the state the test set up, and none of them writes into another test's state.
+
+    This is a hook and not an autouse fixture on purpose: a fixture that asks for ``monkeypatch`` is created before
+    the test's own fixtures and torn down after them, which changes the teardown order of every unrelated test. The wait
+    runs first, before any fixture of the item is finalised, and touches nothing when no release was detached."""
+    import sys
+
+    detach = sys.modules.get("provider_hub.detach")
+    finished = True
+    if detach is not None:
+        finished = detach.wait_idle(30)
+        if not finished:
+            # The list is cleared so the next test does not wait on a thread this one leaked.
+            with detach._PENDING_LOCK:
+                detach._PENDING.clear()
+    yield
+    # A release whose detach never ends is a test that leaked a thread: it fails here, after the fixtures are undone.
+    assert finished, "a release detached by this test was still being detached 30 seconds after it ended"
+
+
+@pytest.fixture
+def service_kind():
+    """A second plugin kind, registered for one test, that records every hook call."""
+    from plugin_platform_helpers import SERVICE_KIND, SERVICE_KIND_API
+    from provider_hub.kinds import ATTACH_LIVE, Kind, register_kind, unregister_kind
+
+    class RecordingKind(Kind):
+        name = SERVICE_KIND
+        kind_apis = frozenset({SERVICE_KIND_API})
+        attach_policy = ATTACH_LIVE
+        noun = "service"
+
+        def __init__(self):
+            self.calls = []
+
+        def on_installed(self, plugin_id, missing_required=()):
+            self.calls.append(("installed", plugin_id))
+            return True
+
+        def on_removed(self, plugin_id):
+            self.calls.append(("removed", plugin_id))
+            return True
+
+        def after_removed(self, plugin_id, keep_data=False):
+            self.calls.append(("after_removed", plugin_id))
+            self.kept = keep_data
+
+        def set_enabled(self, installation, enabled):
+            super().set_enabled(installation, enabled)
+            self.calls.append(("enabled", installation["provider_id"], enabled))
+            return True
+
+        def on_config_saved(self, plugin_id):
+            self.calls.append(("configured", plugin_id))
+
+        def validate_manifest(self, manifest, trusted):
+            # The shared bundle checks every kind has, so a test plugin can be staged.
+            from provider_hub.manifest import validate_plugin_bundle
+            return validate_plugin_bundle(manifest)
+
+    kind = register_kind(RecordingKind())
+    try:
+        yield kind
+    finally:
+        unregister_kind(SERVICE_KIND)
+
+
+@pytest.fixture
+def own_process_candidates(monkeypatch):
+    """Limit the Provider Hub's process scan to this test process and its descendants.
+
+    The scan counts any unreadable process of ours that is newer than the test
+    run as possibly using an environment, which is right in production and
+    wrong on a busy machine: another session's sandboxed process, running
+    beside the tests, would then block every cleanup. A fake ``/proc`` handed
+    in by a test is listed as it is.
+    """
+    import provider_hub.venv as venvmod
+
+    real = venvmod._candidate_pids
+
+    def own(proc):
+        names = real(proc)
+        if os.path.realpath(proc) != "/proc":
+            return names
+        parent_of = {}
+        for name in names:
+            try:
+                with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as handle:
+                    parent_of[name] = handle.read().rsplit(")", 1)[1].split()[1]
+            except (OSError, IndexError):
+                continue
+        mine = {str(os.getpid())}
+        grew = True
+        while grew:
+            grew = False
+            for name, parent in parent_of.items():
+                if parent in mine and name not in mine:
+                    mine.add(name)
+                    grew = True
+        return [name for name in names if name in mine]
+
+    monkeypatch.setattr(venvmod, "_candidate_pids", own)
+
+
+@pytest.fixture(autouse=True)
+def _keep_the_scrub_registry():
+    """Undo what a test does to the process-wide credential registry.
+
+    The scrubber's registered values, and the three sets they are the union of
+    (what the settings and Provider Hub collection found, what the database
+    collection found, and the keys writers added), live in module globals. A test
+    that registers a short value or adds an instance key would otherwise leave it
+    masked in every later test. When the scrubber was already imported, its state
+    is put back as it was; when the test was the first to import it, the state is
+    cleared; when the module has gone, nothing is touched.
+    """
+    import sys
+
+    scrub = sys.modules.get("secret_store.scrub")
+    names = ("_VALUE_STATE", "_COLLECTED", "_DATABASE_VALUES", "_ADDED_VALUES", "_ADDED_SEQUENCE",
+             "_DECLARED_VALUES")
+    before = {name: getattr(scrub, name) for name in names} if scrub is not None else None
+    yield
+    after = sys.modules.get("secret_store.scrub")
+    if after is None:
+        return
+    if before is None:
+        # The scrubber was first imported by this test: whatever it registered
+        # belongs to the test.
+        after.clear_secret_values()
+        return
+    for name, value in before.items():
+        setattr(after, name, value)

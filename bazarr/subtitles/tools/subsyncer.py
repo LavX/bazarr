@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from utilities.binaries import get_binary
+from utilities.cpu_features import describe_flags, numpy_cpu_missing_flags, usable_sync_engines
 from radarr.history import history_log_movie
 from sonarr.history import history_log
 from subtitles.processing import ProcessSubtitlesResult
@@ -16,6 +17,11 @@ from subtitles.tools.subsync_engines import (
     DEFAULT_ENABLED_ENGINES,
     ENGINE_LABELS,
     OUTPUT_MODE_OVERWRITE,
+    REASON_NO_USABLE_ENGINE,
+    RESULT_FAILED,
+    SyncEngineResult,
+    SyncRunResult,
+    is_sync_engine_output,
     UNCONSTRAINED_MAX_OFFSET_SECONDS,
     SubsyncEngineRunner,
     MissingSyncEngineError,
@@ -34,6 +40,10 @@ from utilities.video_analyzer import subtitles_sync_references
 from app.config import settings
 from app.database import TableMovies, TableShows, database, select
 from arr_instances.resolution import scoped, default_instance_id
+
+
+# Set once the first sync that had no usable engine has been logged as an error.
+_no_usable_engine_logged = False
 
 
 def _autosubsync_model_file():
@@ -363,7 +373,7 @@ class SubSyncer:
             if log_dir_path:
                 shutil.rmtree(log_dir_path, ignore_errors=True)
 
-    def _run_external_engine(self, engine, output_path, video_path):
+    def _run_external_engine(self, engine, output_path, video_path, no_fix_framerate):
         if engine == 'autosubsync':
             return self._run_autosubsync_engine(output_path=output_path, video_path=video_path)
 
@@ -376,6 +386,8 @@ class SubSyncer:
 
         reference = self.reference if self.reference and os.path.isfile(self.reference) else video_path
         command = [executable, reference, self.srtin, str(output_path)]
+        if engine == 'alass' and no_fix_framerate:
+            command.append('-g')
         try:
             completed = subprocess.run(
                 command,
@@ -500,7 +512,7 @@ class SubSyncer:
 
     def _log_sync_history(self, success_result, output_mode, srt_lang, hi, forced,
                           sonarr_series_id=None, sonarr_episode_id=None, radarr_id=None,
-                          arr_instance_id=None, sports_context=None, history_session=None):
+                          arr_instance_id=None, sports_context=None, history_session=None, source=None):
         raw_result = success_result.raw_result if isinstance(success_result.raw_result, dict) else {}
         offset_seconds = raw_result.get('offset_seconds') or 0
         framerate_scale_factor = raw_result.get('framerate_scale_factor') or 0
@@ -517,14 +529,21 @@ class SubSyncer:
         if quality_of_fit is not None:
             message += f' Quality of fit: {quality_of_fit:.2f}.'
 
-        if sports_context is not None:
+        if source is not None:
+            # The stored path of a source item is already the Bazarr-visible one: nothing is mapped.
+            def prr(path):
+                return path
+        elif sports_context is not None:
             def prr(path):
                 return path_mappings.path_replace_reverse_instance(
                     path, sports_context.arr_instance_id, 'sports')
-        elif sonarr_series_id:
-            prr = path_mappings.path_replace_reverse
         else:
-            prr = path_mappings.path_replace_reverse_movie
+            # The rows downloads write go through the owning instance's mapping,
+            # so a sync row has to as well, or the two name one file differently.
+            history_media_type = 'series' if sonarr_series_id else 'movie'
+
+            def prr(path):
+                return path_mappings.path_replace_reverse_instance(path, arr_instance_id, history_media_type)
 
         result = ProcessSubtitlesResult(message=message,
                                         reversed_path=(sports_context.original_path if sports_context is not None
@@ -537,7 +556,10 @@ class SubSyncer:
                                         reversed_subtitles_path=prr(success_result.output_path),
                                         hearing_impaired=hi)
 
-        if sports_context is not None:
+        if source is not None:
+            from media_sources.history import history_log_source
+            history_log_source(5, source, result)
+        elif sports_context is not None:
             from sportarr.subtitles import sports_history
             sports_history(history_session, sports_context, result, action=5)
         elif sonarr_episode_id:
@@ -547,11 +569,32 @@ class SubSyncer:
             history_log_movie(action=5, radarr_id=radarr_id, result=result,
                               arr_instance_id=arr_instance_id)
 
+    def _no_usable_engine_result(self, requested_engines, output_mode):
+        missing = describe_flags(numpy_cpu_missing_flags())
+        labels = [ENGINE_LABELS.get(engine, engine) for engine in requested_engines]
+        verb = 'needs' if len(labels) == 1 else 'need'
+        message = (f"{' and '.join(labels)} {verb} {missing}, which this CPU lacks. "
+                   "Enable ALASS to synchronize on this machine.")
+        # Every subtitle of a batch ends here, so only the first one is an error.
+        global _no_usable_engine_logged
+        level = logging.DEBUG if _no_usable_engine_logged else logging.ERROR
+        _no_usable_engine_logged = True
+        logging.log(level, 'BAZARR unable to sync subtitles: no usable sync engine on this CPU. %s (%s)',
+                    message, self.srtin)
+        self._report_progress('No usable sync engine on this CPU', 0, 1)
+        self.sync_result = SyncRunResult(
+            source_path=self.srtin,
+            output_mode=output_mode,
+            results=[SyncEngineResult(engine='all', status=RESULT_FAILED, reason=REASON_NO_USABLE_ENGINE,
+                                      message=message)],
+        )
+        return self.sync_result
+
     def sync(self, video_path, srt_path, srt_lang, hi, forced,
              max_offset_seconds, no_fix_framerate, gss, reference=None, sonarr_series_id=None, sonarr_episode_id=None,
              radarr_id=None, progress_callback=None, job_id=None, force_sync=False, output_mode=None,
              enabled_engines=None, write_history=True, arr_instance_id=None, source_version=None,
-             on_publish=None, validate=None, publication_guard=None):
+             on_publish=None, validate=None, publication_guard=None, source=None):
         self.reference = video_path
         self.srtin = srt_path
         self.progress_callback = progress_callback
@@ -572,10 +615,18 @@ class SubSyncer:
             self.reference = reference
 
         output_mode = normalize_output_mode(output_mode or getattr(settings.subsync, 'output_mode', OUTPUT_MODE_OVERWRITE))
-        enabled_engines = normalize_enabled_engines(
+        requested_engines = normalize_enabled_engines(
             enabled_engines if enabled_engines is not None else
             getattr(settings.subsync, 'enabled_engines', DEFAULT_ENABLED_ENGINES)
         )
+        # The saved settings are not touched: engines that need a CPU feature this
+        # machine lacks are only left out of this run, since importing numpy there
+        # kills the whole process rather than raising.
+        enabled_engines = usable_sync_engines(requested_engines)
+        # A generated output is not a source, and the runner reports that on its own,
+        # so it keeps its "skipped" answer on every CPU.
+        if requested_engines and not enabled_engines and not is_sync_engine_output(self.srtin):
+            return self._no_usable_engine_result(requested_engines, output_mode)
         progress_total = max(len(enabled_engines), 1)
         engine_positions = {engine: index + 1 for index, engine in enumerate(enabled_engines)}
         self._report_progress('Preparing synchronization', 0, progress_total)
@@ -603,7 +654,10 @@ class SubSyncer:
                     arr_instance_id=arr_instance_id,
                 )
             else:
-                raw_result = self._run_external_engine(engine=engine, output_path=output_path, video_path=video_path)
+                raw_result = self._run_external_engine(
+                    engine=engine, output_path=output_path, video_path=video_path,
+                    no_fix_framerate=no_fix_framerate,
+                )
             # The engines search unconstrained, so the maximum offset is enforced here.
             # Raising leaves the runner to delete the engine output, keep the original
             # subtitle and move on to the next engine.
@@ -616,11 +670,18 @@ class SubSyncer:
             return raw_result
 
         runner = SubsyncEngineRunner()
+        # A source item's generated outputs are owned by the source tables: asking the arr index about it would
+        # read the arr tables, and would find no owner for the item.
+        owner_index = {}
+        if source is not None:
+            from media_sources.indexer import SourceOutputOwnerIndex
+            owner_index = {'ownership_index': SourceOutputOwnerIndex()}
         publication_lock = subtitle_write_lock(video_path, os.path.dirname(srt_path))
         publication = source_version
         if publication is None:
             with publication_lock:
-                publication = SubtitlePublication(video_path, srt_path, subtitle_source_version(srt_path))
+                publication = SubtitlePublication(video_path, srt_path, subtitle_source_version(srt_path),
+                                                  **owner_index)
 
         def publish():
             if validate is not None and publication_guard is None:
@@ -639,7 +700,8 @@ class SubSyncer:
                 publication_lock=publication_lock,
                 on_publish=on_publish,
                 **({'publication_guard': publication_guard} if publication_guard is not None else {}),
-                after_publish=(lambda: quarantine_sync_outputs_after_mutation(video_path, srt_path))
+                after_publish=(lambda: quarantine_sync_outputs_after_mutation(video_path, srt_path,
+                                                                              **owner_index))
                 if output_mode == OUTPUT_MODE_OVERWRITE and source_version is None else None,
             )
         finally:
@@ -653,7 +715,7 @@ class SubSyncer:
 
         if not self.sync_result.success:
             logging.error(f'BAZARR unable to sync subtitles: {self.srtin}')  # noqa: G004
-        elif write_history:
+        elif write_history and (source is not None or sonarr_episode_id or radarr_id):
             for success_result in self.sync_result.successful_results:
                 self._log_sync_history(
                     success_result=success_result,
@@ -665,6 +727,7 @@ class SubSyncer:
                     sonarr_episode_id=sonarr_episode_id,
                     radarr_id=radarr_id,
                     arr_instance_id=arr_instance_id,
+                    **({} if source is None else {'source': source}),
                 )
 
         return self.sync_result

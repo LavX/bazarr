@@ -260,8 +260,8 @@ EXCLUDED = {
         "only isinstance(subs, list) and one looping over a list that is empty."
     ),
     "tests/subliminal_patch/test_napiprojekt.py": (
-        "replays recorded HTTP and touches no network, but subliminal 2.6.0 "
-        "moved server_url to https while the cassettes were recorded against "
+        "replays recorded HTTP and touches no network, but subliminal 2.6.0 and "
+        "later use https for server_url while the cassettes were recorded against "
         "http, and vcrpy matches on scheme and port, so every request misses. "
         "Both cases also burn 30 seconds each of ProviderRetryMixin sleep."
     ),
@@ -311,7 +311,7 @@ _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # A leading VAR=value assignment on a command, as in `PYTHONPATH=. pytest ...`.
 _ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 # Whether a script has anything to do with running tests at all. Scripts that do
-# not are left alone: `ruff check .` and `npm run build` are not this guard's
+# not are left alone: `ruff check .` and `pnpm run build` are not this guard's
 # business, and holding them to a shell grammar would be pointless friction.
 _MENTIONS_TESTS = re.compile(r"(?<![\w./-])pytest\b|(?<![\w./-])tests/")
 # Commands that print and do nothing else. `printf` is here for the same reason
@@ -532,19 +532,22 @@ _DOCUMENTS_TESTS_READ = frozenset({
     "site/guides/migration.html",
 })
 # Files that decide what the suites install and run, whatever they are called.
-_FILES_THAT_DECIDE_A_RUN = frozenset({
-    "requirements.txt",
-    "dev-requirements.txt",
-    "postgres-requirements.txt",
-    "Dockerfile",
-    ".github/workflows/ci.yml",
-    ".github/scripts/ci_plan.py",
-    ".github/scripts/build_test.sh",
-    "frontend/package.json",
-    "frontend/package-lock.json",
-    "frontend/vite.config.ts",
-    "frontend/.nvmrc",
-})
+_FILES_THAT_DECIDE_A_RUN = frozenset(
+    {
+        "requirements.txt",
+        "dev-requirements.txt",
+        "postgres-requirements.txt",
+        "Dockerfile",
+        ".github/workflows/ci.yml",
+        ".github/scripts/ci_plan.py",
+        ".github/scripts/build_test.sh",
+        "frontend/package.json",
+        "frontend/pnpm-lock.yaml",
+        "frontend/pnpm-workspace.yaml",
+        "frontend/vite.config.ts",
+        "frontend/.nvmrc",
+    }
+)
 # Trees whose every file is code or test input.
 _CODE_TREES = ("tests", "bazarr", "custom_libs", "migrations", "frontend/src")
 # `working-directory` values that leave every path in the script meaning what it
@@ -643,7 +646,11 @@ _REQUIRES_SERVICE = {
 # The only `env:` key a job or step that runs tests needs in this repo. An env
 # key is as good as a command-line option for deciding what a run does, so a new
 # one is a decision, not a detail: name it here once you have made it.
-_ALLOWED_TEST_ENV = frozenset({"BAZARR_PG_TEST_URL"})
+#
+# BAZARR_REQUIRE_SANDBOX_TESTS=1 turns the sandbox tests' "this host cannot
+# enforce a sandbox" skips into failures. It can only make a run stricter: with
+# it unset the same tests skip, and no test reads it to skip more.
+_ALLOWED_TEST_ENV = frozenset({"BAZARR_PG_TEST_URL", "BAZARR_REQUIRE_SANDBOX_TESTS"})
 
 # A step writing to $GITHUB_ENV or $GITHUB_PATH changes the environment of every
 # later step in the same job. The step doing it need not mention pytest or a
@@ -2194,7 +2201,7 @@ def test_the_dev_frontend_image_runs_the_node_ci_runs():
     """dev-setup builds the frontend on its own Node image, and CI on frontend/.nvmrc.
 
     The dev image stayed on Node 20 after the lockfile moved to a Vitest that
-    needs 22 or later, so `npm ci` in it no longer matched what CI tested.
+    needs 22 or later, so `pnpm install` in it no longer matched what CI tested.
     """
     dockerfile = (REPO_ROOT / "dev-setup" / "Dockerfile.frontend").read_text()
     pinned = re.search(r"^ARG NODE_VERSION=(\S+)$", dockerfile, flags=re.MULTILINE)
@@ -2826,6 +2833,15 @@ def test_the_one_allowed_test_environment_key_still_counts(constructed_workflow)
     assert covered == {_REAL} and not problems
 
 
+def test_the_sandbox_strictness_flag_is_an_allowed_test_environment_key(constructed_workflow):
+    """It can only turn skips into failures, so it is allowed on a test step."""
+    constructed_workflow(
+        _one_job({"env": {"BAZARR_REQUIRE_SANDBOX_TESTS": "1"}, "run": f"pytest {_REAL}\n"})
+    )
+    covered, problems = _read_workflow()
+    assert covered == {_REAL} and not problems
+
+
 @pytest.mark.parametrize(
     "case,triggers",
     [
@@ -2964,14 +2980,18 @@ def test_job_reached_through_needs_is_checked_too(constructed_workflow, case, up
             "on": {"pull_request": None},
             "jobs": {
                 "Frontend": dict(
-                    upstream, **{"runs-on": "ubuntu-latest", "steps": [{"run": "npm run build\n"}]}
+                    upstream,
+                    **{
+                        "runs-on": "ubuntu-latest",
+                        "steps": [{"run": "pnpm run build\n"}],
+                    },
                 ),
                 "Backend": {
                     "runs-on": "ubuntu-latest",
                     "needs": "Frontend",
                     "steps": [{"run": f"pytest {_REAL}\n"}],
                 },
-            }
+            },
         }
     )
     covered, problems = _read_workflow()
@@ -2993,13 +3013,16 @@ def test_needs_a_healthy_job_is_still_coverage(constructed_workflow):
         {
             "on": {"pull_request": None},
             "jobs": {
-                "Frontend": {"runs-on": "ubuntu-latest", "steps": [{"run": "npm run build\n"}]},
+                "Frontend": {
+                    "runs-on": "ubuntu-latest",
+                    "steps": [{"run": "pnpm run build\n"}],
+                },
                 "Backend": {
                     "runs-on": "ubuntu-latest",
                     "needs": ["Frontend"],
                     "steps": [{"run": f"pytest {_REAL}\n"}],
                 },
-            }
+            },
         }
     )
     covered, problems = _read_workflow()
@@ -3952,12 +3975,15 @@ def test_a_file_named_the_other_way_round_is_enumerated(constructed_repo):
 def test_non_test_steps_are_left_alone(constructed_workflow):
     """Steps that run no tests are not this guard's business.
 
-    Holding `npm run build` or a conditional deploy step to a shell grammar
+    Holding `pnpm run build` or a conditional deploy step to a shell grammar
     would be friction with no safety behind it.
     """
     constructed_workflow(
         _one_job(
-            {"if": "github.ref == 'refs/heads/master'", "run": "npm run build && ./deploy.sh\n"},
+            {
+                "if": "github.ref == 'refs/heads/master'",
+                "run": "pnpm run build && ./deploy.sh\n",
+            },
             {"uses": "actions/checkout@v7"},
             {"run": f"pytest {_REAL}\n"},
         )

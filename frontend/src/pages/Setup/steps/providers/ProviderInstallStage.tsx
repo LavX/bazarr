@@ -20,6 +20,7 @@ import {
   faMagnifyingGlass,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useQueryClient } from "@tanstack/react-query";
 import { AxiosError } from "axios";
 import {
   useProviderHubCatalog,
@@ -29,14 +30,16 @@ import {
   useSystem,
   useSystemSettings,
 } from "@/apis/hooks";
+import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import type {
   ProviderHubCatalogEntry,
   ProviderHubManifest,
 } from "@/apis/raw/providerHub";
+import { parseManifest } from "@/components/hub/utils";
 import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
-import { parseManifest } from "@/pages/Settings/Providers/hub/utils";
 import StepLayout from "@/pages/Setup/StepLayout";
+import { NOTHING_WRITTEN, type StepOutcome } from "@/pages/Setup/steps/types";
 import { useReportStepBusy } from "@/pages/Setup/useStepBusy";
 import { isRecommendedProvider } from "./recommended";
 import { redirectToSetup } from "./redirect";
@@ -80,7 +83,7 @@ export interface ProviderInstallStageProps {
   // is where its only control gets its choices, so an install that cannot
   // reach it has nothing to select, "Install & restart" stays disabled, and
   // the rest of the wizard was unreachable. Not a way to decline the step.
-  onNext: () => void;
+  onNext: (outcome?: StepOutcome) => void;
   onBack?: () => void;
 }
 
@@ -196,6 +199,29 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
   const settingsMutation = useSettingsMutation(false, { inlineErrors: true });
   const { data: systemSettings } = useSystemSettings();
   const runGated = useGatedAction();
+  const client = useQueryClient();
+
+  // Whether what a run staged waits on a restart, from the one field the server sets on each entry. When
+  // the list cannot be read the answer is yes, as it was before the field: a restart that was not needed
+  // costs a minute, a missing one leaves providers that never load.
+  const stagedNeedRestart = useCallback(
+    async (ids: string[]) => {
+      try {
+        const list = await client.fetchQuery({
+          queryKey: [QueryKeys.ProviderHub],
+          queryFn: () => api.providerHub.providers(),
+          staleTime: 0,
+        });
+        return list.some(
+          (item) =>
+            ids.includes(item.provider_id) && item.needs_restart === true,
+        );
+      } catch {
+        return true;
+      }
+    },
+    [client],
+  );
 
   const [selected, setSelected] = useState<string[]>([]);
   const [query, setQuery] = useState("");
@@ -447,11 +473,19 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
         );
         return;
       }
+      const disabled = systemSettings?.general?.disabled_providers;
       try {
         await settingsMutation.mutateAsync({
           "settings-general-enabled_providers": Array.from(
             new Set([...current, ...ids]),
           ),
+          ...(disabled !== undefined
+            ? {
+                "settings-general-disabled_providers": disabled.filter(
+                  (id) => !ids.includes(id),
+                ),
+              }
+            : {}),
         });
         setEnableError(null);
       } catch (reason) {
@@ -533,6 +567,15 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
           await enableProviders(toEnable);
         }
 
+        // Asked while the step still counts as busy, so Back and the skip stay held until the answer is in.
+        const restartNeeded = merged.some((outcome) => outcome.staged)
+          ? await stagedNeedRestart(
+              merged
+                .filter((outcome) => outcome.staged)
+                .map((outcome) => outcome.providerId),
+            )
+          : false;
+
         setOutcomes(merged);
         setInstalling(false);
         setInstallSource(null);
@@ -540,6 +583,14 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
         // Nothing staged means nothing new to load, so a restart would only cost
         // the user a minute and tell them nothing. Leave the failures on screen.
         if (merged.every((outcome) => !outcome.staged)) {
+          return;
+        }
+        if (!restartNeeded) {
+          // The server says nothing here waits on a restart: the providers are already in place. A clean
+          // run goes on to configure them, and a partial one keeps its outcomes on screen to retry.
+          if (merged.every((outcome) => outcome.staged)) {
+            onUseInstalled();
+          }
           return;
         }
         if (merged.every((outcome) => outcome.staged)) {
@@ -551,7 +602,14 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
         setCountdown(PARTIAL_RESTART_SECONDS);
       }, "install the selected providers");
     },
-    [beginRestart, enableProviders, install, runGated],
+    [
+      beginRestart,
+      enableProviders,
+      install,
+      onUseInstalled,
+      runGated,
+      stagedNeedRestart,
+    ],
   );
 
   useEffect(() => {
@@ -833,7 +891,10 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
                 Retry
               </Button>
               {!hasInstalled && (
-                <Button variant="subtle" onClick={onNext}>
+                <Button
+                  variant="subtle"
+                  onClick={() => onNext(NOTHING_WRITTEN)}
+                >
                   Continue without providers
                 </Button>
               )}
@@ -852,7 +913,7 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
                 A catalog that failed to load has its own branch above, so this
                 one is only ever a catalog that answered with nothing. */}
             {!hasInstalled && (
-              <Button variant="default" onClick={onNext}>
+              <Button variant="default" onClick={() => onNext(NOTHING_WRITTEN)}>
                 Continue without providers
               </Button>
             )}

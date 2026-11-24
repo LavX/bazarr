@@ -37,18 +37,53 @@ NO_TRANSLATOR_SPELLINGS = (None, '', 'None', 'none')
 AI_TRANSLATOR_TYPES = ('openrouter', 'gemini')
 
 
-def translation_available(translator_type=None):
+def runtime_active():
+    """Whether the v2 runtime owns the gate: its switch is on and its tables exist.
+
+    With the switch off this is one setting read, so the old gate below answers exactly as it always did and
+    the runtime package is not imported.
+    """
+    try:
+        if getattr(settings.translator, 'runtime_v2', False) is not True:
+            return False
+        from .runtime import runtime_v2_enabled
+        return runtime_v2_enabled()
+    except Exception:
+        return False
+
+
+PICK_NEEDS_RUNTIME = 'Picking a back end needs the new translator, which is switched off'
+
+
+def translation_available(translator_type=None, pin=None):
     """The configured translator's answer to "can you translate", with a reason.
 
     Every rule mirrors what the engine needs to run, not what the factory can
     build: a Google translation needs no credential, the AI services need their
     own URL and key, and anything the factory does not know is not a translator.
 
+    With the v2 runtime on, the selected engine decides (see ``runtime.gate``).
+
     ``translator_type`` asks about one named engine rather than the configured
     one. The subtitle editor translates through the AI Subtitle Translator
     service whatever the settings page has selected, so it asks about that
     engine and gets the answer that engine's own branch would give.
+
+    ``pin`` is a manual pick (see ``pick.pin_value``): one back end, or one engine that has none. It is answered
+    for that pick, whatever engine is selected, and refused while the runtime is off: a pick is never dropped
+    silently.
     """
+    if pin is not None:
+        if not runtime_active():
+            return TranslationAvailability(False, PICK_NEEDS_RUNTIME)
+        from .runtime.gate import pinned_gate
+        picked = pinned_gate(pin)
+        return TranslationAvailability(picked.available, picked.reason)
+    if runtime_active():
+        # The runtime answers for the selected engine. A named type is one of the old engines, which the
+        # runtime does not have, so it is not asked about.
+        from .runtime.gate import translation_gate
+        return translation_gate()
     try:
         if translator_type is None:
             translator_type = settings.translator.translator_type

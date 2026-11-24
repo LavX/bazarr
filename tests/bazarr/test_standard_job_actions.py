@@ -21,6 +21,15 @@ from flask import Flask
 from test_settings_profile_deletion import post_settings  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _legacy_catalog_host(monkeypatch):
+    # These tests stub the legacy catalog only. They model a host that trusts no root, so the refresh
+    # never asks for the signed files; the signed feed and the shipped root are covered in
+    # test_provider_hub_signed_feed.py and test_provider_hub_signing.py.
+    from provider_hub import signing_roots
+    monkeypatch.setattr(signing_roots, "SIGNING_ROOTS", {})
+
+
 @pytest.fixture
 def queue(monkeypatch):
     """A private queue wired into every module these actions enqueue through."""
@@ -279,6 +288,7 @@ def test_scan_disk_job_that_works_completes_and_announces(queue, monkeypatch, ki
 def recalculation(queue, monkeypatch):
     """The library-wide passes, recorded instead of run."""
     from app.config import settings
+    from media_sources import repository
     from subtitles.indexer import movies as movies_indexer
     from subtitles.indexer import series as series_indexer
     from subtitles.indexer import missing_refresh
@@ -294,6 +304,7 @@ def recalculation(queue, monkeypatch):
     monkeypatch.setattr(settings.general, "use_sonarr", True)
     monkeypatch.setattr(settings.general, "use_radarr", True)
     monkeypatch.setattr(settings.general, "use_sportarr", False)
+    monkeypatch.setattr(repository, "has_sources", lambda: False)
     return missing_refresh, calls
 
 
@@ -477,7 +488,8 @@ def hub_catalog(tmp_path, monkeypatch):
         "url": "https://github.com/owner/repo/blob/main/catalog.json"}
     state["catalog_entries"]["community:examplehub:1.0.0"] = {
         "source": "community", "provider_id": "examplehub", "name": "Example", "version": "1.0.0",
-        "manifest": {"provider_id": "examplehub", "name": "Example", "version": "1.0.0"}}
+        "manifest": {"schema_version": 1, "api_version": "bazarr.provider-hub.v1",
+                     "provider_id": "examplehub", "name": "Example", "version": "1.0.0"}}
     save_state(state)
 
 
@@ -493,7 +505,8 @@ def test_install_is_queued_and_answers_at_once(queue, hub_catalog, monkeypatch):
     assert job.job_name == "Installing provider Example"
     assert (job.module, job.func) == ("provider_hub.jobs", "install_provider")
     assert job.kwargs == {"source_id": "community", "provider_id": "examplehub", "version": "1.0.0",
-                          "name": "Example"}
+                          "name": "Example", "entry_key": "community:examplehub:1.0.0",
+                          "catalog_registration": "legacy"}
 
 
 def test_an_install_naming_no_catalog_entry_is_refused_and_queues_nothing(queue, hub_catalog):
@@ -555,6 +568,19 @@ def test_install_job_success_returns_the_installation(queue, monkeypatch):
     assert job["job_returned_value"] == {"provider_id": "examplehub", "state": "staged"}
 
 
+def test_an_install_job_carries_the_entry_key_to_the_install(queue, monkeypatch):
+    from provider_hub import jobs as hub_jobs
+    from provider_hub import service
+
+    calls = []
+    monkeypatch.setattr(service, "install_catalog_entry",
+                        lambda *reference, **kwargs: calls.append((reference, kwargs.get("entry_key"))) or {})
+    hub_jobs.queue_install(*EXAMPLE_ENTRY, entry_key="community:plugins:examplehub:1.0.0")
+    run_next(queue)
+
+    assert calls == [(("community", "examplehub", "1.0.0"), "community:plugins:examplehub:1.0.0")]
+
+
 def test_install_job_failure_names_the_provider_and_the_reason(queue, monkeypatch):
     from provider_hub import jobs as hub_jobs
     from provider_hub import service
@@ -596,7 +622,7 @@ def test_uninstall_job_fails_when_the_provider_is_gone(queue, hub_state, monkeyp
     from provider_hub import service
 
     hub_jobs.queue_uninstall("examplehub", "Example")
-    monkeypatch.setattr(service, "remove_installation", lambda provider_id: False)
+    monkeypatch.setattr(service, "remove_installation", lambda provider_id, **_kwargs: False)
     job = run_next(queue)
 
     assert job["status"] == "failed"
@@ -714,7 +740,7 @@ def hub_install(tmp_path, monkeypatch, queue):
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", FakeEnvironment)
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker",
                         lambda manifest, bundle_path, python_path: step("smoke"))
-    monkeypatch.setattr("provider_hub.service._set_bazarr_provider_enabled", lambda *args: True)
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled", lambda *args: True)
     return control
 
 
@@ -807,7 +833,7 @@ def test_stopping_a_catalog_refresh_during_a_skipped_source_leaves_the_catalog_a
         "url": "https://github.com/owner/zextra/blob/main/catalog.json"}
     state["catalog_entries"]["official:examplehub:1.0.0"] = {
         "source": "official", "source_name": "official", "provider_id": "examplehub",
-        "name": "examplehub", "version": "1.0.0", "trusted": True}
+        "name": "examplehub", "version": "1.0.0", "trusted": True, "catalog_list": "providers"}
     save_state(state)
     before = load_state()
 
@@ -1065,25 +1091,20 @@ def test_a_package_still_being_uploaded_is_never_taken_for_an_abandoned_one(queu
     assert in_progress.read_bytes() == b"PK partial"
 
 
-def test_leftover_spooled_packages_are_discarded_at_startup(package_uploads):
-    from pathlib import Path
+def test_leftover_spooled_packages_are_discarded_at_startup(package_uploads, monkeypatch):
+    from provider_hub.startup import start_after_migrations
 
-    from provider_hub import service
-
+    monkeypatch.setenv("BAZARR_DISABLE_PROVIDER_AUTOINSTALL", "true")
+    monkeypatch.setattr("app.config.write_config", lambda: True)
+    monkeypatch.setattr("provider_hub.registry.settings_cleanup_plan",
+                        lambda _existing, enabled, disabled, *_: (enabled, disabled, []))
     package_uploads.mkdir(parents=True)
     (package_uploads / "package-left.zip").write_bytes(b"PK left behind")
     (package_uploads / "package-other.zip").write_bytes(b"PK another")
 
-    service.discard_local_package_uploads()
-
+    # Pending jobs never survive a restart, so this startup sweep owns these files.
+    assert start_after_migrations()
     assert spooled(package_uploads) == []
-    # Pending jobs never survive a restart, so nothing still needs these files.
-    # A call, not text: a commented-out call would not count.
-    import ast
-
-    init = ast.parse((Path(__file__).resolve().parents[2] / "bazarr" / "init.py").read_text(encoding="utf-8"))
-    assert any(isinstance(node, ast.Call) and getattr(node.func, "id", None) == "discard_local_package_uploads"
-               for node in ast.walk(init))
 
 
 def test_the_startup_sweep_tolerates_a_missing_spool(package_uploads):

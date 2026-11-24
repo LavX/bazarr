@@ -4,6 +4,7 @@ import ast
 import json
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 from app.config import settings
 from app.event_handler import event_stream
@@ -40,6 +41,7 @@ MOD_ACTIONS = {'OCR_fixes', 'common', 'remove_HI', 'remove_tags', 'fix_uppercase
 # Returned by _process_subtitle_item for an item that was deliberately left
 # alone, so it counts as skipped rather than failed.
 ITEM_SKIPPED = object()
+_SOURCE_SRT_FILE_UNSET = object()
 
 # Why an item that returned no result failed, for the job's failure reason.
 _NO_RESULT_REASONS = {
@@ -967,7 +969,8 @@ def _collect_sports(event_ids=None, action='sync', force_resync=False,
     Embedded-track branch: only translation can use an in-container track, and
     only when the user still has embedded subtitles turned on. The extraction
     helper has its own sports arm, so the item runs exactly like an episodes one
-    would: it is extracted when the item runs, not when the batch was collected.
+    would: the batch's extraction window extracts it ahead of its turn, not when
+    the batch was collected.
     """
     sports_instance = sports_instance or {}
     # Joined to the owner and filtered to enabled Sportarr instances. A sports
@@ -1131,7 +1134,39 @@ def _item_outcome(sync_result):
     return ITEM_SKIPPED if sync_result is SYNC_SKIPPED else sync_result
 
 
-def _process_subtitle_item(item, action, options, job_id, children=None):
+def _extract_translate_source(item):
+    """Extract one translation source with its owning instance and track flags.
+
+    An extraction failure is usually a bitmap track (PGS, VobSub) that cannot
+    become an SRT. That is this item's problem; the batch carries on.
+    """
+    from subtitles.tools.translate.batch import extract_embedded_subtitle
+
+    if item.get('sports_event_id'):
+        media_type = 'sports'
+    else:
+        media_type = 'episode' if item.get('sonarr_series_id') else 'movies'
+    source_srt_file = extract_embedded_subtitle(
+        item['video_path'], item['srt_lang'], media_type,
+        hi=item.get('hi', False), forced=item.get('forced', False),
+        arr_instance_id=item.get('arr_instance_id'))
+    if not source_srt_file:
+        logger.warning(
+            'BAZARR could not extract the embedded %s track from %s, skipping translation',
+            item['srt_lang'], item['video_path'])
+    return source_srt_file
+
+
+def _extract_translate_source_in_pool(item):
+    """Run one extraction on a pool thread, then release that thread's database session."""
+    try:
+        return _extract_translate_source(item)
+    finally:
+        database.remove()
+
+
+def _process_subtitle_item(item, action, options, job_id, children=None, *,
+                           source_srt_file=_SOURCE_SRT_FILE_UNSET):
     """Process a single subtitle item based on the action.
 
     Returns True on success, False on failure, ITEM_SKIPPED for an item that
@@ -1139,6 +1174,8 @@ def _process_subtitle_item(item, action, options, job_id, children=None):
 
     ``children``, for a translate batch, is the list the id of the translation
     job queued for this item is appended to, so the batch can publish them.
+    ``source_srt_file`` supplies an extraction result, including None when
+    extraction failed. Without it, an embedded source is extracted inline.
     """
     if action == 'sync':
         sync_kwargs = {
@@ -1186,38 +1223,22 @@ def _process_subtitle_item(item, action, options, job_id, children=None):
         # queued, and an operator can switch translation off between two
         # items. The item fails with the gate's reason instead of queueing
         # one doomed translation job after another.
-        from subtitles.tools.translate.availability import translation_available
-        availability = translation_available()
+        from subtitles.tools.translate.pick import pin_value
+        pick = pin_value(options.get('connection_id'), options.get('engine_id'))
+        availability = _translation_available(options)
         if not availability.available:
             raise ValueError(availability.reason)
-        from subtitles.tools.translate.main import translate_subtitles_file
+        from subtitles.tools.translate.main import pin_translation, translate_subtitles_file
         if item.get('sports_event_id'):
             media_type = 'sports'
         else:
             media_type = 'episode' if item['sonarr_series_id'] else 'movies'
 
-        source_srt_file = item['srt_path']
-        if item.get('embedded'):
-            # Extracted when the item runs rather than when the batch was
-            # collected, so a run that is cancelled or fails leaves behind only
-            # what it actually reached. A run that completes does extract every
-            # track, because every collected item is processed.
-            #
-            # The owning instance goes along (#156): the collector mapped the
-            # video path with that instance's mapping, so the reverse lookup
-            # inside has to use the same one or it finds no row at all.
-            from subtitles.tools.translate.batch import extract_embedded_subtitle
-            source_srt_file = extract_embedded_subtitle(
-                item['video_path'], item['srt_lang'], media_type,
-                hi=item.get('hi', False), forced=item.get('forced', False),
-                arr_instance_id=item.get('arr_instance_id'))
-            if not source_srt_file:
-                # Usually a bitmap track (PGS, VobSub) that cannot become an
-                # SRT. That is this item's problem; the batch carries on.
-                logger.warning(
-                    'BAZARR could not extract the embedded %s track from %s, skipping translation',
-                    item['srt_lang'], item['video_path'])
-                return False
+        if source_srt_file is _SOURCE_SRT_FILE_UNSET:
+            source_srt_file = (_extract_translate_source(item) if item.get('embedded')
+                               else item['srt_path'])
+        if item.get('embedded') and not source_srt_file:
+            return False
         sports_operation = None
         if media_type == 'sports':
             # Bound per item rather than once for the batch: the guard pins one
@@ -1240,6 +1261,10 @@ def _process_subtitle_item(item, action, options, job_id, children=None):
         # Don't pass the batch job_id to translate. translate_subtitles_file
         # has its own job/progress lifecycle that would hijack the batch job.
         # Calling without job_id makes it queue as its own separate job.
+        if pick is not None:
+            # The pick is recorded on the job this item's request then joins.
+            pin_translation(item['video_path'], source_srt_file, options.get('to_lang', 'en'), item['forced'],
+                            item['hi'], None, pick)
         child_id = translate_subtitles_file(
             video_path=item['video_path'],
             source_srt_file=source_srt_file,
@@ -1624,7 +1649,17 @@ class _TranslationGateClosed(Exception):
     str() is the gate's reason."""
 
 
-def _translation_gate_refusal(job_id=None):
+def _translation_available(options):
+    """The gate's answer for this batch: the picked back end or engine's own gate when the batch carries a pick,
+    and the selected engine's otherwise. Raises ``ValueError`` for a pick that is not a valid id."""
+    from subtitles.tools.translate.availability import translation_available
+    from subtitles.tools.translate.pick import pin_value
+
+    pin = pin_value((options or {}).get('connection_id'), (options or {}).get('engine_id'))
+    return translation_available(pin=pin) if pin is not None else translation_available()
+
+
+def _translation_gate_refusal(job_id=None, options=None):
     """Refuse a mass translate while the gate is closed.
 
     A batch that is already running, one with a job id, fails with the reason:
@@ -1633,14 +1668,17 @@ def _translation_gate_refusal(job_id=None):
     _TranslationGateClosed, which mass_batch_operation answers with the payload
     its callers expect. An open gate returns quietly.
     """
-    from subtitles.tools.translate.availability import translation_available
-
-    availability = translation_available()
-    if availability.available:
-        return
+    try:
+        availability = _translation_available(options)
+    except ValueError as exc:
+        reason = str(exc)
+    else:
+        if availability.available:
+            return
+        reason = availability.reason
     if job_id:
-        raise JobFailed(availability.reason)
-    raise _TranslationGateClosed(availability.reason)
+        raise JobFailed(reason)
+    raise _TranslationGateClosed(reason)
 
 
 def mass_batch_operation(items=None, action='sync', options=None, job_id=None):
@@ -1672,7 +1710,7 @@ def mass_batch_operation(items=None, action='sync', options=None, job_id=None):
     # open-gate self-schedule would crash with a TypeError.
     if action == 'translate':
         try:
-            _translation_gate_refusal(job_id)
+            _translation_gate_refusal(job_id, options)
         except _TranslationGateClosed as refusal:
             return {'queued': 0, 'skipped': 0, 'errors': [str(refusal)]}
 
@@ -1716,7 +1754,7 @@ def mass_batch_operation(items=None, action='sync', options=None, job_id=None):
     # failure summary counts it in the total it is a share of.
     collection_skipped = total_skipped
 
-    # Process items sequentially within this single job
+    # Consume items in order, with bounded extraction ahead for translation.
     total_count = len(all_items)
     jobs_queue.update_job_progress(job_id=job_id, progress_max=total_count)
 
@@ -1736,38 +1774,99 @@ def mass_batch_operation(items=None, action='sync', options=None, job_id=None):
     published_children = 0
     item_kwargs = {'children': children} if action == 'translate' else {}
 
-    for i, item in enumerate(all_items, start=1):
-        jobs_queue.update_job_progress(
-            job_id=job_id,
-            progress_value=i - 1,
-            progress_message=f"{action}: {_item_display_name(item)} ({i}/{total_count})"
-        )
+    extraction_pool = None
+    try:
+        if action == 'translate':
+            def translation_available():
+                # The batch's own gate: a pick is answered for that back end or engine, whatever is selected.
+                return _translation_available(options)
 
-        try:
-            result = _process_subtitle_item(item, action, options, job_id, **item_kwargs)
-            if result is ITEM_SKIPPED:
-                total_skipped += 1
-            elif result:
-                processed += 1
-            else:
-                failed += 1
-                failures.append(f'{_item_display_name(item)} ({_NO_RESULT_REASONS.get(action, "no output was written")})')
-        except JobCancelled:
-            raise
-        except Exception as e:
-            logger.error(f'Error during {action} on {_item_display_name(item)}: {e}')  # noqa: G004
-            all_errors.append(str(e))
-            failures.append(f'{_item_display_name(item)} ({e})')
-            failed += 1
-        finally:
+            workers = settings.general.mass_embedded_extract_workers
+            extraction_pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix='mass-extract')
+            embedded_items = ((index, item) for index, item in enumerate(all_items, start=1)
+                              if item.get('embedded'))
+            pending_extractions = {}
+
+            # The next embedded item, pulled but not yet submitted. Holding it
+            # keeps an item from being lost when the gate is closed at refill
+            # time, without asking the gate when no embedded item is left.
+            held = None
+
+            def refill_extractions(consumed=0):
+                nonlocal held
+                while len(pending_extractions) < workers:
+                    if held is None:
+                        held = next(embedded_items, None)
+                        if held is None:
+                            break
+                    if held[0] <= consumed:
+                        # Passed while translation was off: do not extract it now.
+                        held = None
+                        continue
+                    if not translation_available().available:
+                        break
+                    index, embedded_item = held
+                    held = None
+                    # A cancel or failure can leave up to one extracted track per
+                    # worker in the cache, counting any extraction still running.
+                    # These are harmless cache files, and the batch does not wait
+                    # for them.
+                    pending_extractions[index] = extraction_pool.submit(_extract_translate_source_in_pool, embedded_item)
+
+            refill_extractions()
+
+        for i, item in enumerate(all_items, start=1):
             jobs_queue.update_job_progress(
                 job_id=job_id,
-                progress_value=i,
+                progress_value=i - 1,
                 progress_message=f"{action}: {_item_display_name(item)} ({i}/{total_count})"
             )
-            if len(children) > published_children:
-                published_children = len(children)
-                jobs_queue.publish_job_result(job_id, {'child_jobs': list(children)})
+
+            try:
+                if action == 'translate' and item.get('embedded'):
+                    future = pending_extractions.pop(i, None)
+                    if not translation_available().available:
+                        if future is not None:
+                            future.cancel()
+                        source_srt_file = None
+                    else:
+                        try:
+                            source_srt_file = (future.result() if future is not None
+                                               else _SOURCE_SRT_FILE_UNSET)
+                        finally:
+                            # Even a completed future occupies the window until
+                            # its result is consumed, including a failed result.
+                            refill_extractions(i)
+                    result = _process_subtitle_item(
+                        item, action, options, job_id, source_srt_file=source_srt_file, **item_kwargs)
+                else:
+                    result = _process_subtitle_item(item, action, options, job_id, **item_kwargs)
+                if result is ITEM_SKIPPED:
+                    total_skipped += 1
+                elif result:
+                    processed += 1
+                else:
+                    failed += 1
+                    failures.append(f'{_item_display_name(item)} ({_NO_RESULT_REASONS.get(action, "no output was written")})')
+            except JobCancelled:
+                raise
+            except Exception as e:
+                logger.error(f'Error during {action} on {_item_display_name(item)}: {e}')  # noqa: G004
+                all_errors.append(str(e))
+                failures.append(f'{_item_display_name(item)} ({e})')
+                failed += 1
+            finally:
+                jobs_queue.update_job_progress(
+                    job_id=job_id,
+                    progress_value=i,
+                    progress_message=f"{action}: {_item_display_name(item)} ({i}/{total_count})"
+                )
+                if len(children) > published_children:
+                    published_children = len(children)
+                    jobs_queue.publish_job_result(job_id, {'child_jobs': list(children)})
+    finally:
+        if extraction_pool is not None:
+            extraction_pool.shutdown(wait=False, cancel_futures=True)
 
     jobs_queue.update_job_name(
         job_id=job_id,

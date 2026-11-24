@@ -85,7 +85,7 @@ describe("Settings > Providers (Provider Hub)", () => {
               active_version: null,
               staged_version: "1.0.0",
               state: "staged",
-              pending_restart: true,
+              needs_restart: true,
               trusted: true,
               staged_path: "/config/provider_hub/staged/officialhub",
               staged_python_path:
@@ -145,7 +145,7 @@ describe("Settings > Providers (Provider Hub)", () => {
               active_version: "1.0.0",
               staged_version: null,
               state: "active",
-              pending_restart: false,
+              needs_restart: false,
               trusted: true,
               active_path: "/config/provider_hub/active/officialhub",
               python_path: "/config/provider_hub/venvs/officialhub/bin/python",
@@ -206,6 +206,61 @@ describe("Settings > Providers (Provider Hub)", () => {
     await waitFor(() => expect(uninstallRequest).toHaveBeenCalledTimes(1));
   });
 
+  it("flags a plugin whose environment is broken and repairs it from the card", async () => {
+    const repairRequest = vi.fn();
+    server.use(
+      http.get("/api/provider-hub/providers", () => {
+        return HttpResponse.json({
+          data: [
+            {
+              provider_id: "officialhub",
+              name: "Official Hub Provider",
+              active_version: "1.0.0",
+              staged_version: null,
+              state: "active",
+              needs_restart: false,
+              trusted: true,
+              active_path: "/config/provider_hub/active/officialhub",
+              python_path: "/config/provider_hub/shared_envs/abc/bin/python",
+              last_error:
+                "The plugin's Python environment is missing or broken.",
+              needs_repair: true,
+              manifest,
+            },
+          ],
+        });
+      }),
+      http.post("/api/provider-hub/installations/officialhub/repair", () => {
+        repairRequest();
+        return HttpResponse.json({ job_id: null }, { status: 202 });
+      }),
+    );
+
+    customRender(<SettingsProvidersView />);
+
+    await userEvent.click(
+      await screen.findByRole("tab", { name: /Marketplace/i }),
+    );
+    const marketplacePanel = await screen.findByRole("tabpanel", {
+      name: /Marketplace/i,
+    });
+
+    expect(
+      await within(marketplacePanel).findByRole("status", {
+        name: /Needs repair/i,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(marketplacePanel).queryByRole("button", { name: /^Installed$/i }),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(
+      within(marketplacePanel).getByRole("button", { name: /^Repair$/i }),
+    );
+
+    await waitFor(() => expect(repairRequest).toHaveBeenCalledTimes(1));
+  });
+
   it("shows staged install actions as activation pending and cancelable", async () => {
     const uninstallRequest = vi.fn();
     server.use(
@@ -241,6 +296,45 @@ describe("Settings > Providers (Provider Hub)", () => {
     await waitFor(() => expect(uninstallRequest).toHaveBeenCalledTimes(1));
   });
 
+  it("shows a removal that finishes without a restart as removing, with no action and no restart prompt", async () => {
+    server.use(
+      http.get("/api/provider-hub/providers", () => {
+        return HttpResponse.json({
+          data: [
+            {
+              provider_id: "officialhub",
+              name: "Official Hub Provider",
+              active_version: "1.0.0",
+              staged_version: null,
+              state: "removed",
+              needs_restart: false,
+              trusted: true,
+              active_path: "/config/provider_hub/active/officialhub",
+              python_path: "/config/provider_hub/venvs/officialhub/bin/python",
+              last_error: null,
+              manifest,
+            },
+          ],
+        });
+      }),
+    );
+
+    customRender(<SettingsProvidersView />);
+
+    await userEvent.click(screen.getByRole("tab", { name: /Marketplace/i }));
+    const panel = await screen.findByRole("tabpanel", {
+      name: /Marketplace/i,
+    });
+
+    expect(within(panel).getAllByText("Removing").length).toBeGreaterThan(0);
+    expect(
+      within(panel).queryByText("Pending restart"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(panel).queryByLabelText("Official Hub Provider actions"),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows staged uninstall as removal pending without another uninstall action", async () => {
     server.use(
       http.get("/api/provider-hub/providers", () => {
@@ -252,7 +346,7 @@ describe("Settings > Providers (Provider Hub)", () => {
               active_version: "1.0.0",
               staged_version: null,
               state: "removed",
-              pending_restart: true,
+              needs_restart: true,
               trusted: true,
               active_path: "/config/provider_hub/active/officialhub",
               python_path: "/config/provider_hub/venvs/officialhub/bin/python",
@@ -305,7 +399,7 @@ describe("Settings > Providers (Provider Hub)", () => {
               active_version: "0.2.0",
               staged_version: null,
               state: "active",
-              pending_restart: false,
+              needs_restart: false,
               trusted: true,
               active_path: "/config/provider_hub/bundles/smokehub",
               python_path: "/config/provider_hub/envs/smokehub/bin/python",
@@ -369,7 +463,7 @@ describe("Settings > Providers (Provider Hub)", () => {
               active_version: "0.1.2",
               staged_version: null,
               state: "active",
-              pending_restart: false,
+              needs_restart: false,
               trusted: true,
               last_error: null,
               manifest: embeddedPluginManifest,
@@ -431,13 +525,13 @@ describe("Settings > Providers (Provider Hub)", () => {
           data: [
             {
               // An update is staged: the backend keeps active_version serving and
-              // marks pending_restart, so the plugin must still own the card.
+              // marks needs_restart, so the plugin must still own the card.
               provider_id: "subdl",
               name: "SubDL",
               active_version: "0.1.0",
               staged_version: "0.2.0",
               state: "staged",
-              pending_restart: true,
+              needs_restart: true,
               trusted: true,
               last_error: null,
               manifest: subdlPluginManifest,
@@ -637,7 +731,7 @@ describe("Settings > Providers (Provider Hub)", () => {
           active_version: null,
           staged_version: "1.0.0",
           state: "staged",
-          pending_restart: true,
+          needs_restart: true,
           trusted: true,
           manifest,
         });
@@ -682,7 +776,7 @@ describe("Settings > Providers (Provider Hub)", () => {
               name: "Official Hub Provider",
               active_version: "1.0.0",
               state: "active",
-              pending_restart: false,
+              needs_restart: false,
               trusted: false,
               origin: "catalog",
               source_bound: true,

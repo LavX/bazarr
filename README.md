@@ -165,7 +165,7 @@ Two limits worth knowing before you set this up:
 
 ## Quick Start
 
-**CPU requirement:** on x86-64 hardware the Docker image and a native install need an x86-64-v2 CPU (SSE4.2 and POPCNT, roughly 2009 and later), because numpy 2.4 and newer raise that baseline. On an older x86-64 CPU Bazarr+ stops at startup with an illegal instruction error. ARM64 is not affected.
+**CPU requirement:** on x86-64 hardware the Docker image and a native install need an x86-64-v2 CPU (SSE4.2 and POPCNT, roughly 2009 and later), because numpy 2.4 and newer raise that baseline. On an older x86-64 CPU on Linux, Bazarr+ still starts, logs a warning and leaves ffsubsync and autosubsync out of subtitle synchronization, because they load numpy. ALASS does not use numpy and keeps working, so enable it there. The check reads `/proc/cpuinfo`, so it does not cover Windows or macOS. ARM64 is not affected.
 
 **OCR requirement:** reading PGS or VobSub subtitles into text needs ffmpeg 6.1 or newer and ffprobe. OCR uses ffmpeg's per-frame timestamp log, which is unavailable before 6.1. Each OCR run checks the ffmpeg version before preparing its language pack or rendering images.
 
@@ -219,8 +219,8 @@ pip install -r postgres-requirements.txt
 # --no-deps (its only runtime dep is msgpack, pinned to 1.2.1 above)
 pip install --no-deps signalrcore==1.0.2
 
-# Build the frontend
-cd frontend && npm ci && npm run build && cd ..
+# Build the frontend (pnpm comes with Node through Corepack: run corepack enable once)
+cd frontend && pnpm install --frozen-lockfile && pnpm run build && cd ..
 
 # Run
 python3 docker/supervisor.py --config ./data
@@ -355,6 +355,7 @@ Provider Hub supports the official [LavX/bazarr-provider-catalog](https://github
 - **Isolated dependencies**: plugin dependencies install into provider-specific virtual environments instead of the app-wide runtime
 - **Activity log**: catalog refreshes, installs, updates, tests, removals, durations, target identities, version changes, and errors are visible to operators
 - **Provider author SDK**: `python3 -B -m sdk validate`, `python3 -B -m sdk hash providers/<id>`, `python3 -B -m sdk build-catalog`, and `python3 -B -m sdk smoke-test` help authors validate manifests, bundle hashes, catalog output, and smoke behavior
+- **Plugin routes by kind**: the routes under `/api/plugins` serve every kind Bazarr+ supports. `GET /api/plugins/catalog` and `GET /api/plugins/installations` take an optional `kind` query filter, and an unknown kind returns 400. An installation of any kind Bazarr+ supports is addressed by its plugin ID. The provider-hub routes keep their paths as the Subtitle Hub's view of the subtitle provider kind
 
 ### Distribution Hub
 Bazarr+ exposes an OpenSubtitles-compatible REST API (`/api/v1`) so external clients can query your Bazarr+ instance as a federated subtitle service. The Distribution Hub is the top-level menu where you manage that API as a multi-tenant control plane. Two first-party clients pair with it: a [Jellyfin 10.11+ subtitle plugin](https://github.com/LavX/jellyfin-plugin-bazarr-plus) and a [VLC 3.0+ Lua extension (VLSub Bazarr+)](https://github.com/LavX/vlsub-bazarr-plus).
@@ -376,7 +377,7 @@ Every sensitive credential Bazarr+ stores on disk is AES-encrypted under a per-i
 
 A central `secret_store` module owns crypto: every sensitive field is registered up front (no field is encrypted by accident, no field is left in cleartext by accident). On first boot after upgrade, Bazarr+ auto-migrates existing cleartext values into the encrypted store. Key rotation is supported with end-to-end tests covering rotation, masking, migration, decrypt-on-read, encrypt-on-write, force-migrate, and the supervisor's index.html injection path.
 
-Logs and job text are scrubbed for credentials too. A configured secret is masked wherever its exact value appears, and bearer tokens, Google and OpenRouter API keys and ciphertext are masked by their shape. Exact-value masking skips secrets shorter than six characters, because masking a short value would redact ordinary words wherever they appear. A provider error that echoes a credential that short is therefore not masked, so use longer passwords for the proxy, PostgreSQL and provider logins.
+Logs and job text are scrubbed for credentials too. Bearer tokens, Google and OpenRouter API keys and ciphertext are masked by their shape. A configured secret of six characters or more is masked wherever its exact value appears. A shorter one is masked only where it stands as a whole token: in a key=value pair, a JSON or YAML value, a query parameter, an Authorization header, a quoted string or the user and password of a URL. Ordinary words that contain the same letters are left alone, so a very short secret can still show up in prose that does not name it. A short value is not masked when a `:` or `.` follows it and then a word character (`abc.example`, `10:30:45`), when a `-`, `*`, `~` or a backtick follows it, or when it is a key in a URL path segment (`/abc/path`). Longer passwords are safer for the proxy, PostgreSQL and provider logins.
 
 Encryption covers both the disk surface (the credentials above, at rest) and keys in transit between Bazarr+ and the AI translator (AES-256-GCM).
 
@@ -560,6 +561,9 @@ services:
     # host. A new port applies after a container restart.
     ports:
       - "6767:6767"
+    # The image starts as root and drops to PUID/PGID itself. Do not set
+    # user: on this service, put the ids in PUID and PGID. If you must run
+    # non-root, PUID/PGID are ignored and /config must already be writable.
     environment:
       - PUID=1000
       - PGID=1000
@@ -604,6 +608,11 @@ docker compose up -d
 | `PUID` | `1000` | User ID for file permissions |
 | `PGID` | `1000` | Group ID for file permissions |
 | `TZ` | `UTC` | Timezone (e.g., `Europe/Budapest`) |
+
+For a root-started container, explicitly configured supplementary groups, such
+as Compose `group_add`, are retained when dropping to `PUID` and `PGID`. Group
+0 and the startup process's primary group are excluded. Grant only the groups
+needed for your mounted files.
 
 The OpenSubtitles.org plugin no longer uses environment variables. Configure its FlareSolverr URL in the plugin settings UI (Subtitle Hub > My Providers), not via Bazarr+ env vars.
 

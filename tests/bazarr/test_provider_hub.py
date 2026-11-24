@@ -23,6 +23,16 @@ from retired_providers import (
     LEGACY_RETIRED_PROVIDER_IDS,
     RETIRED_PROVIDER_IDS_UNDER_TEST,
 )
+from plugin_platform_helpers import archive_runtime, provider_manifest_v2, service_manifest
+
+
+@pytest.fixture(autouse=True)
+def _legacy_catalog_host(monkeypatch):
+    # These tests stub the legacy catalog only. They model a host that trusts no root, so the refresh
+    # never asks for the signed files; the signed feed and the shipped root are covered in
+    # test_provider_hub_signed_feed.py and test_provider_hub_signing.py.
+    from provider_hub import signing_roots
+    monkeypatch.setattr(signing_roots, "SIGNING_ROOTS", {})
 
 
 @pytest.fixture(autouse=True)
@@ -116,7 +126,28 @@ def _provider_zip(manifest, file_payloads, *, manifest_name="provider.json", pre
     return buffer.getvalue()
 
 
+def _skip_environment_presence_check(monkeypatch):
+    """The install tests stub the environment builder, so the directory it names never exists.
+
+    Recording refuses a row whose environment is gone; that is covered on its own.
+    """
+    import contextlib
+
+    @contextlib.contextmanager
+    def lock_only(env_path):
+        yield
+
+    monkeypatch.setattr("provider_hub.env_registry.recording_environment", lock_only)
+
+
+@pytest.fixture(autouse=True)
+def _environment_presence_is_not_checked_here(monkeypatch):
+    _skip_environment_presence_check(monkeypatch)
+
+
 def _patch_local_install_env(monkeypatch, tmp_path):
+    _skip_environment_presence_check(monkeypatch)
+
     class FakeEnvironment:
         def __init__(self, root):
             self.root = Path(root)
@@ -127,7 +158,8 @@ def _patch_local_install_env(monkeypatch, tmp_path):
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", FakeEnvironment)
     monkeypatch.setattr("provider_hub.service.python_executable", lambda env_path: tmp_path / "python")
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
-    monkeypatch.setattr("provider_hub.service._set_bazarr_provider_enabled", lambda provider_id, enabled: True)
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+                        lambda provider_id, enabled: True)
 
 
 class _FakeResponse:
@@ -861,7 +893,7 @@ def test_venv_installer_uses_isolated_hash_checked_pip(monkeypatch, tmp_path):
     assert "-r" in install_cmd
     assert "/usr/local" not in install_cmd
     assert "custom_libs" not in install_cmd
-    requirements_files = list(tmp_path.glob("envs/examplehub/1.0.0/*/requirements.txt"))
+    requirements_files = list(tmp_path.glob("shared_envs/*/requirements.txt"))
     assert len(requirements_files) == 1
     requirements_text = requirements_files[0].read_text(encoding="utf-8")
     assert "cloudscraper==1.2.58" in requirements_text
@@ -1467,30 +1499,17 @@ def test_get_providers_retries_provider_hub_registration_after_failure(monkeypat
 
 
 def test_provider_hub_database_tables_are_registered():
-    from app.database import (
-        TableProviderHubCatalogEntry,
-        TableProviderHubCatalogSource,
-        TableProviderHubConfig,
-        TableProviderHubInstallation,
-        TableProviderHubInstallEvent,
-        TableProviderHubJob,
-        TableProviderHubSecret,
-        metadata,
-    )
+    from app.database import TableProviderHubState, metadata
 
-    expected = {
-        "provider_hub_catalog_sources": TableProviderHubCatalogSource,
-        "provider_hub_catalog_entries": TableProviderHubCatalogEntry,
-        "provider_hub_installations": TableProviderHubInstallation,
-        "provider_hub_config": TableProviderHubConfig,
-        "provider_hub_secrets": TableProviderHubSecret,
-        "provider_hub_jobs": TableProviderHubJob,
-        "provider_hub_install_events": TableProviderHubInstallEvent,
-    }
-
-    for table_name, model in expected.items():
-        assert table_name in metadata.tables
-        assert model.__tablename__ == table_name
+    assert "provider_hub_state" in metadata.tables
+    assert TableProviderHubState.__tablename__ == "provider_hub_state"
+    assert set(metadata.tables["provider_hub_state"].columns.keys()) == {
+        "id", "schema_version", "revision", "document", "updated_at"}
+    # The first revision's per-record tables were never written to; the state
+    # is one document row now, and the only other tables with the prefix are the releases of its installations.
+    assert sorted(name for name in metadata.tables
+                  if name.startswith("provider_hub_") and name != "provider_hub_state") == [
+        "provider_hub_release_bindings", "provider_hub_releases"]
 
 
 def test_provider_hub_api_namespace_is_registered():
@@ -1532,17 +1551,18 @@ def test_provider_hub_update_task_refreshes_catalog_before_checking_updates(monk
 def test_provider_hub_updates_check_endpoint_refreshes_catalog_before_check(monkeypatch):
     from api.provider_hub.provider_hub import ProviderHubUpdatesCheck
     from api.provider_hub import provider_hub
+    from provider_hub.kinds import SUBTITLE_PROVIDER
 
     calls = []
     monkeypatch.setattr(provider_hub.service, "refresh_catalog", lambda: calls.append("refresh"))
     monkeypatch.setattr(
         provider_hub.service,
         "check_updates",
-        lambda: calls.append("check") or {"state": "completed"},
+        lambda *, kind=None: calls.append(("check", kind)) or {"state": "completed"},
     )
 
     assert ProviderHubUpdatesCheck.post.__wrapped__(ProviderHubUpdatesCheck()) == {"state": "completed"}
-    assert calls == ["refresh", "check"]
+    assert calls == ["refresh", ("check", SUBTITLE_PROVIDER)]
 
 
 def test_apply_update_without_available_manifest_does_not_stage(tmp_path, monkeypatch):
@@ -1649,8 +1669,8 @@ def test_provider_hub_restart_activation_promotes_staged_install(tmp_path, monke
     from provider_hub.state import load_state
 
     provider_id = "stagehub"
-    staged_path = tmp_path / "provider_hub" / "bundles" / provider_id / "1.1.0" / ("b" * 40)
-    staged_python_path = tmp_path / "provider_hub" / "envs" / provider_id / "1.1.0" / "test" / "bin" / "python"
+    staged_path = tmp_path / "bundles" / provider_id / "1.1.0" / ("b" * 40)
+    staged_python_path = tmp_path / "envs" / provider_id / "1.1.0" / "test" / "bin" / "python"
     state_file = tmp_path / "state.json"
     state_file.write_text(
         json.dumps(
@@ -1793,6 +1813,56 @@ def test_provider_hub_restart_activation_keeps_active_on_staged_failure(tmp_path
     assert installation["last_error"]
 
 
+def _message_with_a_token_across_the_cap():
+    """A token and a refusal message that holds it across the 200 character cap.
+
+    "Bearer " ends at character 196, so the first four characters of the token
+    sit inside the first 200 and the rest sit beyond them.
+    """
+    token = "Zq7Kx9Pw2Lm4Nv8Rt5Yh"
+    message = "x" * 188 + " Bearer " + token + " is not accepted"
+    assert message.index(token) == 196
+    return token, message
+
+
+def test_a_failed_restart_activation_caps_the_recorded_error_text(tmp_path, monkeypatch):
+    from provider_hub.manifest import ManifestValidationError
+    from provider_hub.service import activate_staged_installations
+    from provider_hub.state import load_state
+
+    token, message = _message_with_a_token_across_the_cap()
+
+    def refusing_verify(manifest, bundle_path):
+        raise ManifestValidationError(message)
+
+    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", refusing_verify)
+    provider_id = "stagehub"
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps({"installations": {provider_id: {
+            "provider_id": provider_id,
+            "name": "Stage Hub Provider",
+            "staged_version": "1.1.0",
+            "staged_path": str(tmp_path / "bundles" / "p" / "1.0.0" / "c"),
+            "staged_python_path": str(tmp_path / "shared_envs" / "fp" / "bin" / "python"),
+            "staged_manifest": _manifest(provider_id=provider_id, version="1.1.0"),
+            "state": "staged",
+            "pending_restart": True,
+            "manifest": _manifest(provider_id=provider_id, version="1.1.0"),
+        }}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
+
+    assert activate_staged_installations() == []
+
+    installation = load_state()["installations"][provider_id]
+    assert installation["state"] == "failed"
+    assert len(installation["last_error"]) <= 200
+    assert token[:4] not in installation["last_error"]
+    assert installation["last_error"].startswith("x" * 188 + " Bearer ")
+
+
 def test_provider_hub_restart_activation_finalizes_removed_installation(tmp_path, monkeypatch):
     from provider_hub.service import activate_staged_installations
     from provider_hub.state import load_state
@@ -1859,6 +1929,13 @@ def test_provider_hub_uninstall_discards_staged_install_without_restart(tmp_path
 def test_provider_hub_uninstall_stages_active_removal_and_discards_staged_update(tmp_path, monkeypatch):
     from provider_hub.service import remove_installation
     from provider_hub.state import load_state
+
+    # The release cannot be stopped while Bazarr+ runs here, so the removal is staged for the restart as it always
+    # was. (When it can, the row is finished live: see test_provider_hub_detach.)
+    def cannot_stop(*args, **kwargs):
+        raise RuntimeError("a pool would not let go")
+
+    monkeypatch.setattr("provider_hub.detach.detach", cannot_stop)
 
     provider_id = "updatedhub"
     state_file = tmp_path / "state.json"
@@ -2046,7 +2123,7 @@ def test_update_provider_with_failing_encrypter_stores_nothing(tmp_path, monkeyp
 
     enabled_calls = []
     monkeypatch.setattr(
-        "provider_hub.service._set_bazarr_provider_enabled",
+        "provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
         lambda provider_id, enabled: enabled_calls.append((provider_id, enabled)) or True,
     )
 
@@ -2275,7 +2352,8 @@ def test_removed_plugin_keeps_registered_secret_paths(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
-    monkeypatch.setattr("provider_hub.service._set_bazarr_provider_enabled", lambda provider_id, enabled: True)
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+                        lambda provider_id, enabled: True)
 
     # Configuring the plugin persists its manifest's secret path.
     update_provider("examplehub", config={"api_key": "unit-secret"})  # pragma: allowlist secret
@@ -3274,6 +3352,146 @@ def test_stage_install_local_persists_plugin_secret_paths(tmp_path, monkeypatch)
         registry.reset_plugin_secret_paths(saved_paths)
 
 
+def _install_local_recording_enables(tmp_path, monkeypatch, *, required, seeded_config=None,
+                                     already_enabled=False):
+    """Install a provider from a local package and return what the install
+    asked Bazarr to enable, plus the job message."""
+    from provider_hub.service import stage_install_local
+    from provider_hub.state import load_state, save_state
+
+    provider_content = b"class LocalProvider: pass\n"
+    manifest = _manifest(
+        provider_id="needskeys",
+        name="Needs Keys",
+        provider_content=provider_content,
+        dependencies={"requirements": []},
+    )
+    manifest["config_schema"]["properties"]["username"] = {"type": "string"}
+    if required:
+        manifest["config_schema"]["required"] = list(required)
+    package = _provider_zip(manifest, {"provider.py": provider_content}, prefix="needskeys/")
+    state_file = tmp_path / "provider_hub" / "state.json"
+    state_file.parent.mkdir(parents=True)
+    state_file.write_text(json.dumps({"installations": {}, "jobs": []}), encoding="utf-8")
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
+    _patch_local_install_env(monkeypatch, tmp_path)
+    if seeded_config is not None:
+        state = load_state()
+        state["installations"]["needskeys"] = {
+            "provider_id": "needskeys",
+            "name": "Needs Keys",
+            "active_version": None,
+            "state": "removed",
+            "config": seeded_config,
+        }
+        save_state(state)
+    enabled_calls = []
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+                        lambda provider_id, enabled: enabled_calls.append((provider_id, enabled)) or True)
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers",
+                        lambda: (["needskeys"] if already_enabled else [])
+                        + [pid for pid, on in enabled_calls if on])
+
+    from secret_store import registry
+
+    saved_paths = set(registry.plugin_secret_paths())
+    registry.reset_plugin_secret_paths()
+    try:
+        installation = stage_install_local(package)
+    finally:
+        registry.reset_plugin_secret_paths(saved_paths)
+    job = load_state()["jobs"][-1]
+    return enabled_calls, installation, job
+
+
+def test_install_leaves_a_provider_with_empty_required_settings_disabled(tmp_path, monkeypatch):
+    enabled_calls, installation, job = _install_local_recording_enables(
+        tmp_path, monkeypatch, required=["api_key", "username"])
+
+    assert enabled_calls == []
+    assert installation["state"] == "staged"
+    assert installation["enabled"] is False
+    assert "required settings" in job["message"]
+
+
+def test_install_leaves_a_provider_disabled_when_only_some_required_settings_exist(tmp_path, monkeypatch):
+    enabled_calls, _installation, _job = _install_local_recording_enables(
+        tmp_path, monkeypatch, required=["api_key", "username"], seeded_config={"username": "someone"})
+
+    assert enabled_calls == []
+
+
+def test_install_enables_a_provider_whose_required_settings_are_already_stored(tmp_path, monkeypatch):
+    enabled_calls, installation, job = _install_local_recording_enables(
+        tmp_path, monkeypatch, required=["api_key"], seeded_config={"api_key": "enc-stored-value"})
+
+    assert enabled_calls == [("needskeys", True)]
+    assert installation["enabled"] is True
+    assert "required settings" not in job["message"]
+
+
+def test_install_enables_a_provider_with_no_required_settings(tmp_path, monkeypatch):
+    enabled_calls, installation, _job = _install_local_recording_enables(
+        tmp_path, monkeypatch, required=[])
+
+    assert enabled_calls == [("needskeys", True)]
+    assert installation["enabled"] is True
+
+
+def test_install_keeps_an_already_enabled_provider_enabled_despite_missing_settings(tmp_path, monkeypatch):
+    enabled_calls, installation, job = _install_local_recording_enables(
+        tmp_path, monkeypatch, required=["api_key"], already_enabled=True)
+
+    # Nothing removes the provider from enabled_providers, and the job does not
+    # claim it is off.
+    assert (("needskeys", False) not in enabled_calls)
+    assert installation["enabled"] is True
+    assert "required settings" not in job["message"]
+
+
+def test_missing_required_field_saved_empty_does_not_fall_back_to_its_default(monkeypatch):
+    from provider_hub import service
+
+    manifest = {
+        "config_schema": {
+            "properties": {"base_url": {"type": "string", "default": "https://example.test"}},
+            "required": ["base_url"],
+        }
+    }
+    monkeypatch.setattr(service, "_settings_section_supplies", lambda provider_id, field: False)
+    absent = {"provider_id": "needskeys", "manifest": manifest, "config": {}}
+    emptied = {"provider_id": "needskeys", "manifest": manifest, "config": {"base_url": ""}}
+
+    assert service.missing_required_fields(absent) == []
+    assert service.missing_required_fields(emptied) == ["base_url"]
+
+    monkeypatch.setattr(service, "_settings_section_supplies", lambda provider_id, field: True)
+    assert service.missing_required_fields(emptied) == []
+
+
+def test_missing_required_fields_counts_defaults_and_settings_section_values(monkeypatch):
+    from provider_hub import service
+
+    manifest = {
+        "config_schema": {
+            "properties": {
+                "api_key": {"type": "string", "secret": True},
+                "base_url": {"type": "string", "default": "https://example.test"},
+                "username": {"type": "string"},
+            },
+            "required": ["api_key", "base_url", "username"],
+        }
+    }
+    row = {"provider_id": "needskeys", "staged_manifest": manifest, "config": {}}
+    monkeypatch.setattr(service, "_settings_section_supplies", lambda provider_id, field: False)
+    assert service.missing_required_fields(row) == ["api_key", "username"]
+
+    monkeypatch.setattr(service, "_settings_section_supplies", lambda provider_id, field: field == "username")
+    assert service.missing_required_fields(row) == ["api_key"]
+
+    assert service.missing_required_fields({"provider_id": "x", "manifest": {"config_schema": {}}}) == []
+
+
 def test_stage_install_local_repairs_a_malformed_persisted_path_set(
         tmp_path, monkeypatch, isolated_plugin_registry):
     """A persisted plugin_secret_paths that is not a list survives a boot
@@ -3528,7 +3746,10 @@ def test_get_providers_auth_includes_active_provider_hub_config(tmp_path, monkey
     assert get_providers_auth()["examplehub"]["region"] == "eu"
 
 
-def test_provider_hub_connection_test_runs_worker_health(tmp_path, monkeypatch):
+@pytest.mark.parametrize("release_data", [False, True])
+def test_provider_hub_connection_test_runs_worker_health(tmp_path, monkeypatch, release_data):
+    from plugin_platform_helpers import provider_manifest_v2
+    from provider_hub import datadir, service
     from provider_hub.state import load_state, save_state
 
     requests = []
@@ -3541,20 +3762,26 @@ def test_provider_hub_connection_test_runs_worker_health(tmp_path, monkeypatch):
 
         def request(self, op, payload=None, timeout=30):
             requests.append((op, payload, timeout, self.cwd, self.env))
+            if release_data:
+                copied = Path(self.env["BAZARR_PLUGIN_DATA_DIR"])
+                assert copied != data
+                assert (copied / "settings").read_text() == "installed"
+                (copied / "settings").write_text("connection check")
             return type("Result", (), {"payload": {"initialized": True}, "events": []})()
 
         def stop(self):
             requests.append(("stop", None, None, self.cwd, self.env))
 
-    bundle_path = tmp_path / "bundle"
-    bundle_path.mkdir()
-    python_path = tmp_path / "venv" / "bin" / "python"
+    bundle_path = tmp_path / "provider_hub" / "bundles" / "p" / "1.0.0" / "c"
+    bundle_path.mkdir(parents=True)
+    python_path = tmp_path / "provider_hub" / "envs" / "p" / "1.0.0" / "fp" / "bin" / "python"
     python_path.parent.mkdir(parents=True)
     python_path.write_text("", encoding="utf-8")
 
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "provider_hub" / "state.json"))
     monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda _manifest, _path: None)
     monkeypatch.setattr("provider_hub.service.ProviderWorkerClient", FakeWorkerClient)
+    monkeypatch.setattr(service, "_previous_workers_stopped", lambda **_: True)
 
     state = load_state()
     state["installations"] = {
@@ -3571,6 +3798,13 @@ def test_provider_hub_connection_test_runs_worker_health(tmp_path, monkeypatch):
             "last_error": "old failure",
         }
     }
+    if release_data:
+        row = state["installations"]["examplehub"]
+        row["manifest"] = provider_manifest_v2(permissions=["data_dir"])
+        row["active_data_key"] = "a" * 32
+        data = datadir.release_path(tmp_path / "provider_hub", "examplehub", row["active_data_key"])
+        data.mkdir(parents=True)
+        (data / "settings").write_text("installed")
     save_state(state)
 
     from provider_hub.service import test_provider_connection
@@ -3581,9 +3815,13 @@ def test_provider_hub_connection_test_runs_worker_health(tmp_path, monkeypatch):
     assert result["status"] == "ready"
     assert result["message"] == "Worker health check passed"
     assert requests[0][0] == "health"
-    assert requests[0][2] == 10
+    assert 0 < requests[0][2] <= service.PROBE_TIMEOUT
     assert str(requests[0][3]) == str(bundle_path)
-    assert json.loads(requests[0][4]["BAZARR_PROVIDER_HUB_MANIFEST"])["provider_id"] == "examplehub"
+    manifest = json.loads(requests[0][4]["BAZARR_PROVIDER_HUB_MANIFEST"])
+    assert manifest.get("provider_id", manifest.get("id")) == "examplehub"
+    if release_data:
+        assert (data / "settings").read_text() == "installed"
+        assert not Path(requests[0][4]["BAZARR_PLUGIN_DATA_DIR"]).exists()
     assert load_state()["installations"]["examplehub"]["last_error"] is None
 
 
@@ -3603,14 +3841,14 @@ def test_provider_hub_connection_test_ignores_runtime_pycache(tmp_path, monkeypa
             return None
 
     provider_content = b"class ExampleProvider: pass\n"
-    bundle_path = tmp_path / "bundle"
-    bundle_path.mkdir()
+    bundle_path = tmp_path / "provider_hub" / "bundles" / "p" / "1.0.0" / "c"
+    bundle_path.mkdir(parents=True)
     (bundle_path / "provider.py").write_bytes(provider_content)
     pycache_path = bundle_path / "__pycache__"
     pycache_path.mkdir()
     (pycache_path / "provider.cpython-314.pyc").write_bytes(b"runtime bytecode")
 
-    python_path = tmp_path / "venv" / "bin" / "python"
+    python_path = tmp_path / "provider_hub" / "envs" / "p" / "1.0.0" / "fp" / "bin" / "python"
     python_path.parent.mkdir(parents=True)
     python_path.write_text("", encoding="utf-8")
 
@@ -3873,6 +4111,27 @@ def test_list_catalog_auto_refreshes_unchecked_sources(tmp_path, monkeypatch):
     assert catalog["entries"][0]["trusted"] is True
 
 
+def test_subtitle_hub_catalog_lists_only_subtitle_entries(tmp_path, monkeypatch):
+    from flask import Flask
+    from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, load_state, save_state
+
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+    state = load_state()
+    # A checked official source is not refreshed over the network by the listing.
+    state["catalog_sources"][OFFICIAL_CATALOG_SOURCE_ID]["last_checked_at"] = _OLD_CHECK
+    state["catalog_entries"].update(_entry(OFFICIAL_CATALOG_SOURCE_ID, _manifest(provider_id="subtitlehub")))
+    state["catalog_entries"].update(
+        _entry(OFFICIAL_CATALOG_SOURCE_ID, _manifest(provider_id="otherhub", kind="other_kind", schema_version=2)))
+    save_state(state)
+
+    import api.provider_hub.provider_hub as hub_api
+    app = Flask(__name__)
+    with app.test_request_context("/api/provider-hub/catalog"):
+        catalog = hub_api.ProviderHubCatalog.get.__wrapped__(hub_api.ProviderHubCatalog())
+
+    assert [entry["provider_id"] for entry in catalog["entries"]] == ["subtitlehub"]
+
+
 def test_custom_catalog_source_rejects_non_github_url(tmp_path, monkeypatch):
     from provider_hub.service import CatalogSourceError, add_catalog_source
 
@@ -3916,6 +4175,90 @@ def test_catalog_refresh_fetches_github_catalog_entries(tmp_path, monkeypatch):
         30,
     ) in calls
     assert catalog["entries"][0]["manifest"]["source"]["commit"] == "d" * 40
+
+
+def test_catalog_refresh_refuses_a_schema_2_entry_in_the_providers_list(tmp_path, monkeypatch):
+    from provider_hub.service import (
+        PLUGIN_IN_PROVIDERS_LIST_REASON, add_catalog_source, list_catalog, list_jobs, refresh_catalog)
+
+    manifest = provider_manifest_v2("modernhub")
+
+    def fake_get(url, timeout, **_kwargs):
+        if url.endswith("/info/refs?service=git-upload-pack"):
+            return _AdvertisementResponse(_git_advertisement([("d" * 40, "refs/heads/main")]))
+        if "LavX/bazarr-provider-catalog" in url:
+            return _FakeResponse({"providers": []})
+        return _FakeResponse({"providers": [{"manifest": manifest}]})
+
+    monkeypatch.setattr("provider_hub.service.requests.get", fake_get)
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"catalog_sources": {}, "installations": {}, "jobs": []}), encoding="utf-8")
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
+
+    add_catalog_source("community", "https://github.com/example/providers/blob/main/catalog.json")
+    result = refresh_catalog()
+
+    assert result["entries"] == 0
+    assert list_catalog()["entries"] == []
+    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
+    assert [record["reason"] for record in rejected] == [PLUGIN_IN_PROVIDERS_LIST_REASON]
+
+
+def test_catalog_refresh_skips_an_entry_whose_manifest_declares_no_id(tmp_path, monkeypatch):
+    from provider_hub.service import add_catalog_source, list_jobs, refresh_catalog
+    from provider_hub.state import load_state
+
+    # The wrapper names an id that its manifest does not declare, so nothing is stored.
+    # The entry sits in the plugins list, where a schema 2 manifest is read, so the
+    # missing id is the only reason it can be refused.
+    manifest = provider_manifest_v2("wrapperhub")
+    manifest.pop("id")
+    item = {"provider_id": "wrapperhub", "version": "1.0.0", "manifest": manifest}
+
+    def fake_get(url, timeout, **_kwargs):
+        if url.endswith("/info/refs?service=git-upload-pack"):
+            return _AdvertisementResponse(_git_advertisement([("d" * 40, "refs/heads/main")]))
+        if "LavX/bazarr-provider-catalog" in url:
+            return _FakeResponse({"providers": []})
+        return _FakeResponse({"providers": [], "plugins": [item]})
+
+    monkeypatch.setattr("provider_hub.service.requests.get", fake_get)
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"catalog_sources": {}, "installations": {}, "jobs": []}), encoding="utf-8")
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
+
+    add_catalog_source("community", "https://github.com/example/providers/blob/main/catalog.json")
+    refresh_catalog()
+
+    assert load_state()["catalog_entries"] == {}
+    assert [record["reason"] for record in list_jobs()[-1]["details"]["rejected_plugins"]] == ["id must be a non-empty string"]
+
+
+def test_a_schema_1_catalog_entry_without_a_provider_id_is_not_listed(tmp_path, monkeypatch):
+    from provider_hub.service import add_catalog_source, refresh_catalog
+    from provider_hub.state import load_state
+
+    # The wrapper names an id that its manifest does not declare, so nothing is stored.
+    manifest = _manifest(provider_id="wrapperhub")
+    manifest.pop("provider_id")
+    entry = {"provider_id": "wrapperhub", "version": "1.0.0", "manifest": manifest}
+
+    def fake_get(url, timeout, **_kwargs):
+        if url.endswith("/info/refs?service=git-upload-pack"):
+            return _AdvertisementResponse(_git_advertisement([("d" * 40, "refs/heads/main")]))
+        if "LavX/bazarr-provider-catalog" in url:
+            return _FakeResponse({"providers": []})
+        return _FakeResponse({"providers": [entry]})
+
+    monkeypatch.setattr("provider_hub.service.requests.get", fake_get)
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"catalog_sources": {}, "installations": {}, "jobs": []}), encoding="utf-8")
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
+
+    add_catalog_source("community", "https://github.com/example/providers/blob/main/catalog.json")
+    refresh_catalog()
+
+    assert load_state()["catalog_entries"] == {}
 
 
 def test_catalog_refresh_prunes_stale_entries_for_successful_source(tmp_path, monkeypatch):
@@ -3965,6 +4308,572 @@ def test_catalog_refresh_prunes_stale_entries_for_successful_source(tmp_path, mo
     provider_ids = {entry["provider_id"] for entry in list_catalog()["entries"]}
     assert "freshhub" in provider_ids
     assert "stalehub" not in provider_ids
+
+
+OFFICIAL_NAME = "Official Bazarr Provider Catalog"
+
+
+def _serve_signed_catalog(monkeypatch, catalog):
+    """Serve ``catalog`` as the official source's signed catalog, the only place a new kind can come from."""
+    from signed_feed_helpers import SignedWorld
+
+    world = SignedWorld(monkeypatch)
+    world.publish(providers=[item["manifest"] for item in catalog.get("providers", [])],
+                  plugins=[item["manifest"] for item in catalog.get("plugins", [])])
+    return world
+
+
+def _serve_community_catalog(monkeypatch, catalog):
+    """Serve ``catalog`` from the community source. The official source lists nothing."""
+
+    def fake_get(url, timeout, **_kwargs):
+        if url.endswith("/info/refs?service=git-upload-pack"):
+            return _AdvertisementResponse(_git_advertisement([("d" * 40, "refs/heads/main")]))
+        if "LavX/bazarr-provider-catalog" in url:
+            return _FakeResponse({"providers": []})
+        return _FakeResponse(catalog)
+
+    monkeypatch.setattr("provider_hub.service.requests.get", fake_get)
+
+
+def test_catalog_refresh_reads_the_plugins_list(tmp_path, monkeypatch, service_kind):
+    from provider_hub.service import list_catalog, refresh_catalog
+    from provider_hub.state import load_state
+
+    _serve_signed_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [{"manifest": service_manifest("pluginhub")}],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    refresh_catalog()
+
+    assert list(load_state()["catalog_entries"]) == [OFFICIAL_NAME + ":plugins:pluginhub:1.0.0"]
+    [entry] = list_catalog()["entries"]
+    assert (entry["provider_id"], entry["catalog_list"], entry["manifest"]["kind"]) == (
+        "pluginhub", "plugins", "test_service")
+
+
+def test_catalog_refresh_rejects_a_plugin_whose_kind_is_not_defined(tmp_path, monkeypatch):
+    from provider_hub.service import PLUGIN_KIND_UNKNOWN_REASON, add_catalog_source, list_jobs, refresh_catalog
+    from provider_hub.state import load_state
+
+    _serve_community_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [{"manifest": service_manifest(
+            "unknownhub", kind="unknown_kind", kind_api="bazarr.unknown_kind.v1")}],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    add_catalog_source("community", "https://github.com/example/providers/blob/main/catalog.json")
+    refresh_catalog()
+
+    assert load_state()["catalog_entries"] == {}
+    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
+    assert [record["reason"] for record in rejected] == [PLUGIN_KIND_UNKNOWN_REASON]
+
+
+def test_catalog_refresh_rejects_a_plugin_its_kind_refuses(tmp_path, monkeypatch, service_kind):
+    from provider_hub.service import PLUGIN_KIND_REFUSED_REASON, list_jobs, refresh_catalog
+    from provider_hub.state import load_state
+
+    _serve_signed_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [{"manifest": service_manifest("emptyhub", files={})}],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    refresh_catalog()
+
+    assert load_state()["catalog_entries"] == {}
+    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
+    assert [record["reason"] for record in rejected] == [PLUGIN_KIND_REFUSED_REASON]
+
+
+def test_catalog_refresh_rejects_a_plugin_whose_kind_mismatches_its_kind_api(tmp_path, monkeypatch, service_kind):
+    from provider_hub.service import PLUGIN_KIND_MISMATCH_REASON, add_catalog_source, list_jobs, refresh_catalog
+    from provider_hub.state import load_state
+
+    _serve_community_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [{"manifest": service_manifest("mismatchhub", kind_api="bazarr.subtitle_provider.v1")}],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    add_catalog_source("community", "https://github.com/example/providers/blob/main/catalog.json")
+    refresh_catalog()
+
+    assert load_state()["catalog_entries"] == {}
+    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
+    assert [record["reason"] for record in rejected] == [PLUGIN_KIND_MISMATCH_REASON]
+
+
+def test_catalog_refresh_skips_a_non_schema_2_plugins_entry(tmp_path, monkeypatch):
+    from provider_hub.service import add_catalog_source, list_jobs, refresh_catalog
+    from provider_hub.state import load_state
+
+    _serve_community_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [{"manifest": _manifest(provider_id="oldhub")}],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    add_catalog_source("community", "https://github.com/example/providers/blob/main/catalog.json")
+    refresh_catalog()
+
+    assert load_state()["catalog_entries"] == {}
+    assert list_jobs()[-1]["details"]["rejected_plugins"] == []
+
+
+def test_catalog_refresh_rejects_an_id_claimed_by_two_kinds_across_lists(tmp_path, monkeypatch, service_kind):
+    from provider_hub.service import PLUGIN_KIND_CONFLICT_REASON, list_jobs, refresh_catalog
+    from provider_hub.state import load_state
+
+    _serve_signed_catalog(monkeypatch, {
+        "providers": [{"manifest": _manifest(provider_id="crosshub")}],
+        "plugins": [{"manifest": service_manifest("crosshub")}],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    refresh_catalog()
+
+    # The providers copy stays, because released hosts read only that list.
+    assert list(load_state()["catalog_entries"]) == [OFFICIAL_NAME + ":providers:crosshub:1.0.0"]
+    assert list_jobs()[-1]["details"]["rejected_plugins"] == [{
+        "source": OFFICIAL_NAME,
+        "provider_id": "crosshub",
+        "version": "1.0.0",
+        "reason": PLUGIN_KIND_CONFLICT_REASON,
+    }]
+
+
+def test_catalog_refresh_keeps_the_same_id_and_kind_in_both_lists(tmp_path, monkeypatch):
+    from provider_hub.service import add_catalog_source, list_catalog, refresh_catalog
+    from provider_hub.state import load_state
+
+    _serve_community_catalog(monkeypatch, {
+        "providers": [{"manifest": _manifest(provider_id="movedhub")}],
+        "plugins": [{"manifest": provider_manifest_v2("movedhub")}],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    add_catalog_source("community", "https://github.com/example/providers/blob/main/catalog.json")
+    refresh_catalog()
+
+    assert set(load_state()["catalog_entries"]) == {
+        "community:providers:movedhub:1.0.0",
+        "community:plugins:movedhub:1.0.0",
+    }
+    assert sorted(entry["catalog_list"] for entry in list_catalog()["entries"]) == ["plugins", "providers"]
+
+
+def test_catalog_refresh_rejects_a_repeated_version_within_a_list(tmp_path, monkeypatch, service_kind):
+    from provider_hub.service import (
+        PLUGIN_VERSION_REPEATED_REASON, list_jobs, refresh_catalog)
+    from provider_hub.state import load_state
+
+    _serve_signed_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [
+            {"manifest": service_manifest("repeathub")},
+            {"manifest": service_manifest("repeathub")},
+            {"manifest": service_manifest("repeathub", "2.0.0")},
+        ],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    refresh_catalog()
+
+    assert list(load_state()["catalog_entries"]) == [OFFICIAL_NAME + ":plugins:repeathub:2.0.0"]
+    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
+    assert [record["reason"] for record in rejected] == [PLUGIN_VERSION_REPEATED_REASON] * 2
+
+
+def test_catalog_refresh_rejects_an_id_claimed_by_two_kinds_within_the_plugins_list(
+        tmp_path, monkeypatch, service_kind):
+    from provider_hub.service import PLUGIN_KIND_CONFLICT_REASON, list_jobs, refresh_catalog
+    from provider_hub.state import load_state
+
+    _serve_signed_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [
+            {"manifest": service_manifest("splithub")},
+            {"manifest": provider_manifest_v2("splithub")},
+        ],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    refresh_catalog()
+
+    assert load_state()["catalog_entries"] == {}
+    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
+    assert [record["reason"] for record in rejected] == [PLUGIN_KIND_CONFLICT_REASON] * 2
+
+
+def test_catalog_refresh_reads_plugins_when_stored_entries_predate_catalog_list(tmp_path, monkeypatch, service_kind):
+    from provider_hub.service import refresh_catalog
+    from provider_hub.state import load_state
+
+    stored = {"official:examplehub:1.0.0": {
+        "source": "official", "source_name": "official", "provider_id": "examplehub",
+        "name": "Example Hub Provider", "version": "1.0.0", "trusted": True, "manifest": _manifest(),
+    }}
+    official = {"official": {"id": "official", "resolved_commit": "d" * 40, "trusted": True,
+                             "catalog_signature": "verified", "catalog_channel": "main"}}
+    _hub_state(tmp_path, monkeypatch, sources=official, entries=stored)
+    _serve_signed_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [{"manifest": service_manifest("pluginhub")}],
+    })
+
+    refresh_catalog(source_ids={"official"})
+
+    assert list(load_state()["catalog_entries"]) == [OFFICIAL_NAME + ":plugins:pluginhub:1.0.0"]
+
+
+def test_catalog_refresh_records_an_unreadable_plugin_and_keeps_its_sibling(tmp_path, monkeypatch, service_kind):
+    from provider_hub.service import list_jobs, refresh_catalog
+    from provider_hub.state import load_state
+
+    unreadable = service_manifest("unreadhub", settings_version=1, settings={
+        "fields": [{"key": "token", "type": "not_a_setting_type"}],
+    })
+    _serve_signed_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [{"manifest": unreadable}, {"manifest": service_manifest("siblinghub")}],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    refresh_catalog()
+
+    assert list(load_state()["catalog_entries"]) == [OFFICIAL_NAME + ":plugins:siblinghub:1.0.0"]
+    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
+    assert [record["reason"] for record in rejected] == ["settings field token has an unsupported type"]
+
+
+def test_catalog_refresh_records_a_crashing_parser_as_unreadable_and_keeps_its_sibling(
+        tmp_path, monkeypatch, service_kind):
+    from provider_hub.plugin_manifest import parse_plugin_manifest
+    from provider_hub.service import (
+        PLUGIN_MANIFEST_UNREADABLE_REASON, list_jobs, refresh_catalog)
+    from provider_hub.state import load_state
+
+    def crashing_parse(manifest):
+        if manifest["id"] == "crashhub":
+            raise RuntimeError("the parser crashed")
+        return parse_plugin_manifest(manifest)
+
+    monkeypatch.setattr("provider_hub.service.parse_plugin_manifest", crashing_parse)
+    _serve_signed_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [{"manifest": service_manifest("crashhub")}, {"manifest": service_manifest("siblinghub")}],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    refresh_catalog()
+
+    assert list(load_state()["catalog_entries"]) == [OFFICIAL_NAME + ":plugins:siblinghub:1.0.0"]
+    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
+    assert [record["reason"] for record in rejected] == [PLUGIN_MANIFEST_UNREADABLE_REASON]
+
+
+def test_catalog_refresh_records_the_refusal_of_a_plugin_the_host_cannot_run(tmp_path, monkeypatch, service_kind):
+    from provider_hub.service import list_jobs, refresh_catalog
+    from provider_hub.state import load_state
+
+    daemon_plugin = service_manifest("daemonhub", runtime={"artifact": "python", "process": "daemon"})
+    _serve_signed_catalog(monkeypatch, {"providers": [], "plugins": [{"manifest": daemon_plugin}]})
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    refresh_catalog()
+
+    assert load_state()["catalog_entries"] == {}
+    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
+    assert [record["reason"] for record in rejected] == ["runtime python run as daemon is not a supported combination"]
+
+
+def test_catalog_refresh_caps_the_recorded_text_of_a_refused_plugin_manifest(
+        tmp_path, monkeypatch, service_kind):
+    from provider_hub.manifest import ManifestValidationError
+    from provider_hub.plugin_manifest import parse_plugin_manifest
+    from provider_hub.service import list_jobs, refresh_catalog
+    from provider_hub.state import load_state
+    from secret_store.scrub import scrub_text
+
+    message = "settings field token has an unsupported type, which this Bazarr+ does not read. " * 4
+
+    def refusing_parse(manifest):
+        if manifest["id"] == "longhub":
+            raise ManifestValidationError(message)
+        return parse_plugin_manifest(manifest)
+
+    monkeypatch.setattr("provider_hub.service.parse_plugin_manifest", refusing_parse)
+    _serve_signed_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [{"manifest": service_manifest("longhub")}, {"manifest": service_manifest("siblinghub")}],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    refresh_catalog()
+
+    assert list(load_state()["catalog_entries"]) == [OFFICIAL_NAME + ":plugins:siblinghub:1.0.0"]
+    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
+    assert len(rejected) == 1
+    assert len(rejected[0]["reason"]) <= 200
+    assert rejected[0]["reason"] == scrub_text(message)[:200]
+
+
+def test_catalog_refresh_masks_a_credential_that_straddles_the_cap_in_a_refusal(
+        tmp_path, monkeypatch, service_kind):
+    from provider_hub.manifest import ManifestValidationError
+    from provider_hub.plugin_manifest import parse_plugin_manifest
+    from provider_hub.service import list_jobs, refresh_catalog
+
+    token, message = _message_with_a_token_across_the_cap()
+
+    def refusing_parse(manifest):
+        if manifest["id"] == "leakyhub":
+            raise ManifestValidationError(message)
+        return parse_plugin_manifest(manifest)
+
+    monkeypatch.setattr("provider_hub.service.parse_plugin_manifest", refusing_parse)
+    _serve_signed_catalog(monkeypatch, {
+        "providers": [],
+        "plugins": [{"manifest": service_manifest("leakyhub")}],
+    })
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    refresh_catalog()
+
+    reason = list_jobs()[-1]["details"]["rejected_plugins"][0]["reason"]
+    assert len(reason) <= 200
+    assert token[:4] not in reason
+    assert reason.startswith("x" * 188 + " Bearer ")
+
+
+def test_a_catalog_source_error_is_masked_and_capped_where_it_is_stored(tmp_path, monkeypatch):
+    from provider_hub.service import refresh_catalog
+    from provider_hub.state import load_state
+
+    token, message = _message_with_a_token_across_the_cap()
+
+    def failing_fetch(*_args, **_kwargs):
+        raise ValueError(message)
+
+    monkeypatch.setattr("provider_hub.service._fetch_github_catalog", failing_fetch)
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    refresh_catalog(source_ids={"official"})
+
+    last_error = load_state()["catalog_sources"]["official"]["last_error"]
+    assert len(last_error) <= 200
+    assert token[:4] not in last_error
+    assert last_error.startswith("x" * 188 + " Bearer ")
+
+
+def test_a_failed_worker_health_check_masks_and_caps_the_stored_error(tmp_path, monkeypatch):
+    from provider_hub.service import test_provider_connection
+    from provider_hub.state import load_state, save_state
+
+    token, message = _message_with_a_token_across_the_cap()
+
+    class FailingWorkerClient:
+        def __init__(self, command, cwd=None, env=None):
+            pass
+
+        def request(self, op, payload=None, timeout=30):
+            raise RuntimeError(message)
+
+        def stop(self):
+            return None
+
+    bundle_path = tmp_path / "provider_hub" / "bundles" / "p" / "1.0.0" / "c"
+    bundle_path.mkdir(parents=True)
+    python_path = tmp_path / "provider_hub" / "envs" / "p" / "1.0.0" / "fp" / "bin" / "python"
+    python_path.parent.mkdir(parents=True)
+    python_path.write_text("", encoding="utf-8")
+
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "provider_hub" / "state.json"))
+    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda _manifest, _path: None)
+    monkeypatch.setattr("provider_hub.service.ProviderWorkerClient", FailingWorkerClient)
+
+    state = load_state()
+    state["installations"] = {
+        "examplehub": {
+            "provider_id": "examplehub",
+            "name": "Example Hub Provider",
+            "active_version": "1.0.0",
+            "active_path": str(bundle_path),
+            "python_path": str(python_path),
+            "state": "active",
+            "pending_restart": False,
+            "manifest": _manifest(dependencies={"requirements": []}),
+            "config": {},
+        }
+    }
+    save_state(state)
+
+    test_provider_connection("examplehub")
+
+    last_error = load_state()["installations"]["examplehub"]["last_error"]
+    assert len(last_error) <= 200
+    assert token[:4] not in last_error
+    assert last_error.startswith("x" * 188 + " Bearer ")
+
+
+@pytest.mark.parametrize("active_version", [None, "1.0.0"])
+def test_a_failed_install_caps_the_recorded_error_text(active_version):
+    from types import SimpleNamespace
+
+    from provider_hub.service import _failed_installation
+    from secret_store.scrub import scrub_text
+
+    message = "the worker stopped before it answered the check, so the install was not kept. " * 4
+    validated = SimpleNamespace(provider_id="examplehub", kind="subtitle_provider", name="Example Hub", raw={})
+    existing = {"active_version": active_version, "provider_id": "examplehub"}
+
+    installation = _failed_installation(validated, existing, RuntimeError(message), True)
+
+    assert len(installation["last_error"]) == 200
+    assert installation["last_error"] == scrub_text(message)[:200]
+
+
+def test_an_id_the_official_plugins_list_publishes_is_reserved_from_community_sources(
+        tmp_path, monkeypatch, service_kind):
+    from provider_hub.service import RESERVED_ID_REASON, add_catalog_source, list_catalog, refresh_catalog
+    from provider_hub.state import load_state
+
+    from signed_feed_helpers import SignedWorld
+
+    official_plugin = service_manifest("reservedsvc")
+    community_provider = _manifest(provider_id="reservedsvc")
+
+    # Only a verified catalog carries a plugins list, so the official one is signed.
+    world = SignedWorld(monkeypatch)
+    world.publish(plugins=[official_plugin])
+
+    def community(url, timeout):
+        if url.endswith("/info/refs?service=git-upload-pack"):
+            return _AdvertisementResponse(_git_advertisement([("d" * 40, "refs/heads/main")]))
+        return _FakeResponse({"providers": [{"manifest": community_provider}]})
+
+    world.community = community
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+
+    add_catalog_source("community", "https://github.com/example/providers/blob/main/catalog.json")
+    refresh_catalog()
+
+    assert load_state()["catalog_sources"]["official"]["provider_ids"] == ["reservedsvc"]
+    blocked = {entry["source"]: entry.get("blocked_reason") for entry in list_catalog()["entries"]}
+    assert blocked == {"official": None, "community": RESERVED_ID_REASON}
+
+
+def _plugin_entry(source, manifest):
+    key = f"{source}:plugins:{manifest['id']}:{manifest['version']}"
+    return {key: {"source": source, "source_name": source, "provider_id": manifest["id"],
+                  "name": manifest["name"], "version": manifest["version"], "trusted": False,
+                  "manifest": manifest, "catalog_list": "plugins"}}
+
+
+ARCHIVE_WORKER_REASON = "needs the archive worker runtime, which this Bazarr+ does not provide"
+
+
+def test_the_catalog_lists_a_plugin_this_host_cannot_run_with_the_reason(tmp_path, monkeypatch):
+    from provider_hub import service
+
+    archive = provider_manifest_v2("archivehub", **archive_runtime())
+    _hub_state(tmp_path, monkeypatch, sources=_community_source("community"),
+               entries=_plugin_entry("community", archive))
+
+    [entry] = [entry for entry in service.list_catalog()["entries"] if entry["source"] == "community"]
+    assert entry["blocked_reason"] == ARCHIVE_WORKER_REASON
+
+
+def test_an_install_refuses_a_catalog_plugin_this_host_cannot_run(tmp_path, monkeypatch):
+    from provider_hub import service
+
+    archive = provider_manifest_v2("archivehub", **archive_runtime())
+    _hub_state(tmp_path, monkeypatch, sources=_community_source("community"),
+               entries=_plugin_entry("community", archive))
+
+    with pytest.raises(service.ProviderHubInstallError, match="needs the archive worker runtime"):
+        service.install_catalog_entry("community", "archivehub", "1.0.0")
+
+
+def test_a_local_package_for_a_runtime_the_host_lacks_is_refused(tmp_path, monkeypatch):
+    from provider_hub import service
+
+    _hub_state(tmp_path, monkeypatch)
+    archive = provider_manifest_v2("localarchive", **archive_runtime())
+    package = _provider_zip(archive, {"provider.py": b"class ExampleProvider: pass\n"}, prefix="localarchive/")
+
+    with pytest.raises(service.ProviderHubInstallError, match="needs the archive worker runtime"):
+        service.stage_install_local(package)
+
+
+@pytest.mark.parametrize("newer_fields,reason", [
+    ({"min_host_version": "2.8.0"}, "needs Bazarr+ 2.8.0 or later"),
+    (archive_runtime(), ARCHIVE_WORKER_REASON),
+])
+def test_a_newer_version_this_host_cannot_run_is_not_offered_and_says_why(
+        tmp_path, monkeypatch, newer_fields, reason):
+    from provider_hub.service import apply_update, check_updates
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.7.0")
+    newer = provider_manifest_v2("examplehub", version="1.1.0", **newer_fields)
+    installation = {"provider_id": "examplehub", "name": "Examplehub", "state": "active",
+                    "pending_restart": False, "active_version": "1.0.0", "source_bound": True,
+                    "source_id": "community", "manifest": provider_manifest_v2("examplehub")}
+    _hub_state(tmp_path, monkeypatch, sources=_community_source("community"),
+               entries=_plugin_entry("community", newer), installations={"examplehub": installation})
+
+    job = check_updates()
+    assert job["details"]["updates_available"] == 0
+    assert reason in job["message"]
+    assert apply_update("examplehub")["last_error"] == reason
+
+
+@pytest.mark.parametrize("newer_fields,reason", [
+    ({"min_host_version": "2.8.0"}, "needs Bazarr+ 2.8.0 or later"),
+    (archive_runtime(), ARCHIVE_WORKER_REASON),
+])
+def test_a_compatible_update_is_offered_beside_a_newer_version_this_host_cannot_run(
+        tmp_path, monkeypatch, newer_fields, reason):
+    from provider_hub.service import check_updates
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.7.0")
+    middle = provider_manifest_v2("examplehub", version="1.0.1")
+    newer = provider_manifest_v2("examplehub", version="1.1.0", **newer_fields)
+    installation = {"provider_id": "examplehub", "name": "Examplehub", "state": "active",
+                    "pending_restart": False, "active_version": "1.0.0", "source_bound": True,
+                    "source_id": "community", "manifest": provider_manifest_v2("examplehub")}
+    entries = {**_plugin_entry("community", middle), **_plugin_entry("community", newer)}
+    _hub_state(tmp_path, monkeypatch, sources=_community_source("community"),
+               entries=entries, installations={"examplehub": installation})
+
+    job = check_updates()
+    assert job["details"]["updates_available"] == 1
+    assert job["details"]["providers"] == ["Examplehub: 1.0.0 -> 1.0.1"]
+    assert f"newer version not offered for Examplehub: {reason}" in job["message"]
+
+
+def test_a_refused_version_below_the_offered_update_is_not_named(tmp_path, monkeypatch):
+    from provider_hub.service import check_updates
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.7.0")
+    refused = provider_manifest_v2("examplehub", version="1.0.1", min_host_version="2.8.0")
+    compatible = provider_manifest_v2("examplehub", version="1.1.0")
+    installation = {"provider_id": "examplehub", "name": "Examplehub", "state": "active",
+                    "pending_restart": False, "active_version": "1.0.0", "source_bound": True,
+                    "source_id": "community", "manifest": provider_manifest_v2("examplehub")}
+    entries = {**_plugin_entry("community", refused), **_plugin_entry("community", compatible)}
+    _hub_state(tmp_path, monkeypatch, sources=_community_source("community"),
+               entries=entries, installations={"examplehub": installation})
+
+    job = check_updates()
+    assert job["details"]["updates_available"] == 1
+    assert job["details"]["providers"] == ["Examplehub: 1.0.0 -> 1.1.0"]
+    assert "not offered" not in job["message"]
 
 
 def test_stage_install_fetches_bundle_builds_env_and_records_staged_paths(tmp_path, monkeypatch):
@@ -4035,6 +4944,42 @@ def test_stage_install_fetches_bundle_builds_env_and_records_staged_paths(tmp_pa
     stored = load_state()["installations"]["examplehub"]
     assert stored["staged_path"] == str(bundle_path)
     assert stored["staged_python_path"] == str(python_path)
+    # The environment that passed the worker check is recorded for its dependency set.
+    from provider_hub.venv import environment_fingerprint
+    from provider_hub.manifest import validate_manifest
+    fingerprint = environment_fingerprint(validate_manifest(manifest, built_in_provider_ids=set()))
+    assert load_state()["plugin_envs"] == {fingerprint: {"path": str(python_path.parent.parent)}}
+
+
+def test_stage_install_does_not_record_an_environment_that_fails_the_worker_check(tmp_path, monkeypatch):
+    from provider_hub.service import ProviderHubInstallError, stage_install
+    from provider_hub.state import load_state
+
+    provider_content = b"class ExampleProvider: pass\n"
+    manifest = _manifest(file_payloads={"provider.py": provider_content}, dependencies={"requirements": []})
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "provider_hub" / "state.json"))
+
+    class FakeEnvironment:
+        def __init__(self, root):
+            self.root = Path(root)
+
+        def install(self, validated, timeout=None):
+            env_path = self.root / "shared_envs" / "fp"
+            (env_path / "bin").mkdir(parents=True, exist_ok=True)
+            (env_path / "bin" / "python").write_text("", encoding="utf-8")
+            return env_path
+
+    def failing_probe(manifest, bundle_path, python_path):
+        raise RuntimeError("worker would not start")
+
+    monkeypatch.setattr("provider_hub.service.requests.get", lambda url, timeout: _FakeResponse(content=provider_content))
+    monkeypatch.setattr("provider_hub.service.PluginEnvironment", FakeEnvironment)
+    monkeypatch.setattr("provider_hub.service._smoke_validate_worker", failing_probe)
+
+    with pytest.raises(ProviderHubInstallError):
+        stage_install(manifest)
+
+    assert load_state()["plugin_envs"] == {}
 
 
 def test_stage_install_fetches_bundle_from_manifest_source_path(tmp_path, monkeypatch):
@@ -4161,6 +5106,39 @@ def test_stage_install_trust_comes_from_catalog_entry_only(tmp_path, monkeypatch
     assert installation["trusted"] is False
 
 
+def test_catalog_binding_reads_a_schema_2_provider_id():
+    from provider_hub.service import _catalog_binding
+    from provider_hub.state import official_catalog_source
+
+    catalog_manifest = provider_manifest_v2(
+        "modernhub",
+        source={
+            "type": "github",
+            "repo": "owner/repo",
+            "ref": "main",
+            "commit": "e" * 40,
+            "catalog_url": "https://github.com/owner/repo/blob/main/catalog.json",
+            "trusted": True,
+        },
+    )
+    install_manifest = json.loads(json.dumps(catalog_manifest))
+    install_manifest["source"].pop("trusted")
+    state = {
+        "catalog_sources": {"official": official_catalog_source()},
+        "catalog_entries": {
+            "official:modernhub:1.0.0": {
+                "source": "official",
+                "provider_id": "modernhub",
+                "version": "1.0.0",
+                "trusted": True,
+                "manifest": catalog_manifest,
+            }
+        },
+    }
+
+    assert _catalog_binding(install_manifest, state) == ("official", True)
+
+
 def test_stage_install_rejects_untrusted_built_in_shadow(tmp_path, monkeypatch):
     from provider_hub.manifest import ManifestValidationError
     from provider_hub.service import stage_install
@@ -4235,7 +5213,8 @@ def test_stage_install_accepts_trusted_migrated_built_in_shadow(tmp_path, monkey
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", FakeEnvironment)
     monkeypatch.setattr("provider_hub.service.python_executable", lambda env_path: tmp_path / "python")
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
-    monkeypatch.setattr("provider_hub.service._set_bazarr_provider_enabled", lambda provider_id, enabled: True)
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+                        lambda provider_id, enabled: True)
 
     installation = stage_install(install_manifest)
 
@@ -4247,6 +5226,79 @@ def test_stage_install_accepts_trusted_migrated_built_in_shadow(tmp_path, monkey
     stored = load_state()["installations"]["gestdown"]
     assert stored["trusted"] is True
     assert stored["staged_manifest"] == install_manifest
+
+
+def test_stage_install_accepts_trusted_schema_2_built_in_shadow(tmp_path, monkeypatch):
+    from provider_hub.service import stage_install
+    from provider_hub.state import load_state, official_catalog_source
+
+    provider_content = b"class GestdownProvider: pass\n"
+    catalog_manifest = provider_manifest_v2(
+        "gestdown",
+        name="Gestdown",
+        file_payloads={"provider.py": provider_content},
+        dependencies={"requirements": []},
+        source={
+            "type": "github",
+            "repo": "owner/repo",
+            "ref": "main",
+            "commit": "e" * 40,
+            "catalog_url": "https://github.com/owner/repo/blob/main/catalog.json",
+            "trusted": True,
+        },
+    )
+    install_manifest = json.loads(json.dumps(catalog_manifest))
+    install_manifest["source"].pop("trusted")
+
+    state_file = tmp_path / "provider_hub" / "state.json"
+    state_file.parent.mkdir(parents=True)
+    state_file.write_text(
+        json.dumps(
+            {
+                "catalog_sources": {"official": official_catalog_source()},
+                "catalog_entries": {
+                    "official:gestdown:1.0.0": {
+                        "source": "official",
+                        "provider_id": "gestdown",
+                        "version": "1.0.0",
+                        "trusted": True,
+                        "manifest": catalog_manifest,
+                    }
+                },
+                "installations": {},
+                "jobs": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
+    monkeypatch.setattr("provider_hub.service._built_in_provider_ids", lambda: {"gestdown"})
+    monkeypatch.setattr("provider_hub.service._fetch_bundle", lambda manifest, deadline=None: tmp_path / "bundle")
+
+    class FakeEnvironment:
+        def __init__(self, root):
+            self.root = Path(root)
+
+        def install(self, validated, timeout=None):
+            return self.root / "envs" / validated.provider_id / validated.version / "test"
+
+    monkeypatch.setattr("provider_hub.service.PluginEnvironment", FakeEnvironment)
+    monkeypatch.setattr("provider_hub.service.python_executable", lambda env_path: tmp_path / "python")
+    monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+                        lambda provider_id, enabled: True)
+
+    installation = stage_install(install_manifest)
+
+    assert installation["provider_id"] == "gestdown"
+    assert installation["trusted"] is True
+    assert installation["state"] == "staged"
+    assert installation["pending_restart"] is True
+    assert installation["staged_version"] == "1.0.0"
+    stored = load_state()["installations"]["gestdown"]
+    assert stored["trusted"] is True
+    # validate_manifest fills provider_id into a schema 2 manifest, so the staged copy carries it.
+    assert stored["staged_manifest"] == {**install_manifest, "provider_id": "gestdown"}
 
 
 def test_stage_install_smoke_failure_records_failed_install(tmp_path, monkeypatch):
@@ -5129,7 +6181,8 @@ def test_remove_installation_records_uninstall_job(tmp_path, monkeypatch):
     assert job["state"] == "completed"
     assert job["target_id"] == "examplehub"
     assert job["from_version"] == "1.0.0"
-    assert "Staged removal" in job["message"]
+    # The provider kind stops a release while Bazarr+ runs, so the removal is finished without a restart.
+    assert "Removed plugin 'Example'" in job["message"]
 
 
 def test_stage_install_records_install_job_on_success(tmp_path, monkeypatch):
@@ -5242,8 +6295,7 @@ def test_list_providers_overlays_enabled_from_bazarr_enabled_providers(
     }
     save_state(state)
 
-    monkeypatch.setattr(
-        service, "_bazarr_enabled_providers", lambda: ["examplehub", "other"]
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: ["examplehub", "other"]
     )
 
     providers = service.list_providers()
@@ -5251,7 +6303,7 @@ def test_list_providers_overlays_enabled_from_bazarr_enabled_providers(
         p["provider_id"] == "examplehub" and p["enabled"] is True for p in providers
     )
 
-    monkeypatch.setattr(service, "_bazarr_enabled_providers", lambda: ["other"])
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: ["other"])
     providers = service.list_providers()
     assert any(
         p["provider_id"] == "examplehub" and p["enabled"] is False for p in providers
@@ -5276,9 +6328,7 @@ def test_update_provider_syncs_enabled_providers(tmp_path, monkeypatch):
     save_state(state)
 
     calls = []
-    monkeypatch.setattr(
-        service,
-        "_set_bazarr_provider_enabled",
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
         lambda pid, enabled: calls.append((pid, enabled)) or True,
     )
 
@@ -5305,9 +6355,7 @@ def test_remove_installation_clears_enabled_providers(tmp_path, monkeypatch):
     save_state(state)
 
     calls = []
-    monkeypatch.setattr(
-        service,
-        "_set_bazarr_provider_enabled",
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
         lambda pid, enabled: calls.append((pid, enabled)) or True,
     )
 
@@ -5655,7 +6703,8 @@ def test_autoinstall_stages_enabled_official_providers_not_yet_installed(tmp_pat
     )
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     monkeypatch.setattr(service, "refresh_catalog", lambda source_ids=None: None)
-    monkeypatch.setattr(service, "_bazarr_enabled_providers", lambda: ["subdl", "opensubtitlescom"])
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers",
+                        lambda: ["subdl", "opensubtitlescom"])
     staged = []
     monkeypatch.setattr(service, "stage_install", lambda manifest, install_timeout=None: staged.append(manifest["provider_id"]))
 
@@ -5679,7 +6728,7 @@ def test_autoinstall_is_idempotent_skips_existing_installs(tmp_path, monkeypatch
     )
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     monkeypatch.setattr(service, "refresh_catalog", lambda source_ids=None: None)
-    monkeypatch.setattr(service, "_bazarr_enabled_providers", lambda: ["subdl"])
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: ["subdl"])
     staged = []
     monkeypatch.setattr(service, "stage_install", lambda manifest, install_timeout=None: staged.append(manifest["provider_id"]))
 
@@ -5696,7 +6745,7 @@ def test_autoinstall_ignores_non_official_catalog_entries(tmp_path, monkeypatch)
     state_file = _catalog_state(tmp_path, entries={"thirdparty:subdl:1.0.0": third_party})
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     monkeypatch.setattr(service, "refresh_catalog", lambda source_ids=None: None)
-    monkeypatch.setattr(service, "_bazarr_enabled_providers", lambda: ["subdl"])
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: ["subdl"])
     staged = []
     monkeypatch.setattr(service, "stage_install", lambda manifest, install_timeout=None: staged.append(manifest["provider_id"]))
 
@@ -5713,7 +6762,7 @@ def test_autoinstall_swallows_stage_failures(tmp_path, monkeypatch):
     })
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     monkeypatch.setattr(service, "refresh_catalog", lambda source_ids=None: None)
-    monkeypatch.setattr(service, "_bazarr_enabled_providers", lambda: ["subdl", "gestdown"])
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: ["subdl", "gestdown"])
 
     calls = []
 
@@ -5732,7 +6781,7 @@ def test_autoinstall_swallows_stage_failures(tmp_path, monkeypatch):
 def test_autoinstall_kill_switch_returns_empty(monkeypatch):
     from provider_hub import service
     monkeypatch.setenv("BAZARR_DISABLE_PROVIDER_AUTOINSTALL", "1")
-    monkeypatch.setattr(service, "_bazarr_enabled_providers", lambda: ["subdl"])
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: ["subdl"])
     assert service.autoinstall_enabled_builtins() == []
 
 
@@ -5756,7 +6805,7 @@ def test_autoinstall_proceeds_when_catalog_refresh_fails(tmp_path, monkeypatch):
         raise RuntimeError("github unreachable")
 
     monkeypatch.setattr(service, "refresh_catalog", boom)
-    monkeypatch.setattr(service, "_bazarr_enabled_providers", lambda: ["subdl"])
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: ["subdl"])
     staged = []
     monkeypatch.setattr(service, "stage_install", lambda manifest, install_timeout=None: staged.append(manifest["provider_id"]))
 
@@ -5777,7 +6826,7 @@ def test_autoinstall_retries_failed_install_rows(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     monkeypatch.setattr(service, "refresh_catalog", lambda source_ids=None: None)
-    monkeypatch.setattr(service, "_bazarr_enabled_providers", lambda: ["subdl"])
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: ["subdl"])
     staged = []
     monkeypatch.setattr(service, "stage_install", lambda manifest, install_timeout=None: staged.append(manifest["provider_id"]))
 
@@ -5799,7 +6848,7 @@ def test_autoinstall_skips_refresh_when_nothing_to_install(tmp_path, monkeypatch
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     refresh_calls = []
     monkeypatch.setattr(service, "refresh_catalog", lambda source_ids=None: refresh_calls.append(source_ids))
-    monkeypatch.setattr(service, "_bazarr_enabled_providers", lambda: ["subdl"])
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: ["subdl"])
     monkeypatch.setattr(service, "stage_install", lambda manifest, install_timeout=None: (_ for _ in ()).throw(AssertionError("should not install")))
 
     assert service.autoinstall_enabled_builtins() == []
@@ -5814,7 +6863,7 @@ def test_autoinstall_refreshes_only_the_official_source(tmp_path, monkeypatch):
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     refresh_calls = []
     monkeypatch.setattr(service, "refresh_catalog", lambda source_ids=None: refresh_calls.append(source_ids))
-    monkeypatch.setattr(service, "_bazarr_enabled_providers", lambda: ["subdl"])
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: ["subdl"])
     monkeypatch.setattr(service, "stage_install", lambda manifest, install_timeout=None: None)
 
     service.autoinstall_enabled_builtins()
@@ -5827,7 +6876,7 @@ def test_autoinstall_bounds_each_install_with_remaining_budget(tmp_path, monkeyp
     state_file = _catalog_state(tmp_path, entries={"official:subdl:1.0.0": _official_entry("subdl")})
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     monkeypatch.setattr(service, "refresh_catalog", lambda source_ids=None: None)
-    monkeypatch.setattr(service, "_bazarr_enabled_providers", lambda: ["subdl"])
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: ["subdl"])
     captured = {}
 
     def capture(manifest, install_timeout=None):
@@ -6217,7 +7266,7 @@ def test_pool_drops_subtitles_whose_language_is_not_a_language_object(monkeypatc
         def list_subtitles(self, video, languages):
             return [bad, good]
 
-    monkeypatch.setitem(extensions.provider_registry.providers, "fakeguard", FakeGuardProvider)
+    monkeypatch.setitem(extensions.provider_registry, "fakeguard", FakeGuardProvider)
 
     pool = SZProviderPool(providers=["fakeguard"])
     pool.initialized_providers["fakeguard"] = FakeGuardProvider()
@@ -6228,6 +7277,364 @@ def test_pool_drops_subtitles_whose_language_is_not_a_language_object(monkeypatc
     out = pool.list_subtitles_provider("fakeguard", movie, {Language("eng")})
 
     assert out == [good]
+
+
+class _HiListingWorker:
+    """Answers every search with the same candidate and records each request."""
+
+    def __init__(self, candidate):
+        self.candidate = candidate
+        self.requests = []
+
+    def request(self, op, payload, timeout):
+        self.requests.append((op, payload, timeout))
+        return type("Result", (), {"payload": {"candidates": [self.candidate]}, "events": []})()
+
+    def stop(self):
+        return None
+
+
+def _hi_listing_candidate(**overrides):
+    from provider_hub.protocol import language_to_payload
+
+    candidate = {
+        "provider": "fake",
+        "id": "sub-1",
+        "language": language_to_payload(Language("eng")),
+        "provider_payload": {"provider": "fake", "schema": 1, "data": {"file_id": "sub-1"}},
+    }
+    candidate.update(overrides)
+    return candidate
+
+
+def _hi_listing_pool(monkeypatch, candidate, *, listed_languages=None, provider_id="hihub"):
+    from provider_hub.manifest import validate_manifest
+    from provider_hub.registry import _make_provider_class
+    from subliminal_patch import extensions
+    from subliminal_patch.core import SZProviderPool
+
+    worker = _HiListingWorker(candidate)
+    manifest = validate_manifest(_manifest(provider_id=provider_id, languages=["eng"]), built_in_provider_ids=set())
+    provider_class = _make_provider_class(manifest, worker_client=worker)
+    # Manifests cannot express a hearing-impaired variant, so a test that needs one lists it directly.
+    if listed_languages is not None:
+        provider_class.languages = listed_languages
+    monkeypatch.setitem(extensions.provider_registry, provider_id, provider_class)
+    pool = SZProviderPool(providers=[provider_id])
+    pool.initialized_providers[provider_id] = provider_class()
+    return pool, worker
+
+
+def test_hi_request_searches_base_language_on_hub_provider_without_hi_variant(monkeypatch):
+    from provider_hub.protocol import language_to_payload
+
+    pool, worker = _hi_listing_pool(monkeypatch, _hi_listing_candidate())
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+
+    out = pool.list_subtitles_provider("hihub", movie, {Language("eng", hi=True)})
+
+    assert [subtitle.id for subtitle in out] == ["fake:sub-1"]
+    assert worker.requests[0][1]["languages"] == [language_to_payload(Language("eng"))]
+
+
+def test_hi_request_is_sent_unchanged_when_hub_provider_lists_the_hi_variant(monkeypatch):
+    from provider_hub.protocol import language_to_payload
+
+    pool, worker = _hi_listing_pool(
+        monkeypatch, _hi_listing_candidate(), listed_languages={Language("eng"), Language("eng", hi=True)})
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+
+    out = pool.list_subtitles_provider("hihub", movie, {Language("eng", hi=True)})
+
+    assert [subtitle.id for subtitle in out] == ["fake:sub-1"]
+    assert worker.requests[0][1]["languages"] == [language_to_payload(Language("eng", hi=True))]
+
+
+def test_hi_request_stays_unsupported_for_native_provider_without_hi_variant(monkeypatch):
+    from subliminal_patch import extensions
+    from subliminal_patch.core import SZProviderPool
+
+    calls = []
+
+    class FakeNativeProvider(object):
+        languages = {Language("eng")}
+
+        @classmethod
+        def check(cls, video):
+            return True
+
+        def list_subtitles(self, video, languages):
+            calls.append(languages)
+            return []
+
+    monkeypatch.setitem(extensions.provider_registry, "fakenative", FakeNativeProvider)
+    pool = SZProviderPool(providers=["fakenative"])
+    pool.initialized_providers["fakenative"] = FakeNativeProvider()
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+
+    result = pool.list_subtitles_provider("fakenative", movie, {Language("eng", hi=True)}, detailed=True)
+
+    assert (result.status, result.reason) == ("skipped", "unsupported_language")
+    assert calls == []
+
+
+def test_worker_flagged_hearing_impaired_candidate_keeps_flag_from_base_language_search(monkeypatch):
+    from provider_hub.protocol import language_to_payload
+
+    pool, worker = _hi_listing_pool(monkeypatch, _hi_listing_candidate(hearing_impaired=True))
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+
+    out = pool.list_subtitles_provider("hihub", movie, {Language("eng", hi=True)})
+
+    assert worker.requests[0][1]["languages"] == [language_to_payload(Language("eng"))]
+    assert [subtitle.hearing_impaired for subtitle in out] == [True]
+    assert out[0].language.hi is True
+
+
+@pytest.mark.parametrize("malformed", ["false", "true", "no", 1, 0, [], {}, None])
+def test_worker_hearing_impaired_flag_must_be_a_json_boolean(malformed):
+    from provider_hub.protocol import candidate_from_worker, language_to_payload
+
+    candidate = candidate_from_worker(
+        "hihub",
+        {
+            "provider": "fake",
+            "id": "sub-1",
+            "language": language_to_payload(Language("eng")),
+            "hearing_impaired": malformed,
+            "provider_payload": {"provider": "fake", "schema": 1},
+        },
+    )
+
+    assert candidate.hearing_impaired is False
+    assert candidate._reported_hearing_impaired is None
+
+
+@pytest.mark.parametrize("malformed", ["false", "true", 1, [], {}])
+def test_worker_language_hi_flag_must_be_a_json_boolean(malformed):
+    from provider_hub.protocol import candidate_from_worker, language_from_payload, language_to_payload
+
+    language = language_to_payload(Language("eng"))
+    language["hi"] = malformed
+
+    assert language_from_payload(language).hi is False
+
+    candidate = candidate_from_worker(
+        "hihub",
+        {
+            "provider": "fake",
+            "id": "sub-1",
+            "language": language,
+            "provider_payload": {"provider": "fake", "schema": 1},
+        },
+    )
+
+    assert candidate.hearing_impaired is False
+
+
+def test_worker_hearing_impaired_verifiable_must_be_a_json_boolean():
+    from provider_hub.protocol import candidate_from_worker, language_to_payload
+
+    def build(value):
+        return candidate_from_worker(
+            "hihub",
+            {
+                "provider": "fake",
+                "id": "sub-1",
+                "language": language_to_payload(Language("eng")),
+                "hearing_impaired_verifiable": value,
+                "provider_payload": {"provider": "fake", "schema": 1},
+            },
+        )
+
+    assert build("false").hearing_impaired_verifiable is False
+    assert build(True).hearing_impaired_verifiable is True
+
+
+def test_worker_boolean_hearing_impaired_flags_are_kept():
+    from provider_hub.protocol import candidate_from_worker, language_to_payload
+
+    flagged = candidate_from_worker(
+        "hihub",
+        {
+            "provider": "fake",
+            "id": "sub-1",
+            "language": language_to_payload(Language("eng")),
+            "hearing_impaired": True,
+            "provider_payload": {"provider": "fake", "schema": 1},
+        },
+    )
+    from_language = candidate_from_worker(
+        "hihub",
+        {
+            "provider": "fake",
+            "id": "sub-2",
+            "language": language_to_payload(Language("eng", hi=True)),
+            "provider_payload": {"provider": "fake", "schema": 1},
+        },
+    )
+
+    assert flagged.hearing_impaired is True
+    assert flagged._reported_hearing_impaired is True
+    assert from_language.hearing_impaired is True
+
+
+def test_force_hi_does_not_download_hub_candidate_with_string_hearing_impaired_flag(monkeypatch):
+    pool, _worker = _hi_listing_pool(monkeypatch, _hi_listing_candidate(hearing_impaired="false"))
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+    subtitles = pool.list_subtitles_provider("hihub", movie, {Language("eng", hi=True)})
+    pool.download_subtitle = lambda subtitle: True
+
+    out = pool.download_best_subtitles(subtitles, movie, {Language("eng", hi=True)}, hearing_impaired="force HI")
+
+    assert [subtitle.id for subtitle in subtitles] == ["fake:sub-1"]
+    assert out == []
+
+
+def test_force_hi_does_not_download_unflagged_hub_candidate(monkeypatch):
+    pool, _worker = _hi_listing_pool(monkeypatch, _hi_listing_candidate())
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+    subtitles = pool.list_subtitles_provider("hihub", movie, {Language("eng", hi=True)})
+    pool.download_subtitle = lambda subtitle: True
+
+    out = pool.download_best_subtitles(subtitles, movie, {Language("eng", hi=True)}, hearing_impaired="force HI")
+
+    assert [subtitle.id for subtitle in subtitles] == ["fake:sub-1"]
+    assert out == []
+
+
+def test_force_hi_does_not_download_hub_candidate_listing_a_hearing_impaired_match_without_the_flag(monkeypatch):
+    candidate = _hi_listing_candidate(hearing_impaired=False, matches=["hearing_impaired"])
+    pool, _worker = _hi_listing_pool(monkeypatch, candidate)
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+    subtitles = pool.list_subtitles_provider("hihub", movie, {Language("eng", hi=True)})
+    pool.download_subtitle = lambda subtitle: True
+
+    out = pool.download_best_subtitles(subtitles, movie, {Language("eng", hi=True)}, hearing_impaired="force HI")
+
+    assert [subtitle.id for subtitle in subtitles] == ["fake:sub-1"]
+    assert subtitles[0].hearing_impaired is False
+    assert "hearing_impaired" in subtitles[0].matches
+    assert out == []
+
+
+def test_force_hi_does_not_download_hub_candidate_whose_display_disables_the_hub_marker(monkeypatch):
+    candidate = _hi_listing_candidate(display={"hub_proxy": False})
+    pool, _worker = _hi_listing_pool(monkeypatch, candidate)
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+    subtitles = pool.list_subtitles_provider("hihub", movie, {Language("eng", hi=True)})
+    pool.download_subtitle = lambda subtitle: True
+
+    out = pool.download_best_subtitles(subtitles, movie, {Language("eng", hi=True)}, hearing_impaired="force HI")
+
+    assert [subtitle.id for subtitle in subtitles] == ["fake:sub-1"]
+    assert subtitles[0].hub_proxy is True
+    assert out == []
+
+
+def test_worker_display_cannot_override_the_hub_proxy_marker():
+    from provider_hub.protocol import candidate_from_worker, language_to_payload
+
+    candidate = candidate_from_worker(
+        "hihub",
+        {
+            "provider": "fake",
+            "id": "sub-1",
+            "language": language_to_payload(Language("eng")),
+            "display": {"hub_proxy": False},
+            "provider_payload": {"provider": "fake", "schema": 1},
+        },
+    )
+
+    assert candidate.hub_proxy is True
+    assert "hub_proxy" not in vars(candidate)
+
+
+def test_force_hi_downloads_flagged_hub_candidate(monkeypatch):
+    pool, _worker = _hi_listing_pool(monkeypatch, _hi_listing_candidate(hearing_impaired=True))
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+    subtitles = pool.list_subtitles_provider("hihub", movie, {Language("eng", hi=True)})
+    pool.download_subtitle = lambda subtitle: True
+
+    out = pool.download_best_subtitles(subtitles, movie, {Language("eng", hi=True)}, hearing_impaired="force HI")
+
+    assert [subtitle.id for subtitle in subtitles] == ["fake:sub-1"]
+    assert [subtitle.id for subtitle in out] == ["fake:sub-1"]
+
+
+@pytest.mark.parametrize(("flagged", "expected"), [(False, []), (True, ["fake:sub-1"])])
+def test_force_hi_whisper_fallback_downloads_only_flagged_hub_candidates(monkeypatch, flagged, expected):
+    candidate = _hi_listing_candidate(**({"hearing_impaired": True} if flagged else {}))
+    pool, _worker = _hi_listing_pool(monkeypatch, candidate, provider_id="whisperai")
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+    languages = {Language("eng", hi=True)}
+    subtitles = pool.list_subtitles_provider("whisperai", movie, languages)
+    assert [subtitle.provider_name for subtitle in subtitles] == ["whisperai"]
+    downloads = []
+    pool.download_subtitle = lambda subtitle: downloads.append(subtitle.id) or True
+    fallback_calls = []
+    real_fallback = pool.download_fallback_subtitles
+
+    def spy_fallback(*args, **kwargs):
+        result = real_fallback(*args, **kwargs)
+        fallback_calls.append([subtitle.id for subtitle in result])
+        return result
+
+    pool.download_fallback_subtitles = spy_fallback
+
+    # A minimum score no candidate can reach keeps the main loop from
+    # downloading anything, so only the fallback can produce a download.
+    out = pool.download_best_subtitles(
+        subtitles, movie, languages, min_score=10_000, hearing_impaired="force HI", fallback_allowed=True)
+
+    assert fallback_calls == [expected]
+    assert [subtitle.id for subtitle in out] == expected
+    assert downloads == expected
+
+
+def test_prefer_hi_still_downloads_unflagged_hub_candidate(monkeypatch):
+    pool, _worker = _hi_listing_pool(monkeypatch, _hi_listing_candidate())
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+    subtitles = pool.list_subtitles_provider("hihub", movie, {Language("eng", hi=True)})
+    pool.download_subtitle = lambda subtitle: True
+
+    out = pool.download_best_subtitles(subtitles, movie, {Language("eng", hi=True)}, hearing_impaired="prefer")
+
+    assert [subtitle.id for subtitle in subtitles] == ["fake:sub-1"]
+    assert [subtitle.id for subtitle in out] == ["fake:sub-1"]
+
+
+def test_force_hi_keeps_unverifiable_native_candidate_downloadable():
+    from subliminal_patch.core import SZProviderPool
+    from subliminal_patch.subtitle import Subtitle as PatchedSubtitle
+
+    class FakeNativeSubtitle(PatchedSubtitle):
+        provider_name = "fakenative"
+        hearing_impaired_verifiable = False
+
+        def get_matches(self, video):
+            return set()
+
+    native = FakeNativeSubtitle(Language("eng"), subtitle_id="native-1")
+    pool = SZProviderPool()
+    pool.download_subtitle = lambda subtitle: True
+    movie = Movie("/media/example.mkv", "Example Movie", year=2024)
+    movie.fps = None
+
+    out = pool.download_best_subtitles([native], movie, {Language("eng", hi=True)}, hearing_impaired="force HI")
+
+    assert out == [native]
 
 
 @pytest.mark.parametrize("status", [403, 429])
@@ -6243,7 +7650,7 @@ def test_catalog_rate_limit_preserves_cached_source(tmp_path, monkeypatch, statu
         "catalog_sources": {"community": {
             "id": "community", "name": "community", "url": "https://github.com/example/providers/blob/main/catalog.json",
             "last_checked_at": checked,
-        }}, "catalog_entries": {"community:example:1.0.0": entry}, "jobs": [],
+        }}, "catalog_entries": {"community:example:1.0.0": entry}, "installations": {}, "jobs": [],
     }))
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     response = requests.Response()
@@ -6357,9 +7764,9 @@ def test_failed_initial_catalog_refresh_waits_for_explicit_retry(tmp_path, monke
 # installing only the first". Two very different faults produce that symptom: an
 # install that fails and stops the run, or an install that succeeds and then
 # vanishes because the next one read a stale enabled_providers and wrote it back
-# without the previous entry. _set_bazarr_provider_enabled read-modify-writes
-# that list, so this pins the second possibility shut: three sequential installs
-# leave all three ids in the list, in memory and on disk.
+# without the previous entry. set_bazarr_provider_enabled reads, edits and writes
+# that list under CONFIG_LOCK, so this pins the second possibility shut: three
+# sequential installs leave all three ids in the list, in memory and on disk.
 #
 # It runs in a child process with its own config dir because it exercises the
 # real settings singleton and a real write_config(); doing that in the test
@@ -6383,19 +7790,23 @@ assert os.path.realpath(args.config_dir) == os.path.realpath(
 ), "child resolved config_dir to %r" % (args.config_dir,)
 
 from app.config import config_yaml_file
-from provider_hub import service
-from provider_hub.service import _bazarr_enabled_providers, _set_bazarr_provider_enabled
+from provider_hub.kinds import subtitle_provider as provider_kind
+from provider_hub.kinds.subtitle_provider import (
+    bazarr_enabled_providers as _bazarr_enabled_providers,
+    set_bazarr_provider_enabled as _set_bazarr_provider_enabled,
+)
 
 ids = json.loads(os.environ["PROVIDER_IDS"])
 returned = [_set_bazarr_provider_enabled(provider_id, True) for provider_id in ids]
 
 sequential_in_memory = list(_bazarr_enabled_providers())
 
-# Concurrent half. A parallel install run reaches _set_bazarr_provider_enabled
-# from several threads at once; widening the gap between its read and its write
-# turns the lost update from a rare interleaving into a certainty, so the lock
-# is what the assertion is really measuring.
-_real_read = service._bazarr_enabled_providers
+# Concurrent install run. Parallel installs reach set_bazarr_provider_enabled
+# from several threads at once. The slow read widens the window between that
+# read and the write, so a missing CONFIG_LOCK would show up here as a lost
+# update. The assertion measures that the lock covers the read, the edit and
+# the write together.
+_real_read = provider_kind.bazarr_enabled_providers
 
 
 def _slow_read():
@@ -6404,7 +7815,7 @@ def _slow_read():
     return value
 
 
-service._bazarr_enabled_providers = _slow_read
+provider_kind.bazarr_enabled_providers = _slow_read
 
 threaded_ids = json.loads(os.environ["THREADED_PROVIDER_IDS"])
 errors = []
@@ -6412,7 +7823,7 @@ errors = []
 
 def _enable(provider_id):
     try:
-        service._set_bazarr_provider_enabled(provider_id, True)
+        _set_bazarr_provider_enabled(provider_id, True)
     except Exception as error:  # noqa: BLE001
         errors.append(repr(error))
 
@@ -6423,7 +7834,7 @@ for thread in threads:
 for thread in threads:
     thread.join()
 
-service._bazarr_enabled_providers = _real_read
+provider_kind.bazarr_enabled_providers = _real_read
 
 from dynaconf import Dynaconf
 
@@ -6497,17 +7908,98 @@ def test_installs_keep_every_enabled_provider_sequentially_and_in_parallel(tmp_p
 
 def test_enabled_providers_that_cannot_be_saved_are_put_back(monkeypatch):
     from app import config
-    from provider_hub import service
+    from provider_hub.kinds import subtitle_provider as provider_kind
 
     monkeypatch.setattr(config.settings.general, "enabled_providers", ["alpha"])
     monkeypatch.setattr(config, "write_config", lambda: False)
 
-    assert service._set_bazarr_provider_enabled("beta", True) is False
+    assert provider_kind.set_bazarr_provider_enabled("beta", True) is False
     assert list(config.settings.general.enabled_providers) == ["alpha"]
-    assert service._set_bazarr_provider_enabled("alpha", False) is False
+    assert provider_kind.set_bazarr_provider_enabled("alpha", False) is False
     assert list(config.settings.general.enabled_providers) == ["alpha"]
     # A list that already holds the requested state needs no write, and is not a failure.
-    assert service._set_bazarr_provider_enabled("alpha", True) is True
+    assert provider_kind.set_bazarr_provider_enabled("alpha", True) is True
+
+
+def test_enabling_a_provider_clears_its_disabled_entry_in_the_same_save(monkeypatch):
+    from app import config
+    from provider_hub.kinds import subtitle_provider as provider_kind
+
+    monkeypatch.setattr(config.settings.general, "enabled_providers", ["alpha"])
+    monkeypatch.setattr(
+        config.settings.general, "disabled_providers", ["beta", "other", "beta"], raising=False
+    )
+    saved = []
+
+    def write_config():
+        saved.append((list(config.settings.general.enabled_providers),
+                      list(config.settings.general.disabled_providers)))
+        return True
+
+    monkeypatch.setattr(config, "write_config", write_config)
+
+    assert provider_kind.set_bazarr_provider_enabled("beta", True) is True
+    assert saved == [(["alpha", "beta"], ["other"])]
+    assert list(config.settings.general.disabled_providers) == ["other"]
+
+
+def test_enabling_an_enabled_provider_clears_its_stale_disabled_entry(monkeypatch):
+    from app import config
+    from provider_hub.kinds import subtitle_provider as provider_kind
+
+    monkeypatch.setattr(config.settings.general, "enabled_providers", ["alpha", "beta"])
+    monkeypatch.setattr(
+        config.settings.general, "disabled_providers", ["beta", "other"], raising=False
+    )
+    saved = []
+
+    def write_config():
+        saved.append((list(config.settings.general.enabled_providers),
+                      list(config.settings.general.disabled_providers)))
+        return True
+
+    monkeypatch.setattr(config, "write_config", write_config)
+
+    assert provider_kind.set_bazarr_provider_enabled("beta", True) is True
+    assert saved == [(["alpha", "beta"], ["other"])]
+    assert list(config.settings.general.disabled_providers) == ["other"]
+
+
+@pytest.mark.parametrize("failure", ["false", "exception"])
+def test_failed_provider_activation_restores_both_provider_lists(monkeypatch, failure):
+    from app import config
+    from provider_hub.kinds import subtitle_provider as provider_kind
+
+    monkeypatch.setattr(config.settings.general, "enabled_providers", ["alpha"])
+    monkeypatch.setattr(config.settings.general, "disabled_providers", ["beta", "other"], raising=False)
+    attempted = []
+
+    def write_config():
+        attempted.append((list(config.settings.general.enabled_providers),
+                          list(config.settings.general.disabled_providers)))
+        if failure == "exception":
+            raise OSError("read-only configuration")
+        return False
+
+    monkeypatch.setattr(config, "write_config", write_config)
+
+    assert provider_kind.set_bazarr_provider_enabled("beta", True) is False
+    assert attempted == [(["alpha", "beta"], ["other"])]
+    assert list(config.settings.general.enabled_providers) == ["alpha"]
+    assert list(config.settings.general.disabled_providers) == ["beta", "other"]
+
+
+def test_disabling_a_hub_provider_preserves_the_disabled_list(monkeypatch):
+    from app import config
+    from provider_hub.kinds import subtitle_provider as provider_kind
+
+    monkeypatch.setattr(config.settings.general, "enabled_providers", ["alpha", "beta"])
+    monkeypatch.setattr(config.settings.general, "disabled_providers", ["other"], raising=False)
+    monkeypatch.setattr(config, "write_config", lambda: True)
+
+    assert provider_kind.set_bazarr_provider_enabled("beta", False) is True
+    assert list(config.settings.general.enabled_providers) == ["alpha"]
+    assert list(config.settings.general.disabled_providers) == ["other"]
 
 
 def _installed_examplehub(tmp_path, monkeypatch):
@@ -6534,8 +8026,9 @@ def test_an_update_whose_enabled_state_cannot_be_saved_changes_nothing(tmp_path,
     from provider_hub.state import load_state
 
     _installed_examplehub(tmp_path, monkeypatch)
-    monkeypatch.setattr(service, "_set_bazarr_provider_enabled", lambda provider_id, enabled: False)
-    monkeypatch.setattr(service, "_forget_credential_throttle", lambda provider_id: None)
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+                        lambda provider_id, enabled: False)
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.forget_credential_throttle", lambda provider_id: None)
 
     with pytest.raises(service.ProviderHubSettingsError):
         service.update_provider("examplehub", enabled=False, config={"api_key": "new"})
@@ -6557,11 +8050,12 @@ def test_an_update_whose_enabled_state_cannot_be_saved_changes_nothing(tmp_path,
 
 def test_a_removal_whose_disable_cannot_be_saved_leaves_the_provider_installed(tmp_path, monkeypatch):
     from app.jobs_queue import JobFailed
-    from provider_hub import jobs as hub_jobs, service
+    from provider_hub import jobs as hub_jobs
     from provider_hub.state import load_state
 
     _installed_examplehub(tmp_path, monkeypatch)
-    monkeypatch.setattr(service, "_set_bazarr_provider_enabled", lambda provider_id, enabled: False)
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+                        lambda provider_id, enabled: False)
 
     with pytest.raises(JobFailed, match="could not be saved"):
         hub_jobs.uninstall_provider("examplehub", "Example")
@@ -6634,7 +8128,8 @@ def test_a_first_install_that_cannot_be_enabled_is_reported_as_failed(tmp_path, 
     state_file.write_text(json.dumps({"installations": {}, "jobs": []}), encoding="utf-8")
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     _patch_local_install_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(service, "_set_bazarr_provider_enabled", lambda provider_id, enabled: False)
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+                        lambda provider_id, enabled: False)
 
     with pytest.raises(service.ProviderHubSettingsError, match="could not be enabled"):
         stage_install_local(package)
@@ -6729,7 +8224,7 @@ def _entry(source, manifest):
     key = f"{source}:{manifest['provider_id']}:{manifest['version']}"
     return {key: {"source": source, "source_name": source, "provider_id": manifest["provider_id"],
                   "name": manifest["name"], "version": manifest["version"], "trusted": source == "official",
-                  "manifest": manifest}}
+                  "manifest": manifest, "catalog_list": "providers"}}
 
 
 def _installed(manifest, *, trusted, **fields):
@@ -6830,6 +8325,57 @@ def test_an_install_from_a_community_source_is_bound_to_it_whatever_its_manifest
         "community", "community", False)
 
 
+def _two_copies_of_one_version(tmp_path, monkeypatch, *, plugin_overrides=None):
+    """A community source listing movedhub 1.0.0 in both lists, as two different manifests."""
+    legacy = _manifest(provider_id="movedhub", name="Legacy copy")
+    plugin = provider_manifest_v2("movedhub", name="Plugin copy", **(plugin_overrides or {}))
+    plugin_entry = {"source": "community", "source_name": "community", "provider_id": "movedhub",
+                    "name": "Plugin copy", "version": "1.0.0", "trusted": False, "manifest": plugin,
+                    "catalog_list": "plugins"}
+    entries = {**_entry("community", legacy)}
+    [legacy_key] = entries
+    entries["community:plugins:movedhub:1.0.0"] = plugin_entry
+    _hub_state(tmp_path, monkeypatch, sources=_community_source("community"), entries=entries)
+    return legacy, plugin, legacy_key, "community:plugins:movedhub:1.0.0"
+
+
+def test_an_install_request_resolves_to_the_copy_it_asked_for_when_both_lists_hold_one(tmp_path, monkeypatch):
+    from provider_hub import service
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
+    _legacy, plugin, legacy_key, plugin_key = _two_copies_of_one_version(tmp_path, monkeypatch)
+    staged = []
+    monkeypatch.setattr(service, "stage_install",
+                        lambda manifest, **kwargs: staged.append(manifest) or {"state": "staged"})
+
+    by_default = service.resolve_catalog_install("community", "movedhub", "1.0.0")
+    by_plugins = service.resolve_catalog_install("community", "movedhub", "1.0.0", catalog_list="plugins")
+    by_manifest = service.resolve_catalog_install(manifest=plugin)
+
+    assert by_default["entry_key"] == legacy_key
+    assert by_plugins["entry_key"] == plugin_key
+    assert by_manifest["entry_key"] == plugin_key
+    assert by_manifest["name"] == "Plugin copy"
+
+    service.install_catalog_entry("community", "movedhub", "1.0.0", entry_key=plugin_key)
+    service.install_catalog_entry("community", "movedhub", "1.0.0", entry_key=legacy_key)
+    assert [manifest["name"] for manifest in staged] == ["Plugin copy", "Legacy copy"]
+
+
+def test_the_compatibility_check_reads_the_copy_the_install_will_use(tmp_path, monkeypatch):
+    from provider_hub import service
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
+    _legacy, _plugin, legacy_key, plugin_key = _two_copies_of_one_version(
+        tmp_path, monkeypatch, plugin_overrides={"min_host_version": "9.0.0"})
+
+    with pytest.raises(service.ProviderHubInstallError, match="needs Bazarr.+ 9.0.0 or later"):
+        service.resolve_catalog_install("community", "movedhub", "1.0.0", catalog_list="plugins")
+    with pytest.raises(service.ProviderHubInstallError, match="needs Bazarr.+ 9.0.0 or later"):
+        service.install_catalog_entry("community", "movedhub", "1.0.0", entry_key=plugin_key)
+    assert service.resolve_catalog_install("community", "movedhub", "1.0.0")["entry_key"] == legacy_key
+
+
 def test_only_the_official_catalog_installs_or_updates_an_official_id(tmp_path, monkeypatch):
     from provider_hub import service
 
@@ -6868,6 +8414,320 @@ def test_an_update_comes_only_from_the_source_the_install_is_bound_to(tmp_path, 
     job = check_updates()
 
     assert job["details"]["providers"] == ["Example Hub Provider: 1.0.0 -> 1.1.0"]
+
+
+def _listed(source, list_name, manifest):
+    plugin_id = manifest.get("id") or manifest["provider_id"]
+    key = f"{source}:{list_name}:{plugin_id}:{manifest['version']}"
+    return {key: {"source": source, "source_name": source, "provider_id": plugin_id,
+                  "name": manifest["name"], "version": manifest["version"], "trusted": False,
+                  "manifest": manifest, "catalog_list": list_name}}
+
+
+def _movedhub_state(tmp_path, monkeypatch, installed, *, entry_versions, only_in=None,
+                    plugin_overrides=None, **row):
+    """movedhub installed from a community source that lists it in both lists, as different manifests."""
+    monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
+    entries = {}
+    for version in entry_versions:
+        if only_in != "plugins":
+            entries.update(_listed("community", "providers",
+                                   _manifest(provider_id="movedhub", name=f"Legacy {version}", version=version)))
+        if only_in != "providers":
+            entries.update(_listed("community", "plugins", provider_manifest_v2(
+                "movedhub", name=f"Plugin {version}", version=version, **(plugin_overrides or {}))))
+    installation = {"provider_id": "movedhub", "name": "Movedhub", "state": "active",
+                    "pending_restart": False, "active_version": "1.0.0", "source_bound": True,
+                    "source_id": "community", "manifest": installed, **row}
+    _hub_state(tmp_path, monkeypatch, sources=_community_source("community"), entries=entries,
+               installations={"movedhub": installation})
+    return installation
+
+
+def _stage_names(monkeypatch):
+    from provider_hub import service
+
+    staged = []
+    monkeypatch.setattr(service, "stage_install",
+                        lambda manifest, **kwargs: staged.append(manifest["name"]) or {"state": "staged"})
+    return staged
+
+
+@pytest.mark.parametrize("installed_list", ["plugins", "providers"])
+def test_an_update_stays_on_the_catalog_list_the_install_came_from(tmp_path, monkeypatch, installed_list):
+    from provider_hub import service
+
+    plugin_install = installed_list == "plugins"
+    installed = (provider_manifest_v2("movedhub") if plugin_install
+                 else _manifest(provider_id="movedhub", name="Legacy 1.0.0"))
+    _movedhub_state(tmp_path, monkeypatch, installed, entry_versions=["1.1.0", "1.2.0"],
+                    catalog_list=installed_list)
+    staged = _stage_names(monkeypatch)
+
+    assert service.check_updates()["details"]["providers"] == ["Movedhub: 1.0.0 -> 1.2.0"]
+    service.apply_update("movedhub")
+
+    assert staged == ["Plugin 1.2.0" if plugin_install else "Legacy 1.2.0"]
+
+
+def test_a_version_the_install_list_holds_is_never_taken_from_the_other_list(tmp_path, monkeypatch):
+    from provider_hub import service
+
+    # The plugins list holds 1.1.0 but this host cannot run it, so the providers copy of 1.1.0 stays unused.
+    _movedhub_state(tmp_path, monkeypatch, provider_manifest_v2("movedhub"), entry_versions=["1.1.0"],
+                    plugin_overrides={"min_host_version": "9.0.0"}, catalog_list="plugins")
+    staged = _stage_names(monkeypatch)
+
+    assert service.check_updates()["details"]["updates_available"] == 0
+    service.apply_update("movedhub")
+
+    assert staged == []
+
+
+def test_a_version_only_the_other_list_holds_is_still_offered(tmp_path, monkeypatch):
+    from provider_hub import service
+
+    _movedhub_state(tmp_path, monkeypatch, provider_manifest_v2("movedhub"), entry_versions=["1.1.0"],
+                    only_in="providers", catalog_list="plugins")
+    staged = _stage_names(monkeypatch)
+
+    service.apply_update("movedhub")
+
+    assert staged == ["Legacy 1.1.0"]
+
+
+@pytest.mark.parametrize("installed, expected", [
+    (provider_manifest_v2("movedhub"), "Plugin 1.1.0"),
+    (_manifest(provider_id="movedhub", name="Legacy 1.0.0"), "Legacy 1.1.0"),
+])
+def test_an_install_stored_without_a_catalog_list_updates_from_the_list_its_manifest_belongs_to(
+        tmp_path, monkeypatch, installed, expected):
+    from provider_hub import service
+
+    installation = _movedhub_state(tmp_path, monkeypatch, installed, entry_versions=["1.1.0"])
+    assert "catalog_list" not in installation
+    staged = _stage_names(monkeypatch)
+
+    service.apply_update("movedhub")
+
+    assert staged == [expected]
+    # A stored row loads as it is: the list is worked out on read, not written back.
+    assert "catalog_list" not in service.load_state()["installations"]["movedhub"]
+
+
+def test_an_install_row_with_no_list_and_no_readable_manifest_counts_as_a_providers_install():
+    from provider_hub import service
+
+    assert service._installed_catalog_list({"state": "active"}) == "providers"
+    assert service._installed_catalog_list({"manifest": "broken", "catalog_list": "elsewhere"}) == "providers"
+    assert service._installed_catalog_list(
+        {"manifest": None, "staged_manifest": provider_manifest_v2("movedhub")}) == "plugins"
+
+
+@pytest.mark.parametrize("list_name, name", [("plugins", "Plugin copy"), ("providers", "Legacy copy")])
+def test_an_install_records_the_catalog_list_of_the_entry_it_installed(tmp_path, monkeypatch, list_name, name):
+    from provider_hub import service
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
+    monkeypatch.setattr(service, "_fetch_bundle", lambda manifest, deadline=None: tmp_path / "bundle")
+    _patch_local_install_env(monkeypatch, tmp_path)
+    _legacy, _plugin, legacy_key, plugin_key = _two_copies_of_one_version(tmp_path, monkeypatch)
+
+    service.install_catalog_entry("community", "movedhub", "1.0.0",
+                                  entry_key=plugin_key if list_name == "plugins" else legacy_key)
+
+    [row] = service.list_providers()
+    assert (row["name"], row["catalog_list"]) == (name, list_name)
+
+
+@pytest.mark.parametrize("list_name", ["plugins", "providers"])
+def test_an_install_hands_the_pinned_entrys_list_to_the_staging_step(tmp_path, monkeypatch, list_name):
+    from provider_hub import service
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
+    _legacy, _plugin, legacy_key, plugin_key = _two_copies_of_one_version(tmp_path, monkeypatch)
+    seen = []
+    monkeypatch.setattr(service, "stage_install",
+                        lambda manifest, **kwargs: seen.append(kwargs.get("catalog_list")) or {"state": "staged"})
+
+    service.install_catalog_entry("community", "movedhub", "1.0.0",
+                                  entry_key=plugin_key if list_name == "plugins" else legacy_key)
+
+    assert seen == [list_name]
+
+
+def test_an_install_of_an_entry_stored_without_a_list_is_recorded_as_a_providers_install(tmp_path, monkeypatch):
+    from provider_hub import service
+    from provider_hub.state import load_state, save_state
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
+    _legacy, _plugin, legacy_key, _plugin_key = _two_copies_of_one_version(tmp_path, monkeypatch)
+    state = load_state()
+    del state["catalog_entries"][legacy_key]["catalog_list"]
+    save_state(state)
+    seen = []
+    monkeypatch.setattr(service, "stage_install",
+                        lambda manifest, **kwargs: seen.append(kwargs.get("catalog_list")) or {"state": "staged"})
+
+    service.install_catalog_entry("community", "movedhub", "1.0.0", entry_key=legacy_key)
+
+    assert seen == ["providers"]
+
+
+def test_staging_an_update_keeps_the_list_the_active_version_came_from(tmp_path, monkeypatch):
+    from provider_hub import service
+    from provider_hub.state import load_state, save_state
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
+    monkeypatch.setattr(service, "_fetch_bundle", lambda manifest, deadline=None: tmp_path / "bundle")
+    _patch_local_install_env(monkeypatch, tmp_path)
+    legacy, _plugin, _legacy_key, _plugin_key = _two_copies_of_one_version(tmp_path, monkeypatch)
+    update = provider_manifest_v2("movedhub", name="Plugin update", version="1.1.0")
+    state = load_state()
+    state["catalog_entries"].update(_listed("community", "plugins", update))
+    state["installations"]["movedhub"] = {
+        "provider_id": "movedhub", "name": "Movedhub", "state": "active", "pending_restart": False,
+        "active_version": "1.0.0", "source_bound": True, "source_id": "community",
+        "catalog_list": "providers", "manifest": legacy}
+    save_state(state)
+
+    service.install_catalog_entry("community", "movedhub", "1.1.0",
+                                  entry_key="community:plugins:movedhub:1.1.0")
+
+    row = load_state()["installations"]["movedhub"]
+    assert (row["catalog_list"], row["previous_catalog_list"]) == ("plugins", "providers")
+    assert row["manifest"] == legacy
+
+
+def _staged_cross_list_update(tmp_path, **row):
+    return {"movedhub": {
+        "provider_id": "movedhub", "name": "Movedhub", "state": "staged", "pending_restart": True,
+        "active_version": "1.0.0", "staged_version": "1.1.0", "active_path": "/old/bundle",
+        "python_path": "/old/python",
+        "staged_path": str(tmp_path / "provider_hub" / "bundles" / "movedhub" / "1.1.0" / "c"),
+        "staged_python_path": str(tmp_path / "provider_hub" / "shared_envs" / "fp" / "bin" / "python"),
+        "source_bound": True, "source_id": "community", "catalog_list": "plugins",
+        "manifest": _manifest(provider_id="movedhub"),
+        "staged_manifest": provider_manifest_v2("movedhub", version="1.1.0"), **row}}
+
+
+def test_a_failed_activation_puts_back_the_list_of_the_version_it_rolls_back_to(tmp_path, monkeypatch):
+    from provider_hub import service
+    from provider_hub.state import load_state
+
+    _hub_state(tmp_path, monkeypatch, installations=_staged_cross_list_update(tmp_path, previous_catalog_list="providers"))
+
+    def refuse(manifest, bundle_path, python_path):
+        raise service.ProviderHubInstallError("the worker did not start")
+
+    monkeypatch.setattr(service, "verify_bundle_tree", lambda manifest, root: None)
+    monkeypatch.setattr(service, "_smoke_validate_worker", refuse)
+
+    assert service.activate_staged_installations() == []
+
+    row = load_state()["installations"]["movedhub"]
+    assert (row["state"], row["active_version"], row["staged_version"]) == ("active", "1.0.0", None)
+    assert row["catalog_list"] == "providers"
+    assert "previous_catalog_list" not in row
+    assert service._installed_catalog_list(row) == "providers"
+
+
+def test_a_failed_activation_of_an_update_with_no_earlier_list_leaves_the_list_to_the_manifest(tmp_path, monkeypatch):
+    from provider_hub import service
+    from provider_hub.state import load_state
+
+    _hub_state(tmp_path, monkeypatch, installations=_staged_cross_list_update(tmp_path))
+
+    def refuse(manifest, bundle_path, python_path):
+        raise service.ProviderHubInstallError("the worker did not start")
+
+    monkeypatch.setattr(service, "verify_bundle_tree", lambda manifest, root: None)
+    monkeypatch.setattr(service, "_smoke_validate_worker", refuse)
+
+    assert service.activate_staged_installations() == []
+
+    row = load_state()["installations"]["movedhub"]
+    assert "catalog_list" not in row
+    assert service._installed_catalog_list(row) == "providers"
+
+
+@pytest.mark.parametrize("previous, expected", [({"previous_catalog_list": "providers"}, "providers"), ({}, None)])
+def test_a_failed_restage_puts_back_the_list_of_the_active_version(tmp_path, monkeypatch, previous, expected):
+    from provider_hub import service
+    from provider_hub.state import load_state
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
+    monkeypatch.setattr(service, "_fetch_bundle", lambda manifest, deadline=None: tmp_path / "bundle")
+    _patch_local_install_env(monkeypatch, tmp_path)
+    _hub_state(tmp_path, monkeypatch, sources=_community_source("community"),
+               installations=_staged_cross_list_update(tmp_path, **previous))
+
+    def refuse(manifest, bundle_path, python_path):
+        raise service.ProviderHubInstallError("the worker did not start")
+
+    monkeypatch.setattr(service, "_smoke_validate_worker", refuse)
+
+    with pytest.raises(service.ProviderHubInstallError, match="the worker did not start"):
+        service.stage_install(provider_manifest_v2("movedhub", version="1.2.0"),
+                              source_id="community", catalog_list="plugins")
+
+    row = load_state()["installations"]["movedhub"]
+    assert (row["active_version"], row["staged_version"]) == ("1.0.0", None)
+    assert row.get("catalog_list") == expected
+    assert "previous_catalog_list" not in row
+    assert service._installed_catalog_list(row) == "providers"
+
+
+def test_an_activated_cross_list_update_keeps_the_new_list(tmp_path, monkeypatch):
+    from provider_hub import service
+    from provider_hub.state import load_state
+
+    _hub_state(tmp_path, monkeypatch, installations=_staged_cross_list_update(tmp_path, previous_catalog_list="providers"))
+    monkeypatch.setattr(service, "verify_bundle_tree", lambda manifest, root: None)
+    monkeypatch.setattr(service, "_smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
+
+    assert service.activate_staged_installations() == ["movedhub"]
+
+    row = load_state()["installations"]["movedhub"]
+    assert (row["state"], row["active_version"], row["catalog_list"]) == ("active", "1.1.0", "plugins")
+    assert "previous_catalog_list" not in row
+
+
+def test_an_install_request_with_a_key_that_names_another_entry_is_refused(tmp_path, monkeypatch):
+    from provider_hub import service
+    from provider_hub.state import load_state, save_state
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
+    _two_copies_of_one_version(tmp_path, monkeypatch)
+    state = load_state()
+    state["catalog_entries"].update(_listed("community", "plugins", provider_manifest_v2("otherhub")))
+    save_state(state)
+
+    with pytest.raises(service.ProviderHubInstallError, match="does not list movedhub 1.0.0; refresh the catalog"):
+        service.install_catalog_entry("community", "movedhub", "1.0.0",
+                                      entry_key="community:plugins:otherhub:1.0.0")
+    with pytest.raises(service.ProviderHubInstallError, match="does not list movedhub 1.0.0; refresh the catalog"):
+        service.install_catalog_entry("elsewhere", "movedhub", "1.0.0",
+                                      entry_key="community:plugins:movedhub:1.0.0")
+
+
+def test_an_install_request_whose_key_is_gone_after_a_refresh_is_refused(tmp_path, monkeypatch):
+    from provider_hub import service
+    from provider_hub.state import load_state, save_state
+
+    monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
+    _legacy, _plugin, legacy_key, plugin_key = _two_copies_of_one_version(tmp_path, monkeypatch)
+    staged = []
+    monkeypatch.setattr(service, "stage_install", lambda manifest, **kwargs: staged.append(manifest))
+    state = load_state()
+    del state["catalog_entries"][plugin_key]
+    save_state(state)
+
+    # The providers copy of the same version is still listed, and is not a stand-in for the plugins key.
+    assert service.resolve_catalog_install("community", "movedhub", "1.0.0")["entry_key"] == legacy_key
+    with pytest.raises(service.ProviderHubInstallError, match="does not list movedhub 1.0.0; refresh the catalog"):
+        service.install_catalog_entry("community", "movedhub", "1.0.0", entry_key=plugin_key)
+    assert staged == []
 
 
 def test_the_first_official_refresh_binds_existing_installs_by_where_their_code_came_from(tmp_path, monkeypatch):
@@ -7036,7 +8896,7 @@ def test_one_source_failing_does_not_block_other_sources(tmp_path, monkeypatch):
     assert broken["resolved_commit"] == "c" * 40
     live = state["catalog_sources"]["live"]
     assert (live["last_error"], live["resolved_commit"]) == (None, live_commit)
-    assert set(state["catalog_entries"]) == {"broken:brokenhub:1.0.0", "live:livehub:2.0.0"}
+    assert set(state["catalog_entries"]) == {"broken:brokenhub:1.0.0", "live:providers:livehub:2.0.0"}
 
 
 # Catalog ref resolution over the git smart-HTTP protocol: the ref
@@ -7870,7 +9730,7 @@ def test_a_source_pinned_to_a_full_sha_still_fetches_raw(tmp_path, monkeypatch):
     source = load_state()["catalog_sources"]["community"]
     assert source["last_error"] is None
     assert source["resolved_commit"] == "c" * 40
-    assert list(load_state()["catalog_entries"]) == ["community:examplehub:1.0.0"]
+    assert list(load_state()["catalog_entries"]) == ["community:providers:examplehub:1.0.0"]
 
 
 def test_a_short_sha_failure_keeps_the_cached_catalog(tmp_path, monkeypatch):
@@ -8453,3 +10313,73 @@ def test_a_malformed_state_document_refuses_a_hub_config_move(tmp_path, monkeypa
                         "could not be read, so the address was not changed")
     finally:
         remove_settings_section("examplehub")
+
+
+def test_an_unparseable_state_document_refuses_a_hub_enable_change(tmp_path, monkeypatch):
+    """A state document that does not parse is the state being unreadable: the
+    Hub's PATCH answers 400 for it and leaves the document as it was."""
+    from flask import Flask
+    import api.provider_hub.provider_hub as hub_api
+
+    state_path = tmp_path / "provider_hub" / "state.json"
+    state_path.parent.mkdir(parents=True)
+    state_path.write_text("{")
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_path))
+    before = state_path.read_bytes()
+
+    app = Flask(__name__)
+    with app.test_request_context("/api/provider-hub/providers/examplehub", method="PATCH",
+                                  json={"enabled": False}):
+        body, status = hub_api.ProviderHubProvider.patch.__wrapped__(
+            hub_api.ProviderHubProvider(), "examplehub")
+
+    assert status == 400, body
+    assert state_path.read_bytes() == before
+
+
+def _examplehub_with_secret(tmp_path, monkeypatch, stored=None, **manifest_overrides):
+    """examplehub installed, with `stored` as the encrypted api_key it already holds."""
+    from provider_hub.service import _encrypt_secret_value
+    from provider_hub.state import load_state, save_state
+
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(tmp_path)))
+    manifest = _manifest(dependencies={"requirements": []})
+    manifest["config_schema"]["properties"].update(manifest_overrides.pop("properties", {}))
+    manifest["secret_fields"] = ["api_key", *manifest_overrides.pop("secret_fields", [])]
+    state = load_state()
+    state["installations"] = {
+        "examplehub": {
+            "provider_id": "examplehub",
+            "name": "Example Hub Provider",
+            "active_version": "1.0.0",
+            "state": "active",
+            "pending_restart": False,
+            "manifest": manifest,
+            "config": {} if stored is None else {"api_key": _encrypt_secret_value(stored)},
+        }
+    }
+    save_state(state)
+
+
+def test_the_hub_refuses_the_mask_text_as_a_new_secret(tmp_path, monkeypatch, isolated_plugin_registry):
+    from provider_hub.service import runtime_provider_configs, update_provider
+    from provider_hub.state import load_state
+
+    _examplehub_with_secret(tmp_path, monkeypatch, stored="previous-secret")  # pragma: allowlist secret
+    before = load_state()["installations"]["examplehub"]["config"]["api_key"]
+
+    with pytest.raises(ValueError, match=r"^examplehub\.api_key cannot be \*\*\*"):
+        update_provider("examplehub", config={"api_key": "***"})
+
+    assert load_state()["installations"]["examplehub"]["config"]["api_key"] == before
+    assert runtime_provider_configs()["examplehub"]["api_key"] == "previous-secret"  # pragma: allowlist secret
+
+
+def test_the_hub_takes_a_short_secret(tmp_path, monkeypatch, isolated_plugin_registry):
+    from provider_hub.service import runtime_provider_configs, update_provider
+
+    _examplehub_with_secret(tmp_path, monkeypatch, stored="previous-secret")  # pragma: allowlist secret
+
+    update_provider("examplehub", config={"api_key": "abc"})
+
+    assert runtime_provider_configs()["examplehub"]["api_key"] == "abc"

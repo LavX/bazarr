@@ -192,6 +192,32 @@ def test_a_failed_jobs_message_is_scrubbed_before_the_socket_and_the_api(scrub_r
         assert key not in str(job.error)
 
 
+def short_secret_failure(job_id=None):
+    from app.jobs_queue import JobFailed
+    raise JobFailed("pw12", reason="provider_error")
+
+
+def test_a_failed_jobs_message_that_is_a_short_credential_is_masked_whole(scrub_registry):
+    from pytest import MonkeyPatch
+    import app.jobs_queue as module
+    from test_sportarr_workflows import private_queue
+
+    scrub_registry(["pw12"])  # pragma: allowlist secret
+    with MonkeyPatch.context() as monkeypatch:
+        queue = private_queue(monkeypatch)
+        events = []
+        monkeypatch.setattr(module, "event_stream", lambda **kwargs: events.append(kwargs["payload"]))
+        monkeypatch.setattr(module.activity, "finish", lambda *args, **kwargs: None)
+
+        queue.feed_jobs_pending_queue("Example", __name__, "short_secret_failure", retryable=True)
+        job = queue.jobs_pending_queue.popleft()
+        queue.jobs_running_queue.append(job)
+        queue._run_job(job)
+
+        assert job.error == {"reason": "provider_error", "message": "***"}
+        assert events[-1]["error"] == job.error
+
+
 def test_a_job_action_is_scrubbed_before_the_socket_and_the_api(scrub_registry):
     """A discover download offers Save with the provider-chosen filename in
     the action. That name is the provider's text and can echo a credential,
@@ -262,6 +288,29 @@ def test_a_job_action_keeps_its_handler_name_when_a_credential_matches_it(scrub_
     assert job.action["kind"] == "discover.save"
     # The label is text and stays; nothing else in this row carried the value.
     assert job.action["label"] == "Save"
+
+
+def test_a_job_action_leaf_equal_to_a_short_credential_is_masked(scrub_registry):
+    """A leaf whose whole value is a short secret is the whole-token case: it is masked, and so is
+    the same secret in context. The handler name stays as given."""
+    from pytest import MonkeyPatch
+    from test_sportarr_workflows import private_queue
+
+    scrub_registry(["7", "discover.save"])
+    with MonkeyPatch.context() as monkeypatch:
+        queue = private_queue(monkeypatch)
+        queue.feed_jobs_pending_queue("Example", __name__, "noop")
+        job = queue.jobs_pending_queue.popleft()
+        queue.jobs_running_queue.append(job)
+
+        assert queue.set_job_action(job.job_id, {
+            "kind": "discover.save", "label": "Save", "ticket": "7", "file": "movie.srt password=7",
+        }) is True
+
+    assert job.action["kind"] == "discover.save"
+    assert job.action["label"] == "Save"
+    assert job.action["ticket"] == "***"
+    assert job.action["file"] == "movie.srt password=***"
 
 
 def test_the_jobs_list_sends_last_run_time_as_utc():

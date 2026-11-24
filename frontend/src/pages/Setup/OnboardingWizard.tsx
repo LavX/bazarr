@@ -24,7 +24,9 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSettingsMutation } from "@/apis/hooks";
 import { useInstanceName } from "@/apis/hooks/site";
-import { PHASE_LABELS, WIZARD_PHASES } from "./steps/types";
+import { useTranslationRuntime } from "@/apis/hooks/translation";
+import { useMediaServerDisconnectPending } from "./steps/mediaServer/operations";
+import { PHASE_LABELS, type StepOutcome, WIZARD_PHASES } from "./steps/types";
 import { clearPersistedConnectionTests } from "./connectionTests";
 import { settleSetupComplete } from "./setupCompleteCache";
 import { buildSteps } from "./steps";
@@ -62,10 +64,14 @@ const OnboardingWizardBody: FunctionComponent = () => {
   const { drafts, clearSelection } = useOnboardingSelection();
   const clearStepDrafts = useClearStepDrafts();
   const stepBusy = useStepBusy();
+  const disconnecting = useMediaServerDisconnectPending();
   const {
     skipped,
+    writtenPhases,
     markSkipped,
     markAnswered,
+    markUnwritten,
+    markWritten,
     reset: resetSkipped,
   } = useSkippedSteps();
   const navigate = useNavigate();
@@ -96,9 +102,12 @@ const OnboardingWizardBody: FunctionComponent = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [signature],
   );
+  // The translation step offers the new engines while the new translator is
+  // on, and is the step it always was while it is off.
+  const translationRuntime = useTranslationRuntime();
   const steps = useMemo(
-    () => buildSteps({ intent, mediaServers }),
-    [intent, mediaServers],
+    () => buildSteps({ intent, mediaServers, translationRuntime }),
+    [intent, mediaServers, translationRuntime],
   );
 
   const { index, step: current, goTo, reset } = useWizardStep(steps);
@@ -197,17 +206,17 @@ const OnboardingWizardBody: FunctionComponent = () => {
   }, [goTo, navigate, steps, index]);
 
   // What a step is handed to move the wizard with. A step's write can answer
-  // after the reader has already left it (only the provider stages report
-  // themselves busy, so browser Back unmounts any other step with its save in
-  // the air), and the callback it holds then advanced the wizard to the step
-  // it had been heading for, over wherever the reader went. The callbacks are
-  // tied to the mount they were handed to and do nothing once it is no longer
-  // the one on screen. A step key would not do for that: Back and then Forward
-  // before the old save lands puts the same key on screen again, as a fresh
-  // mount, and the old save would advance it. Each visit gets the next number
-  // instead. The callbacks also call the latest move rather than the one in
-  // force when they were made, so a list that changed in between is not
-  // walked from a stale index.
+  // after the reader has already left it (browser Back is blocked only for a
+  // step that reports itself busy, so any other step is unmounted with its save
+  // in the air), and the callback it holds would then advance the wizard one
+  // step on from wherever the reader had gone. The callbacks are tied to the
+  // mount they were handed to and do nothing once it is no longer the one on
+  // screen. A step key would not do for that: Back and then Forward before the
+  // old save lands puts the same key on screen again, as a fresh mount, and the
+  // old save would advance it. Each visit gets the next number instead. The
+  // callbacks also call the latest move rather than the one in force when they
+  // were made, so a list that changed in between is not walked from a stale
+  // index.
   const visit = useRef({ key: current.key, id: 0 });
   if (visit.current.key !== current.key) {
     visit.current = { key: current.key, id: visit.current.id + 1 };
@@ -222,11 +231,19 @@ const OnboardingWizardBody: FunctionComponent = () => {
   latest.current = { steps, index };
   const movesFor = useCallback(
     (forStep: string, forVisit: number) => ({
-      next: () => {
+      next: (outcome?: StepOutcome) => {
         if (shownVisit.current === forVisit) {
-          // The step's own Continue is an answer, whatever it wrote, so an
-          // earlier skip of this step no longer stands.
-          markAnswered(forStep);
+          // The step's own Continue is an answer unless the step says nothing
+          // was written, so an earlier skip of this step no longer stands. A
+          // Continue that wrote nothing is a walk past, drawn like a skip:
+          // reading `=== false` keeps a click event handed in by mistake an
+          // answer.
+          if (outcome?.answered === false) {
+            // A step answered on an earlier visit stays answered.
+            markUnwritten(forStep);
+          } else {
+            markAnswered(forStep);
+          }
           moves.current.next();
         }
       },
@@ -236,7 +253,7 @@ const OnboardingWizardBody: FunctionComponent = () => {
         }
       },
     }),
-    [markAnswered],
+    [markAnswered, markUnwritten],
   );
 
   useEffect(() => {
@@ -338,13 +355,19 @@ const OnboardingWizardBody: FunctionComponent = () => {
       ? `${current.segment} ${inSegment.findIndex((s) => s.key === current.key) + 1} of ${inSegment.length}`
       : `${inPhase.findIndex((s) => s.key === current.key) + 1} of ${inPhase.length}`;
   const progressText = `${PHASE_LABELS[current.phase]}${showCount ? `, ${counter}` : ""}`;
-  // A phase behind the reader is completed unless everything in it was walked
-  // past with the skip control. It is then visited, which the rail draws as
-  // its number rather than a check: four skipped steps used to show four.
+  // A phase walked past without a confirmed write is visited. A write can
+  // outlive the step that made it, so also check the persisted phase record.
+  // Earlier runs already kept saved server IDs in the picker selection.
+  const savedServer = drafts.some(
+    ({ instanceId, savedInstanceId }) =>
+      instanceId !== undefined || savedInstanceId !== undefined,
+  );
   const skippedPhases = WIZARD_PHASES.filter((phase, position) => {
     const inIt = steps.filter((s) => s.phase === phase);
     return (
       position < phaseIndex &&
+      !writtenPhases.includes(phase) &&
+      !(phase === "connect" && savedServer) &&
       inIt.length > 0 &&
       inIt.every((s) => skipped.includes(s.key))
     );
@@ -403,7 +426,7 @@ const OnboardingWizardBody: FunctionComponent = () => {
   // also fail, and a failed write used to produce nothing at all: no spinner,
   // no message, no navigation, just a button that had apparently done nothing.
   const handleLeave = () => {
-    if (leavePending) {
+    if (leavePending || disconnecting) {
       return;
     }
     setLeaveError(null);
@@ -509,7 +532,12 @@ const OnboardingWizardBody: FunctionComponent = () => {
               >
                 Keep going
               </Button>
-              <Button color="red" onClick={handleLeave} loading={leavePending}>
+              <Button
+                color="red"
+                onClick={handleLeave}
+                loading={leavePending}
+                disabled={disconnecting}
+              >
                 Leave setup
               </Button>
             </Group>
@@ -601,6 +629,11 @@ const OnboardingWizardBody: FunctionComponent = () => {
             <StepComponent
               key={current.key}
               onNext={movesFor(current.key, visit.current.id).next}
+              onWritten={() => {
+                if (!left.current) {
+                  markWritten(current.phase);
+                }
+              }}
               // No Back while the step is finishing work either. Back moves the
               // cursor itself, which unmounts the step before any history guard
               // can see it, and an install that loses its screen still restarts

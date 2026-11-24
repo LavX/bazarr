@@ -12,12 +12,44 @@ export function useSystemProviders(history?: boolean) {
   });
 }
 
+export function useFlareSolverrStatus() {
+  return useQuery({
+    queryKey: [QueryKeys.System, QueryKeys.Providers, "flaresolverr"],
+    queryFn: () => api.providers.flaresolverr(),
+    retry: false,
+    // The server answers from a cache and probes behind the request, so the
+    // first read can say "still looking". Ask again until it has an answer.
+    refetchInterval: (query) => (query.state.data?.detecting ? 2000 : false),
+  });
+}
+
+export function useFlareSolverrDetect() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.providers.detectFlaresolverr(),
+    onSuccess: async (status) => {
+      const queryKey = [QueryKeys.System, QueryKeys.Providers, "flaresolverr"];
+      // A status read still in flight was asked before this answer existed.
+      // Left alone it would land afterwards and replace the newer result.
+      await client.cancelQueries({ queryKey });
+      client.setQueryData(queryKey, status);
+    },
+  });
+}
+
+/** Tests the address the person typed. It reports only and never writes the setting. */
+export function useFlareSolverrTest() {
+  return useMutation({
+    mutationFn: (url: string) => api.providers.testFlaresolverr(url),
+  });
+}
+
 // The manual searches run as standard jobs: the request queues one and the
 // query follows it to its rows. Closing the modal does not stop the job, and
 // pressing Search again for the same item follows the search that is running.
 export function useMoviesProvider(radarrId?: number) {
   const client = useQueryClient();
-  return useQuery({
+  const result = useQuery({
     queryKey: [
       QueryKeys.System,
       QueryKeys.Providers,
@@ -27,21 +59,27 @@ export function useMoviesProvider(radarrId?: number) {
 
     queryFn: () => {
       if (radarrId) {
-        return searchAsJob<SearchResultType[]>(client, () =>
+        return searchAsJob<ManualSearchResponse>(client, () =>
           api.providers.searchMovie(radarrId),
         );
       }
 
-      return [];
+      return { data: [], providers: [] };
     },
 
     staleTime: 0,
   });
+
+  return {
+    ...result,
+    data: result.data?.data,
+    providers: result.data?.providers,
+  };
 }
 
 export function useEpisodesProvider(episodeId?: number) {
   const client = useQueryClient();
-  return useQuery({
+  const result = useQuery({
     queryKey: [
       QueryKeys.System,
       QueryKeys.Providers,
@@ -51,16 +89,22 @@ export function useEpisodesProvider(episodeId?: number) {
 
     queryFn: () => {
       if (episodeId) {
-        return searchAsJob<SearchResultType[]>(client, () =>
+        return searchAsJob<ManualSearchResponse>(client, () =>
           api.providers.searchEpisode(episodeId),
         );
       }
 
-      return [];
+      return { data: [], providers: [] };
     },
 
     staleTime: 0,
   });
+
+  return {
+    ...result,
+    data: result.data?.data,
+    providers: result.data?.providers,
+  };
 }
 
 export function useResetProvider() {

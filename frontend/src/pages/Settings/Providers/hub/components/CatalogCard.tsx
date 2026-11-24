@@ -1,30 +1,48 @@
 import { FunctionComponent, useMemo } from "react";
-import { ActionIcon, Badge, Button, Group, Menu, Tooltip } from "@mantine/core";
+import {
+  ActionIcon,
+  Badge,
+  Button,
+  Menu,
+  Tooltip,
+  VisuallyHidden,
+} from "@mantine/core";
+import { useId } from "@mantine/hooks";
 import {
   faCheck,
   faDownload,
   faEllipsis,
-  faPuzzlePiece,
   faRotate,
+  faScrewdriverWrench,
   faTrash,
   faVial,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import clsx from "clsx";
+import type { PluginCatalogSource } from "@/apis/raw/plugins";
 import type {
   ProviderHubCatalogEntry,
   ProviderHubInstallation,
 } from "@/apis/raw/providerHub";
-import { AntiCaptchaBadge } from "@/pages/Settings/Providers/hub/components/AntiCaptchaBadge";
-import { FlareSolverrBadge } from "@/pages/Settings/Providers/hub/components/FlareSolverrBadge";
-import { ProviderStatusBadge } from "@/pages/Settings/Providers/hub/components/StatusBadge";
-import { TranslationQuotaLine } from "@/pages/Settings/Providers/hub/components/TranslationQuotaLine";
-import { TrustBadge } from "@/pages/Settings/Providers/hub/components/TrustBadge";
+import { CapabilityStatus } from "@/components/hub/CapabilityStatus";
+import { HubCard } from "@/components/hub/HubCard";
+import { ProviderStatusBadge } from "@/components/hub/StatusBadge";
+import { TrustBadge } from "@/components/hub/TrustBadge";
 import {
+  isAwaitingRestart,
+  isRemoving,
   parseManifest,
   usesAntiCaptcha,
   usesFlaresolverr,
-} from "@/pages/Settings/Providers/hub/utils";
+} from "@/components/hub/utils";
+import { AntiCaptchaBadge } from "@/pages/Settings/Providers/hub/components/AntiCaptchaBadge";
+import { FlareSolverrBadge } from "@/pages/Settings/Providers/hub/components/FlareSolverrBadge";
+import {
+  isSchemaTwo,
+  SchemaTwoDetails,
+  SignatureBadge,
+  signatureState,
+} from "@/pages/Settings/Providers/hub/components/SchemaTwoDetails";
+import { TranslationQuotaLine } from "@/pages/Settings/Providers/hub/components/TranslationQuotaLine";
 import {
   AUTH_LABEL,
   detectAuthFromManifest,
@@ -32,7 +50,7 @@ import {
   getLanguagesFromManifest,
 } from "@/pages/Settings/Providers/meta";
 import { getProviderLanguages } from "@/pages/Settings/Providers/provider-languages";
-import styles from "@/pages/Settings/Providers/hub/hub.module.scss";
+import styles from "@/components/hub/hub.module.scss";
 
 const LANGUAGE_CHIP_THRESHOLD = 3;
 
@@ -43,9 +61,15 @@ interface CatalogCardProps {
   isInstalling: boolean;
   onTest?: (id: string) => void;
   onUninstall?: (id: string) => void;
+  onRepair?: (id: string) => void;
   isTesting?: boolean;
+  isRepairing?: boolean;
   /** True for providers installed from an uploaded local package, not a catalog. */
   isLocal?: boolean;
+  /** Why Install and Update wait, when another install is going ahead. Both are disabled while it is set. */
+  installBlocked?: string;
+  /** The catalog source the entry comes from, as Bazarr+ records it: what a schema 2 card says about its signature. */
+  source?: PluginCatalogSource;
 }
 
 type CtaState =
@@ -53,16 +77,18 @@ type CtaState =
   | "installed"
   | "update"
   | "restart"
+  | "repair"
   | "broken"
-  | "blocked";
+  | "blocked"
+  | "removing";
 
 function isPendingRemoval(installed: ProviderHubInstallation | null) {
-  return installed?.pending_restart === true && installed.state === "removed";
+  return installed?.needs_restart === true && installed.state === "removed";
 }
 
 function isPendingInstall(installed: ProviderHubInstallation | null) {
   return (
-    installed?.pending_restart === true &&
+    installed?.needs_restart === true &&
     installed.state === "staged" &&
     !installed.active_version
   );
@@ -70,7 +96,7 @@ function isPendingInstall(installed: ProviderHubInstallation | null) {
 
 function isPendingUpdate(installed: ProviderHubInstallation | null) {
   return (
-    installed?.pending_restart === true &&
+    installed?.needs_restart === true &&
     installed.state === "staged" &&
     Boolean(installed.active_version)
   );
@@ -83,11 +109,14 @@ function deriveCta(
 ): CtaState {
   if (!installed && !manifestValid) return "broken";
   if (!installed) return entry.blocked_reason ? "blocked" : "install";
-  if (installed.pending_restart) return "restart";
+  if (isRemoving(installed)) return "removing";
+  if (isAwaitingRestart(installed)) return "restart";
+  if (installed.needs_repair) return "repair";
   if (
     installed.active_version &&
     installed.active_version !== entry.version &&
-    !entry.blocked_reason
+    !entry.blocked_reason &&
+    entry.origin !== "bundled"
   ) {
     return "update";
   }
@@ -101,8 +130,12 @@ export const CatalogCard: FunctionComponent<CatalogCardProps> = ({
   isInstalling,
   onTest,
   onUninstall,
+  onRepair,
   isTesting,
+  isRepairing = false,
   isLocal = false,
+  source,
+  installBlocked,
 }) => {
   const manifest = useMemo(() => parseManifest(entry), [entry]);
   const cta = deriveCta(entry, installed, manifest !== null);
@@ -110,13 +143,28 @@ export const CatalogCard: FunctionComponent<CatalogCardProps> = ({
   const pendingRemoval = isPendingRemoval(installed);
   const pendingInstall = isPendingInstall(installed);
   const pendingUpdate = isPendingUpdate(installed);
-  const canShowActions = installed !== null && !pendingRemoval;
-  const canTest = installed?.state === "active" && !installed.pending_restart;
+  const canShowActions =
+    installed !== null && !pendingRemoval && !isRemoving(installed);
+  const canTest = installed?.state === "active" && !installed.needs_restart;
   const removeLabel = pendingInstall
     ? "Cancel staged install"
     : pendingUpdate
       ? "Uninstall instead"
       : "Uninstall";
+
+  // While another install is going ahead the button stays in the tab order and says why, to a screen reader
+  // as well as on hover, as the Plugin Hub's Unavailable button does. It does nothing when pressed.
+  const blockedId = useId();
+  const waiting = installBlocked
+    ? {
+        "data-disabled": true,
+        "aria-disabled": true,
+        "aria-describedby": blockedId,
+        title: installBlocked,
+        onClick: (event: { preventDefault: () => void }) =>
+          event.preventDefault(),
+      }
+    : { onClick: () => onInstall(entry) };
 
   const ctaButton = (() => {
     switch (cta) {
@@ -139,11 +187,17 @@ export const CatalogCard: FunctionComponent<CatalogCardProps> = ({
             variant="light"
             color="yellow"
             loading={isInstalling}
-            onClick={() => onInstall(entry)}
+            {...waiting}
             leftSection={<FontAwesomeIcon icon={faRotate} />}
           >
             Update
           </Button>
+        );
+      case "removing":
+        return (
+          <Tooltip label="This plugin is being removed. It goes when the calls it is running end, or after a few minutes.">
+            <span className={styles.hubCardPendingText}>Removing</span>
+          </Tooltip>
         );
       case "restart":
         return (
@@ -157,6 +211,29 @@ export const CatalogCard: FunctionComponent<CatalogCardProps> = ({
             }
           >
             <span className={styles.hubCardPendingText}>Pending restart</span>
+          </Tooltip>
+        );
+      case "repair":
+        return (
+          <Tooltip
+            label={
+              installed?.last_error ??
+              "The plugin's Python environment is missing or broken"
+            }
+            multiline
+            w={260}
+          >
+            <Button
+              size="xs"
+              variant="light"
+              color="red"
+              loading={isRepairing}
+              disabled={!onRepair}
+              onClick={() => installed && onRepair?.(installed.provider_id)}
+              leftSection={<FontAwesomeIcon icon={faScrewdriverWrench} />}
+            >
+              Repair
+            </Button>
           </Tooltip>
         );
       case "broken":
@@ -182,7 +259,7 @@ export const CatalogCard: FunctionComponent<CatalogCardProps> = ({
             size="xs"
             variant="light"
             loading={isInstalling}
-            onClick={() => onInstall(entry)}
+            {...waiting}
             leftSection={<FontAwesomeIcon icon={faDownload} />}
           >
             Install
@@ -199,6 +276,8 @@ export const CatalogCard: FunctionComponent<CatalogCardProps> = ({
     (manifest?.summary as string | undefined) ??
     "";
 
+  const schemaTwo = isSchemaTwo(entry);
+
   const auth = detectAuthFromManifest(manifest);
   const manifestLangs = getLanguagesFromManifest(manifest);
   const fallbackLangs = getProviderLanguages(entry.provider_id);
@@ -207,41 +286,15 @@ export const CatalogCard: FunctionComponent<CatalogCardProps> = ({
   const langTooltip = languages.map((c) => getLanguageName(c)).join(", ");
 
   return (
-    <div className={clsx(styles.hubCard)}>
-      <div className={styles.hubCardHeader}>
-        <div
-          style={{
-            display: "flex",
-            gap: 10,
-            alignItems: "center",
-            minWidth: 0,
-          }}
-        >
-          <div
-            aria-hidden="true"
-            style={{
-              width: 36,
-              height: 36,
-              borderRadius: 10,
-              background: "var(--bz-hover-bg)",
-              color: "var(--bz-text-secondary)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flex: "0 0 auto",
-              fontSize: 16,
-            }}
-          >
-            <FontAwesomeIcon icon={faPuzzlePiece} />
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <div className={styles.hubCardTitle}>{displayName}</div>
-            <div className={styles.hubCardMeta}>
-              v{entry.version} from {sourceLabel}
-            </div>
-          </div>
-        </div>
-        {canShowActions && installed && (
+    <HubCard
+      name={displayName}
+      meta={
+        <>
+          v{entry.version} from {sourceLabel}
+        </>
+      }
+      menu={
+        canShowActions && installed ? (
           <Menu position="bottom-end" withinPortal>
             <Menu.Target>
               <ActionIcon
@@ -271,41 +324,57 @@ export const CatalogCard: FunctionComponent<CatalogCardProps> = ({
               </Menu.Item>
             </Menu.Dropdown>
           </Menu>
-        )}
-      </div>
-      {description && (
-        <div className={styles.hubCardDescription}>{description}</div>
-      )}
-      {installed?.trust_note && (
-        <div className={styles.hubCardDescription} role="note">
-          {installed.trust_note}
-        </div>
-      )}
-      <TranslationQuotaLine status={installed?.runtime_status} />
-      <div className={styles.hubCardChips}>
-        <Badge size="xs" variant="outline" color="gray">
-          {AUTH_LABEL[auth]}
-        </Badge>
-        {languages.length > 0 &&
-          showAllLangs &&
-          languages.map((code) => (
-            <Badge key={code} size="xs" variant="outline" color="gray">
-              {getLanguageName(code)}
-            </Badge>
-          ))}
-        {languages.length > LANGUAGE_CHIP_THRESHOLD && (
-          <Badge size="xs" variant="outline" color="gray" title={langTooltip}>
-            {languages.length} languages
+        ) : undefined
+      }
+      description={description}
+      note={installed?.trust_note}
+      extra={
+        <>
+          <TranslationQuotaLine status={installed?.runtime_status} />
+          <CapabilityStatus capabilities={installed?.capabilities} />
+          {schemaTwo && (
+            <SchemaTwoDetails
+              entry={entry}
+              name={displayName}
+              source={source}
+              local={isLocal}
+            />
+          )}
+        </>
+      }
+      chips={
+        <>
+          <Badge size="xs" variant="outline" color="gray">
+            {AUTH_LABEL[auth]}
           </Badge>
-        )}
-      </div>
-      <div className={styles.hubCardFooter}>
-        <Group gap={6} className={styles.hubCardPills}>
+          {languages.length > 0 &&
+            showAllLangs &&
+            languages.map((code) => (
+              <Badge key={code} size="xs" variant="outline" color="gray">
+                {getLanguageName(code)}
+              </Badge>
+            ))}
+          {languages.length > LANGUAGE_CHIP_THRESHOLD && (
+            <Badge size="xs" variant="outline" color="gray" title={langTooltip}>
+              {languages.length} languages
+            </Badge>
+          )}
+        </>
+      }
+      pills={
+        <>
           {installed && (
             <ProviderStatusBadge
               state={installed.state}
-              pendingRestart={installed.pending_restart}
+              pendingRestart={isAwaitingRestart(installed)}
               activeVersion={installed.active_version}
+              needsRepair={installed.needs_repair}
+              revoked={installed.revoked}
+              revokedReason={
+                installed.revoked_reason ??
+                installed.blocked_reason ??
+                installed.last_error
+              }
             />
           )}
           {isLocal ? (
@@ -317,11 +386,21 @@ export const CatalogCard: FunctionComponent<CatalogCardProps> = ({
           ) : (
             <TrustBadge trusted={entry.trusted} />
           )}
+          {schemaTwo && (
+            <SignatureBadge state={signatureState(source, isLocal)} />
+          )}
           {usesAntiCaptcha(entry) && <AntiCaptchaBadge />}
           {usesFlaresolverr(entry) && <FlareSolverrBadge />}
-        </Group>
-        <div className={styles.hubCardAction}>{ctaButton}</div>
-      </div>
-    </div>
+        </>
+      }
+      action={
+        <>
+          {ctaButton}
+          {installBlocked && (
+            <VisuallyHidden id={blockedId}>{installBlocked}</VisuallyHidden>
+          )}
+        </>
+      }
+    />
   );
 };

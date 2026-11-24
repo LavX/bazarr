@@ -365,7 +365,77 @@ def test_external_engine_failure_includes_stderr(monkeypatch, tmp_path):
     syncer.reference = '/tmp/video.mkv'
 
     with pytest.raises(RuntimeError, match='missing pkg_resources'):
-        syncer._run_external_engine('alass', tmp_path / 'Movie.en.alass.srt', '/tmp/video.mkv')
+        syncer._run_external_engine('alass', tmp_path / 'Movie.en.alass.srt', '/tmp/video.mkv', True)
+
+
+@pytest.mark.parametrize('no_fix_framerate', [False, True])
+def test_sync_passes_framerate_setting_to_alass(monkeypatch, tmp_path, schema_session, no_fix_framerate):
+    from app import database as db_module
+    from subtitles.tools.subsyncer import SubSyncer
+
+    monkeypatch.setattr(db_module, 'database', schema_session)
+    monkeypatch.setattr('subtitles.tools.subsyncer.shutil.which', lambda executable: '/usr/bin/alass')
+    monkeypatch.setattr(SubSyncer, '_alass_environment', lambda self: {})
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        _write(pathlib.Path(command[3]), 'synced')
+        return subprocess.CompletedProcess(command, 0, stdout='', stderr='')
+
+    monkeypatch.setattr('subtitles.tools.subsyncer.subprocess.run', run)
+    subtitle = tmp_path / 'Movie.en.srt'
+    video = tmp_path / 'Movie.mkv'
+    _write(subtitle, 'original')
+    video.touch()
+
+    result = SubSyncer().sync(
+        video_path=str(video), srt_path=str(subtitle), srt_lang='en', hi=False, forced=False,
+        max_offset_seconds='60', no_fix_framerate=no_fix_framerate, gss=False,
+        force_sync=True, output_mode='keep_all', enabled_engines=['alass'], write_history=False,
+    )
+
+    assert result.success
+    assert len(commands) == 1
+    assert commands[0][:3] == ['/usr/bin/alass', str(video), str(subtitle)]
+    assert commands[0][4:] == (['-g'] if no_fix_framerate else [])
+
+
+def test_sync_subtitles_reads_current_framerate_setting_and_honors_explicit_values(
+        monkeypatch, tmp_path, schema_session):
+    from app import database as db_module
+    from subtitles import sync as sync_module
+    from subtitles.tools.subsyncer import SubSyncer
+
+    monkeypatch.setattr(db_module, 'database', schema_session)
+    monkeypatch.setattr('subtitles.tools.subsyncer.shutil.which', lambda executable: '/usr/bin/alass')
+    monkeypatch.setattr(SubSyncer, '_alass_environment', lambda self: {})
+    monkeypatch.setattr(SubSyncer, '_log_sync_history', lambda self, **kwargs: None)
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        _write(pathlib.Path(command[3]), 'synced')
+        return subprocess.CompletedProcess(command, 0, stdout='', stderr='')
+
+    monkeypatch.setattr('subtitles.tools.subsyncer.subprocess.run', run)
+    video = tmp_path / 'Movie.mkv'
+    video.touch()
+    for index, (setting, explicit, expected) in enumerate([
+        (True, None, True), (False, None, False),
+        (True, False, False), (False, True, True),
+    ]):
+        monkeypatch.setattr(sync_module.settings.subsync, 'no_fix_framerate', setting)
+        subtitle = tmp_path / f'Movie{index}.en.srt'
+        _write(subtitle, 'original')
+        options = {} if explicit is None else {'no_fix_framerate': explicit}
+        assert sync_module.sync_subtitles(
+            video_path=str(video), srt_path=str(subtitle), srt_lang='en', forced=False, hi=False,
+            percent_score=0, force_sync=True, enabled_engines=['alass'], output_mode='overwrite',
+            track_job_progress=False, callback=lambda: None, **options,
+        ) is True
+        assert commands[-1][4:] == (['-g'] if expected else [])
+    assert len(commands) == 4
 
 
 def test_autosubsync_engine_uses_python_api_without_multiprocessing(monkeypatch, tmp_path):
@@ -392,7 +462,7 @@ def test_autosubsync_engine_uses_python_api_without_multiprocessing(monkeypatch,
     syncer.srtin = str(subtitle)
     syncer.reference = '/tmp/video.mkv'
 
-    result = syncer._run_external_engine('autosubsync', output, '/tmp/video.mkv')
+    result = syncer._run_external_engine('autosubsync', output, '/tmp/video.mkv', True)
 
     assert calls == {
         'reference': '/tmp/video.mkv',
@@ -444,6 +514,64 @@ def test_successful_sync_without_history_does_not_log_error(monkeypatch, tmp_pat
     assert 'BAZARR unable to sync subtitles' not in caplog.text
 
 
+@pytest.fixture
+def successful_sync_inputs(monkeypatch, tmp_path, schema_session, languages_loaded):
+    from app import database as db_module
+    from subtitles.tools.subsyncer import SubSyncer
+
+    monkeypatch.setattr(db_module, 'database', schema_session)
+
+    def align(self, engine, output_path, video_path, no_fix_framerate):
+        _write(output_path, 'aligned')
+        return {'offset_seconds': 1.5}
+
+    monkeypatch.setattr(SubSyncer, '_run_external_engine', align)
+    subtitle = tmp_path / 'Movie.en.srt'
+    video = tmp_path / 'Movie.mkv'
+    _write(subtitle, 'original')
+    video.touch()
+    return dict(video_path=str(video), srt_path=str(subtitle), srt_lang='en', hi=False, forced=False,
+                force_sync=True, output_mode='keep_all', enabled_engines=['alass'])
+
+
+@pytest.mark.parametrize('arr_instance_id, radarr_id', [(None, None), (7, None), (7, 42)])
+def test_sync_history_requires_a_media_id(successful_sync_inputs, schema_session, monkeypatch, caplog,
+                                         arr_instance_id, radarr_id):
+    from app.database import TableHistoryMovie
+    from radarr import history
+    from subtitles.tools.subsyncer import SubSyncer
+
+    monkeypatch.setattr(history, 'database', schema_session)
+    monkeypatch.setattr(history, 'event_stream', lambda **kwargs: None)
+
+    result = SubSyncer().sync(**successful_sync_inputs, max_offset_seconds='60', no_fix_framerate=True, gss=True,
+                              arr_instance_id=arr_instance_id, radarr_id=radarr_id)
+
+    assert result.success
+    assert 'skipping movie history insert' not in caplog.text
+    rows = schema_session.query(TableHistoryMovie).all()
+    assert [(row.action, row.arr_instance_id, row.radarrId) for row in rows] == (
+        [] if radarr_id is None else [(5, 7, 42)])
+
+
+@pytest.mark.parametrize('with_callback', [False, True])
+def test_ownerless_keep_all_reports_missing_indexer_or_uses_the_callback(successful_sync_inputs, caplog,
+                                                                       with_callback):
+    from subtitles.sync import sync_subtitles
+
+    original = pathlib.Path(successful_sync_inputs['srt_path'])
+    generated = original.with_name('Movie.en.alass.srt')
+    indexed = []
+    callback = (lambda: indexed.append(generated.read_text(encoding='utf-8'))) if with_callback else None
+
+    assert sync_subtitles(**successful_sync_inputs, percent_score=0, track_job_progress=False,
+                          callback=callback) is True
+    assert generated.read_text(encoding='utf-8') == 'aligned'
+    assert original.read_text(encoding='utf-8') == 'original'
+    assert indexed == (['aligned'] if with_callback else [])
+    assert ('provide an indexing callback' in caplog.text) is not with_callback
+
+
 def test_sync_subtitles_queues_manual_sync_as_progress_job(mocker):
     from subtitles import sync as sync_module
 
@@ -480,6 +608,7 @@ def test_sync_subtitles_queue_path_has_only_signature_locals(mocker):
                 inspect.getmodule(caller_frame.f_code).__dict__[caller_frame.f_code.co_name]
             )
             caller_signature.bind(**caller_frame.f_locals)
+            assert caller_frame.f_locals['no_fix_framerate'] is None
             return 42
 
     mocker.patch.object(sync_module, 'jobs_queue', IntrospectingJobsQueue())

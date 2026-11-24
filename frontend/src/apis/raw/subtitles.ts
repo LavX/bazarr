@@ -43,6 +43,17 @@ export type BatchAction =
   | "extract"
   | "ocr";
 
+/** One manual score for a listed subtitle file. */
+export interface ScoreOverrideForm {
+  type: "movie" | "episode" | "sports";
+  /** radarrId, sonarrEpisodeId, or the local sports event id. */
+  id: number;
+  path: string;
+  /** A whole percentage from 0 to 100. */
+  score: number;
+  arr_instance_id?: number;
+}
+
 /** What Extract to file answers: the queued job and the file it will write. */
 export interface EmbeddedExtractResult {
   job_id: number | null;
@@ -73,6 +84,10 @@ export interface BatchOptions {
   outputMode?: "overwrite" | "keep_all";
   fromLang?: string;
   toLang?: string;
+  /** Translate only: the one back end of the new translator every item runs on. */
+  connectionId?: number;
+  /** Translate only: the one engine with no back ends every item runs on. */
+  engineId?: number;
 }
 
 /* eslint-disable camelcase -- backend API contract */
@@ -84,6 +99,8 @@ interface BatchPayload {
   output_mode?: "overwrite" | "keep_all";
   from_lang?: string;
   to_lang?: string;
+  connection_id?: number;
+  engine_id?: number;
 }
 
 function toBatchPayload(options: BatchOptions): BatchPayload {
@@ -95,6 +112,8 @@ function toBatchPayload(options: BatchOptions): BatchPayload {
     output_mode: options.outputMode,
     from_lang: options.fromLang,
     to_lang: options.toLang,
+    connection_id: options.connectionId,
+    engine_id: options.engineId,
   };
 }
 /* eslint-enable camelcase */
@@ -267,6 +286,22 @@ class SubtitlesApi extends BaseApi {
       { action },
     );
     return response.data;
+  }
+
+  /**
+   * Pin a score from 0 to 100 on one listed subtitle file. The id follows
+   * the media type, as in a modify form.
+   */
+  async setScoreOverride(form: ScoreOverrideForm) {
+    await this.post("/score-override", {
+      subtitlesPath: form.path,
+      score: form.score,
+      radarrMovieId: form.type === "movie" ? form.id : undefined,
+      sonarrEpisodeId: form.type === "episode" ? form.id : undefined,
+      sportsEventId: form.type === "sports" ? form.id : undefined,
+      // eslint-disable-next-line camelcase
+      arr_instance_id: form.arr_instance_id,
+    });
   }
 
   /** Extract an embedded track to a file next to the video, as a queued job. */

@@ -11,14 +11,16 @@ import type {
   ProviderHubCatalogEntry,
   ProviderHubInstallation,
 } from "@/apis/raw/providerHub";
-import { TrustBadge } from "@/pages/Settings/Providers/hub/components/TrustBadge";
-import styles from "@/pages/Settings/Providers/hub/hub.module.scss";
+import { TrustBadge } from "@/components/hub/TrustBadge";
+import { isAwaitingRestart } from "@/components/hub/utils";
+import styles from "@/components/hub/hub.module.scss";
 
 interface UpdateCardProps {
   provider: ProviderHubInstallation;
   latest?: ProviderHubCatalogEntry | null;
   onApply: (id: string) => void;
   isApplying?: boolean;
+  disabled?: boolean;
 }
 
 function stagedTargetLabel(provider: ProviderHubInstallation) {
@@ -31,8 +33,9 @@ export const UpdateCard: FunctionComponent<UpdateCardProps> = ({
   latest,
   onApply,
   isApplying,
+  disabled,
 }) => {
-  const targetVersion = provider.pending_restart
+  const targetVersion = isAwaitingRestart(provider)
     ? stagedTargetLabel(provider)
     : `v${latest?.version ?? "latest"}`;
   const trusted = Boolean(latest?.trusted ?? provider.trusted);
@@ -98,13 +101,14 @@ export const UpdateCard: FunctionComponent<UpdateCardProps> = ({
           <TrustBadge trusted={trusted} />
         </Group>
         <div className={styles.hubCardAction}>
-          {provider.pending_restart ? (
+          {isAwaitingRestart(provider) ? (
             <span className={styles.hubCardPendingText}>Pending restart</span>
           ) : (
             <Button
               size="xs"
               variant="light"
               loading={isApplying}
+              disabled={disabled}
               onClick={() => onApply(provider.provider_id)}
               leftSection={<FontAwesomeIcon icon={faRotate} />}
             >

@@ -126,6 +126,43 @@ function mediaServerTitle(
     : `${label} Version`;
 }
 
+function sandboxValue(sandbox: System.SandboxStatus): string {
+  // The backend words this: a host that cannot sandbox says so as a plain
+  // fact, and a host that can says what is available and whether workers use
+  // it yet. Never dressed up as protection.
+  return sandbox.label;
+}
+
+function providerSandboxValue(
+  providers: System.ProviderSandboxStatus,
+): ReactNode {
+  // A provider that runs without the sandbox is said so plainly, in the colour
+  // of a warning. Nothing here is worded as protection the host does not give.
+  if (providers.state === "unsandboxed" || providers.state === "blocked") {
+    return (
+      <Text component="span" size="sm" c="red" fw="bold">
+        {providers.notice ?? "Subtitle provider plugins run without a sandbox."}
+      </Text>
+    );
+  }
+  const notCovered = providers.limitations?.join("; ") ?? "";
+  if (providers.state === "partial") {
+    return (
+      <Text component="span" size="sm" c="orange" fw="bold">
+        {(
+          providers.notice ??
+          "Subtitle provider plugins are sandboxed with gaps on this kernel."
+        ).replace(/\.$/, "")}
+        {notCovered ? `. Also not covered: ${notCovered}.` : "."}
+      </Text>
+    );
+  }
+  if (providers.state === "off") {
+    return "Off: subtitle provider plugins run without a sandbox (switched off in the Subtitle Hub settings)";
+  }
+  return `On: subtitle provider plugins cannot read the configuration or the database, and media is read-only to them${notCovered ? `. Not covered: ${notCovered}` : ""}`;
+}
+
 function mediaServerValue(server: System.MediaServerStatus): string {
   if (server.state === "checking") {
     // No probe has answered yet. The page polls until one does.
@@ -214,10 +251,20 @@ const SystemStatusView: FunctionComponent = () => {
   // could be something new: while a probe is running, and once a cached
   // answer has expired. Between those it waits, because every request in
   // that window returns exactly what the page already shows.
+  const sandboxPending = status?.sandbox?.pending === true;
   const pollDelay = useMemo(() => {
+    // The worker sandbox check runs once, in the background, after boot. It
+    // outranks a media server's own schedule: a server holding a fresh answer
+    // for minutes must not keep the page on "Checking" for as long.
+    if (sandboxPending) {
+      return probePollMs;
+    }
     const soonest = Math.min(...mediaServers.map(mediaServerPollDelay));
-    return Number.isFinite(soonest) ? Math.max(soonest, probePollMs) : null;
-  }, [mediaServers]);
+    if (Number.isFinite(soonest)) {
+      return Math.max(soonest, probePollMs);
+    }
+    return null;
+  }, [mediaServers, sandboxPending]);
   const { refetch: refetchStatus } = statusQuery;
   const pollVersions = useCallback(() => {
     if (pollDelay !== null) {
@@ -330,6 +377,27 @@ const SystemStatusView: FunctionComponent = () => {
           ))}
           <Row title="Operating System">{status?.operating_system}</Row>
           <Row title="Python Version">{status?.python_version}</Row>
+          {status?.sandbox ? (
+            <Row title="Plugin Worker Sandbox">
+              {sandboxValue(status.sandbox)}
+            </Row>
+          ) : null}
+          {status?.sandbox?.providers &&
+          status.sandbox.providers.state !== "pending" ? (
+            <Row title="Subtitle Provider Sandbox">
+              {providerSandboxValue(status.sandbox.providers)}
+            </Row>
+          ) : null}
+          {status?.dev_plugin_source ? (
+            <Row title="Development Plugin Source">
+              <Text component="span" size="sm" c="red" fw="bold">
+                {status.dev_plugin_source}
+              </Text>
+              {
+                ": plugins of every kind can be installed from this source. It is not checked like the official catalog."
+              }
+            </Row>
+          ) : null}
           <Row title="Database Engine">{status?.database_engine}</Row>
           <Row title="Database Version">{status?.database_migration}</Row>
           <Row title="Bazarr Directory">{status?.bazarr_directory}</Row>

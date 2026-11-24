@@ -5,12 +5,14 @@ import logging
 
 from .core.translator_utils import (validate_translation_params, convert_language_codes, get_title,
                                     translated_destination_path)
+from . import pick as _pick
+from .availability import runtime_active as _runtime_active
 from .failure_record import clear_failed_translation, record_failed_translation
 from .services.translator_factory import TranslatorFactory
 from languages.get_languages import alpha3_from_alpha2
 from app.config import settings
 from app import activity
-from app.jobs_queue import jobs_queue, JobCancelled
+from app.jobs_queue import jobs_queue, JobCancelled, JobFailed
 from subtitles.tools.subsync_engines import (SubtitleDestinationChanged, SubtitleSourceChanged,
                                             validate_subtitle_versions)
 
@@ -73,7 +75,132 @@ OCR_BUSY_REASON = 'ocr_busy'
 # read.
 OCR_SOURCE_TAKEN_REASON = 'ocr_output_exists'
 OCR_SOURCE_UNLISTED_REASON = 'ocr_track_unlisted'
-NO_HOLD_REASONS = frozenset({OCR_BUSY_REASON, OCR_SOURCE_TAKEN_REASON, OCR_SOURCE_UNLISTED_REASON})
+NO_HOLD_REASONS = frozenset({OCR_BUSY_REASON, OCR_SOURCE_TAKEN_REASON, OCR_SOURCE_UNLISTED_REASON,
+                            _pick.SWITCHED_OFF_REASON})
+
+
+# The v2 translation runtime is reached from this module at two points only, the enqueue and the dispatch of the
+# job, and only through the functions below. With its switch off none of them imports the runtime package.
+_RUNTIME_MODULE = 'subtitles.tools.translate.runtime'
+
+
+def _job_source_key(video_path, source_srt_file, embedded_source):
+    """What the runtime keys a translation job by as its source: the file, or the embedded track it is read from."""
+    if embedded_source:
+        return (f"{video_path}#embedded:{embedded_source.get('language') or ''}:"
+                f"{'hi' if embedded_source.get('hi') else ''}:{'forced' if embedded_source.get('forced') else ''}")
+    return str(source_srt_file)
+
+
+def _pick_key(video_path, source_srt_file, to_lang, forced, hi, embedded_source):
+    """What a request's pick is kept under: the same for the request, its queued job and a retry of that job."""
+    return (_job_source_key(video_path, source_srt_file, embedded_source), to_lang, bool(forced), bool(hi))
+
+
+def pin_translation(video_path, source_srt_file, to_lang, forced, hi, embedded_source, pin):
+    """Record a manual pick (``pick.pin_value``: one back end, or one engine with none) for the translation about to be requested.
+
+    A manual translate, a mass translate item or a pick on the Translation page calls this just before
+    ``translate_subtitles_file`` with the same source and target. The runtime makes the job with the pick on it,
+    replacing one that has not started, and the request that follows joins that job, so the job runs on that
+    back end or engine alone. A job that already runs refuses the pick: ``TranslationJobError`` (a ``ValueError``) carries
+    the reason. Without a pick, or with the runtime off, nothing is recorded.
+
+    ``translate_subtitles_file`` takes no parameter for this on purpose: the queue records every parameter of
+    the call, and the callers that look for an identical pending job compare all of them.
+    """
+    _pick.forget_expected()
+    if pin is None or not _runtime_active():
+        return
+    from .runtime import enqueue
+
+    enqueue.decide(_job_source_key(video_path, source_srt_file, embedded_source), to_lang, forced, hi,
+                   pinned_connection_id=pin)
+    # The queue job the request adds next carries the pick.
+    _pick.expect()
+
+
+def _runtime_follow(video_path, source_srt_file, to_lang, forced, hi, embedded_source):
+    """The queue job to follow for a request the runtime already has a job for, 0 when there is none to follow
+    (the job waits for its retry time and is logged as such, or runs with no queue job), or None when a new queue job is to be added (and always None with the runtime off).
+
+    A manual pick of one back end is made before this call, through ``runtime.enqueue.decide`` with the
+    connection, which records the pin on the job; the request here then joins that job.
+    """
+    if not _runtime_active():
+        return None
+    from .runtime import enqueue
+    from .runtime.jobs import TranslationJobError
+    try:
+        # The request that has just recorded a pick owns it: the job it made is the one it joins.
+        decision = enqueue.decide(_job_source_key(video_path, source_srt_file, embedded_source), to_lang, forced, hi,
+                                  owns_pin=_pick.expecting())
+    except TranslationJobError:
+        raise
+    except Exception:
+        # A fault in the runtime's bookkeeping must not stop the request from being queued.
+        logging.exception('BAZARR could not record a translation request in the translation runtime')
+        return None
+    if decision.action == enqueue.FOLLOW:
+        return decision.queue_job_id or 0
+    if decision.action == enqueue.QUEUED_FOR_RETRY:
+        # The job is queued for a retry and nothing may be queued before its time; there is no queue job to
+        # follow yet, which callers read as "nothing queued now".
+        logging.info('BAZARR translation is waiting for its retry time (%s) and is not queued again before it',
+                     decision.retry_at)
+        return 0
+    return None
+
+
+def _runtime_attach(queue_job_id, video_path, source_srt_file, to_lang, forced, hi, embedded_source):
+    """Tell the runtime which queue job carries the job it made or joined for this request."""
+    if not queue_job_id or not _runtime_active():
+        return
+    from .runtime import enqueue
+    try:
+        enqueue.attach_for(queue_job_id, _job_source_key(video_path, source_srt_file, embedded_source), to_lang,
+                           forced, hi)
+    except Exception:
+        logging.exception('BAZARR could not attach a queued translation to its job in the translation runtime')
+
+
+def _runtime_ends_quietly(error):
+    """What the runtime's own non-failures are called, or None for any other error.
+
+    A closed gate means nothing ran and the provider search takes over; a decline means every engine asked
+    could not take the job. Neither is a failure of the translation.
+    """
+    if not type(error).__module__.startswith(_RUNTIME_MODULE):
+        return None
+    from .runtime.dispatch import Declined, GateClosed
+    if isinstance(error, GateClosed):
+        return 'gate_closed'
+    if isinstance(error, Declined):
+        return 'declined'
+    return None
+
+
+def _report_runtime_skip(job_id, from_lang, to_lang, why):
+    current_name = jobs_queue.get_job_name(job_id)
+    if current_name and 'Translating' in current_name:
+        jobs_queue.update_job_name(job_id=job_id, new_job_name=current_name.replace('Translating', 'Skipped'))
+    else:
+        jobs_queue.update_job_name(job_id=job_id, new_job_name=f'Skipped: {from_lang.upper()} → {to_lang.upper()} ({why})')
+
+
+def _search_providers_instead(media_type, radarr_id, sonarr_episode_id, arr_instance_id):
+    """A translation that cannot run falls back to the normal provider search for the same item."""
+    try:
+        if media_type == 'episode' and sonarr_episode_id:
+            from subtitles.wanted.series import wanted_download_subtitles
+            wanted_download_subtitles(sonarr_episode_id, arr_instance_id=arr_instance_id, translation_gate=False)
+        elif media_type in ('movie', 'movies') and radarr_id:
+            from subtitles.wanted.movies import wanted_download_subtitles_movie
+            wanted_download_subtitles_movie(radarr_id, arr_instance_id=arr_instance_id, translation_gate=False)
+    except JobCancelled:
+        raise
+    except Exception:
+        logging.exception('BAZARR the provider search that replaces a translation failed')
 
 
 def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, forced, hi,
@@ -100,16 +227,31 @@ def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, fo
     inside its own job it returns the translation result.
     """
     if not job_id:
-        # Build the label inline: add_job_from_function captures the frame,
-        # which must contain only function parameters before it is called.
-        job_id = jobs_queue.add_job_from_function(
-            (lambda t: f'Translating {t} ({from_lang.upper()} to {to_lang.upper()})' if t else
-             f'Translating {from_lang.upper()} to {to_lang.upper()}')(
-                get_title(media_type, radarr_id, sonarr_series_id, sonarr_episode_id,
-                          arr_instance_id,
-                          **({'sports_context': sports_operation.context} if sports_operation else {}))),
-            is_progress=True, return_existing=True)
-        return job_id or None
+        try:
+            # With the v2 runtime on, a request for a source and target that already has a job joins it.
+            # Reusing ``job_id`` keeps the frame the queue records to the function's own parameters.
+            job_id = _runtime_follow(video_path, source_srt_file, to_lang, forced, hi, embedded_source)
+            if job_id is not None:
+                # A joined job keeps what it was made for, picked or not.
+                _pick.forget_expected()
+                return job_id or None
+            # Build the label inline: add_job_from_function captures the frame,
+            # which must contain only function parameters before it is called.
+            job_id = jobs_queue.add_job_from_function(
+                (lambda t: f'Translating {t} ({from_lang.upper()} to {to_lang.upper()})' if t else
+                 f'Translating {from_lang.upper()} to {to_lang.upper()}')(
+                    get_title(media_type, radarr_id, sonarr_series_id, sonarr_episode_id,
+                              arr_instance_id,
+                              **({'sports_context': sports_operation.context} if sports_operation else {}))),
+                is_progress=True, return_existing=True)
+            _runtime_attach(job_id, video_path, source_srt_file, to_lang, forced, hi, embedded_source)
+            # The queue job carries the pick the request noted, if it noted one.
+            _pick.bind(_pick_key(video_path, source_srt_file, to_lang, forced, hi, embedded_source), job_id)
+            return job_id or None
+        except BaseException:
+            # The request never queued its job: its pick must not be lent to the next request on this thread.
+            _pick.forget_expected()
+            raise
 
     translator_label = settings.translator.translator_type.replace("_", " ").title()
     # Observation only. The queue records a generic completed envelope for every
@@ -137,6 +279,15 @@ def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, fo
                 raise ValueError('Sports translation cannot use native media metadata')
             cancel = SportsJobSignal(arr_instance_id, job_id)
             sports_operation.validate(wanted=True, cancel=cancel)
+        # The runtime keys the job by its source as it was asked for, which for an embedded track is the track
+        # and not the file the extraction below produces.
+        runtime_on = _runtime_active()
+        source_key = _job_source_key(video_path, source_srt_file, embedded_source) if runtime_on else None
+        if not runtime_on and _pick.noted(
+                _pick_key(video_path, source_srt_file, to_lang, forced, hi, embedded_source), job_id):
+            # A pick was made for this job and the new translator was switched off while it waited. Running
+            # it on the old translator would drop the pick without a word.
+            raise JobFailed(_pick.SWITCHED_OFF, reason=_pick.SWITCHED_OFF_REASON, retryable=False)
         if embedded_source:
             media_id = radarr_id if media_type == "movie" else (
                 sonarr_episode_id if media_type == "episode" else None)
@@ -177,8 +328,7 @@ def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, fo
         translator_type = settings.translator.translator_type
         logging.debug(f'Using translator type: {translator_type}')  # noqa: G004
 
-        translator = TranslatorFactory.create_translator(
-            translator_type,
+        translator_arguments = dict(
             source_srt_file=source_srt_file,
             dest_srt_file=dest_srt_file,
             lang_obj=lang_obj,
@@ -196,9 +346,20 @@ def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, fo
             expected_destination_versions=expected_destination_versions,
             **({'sports_operation': sports_operation, 'cancel': cancel} if sports_operation else {})
         )
+        if runtime_on:
+            # The selected engine of the runtime, with its failover, fallback and checkpoints, replaces the
+            # factory. The service it returns answers the same translate() call.
+            from .runtime.service import RuntimeTranslatorService
+            translator = RuntimeTranslatorService(**translator_arguments, source_key=source_key)
+        else:
+            translator = TranslatorFactory.create_translator(translator_type, **translator_arguments)
 
         logging.debug(f'Created translator instance: {translator.__class__.__name__}')  # noqa: G004
         result = translator.translate(job_id=job_id)
+        if getattr(translator, 'skipped', False) is True:
+            # Another job already runs this source and target, or a manual pick replaced this one.
+            _report_runtime_skip(job_id, from_lang, to_lang, 'replaced or already running')
+            return None
         if result is False:
             raise RuntimeError(f'{translator.__class__.__name__} returned a failed translation result')
         logging.debug(f'BAZARR saved translated subtitles to {dest_srt_file}')  # noqa: G004
@@ -259,11 +420,31 @@ def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, fo
         else:
             done_name = f'{completion_label} {from_lang.upper()} \u2192 {to_lang.upper()} using {translator_label}'
         jobs_queue.update_job_name(job_id=job_id, new_job_name=done_name)
+        # Done: whatever pick this request had no longer waits on anything.
+        _pick.forget(_pick_key(video_path, source_srt_file, to_lang, forced, hi, embedded_source), job_id)
         return result
 
     except JobCancelled:
         raise
     except Exception as e:
+        quiet = _runtime_ends_quietly(e)
+        if quiet == 'gate_closed':
+            # The gate closed while this job waited in the queue: nothing ran, and the normal provider search
+            # takes over for the item instead of leaving its language missing.
+            logging.info('BAZARR translation skipped, the gate closed while it waited: %s', e)
+            _report_runtime_skip(job_id, from_lang, to_lang, 'translation unavailable')
+            _search_providers_instead(media_type, radarr_id, sonarr_episode_id, arr_instance_id)
+            return None
+        if quiet == 'declined':
+            # Every engine asked declined the job; the provider search result stays in place. The item is held
+            # back like a failed one, so the next scan does not offer the same job again.
+            logging.info('BAZARR translation declined: %s', e)
+            record_failed_translation(arr_instance_id, media_type,
+                                      _failure_record_media_id(media_type, radarr_id, sonarr_episode_id,
+                                                               sports_operation),
+                                      from_lang, to_lang, forced, hi)
+            _report_runtime_skip(job_id, from_lang, to_lang, 'declined')
+            return None
         if expected_destination_versions and _destination_race(e):
             # Only a job an auto path queued with the capture reports the
             # moved destination as a skip. A sports operation's bound versions
@@ -279,7 +460,7 @@ def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, fo
         # and neither is one that found the OCR slot taken, its OCR output
         # name taken or its track unlisted: those say nothing about whether
         # this item can be translated, and the user asked for it by hand.
-        if getattr(e, 'reason', None) not in NO_HOLD_REASONS:
+        if getattr(e, 'reason', None) not in NO_HOLD_REASONS and not getattr(e, 'retry_later', False):
             record_failed_translation(arr_instance_id, media_type,
                                       _failure_record_media_id(media_type, radarr_id, sonarr_episode_id,
                                                                sports_operation),

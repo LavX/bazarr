@@ -27,6 +27,8 @@ from sportarr.subtitles import (
     sports_history,
 )
 from subtitles.language_profiles import profile_item_language_code
+from subtitles.score_override import MANUAL_SCORE_ACTION, manual_score_percent, sports_history_path
+from subtitles.wanted.utils import FILE_REPLACING_ACTIONS
 from utilities.path_mappings import apply_sports_mapping, read_sports_mappings
 from subtitles.tools.subsync_engines import (
     capture_subtitle_versions,
@@ -422,7 +424,7 @@ def translate_from_existing(context, target_code, cancel=None, translation_gate=
     if not source_srt:
         return False
 
-    if _source_score_below_threshold(context, source_lang):
+    if _source_score_below_threshold(context, source_lang, source_srt):
         return False
     if _already_translated_on_disk(context, target_code):
         return False
@@ -494,7 +496,7 @@ def _instance_mappings(context):
     return require_sportarr(database, context.arr_instance_id).path_mappings
 
 
-def _source_score_below_threshold(context, source_lang):
+def _source_score_below_threshold(context, source_lang, source_path=None):
     """Mirror of the series guard: too poor a source makes a poor translation.
 
     No history row means the subtitle was placed by hand or predates history
@@ -502,24 +504,63 @@ def _source_score_below_threshold(context, source_lang):
     rather than silently falling back to a provider search, so this does too.
     A stored score of 0 is a real score, not a missing row, and is held to the
     threshold like any other.
+
+    A hand upload (action 4) stores no score. When it is the newest record that
+    scores or replaces the source, it is never below the threshold, as on the
+    movie and series paths: those read it at the local subtitle score, which is
+    the full scale when the setting is 0 and is let through below the
+    threshold when it is above 0. An older provider score for the file the
+    upload replaced no longer applies. A manual score changes the score but
+    preserves the upload exemption for the same file.
+
+    ``source_path`` is the file the translation will read. The records that
+    count belong to the event's current video and are stored for that file,
+    matched through the instance's path mapping. A language prefix also takes
+    in the records of a ``hu:forced`` or ``hu:hi`` file. An upload of either
+    says nothing about a plain ``hu`` download. Without a subtitle path every
+    record of the language for the current video counts.
     """
     from app.database import TableHistorySports
 
-    record = database.execute(
-        select(TableHistorySports.score)
+    rows = database.execute(
+        select(TableHistorySports.score, TableHistorySports.score_out_of,
+               TableHistorySports.action, sports_history_path(TableHistorySports.subtitles_path).label('subtitles_path'))
         .where(TableHistorySports.event_id == context.event_id)
         .where(TableHistorySports.arr_instance_id == context.arr_instance_id)
+        .where(sports_history_path(TableHistorySports.video_path) == sports_history_path(context.original_path))
         .where(TableHistorySports.language.like(f"{source_lang}%"))
-        .where(TableHistorySports.score.is_not(None))
-        .order_by(TableHistorySports.timestamp.desc())
-        .limit(1)
-    ).first()
-    if record is None:
-        return False
+        .where(
+            TableHistorySports.score.is_not(None)
+            | TableHistorySports.action.in_(FILE_REPLACING_ACTIONS)
+        )
+        .order_by(TableHistorySports.timestamp.desc(), TableHistorySports.id.desc())
+    ).all()
+    if source_path is not None:
+        mappings = read_sports_mappings(_instance_mappings(context))
+        local_source = source_path.replace('\\', '/')
+        rows = [
+            row for row in rows
+            if row.subtitles_path and apply_sports_mapping(row.subtitles_path, mappings).replace('\\', '/')
+            == local_source
+        ]
     from subtitles.utils import MAX_SCORES
 
-    pct = round((record.score / MAX_SCORES["movie"]) * 100, 1)
-    return pct < settings.translator.min_source_score
+    for index, record in enumerate(rows):
+        if record.action == 4:
+            return False
+        if record.score is None:
+            continue
+        if record.action == MANUAL_SCORE_ACTION:
+            for origin_index, origin in enumerate(rows):
+                if origin.subtitles_path == record.subtitles_path and origin.action in FILE_REPLACING_ACTIONS:
+                    if origin.action == 4 or origin_index < index:
+                        return False
+                    break
+            pct = manual_score_percent(record.score, record.score_out_of or MAX_SCORES["movie"])
+        else:
+            pct = round((record.score / MAX_SCORES["movie"]) * 100, 1)
+        return pct < settings.translator.min_source_score
+    return False
 
 
 def _already_translated_on_disk(context, target_code):
