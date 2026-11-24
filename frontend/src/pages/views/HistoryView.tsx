@@ -6,18 +6,20 @@ import { useAppTitle } from "@/apis/hooks/site";
 import { UsePaginationQueryResult } from "@/apis/queries/hooks";
 import { QueryPageTable } from "@/components";
 
-interface Props<T extends History.Base> {
+interface Props<T extends object> {
   name: string;
   query: UsePaginationQueryResult<T>;
   columns: ColumnDef<T>[];
   toolbar?: ReactNode;
+  getRowId?: (row: T) => string;
 }
 
-function HistoryView<T extends History.Base = History.Base>({
+function HistoryView<T extends object>({
   columns,
   name,
   query,
   toolbar,
+  getRowId,
 }: Props<T>) {
   useDocumentTitle(`${name} History - ${useAppTitle()}`);
   return (
@@ -27,6 +29,7 @@ function HistoryView<T extends History.Base = History.Base>({
         tableStyles={{ emptyText: `Nothing Found in ${name} History` }}
         columns={columns}
         query={query}
+        getRowId={getRowId}
       ></QueryPageTable>
     </Container>
   );
