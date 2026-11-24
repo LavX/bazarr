@@ -36,7 +36,7 @@ def validate_source_candidate(candidate, source, provider, *, target=None):
         raise JobFailed('This search result does not match the selected item or provider. Search again.')
     if candidate.video_stamp is None or candidate.video_stamp != local_content_stamp(source.path):
         raise JobFailed('The source video changed since the search. Search again.')
-    if (provider, str(candidate.subtitle.id)) in get_blacklist_source(source.kind, target):
+    if not get_blacklist_source(source.kind, target).is_valid(provider, candidate.subtitle):
         raise JobFailed('This release has been excluded. Search again.')
     if source.kind == 'sports_event':
         from subtitles.utils import _get_scores

@@ -507,9 +507,12 @@ def blacklist_pairs(item_kind, target=None):
 
     Every row of the kind, whichever source it was written for and whether or not that source still exists: a
     moved file keeps its exclusions, and a removed source's rows stay listed as removed until the user clears
-    them."""
-    return [(row.provider, row.subs_id) for row in _target(target).execute(
-        sa.select(Blacklist.c.provider, Blacklist.c.subs_id).where(Blacklist.c.item_kind == item_kind)).all()]
+    them. Like the arr and Sportarr exclusions, a legacy ID also matches its confirmed catalog ID."""
+    from provider_hub.legacy_subs_id import blacklist_from_rows
+
+    return blacklist_from_rows(_target(target).execute(
+        sa.select(Blacklist.c.provider, Blacklist.c.subs_id, Blacklist.c.language)
+        .where(Blacklist.c.item_kind == item_kind)).all())
 
 
 def is_release_blacklisted(release, target):

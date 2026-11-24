@@ -476,7 +476,7 @@ def test_an_unrelated_installation_keeps_exact_id_matching(monkeypatch, provenan
     assert not blacklist_from_rows([(PROVIDER, candidate.id, "en")]).is_valid(PROVIDER, candidate)
 
 
-def test_source_rows_keep_their_kind_and_exact_ids(source_db, search_pool, monkeypatch):
+def test_source_rows_keep_their_kind_and_match_confirmed_legacy_ids(source_db, search_pool, monkeypatch):
     from app.database import TableSourceBlacklist
 
     source_db.execute(sa.insert(TableSourceBlacklist).values(
@@ -492,11 +492,39 @@ def test_source_rows_keep_their_kind_and_exact_ids(source_db, search_pool, monke
     movie, exact_movie, exact_episode = worker.list_subtitles(Movie("/movie.mkv", "Movie", year=2026), {Language("eng")})
     movies = search_pool._init_pool("movie", source=SimpleNamespace(kind="movie")).blacklist
     episodes = search_pool._init_pool("series", source=SimpleNamespace(kind="episode")).blacklist
-    assert movies.is_valid(PROVIDER, movie)
+    # The legacy movie row matches its confirmed catalog ID, as arr and Sportarr rows do.
+    assert not movies.is_valid(PROVIDER, movie)
     assert not movies.is_valid(PROVIDER, exact_movie)
     assert movies.is_valid(PROVIDER, exact_episode)
+    assert episodes.is_valid(PROVIDER, movie)
     assert episodes.is_valid(PROVIDER, exact_movie)
     assert not episodes.is_valid(PROVIDER, exact_episode)
+
+
+def test_source_manual_download_refuses_a_confirmed_legacy_exclusion(source_db, tmp_path, monkeypatch):
+    from app.database import TableSourceBlacklist
+    from app.jobs_queue import JobFailed
+    from media_source_helpers import add_item, add_source, video
+    from media_sources.analysis import local_content_stamp
+    from media_sources.context import resolve_item
+    from media_sources.manual import SourceCandidate, validate_source_candidate
+
+    source_id, library_id, root = add_source(source_db, tmp_path)
+    path = video(root / "Movie.2026.mkv")
+    source = resolve_item(add_item(source_db, source_id, library_id, path, title="Movie", year="2026"))
+    worker = _worker_proxy(monkeypatch, worker_ids=("501", "502"))()
+    legacy, other = worker.list_subtitles(Movie(str(path), "Movie", year=2026), {Language("eng")})
+
+    def validate(subtitle):
+        validate_source_candidate(SourceCandidate(source, subtitle, local_content_stamp(source.path)), source, PROVIDER)
+
+    validate(legacy)
+    source_db.execute(sa.insert(TableSourceBlacklist).values(
+        item_kind="movie", provider=PROVIDER, subs_id="501", language="en", timestamp=STAMP,
+    ))
+    with pytest.raises(JobFailed, match="excluded"):
+        validate(legacy)
+    validate(other)
 
 
 def test_sportarr_legacy_exclusions_stay_with_the_owner(source_db, search_pool, monkeypatch, tmp_path, register_proxy):
