@@ -10,6 +10,9 @@ depends_on = None
 
 
 def upgrade():
+    # A database created from the models already has the table.
+    if 'translator_legacy_migration' in sa.inspect(op.get_bind()).get_table_names():
+        return
     op.create_table(
         'translator_legacy_migration',
         sa.Column('id', sa.Integer(), primary_key=True, autoincrement=False),

@@ -904,6 +904,9 @@ def test_equivalent_translator_reinstall_reconciles_when_active_row_is_reused(ro
     manifest = service_manifest(plugin_id, "1.0.0", kind="translator", kind_api="bazarr.translator.v1",
                                 entry_module="service", entry_class="Service", settings_version=1,
                                 settings={"fields": []})
+    # Registering the kind must not outlive this test: later tests assume the translator kind is not defined.
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds, "_KINDS", dict(kinds._KINDS))
     register_translator_kind()
     rollback_store(plugin_id, previous=manifest, current=dict(manifest), stage_current=True)
     [active] = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))

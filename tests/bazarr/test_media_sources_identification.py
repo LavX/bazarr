@@ -451,7 +451,7 @@ def development_upgrade(source_db):
 
     def upgrade():
         with migration_app.app_context():
-            flask_migrate.upgrade(directory=migrations_directory)
+            flask_migrate.upgrade(directory=migrations_directory, revision=POSTERS)
         with engine.connect() as connection:
             assert MigrationContext.configure(connection).get_current_revision() == POSTERS
 

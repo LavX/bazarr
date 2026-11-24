@@ -86,7 +86,12 @@ def test_the_revision_follows_the_previous_head_and_is_the_one_head():
     parent_of, heads = _heads()
     assert parent_of[REVISION] == (PREVIOUS,)
     assert parent_of[POSTERS] == (REVISION,)
-    assert heads == {POSTERS}, f"expected the media source poster revision to be the single head, found {sorted(heads)}"
+    assert len(heads) == 1, f"expected a single head, found {sorted(heads)}"
+    # Later revisions may follow the poster revision; it must stay on the path to the head.
+    node, = heads
+    while node != POSTERS:
+        assert parent_of.get(node), f"the head does not descend from the media source poster revision {POSTERS}"
+        node, = parent_of[node]
     migration = _migration()
     assert (migration.revision, migration.down_revision) == (REVISION, PREVIOUS)
 
