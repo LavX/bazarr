@@ -694,12 +694,21 @@ def test_a_paused_editor_retry_cannot_activate_a_newer_hold(env, monkeypatch, ed
     from subtitles.tools.translate import editor
     from subtitles.tools.translate.runtime.dispatch import Dispatcher
     from subtitles.tools.translate.runtime.failure import AttemptFailure
+    from subtitles.tools.translate.runtime.gate import GateHolds
 
     queue = editor_runtime_queue
     waiting, release = Event(), Event()
     original_requeue = TranslationJobs.requeue
     original_run_plugin = Dispatcher._run_plugin
+    original_init = Dispatcher.__init__
     attempts = []
+
+    def init(dispatcher, *args, **kwargs):
+        original_init(dispatcher, *args, **kwargs)
+        if current_thread() is stale_worker:
+            # The admission lock belongs to one process. A second process on the same database has its own,
+            # so the newer attempt can run while the stale one is paused.
+            dispatcher.holds = GateHolds()
 
     def requeue(jobs, job_id, *args, **kwargs):
         if current_thread() is stale_worker:
@@ -729,6 +738,7 @@ def test_a_paused_editor_retry_cannot_activate_a_newer_hold(env, monkeypatch, ed
 
     monkeypatch.setattr(TranslationJobs, "requeue", requeue)
     monkeypatch.setattr(Dispatcher, "_run_plugin", run_plugin)
+    monkeypatch.setattr(Dispatcher, "__init__", init)
     stale_worker = None
     first = pending(0)
     execute(first)

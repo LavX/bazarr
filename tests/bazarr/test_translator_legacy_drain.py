@@ -501,6 +501,8 @@ def test_selected_pinned_and_dispatch_races_use_the_same_hold(drain_db, sidecar,
         drain.check()
         retry = enqueue.decide("/tmp/queued.srt", "fr", session=drain_db)
         assert (retry.action, retry.translator_job_id) == (enqueue.QUEUE, queued.translator_job_id)
+        # The request has just added queue job 92, so it is pending when the retry is attached to it.
+        monkeypatch.setattr(jobs.JobsQueuePort, "status", lambda _port, queue_job_id: "pending" if queue_job_id == 92 else None)
         enqueue.attach_for(92, "/tmp/queued.srt", "fr", session=drain_db)
         recovered = records.get(queued.translator_job_id)
         assert (recovered.state, recovered.queue_job_id, recovered.pinned_connection_id) == ("queued", 92, None)
