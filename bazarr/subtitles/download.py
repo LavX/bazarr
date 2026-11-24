@@ -17,7 +17,7 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from subzero.language import Language
 from subliminal_patch.core import save_subtitles
 from subtitles.tools.subsync_engines import (
-    SubtitleDestinationChanged, SubtitleSourceChanged, _report_subtitle_publication,
+    SubtitleDestinationChanged, SubtitleSourceChanged, _report_subtitle_publication, is_sync_engine_output,
     plan_sync_output_cleanup, regular_subtitle_version, subtitle_mutation,
     subtitle_source_version, subtitle_write_locks, sync_output_owner_is_unique, write_subtitle_file,
 )
@@ -516,12 +516,17 @@ def _write_source_download(video_path, destination, content, *, source, language
             return paths, outputs, proof
         if recheck_missing or wanted_stamp is not None:
             try:
-                return prepare_source_sidecars(source, ownership_index, written_paths)
+                sidecars = prepare_source_sidecars(source, ownership_index, written_paths)
             except OSError as error:
                 logging.warning('BAZARR could not verify missing languages for source item %s', source.item_id)
                 raise SourceMissingLanguagesUnavailable(
                     'The source missing languages could not be verified. Try again when its subtitle files and '
                     'folders can be read.') from error
+            # A sync output is made from a real subtitle of its language, and this publication retires the
+            # destination's own outputs. Only a real subtitle that arrived meanwhile makes the language present.
+            if sidecars is None:
+                return None
+            return [entry for entry in sidecars if not is_sync_engine_output(entry[1])]
         return None
 
     @contextmanager
