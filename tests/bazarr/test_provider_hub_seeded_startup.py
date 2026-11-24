@@ -44,6 +44,9 @@ def boot(tmp_path, monkeypatch):
     monkeypatch.setattr(config.settings.general, "disabled_providers", [])
     monkeypatch.setattr(config.settings.general, "provider_priorities", {PROVIDERS[0]: 60})
     monkeypatch.setattr(config.settings.translator, "runtime_v2", False)
+    # Another test in the same process may have left a Plex sign-in behind; startup would then call plex.tv.
+    for key in ("token", "apikey"):
+        monkeypatch.setattr(config.settings.plex, key, "")
     monkeypatch.setattr(config, "config_yaml_file", str(tmp_path / "config.yaml"))
     monkeypatch.setattr(get_providers, "tp", {})
     monkeypatch.setattr(get_providers, "throttle_count", {})

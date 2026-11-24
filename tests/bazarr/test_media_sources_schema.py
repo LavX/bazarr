@@ -105,6 +105,8 @@ def test_the_revision_follows_the_previous_head_and_is_the_one_head():
     assert parent_of[PUBLISHED_FILE_VERSION] == (REMOVAL_KEYS,)
     assert len(heads) == 1, f"expected a single head, found {sorted(heads)}"
     head, = heads
+    # Later revisions may follow the poster revision; it must stay on the path to the head.
+    assert _descends_from(parent_of, head, POSTERS), f"the head does not descend from the media source poster revision {POSTERS}"
     assert _descends_from(parent_of, head, PUBLISHED_FILE_VERSION), f"the head {head} does not follow the source revisions"
     migration = _migration()
     assert (migration.revision, migration.down_revision) == (REVISION, PREVIOUS)

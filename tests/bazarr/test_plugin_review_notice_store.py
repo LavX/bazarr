@@ -104,6 +104,13 @@ def test_kept_data_goes_back_only_to_the_same_plugin_from_the_same_source_and_ki
     from provider_hub.kinds.service import SERVICE_KIND_API, ServiceKind
     from provider_hub.state import load_state, mutate_state
     from subtitles.tools.translate.runtime import worker_binding
+    from app.config import settings
+
+    # Removing a translator finishes its cleanup only while the translation runtime is on.
+    monkeypatch.setattr(settings.translator, "runtime_v2", True)
+    # The migration receipt is not what this checks, and the store double below has no transactions.
+    from subtitles.tools.translate.runtime import legacy_migration
+    monkeypatch.setattr(legacy_migration, "settle_legacy_selection", lambda *args, **kwargs: None)
 
     # Keep the actual lifecycle hooks; isolate their settings, runtime and worker dependencies.
     monkeypatch.setattr(subtitle_provider, "set_bazarr_provider_enabled", lambda plugin_id, enabled: True)
