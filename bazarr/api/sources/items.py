@@ -13,7 +13,7 @@ from werkzeug.datastructures import FileStorage
 from media_sources import identify, identity, overrides, repository, service
 from media_sources.api_rows import postprocess_source
 from media_sources.db import handle
-from media_sources.history import exclude_source_history_release, source_subtitle_summary
+from media_sources.history import exclude_source_history_release, source_subtitle_summary, usable_subtitle_entry
 from media_sources.history_rows import item_history, source_history_fields
 from media_sources.service import SourceError
 from media_sources.context import SourceItemGone, resolve_item, source_item_title
@@ -49,8 +49,9 @@ def _listing(text):
 
 def item_to_dict(item):
     """One item as the API shows it, with its last mapped path if it no longer claims a file."""
-    subtitles = [entry[:3] if isinstance(entry, (list, tuple)) and len(entry) == 4 and entry[1]
-                 and isinstance(entry[3], (list, tuple)) else entry for entry in _listing(item.subtitles)]
+    # A corrupt stored entry is left out, as the scores and upgrade candidates already leave it out.
+    subtitles = [entry[:3] if len(entry) == 4 and entry[1] and isinstance(entry[3], (list, tuple)) else entry
+                 for entry in _listing(item.subtitles) if usable_subtitle_entry(entry)]
     return {
         'id': item.id, 'source_id': item.source_id, 'library_id': item.library_id, 'group_id': item.group_id,
         'kind': item.kind, 'path': identity.last_mapped_path(item.path), 'title': item.title,

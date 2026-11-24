@@ -201,6 +201,18 @@ def test_malformed_stored_subtitles_do_not_break_scores_or_upgrade_candidates(ap
     assert by_id[items[1]]["lowest_subtitle_score"] == 50 and by_id[items[1]]["upgradable"] is True
 
 
+@pytest.mark.parametrize("stored, kept", [
+    ("not valid Python", []), ("None", []), ("{}", []),
+    ("[None, ['en'], ['en', []], [None, None], ['en', '/media/Film.en.srt', 8]]", ["/media/Film.en.srt"]),
+])
+def test_source_rows_skip_malformed_subtitles_and_keep_missing_languages(languages_loaded, stored, kept):
+    from media_sources.api_rows import postprocess_source
+
+    row = postprocess_source({"subtitles": stored, "missing_subtitles": "['fr', 'en:hi', None]", "profileId": None})
+    assert [entry["path"] for entry in row["subtitles"]] == kept
+    assert [(entry["code2"], entry["hi"]) for entry in row["missing_subtitles"]] == [("fr", False), ("en", True)]
+
+
 def test_a_search_is_queued_through_the_jobs_queue(api):
     from media_sources import scanner
 

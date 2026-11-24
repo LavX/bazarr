@@ -26,6 +26,12 @@ from .db import handle, lock_source_release, source_transaction
 from .wanted import arr_claim_blocks_wanted, automatic_items
 
 
+def usable_subtitle_entry(entry):
+    """A stored subtitle entry with a language and a path, which is None for an embedded track."""
+    return (isinstance(entry, (list, tuple)) and len(entry) >= 2 and isinstance(entry[0], str)
+            and (entry[1] is None or isinstance(entry[1], str)))
+
+
 def _stored_subtitles(raw):
     """Read usable subtitle entries without letting corrupt stored data break a page or job."""
     try:
@@ -34,9 +40,7 @@ def _stored_subtitles(raw):
         return []
     if not isinstance(entries, list):
         return []
-    return [(entry[0], entry[1]) for entry in entries
-            if isinstance(entry, (list, tuple)) and len(entry) >= 2 and isinstance(entry[0], str)
-            and (entry[1] is None or isinstance(entry[1], str))]
+    return [(entry[0], entry[1]) for entry in entries if usable_subtitle_entry(entry)]
 
 
 def source_provider_release(source, history_id, provider, subs_id, target):

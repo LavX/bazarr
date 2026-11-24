@@ -345,9 +345,14 @@ def authenticate_header_or_stream_token(actual_method):
 def _source_subtitle_list(value):
     # Older indexers wrote Python literals, including None for embedded paths.
     try:
-        return json.loads(value)
+        entries = json.loads(value)
     except json.JSONDecodeError:
-        return ast.literal_eval(value)
+        try:
+            entries = ast.literal_eval(value)
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+            return []
+    # A corrupt stored row must not break the page that lists it.
+    return entries if isinstance(entries, list) else []
 
 
 def postprocess(item, *, source=False):
@@ -383,6 +388,10 @@ def postprocess(item, *, source=False):
     # Parse subtitles
     if item.get('subtitles'):
         item['subtitles'] = parse_subtitles(item['subtitles'])
+        if source:
+            from media_sources.history import usable_subtitle_entry
+
+            item['subtitles'] = [entry for entry in item['subtitles'] if usable_subtitle_entry(entry)]
         for i, subs in enumerate(item['subtitles']):
             language = _subtitle_language_details(subs[0])
             file_size = subs[2] if len(subs) > 2 else 0
@@ -414,6 +423,8 @@ def postprocess(item, *, source=False):
     # Parse missing subtitles
     if item.get('missing_subtitles'):
         item['missing_subtitles'] = parse_subtitles(item['missing_subtitles'])
+        if source:
+            item['missing_subtitles'] = [code for code in item['missing_subtitles'] if isinstance(code, str)]
         for i, subs in enumerate(item['missing_subtitles']):
             language = subs.split(':')
             item['missing_subtitles'][i] = {"name": language_from_alpha2(language[0]),
