@@ -172,6 +172,8 @@ class TestSolver:
             "AntiCaptchaProxyLess", "a")
         assert captcha.vendor_credentials(_settings("captchaai", captchaai={"captchaai_key": "c"})) == (
             "CaptchaAIProxyLess", "c")
+        assert captcha.vendor_credentials(_settings("2captcha", twocaptcha={"twocaptcha_key": "t"})) == (
+            "TwoCaptchaProxyLess", "t")
         # The account is user then password, in that order, whatever they are.
         assert captcha.vendor_credentials(_settings(
             "death-by-captcha", deathbycaptcha={"username": "zed", "password": "abc"})) == (
@@ -181,6 +183,7 @@ class TestSolver:
         _settings(None),
         _settings("anti-captcha", anticaptcha={"anti_captcha_key": ""}),
         _settings("death-by-captcha", deathbycaptcha={"username": "u", "password": ""}),
+        _settings("2captcha", twocaptcha={"twocaptcha_key": ""}),
         _settings("unknown", anticaptcha={"anti_captcha_key": "a"}),
     ])
     def test_no_usable_choice_means_no_vendor(self, settings):
@@ -207,6 +210,12 @@ class TestSolver:
             captcha.solve_call(payload, 30, settings=settings)
         assert raised.value.code == code
         assert fake_vendor.calls == []
+
+    def test_a_plugin_solve_goes_to_2captcha_when_it_is_the_vendor(self, fake_vendor):
+        settings = _settings("2captcha", twocaptcha={"twocaptcha_key": "the-2c-key"})
+        assert captcha.solve_call(dict(RECAPTCHA), 30, settings=settings) == {"response": "token-123"}
+        assert fake_vendor.seen == ["TwoCaptchaProxyLess"]
+        assert fake_vendor.calls == [("https://example.test/login", "SITEKEY", "the-2c-key", True)]
 
     def test_without_a_service_set_up_the_answer_is_unavailable(self, fake_vendor):
         with pytest.raises(captcha.CaptchaCallError) as raised:

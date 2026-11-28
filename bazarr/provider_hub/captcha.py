@@ -22,6 +22,7 @@ _PITCHERS = {
     "anti-captcha": "AntiCaptchaProxyLess",
     "death-by-captcha": "DeathByCaptchaProxyLess",
     "captchaai": "CaptchaAIProxyLess",
+    "2captcha": "TwoCaptchaProxyLess",
 }
 
 MAX_SITE_KEY_CHARS = 512
@@ -75,6 +76,8 @@ def vendor_credentials(settings=None) -> tuple[str, str] | tuple[None, None]:
         key = f"{username}:{password}" if username and password else ""
     elif vendor == "captchaai":
         key = _field(_section(settings, "captchaai"), "captchaai_key")
+    elif vendor == "2captcha":
+        key = _field(_section(settings, "twocaptcha"), "twocaptcha_key")
     else:
         return None, None
     return (_PITCHERS[vendor], key) if key else (None, None)
