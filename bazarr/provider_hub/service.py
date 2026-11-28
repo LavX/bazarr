@@ -50,6 +50,7 @@ from .migration import (
 )
 from .plugin_manifest import parse_plugin_manifest
 from .state import (
+    OFFICIAL_CATALOG_IS_FORK,
     OFFICIAL_CATALOG_REPO,
     OFFICIAL_CATALOG_SOURCE_ID,
     OFFICIAL_CATALOG_URL,
@@ -723,6 +724,15 @@ def _fetch_official_catalog(
     exactly as raw's bytes are, against the counters this host stored for the channel. ``served`` is told
     where the catalog came from.
     """
+    if OFFICIAL_CATALOG_IS_FORK:
+        # A fork cannot sign with the upstream key, and the signed files it inherited would hide its own
+        # catalog, so the fork's catalog.json is read as it is. Pointing the official source at it is the
+        # operator's choice, made in the host's environment, so it vouches for the plugins list too.
+        payload, head = _fetch_github_catalog(
+            source["url"], override_ref=source.get("dev_ref"), unchanged_commit=unchanged_commit,
+            advertisement_sink=advertisement_sink,
+        )
+        return payload, head, None
     channel = catalog_feed.feed_channel(source.get("dev_ref"))
     host_latched = any(catalog_feed.stored_record(state, name).latched
                        for name in (catalog_feed.CHANNEL_MAIN, catalog_feed.CHANNEL_BETA))
@@ -1558,6 +1568,12 @@ def _normalize_catalog_manifest(manifest: dict[str, Any], source: dict[str, Any]
     manifest_source.setdefault("catalog_url", source.get("url"))
     manifest_source["commit"] = commit
     manifest_source["trusted"] = bool(source.get("trusted", False))
+    if source.get("id") == OFFICIAL_CATALOG_SOURCE_ID:
+        # A fork of the catalog keeps the upstream repository in its manifests (the
+        # catalog SDK requires it), but its commits live in the fork. Bundles are
+        # fetched from, and installed trust is checked against, the repository the
+        # official source reads. With the upstream catalog this changes nothing.
+        manifest_source["repo"] = OFFICIAL_CATALOG_REPO
     normalized["source"] = manifest_source
     return normalized
 

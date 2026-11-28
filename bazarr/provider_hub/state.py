@@ -13,15 +13,64 @@ from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlparse
 
 from . import releases
 from .kinds import SUBTITLE_PROVIDER, kind_of
 
 
+logger = logging.getLogger(__name__)
+
 OFFICIAL_CATALOG_SOURCE_ID = "official"
 OFFICIAL_CATALOG_SOURCE_NAME = "Official Bazarr Provider Catalog"
-OFFICIAL_CATALOG_URL = "https://github.com/LavX/bazarr-provider-catalog/blob/main/catalog.json"
-OFFICIAL_CATALOG_REPO = "LavX/bazarr-provider-catalog"
+DEFAULT_OFFICIAL_CATALOG_URL = "https://github.com/LavX/bazarr-provider-catalog/blob/main/catalog.json"
+# A self-hosted build can point the official source at a fork of the catalog, for
+# example https://github.com/<owner>/bazarr-provider-catalog/blob/beta/catalog.json.
+# The fork then takes the official catalog's place: its plugins are trusted, may
+# replace built-in providers, and their commits are checked against the fork's own
+# main and beta branches. A fork cannot sign its catalog with the upstream key, so
+# its catalog.json is read as it is and the signed feed is not used (see
+# OFFICIAL_CATALOG_IS_FORK).
+OFFICIAL_CATALOG_URL_ENV = "BAZARR_PROVIDER_HUB_CATALOG_URL"
+_CATALOG_FILE_NAME = "catalog.json"
+
+
+def _official_catalog_url(environ=os.environ) -> str:
+    url = (environ.get(OFFICIAL_CATALOG_URL_ENV) or "").strip()
+    if not url:
+        return DEFAULT_OFFICIAL_CATALOG_URL
+    parsed = urlparse(url)
+    parts = [part for part in parsed.path.split("/") if part]
+    if parsed.scheme != "https" or parsed.netloc.lower() != "github.com" or len(parts) < 5 or parts[2] not in (
+            "blob", "raw"):
+        # A typo must not stop Bazarr+ from starting; the upstream catalog keeps serving.
+        logger.error("%s must be a GitHub file URL such as "
+                     "https://github.com/<owner>/<repo>/blob/<branch>/catalog.json; using %s",
+                     OFFICIAL_CATALOG_URL_ENV, DEFAULT_OFFICIAL_CATALOG_URL)
+        return DEFAULT_OFFICIAL_CATALOG_URL
+    if len(parts) != 5 or parts[4] != _CATALOG_FILE_NAME:
+        # The catalog sits at the root of its repository, so anything longer is a branch with a "/" in its
+        # name, which the URL cannot tell apart from a folder: only its first part would be read as the branch.
+        logger.error("%s must name catalog.json at the root of a branch whose name has no \"/\"; to read a "
+                     "branch such as feat/<name>, point it at main and pick the branch with Dev mode on the "
+                     "official catalog source; using %s", OFFICIAL_CATALOG_URL_ENV, DEFAULT_OFFICIAL_CATALOG_URL)
+        return DEFAULT_OFFICIAL_CATALOG_URL
+    return url
+
+
+def _catalog_repo(url: str) -> str:
+    owner, repo = [part for part in urlparse(url).path.split("/") if part][:2]
+    return f"{owner}/{repo}"
+
+
+OFFICIAL_CATALOG_URL = _official_catalog_url()
+OFFICIAL_CATALOG_REPO = _catalog_repo(OFFICIAL_CATALOG_URL)
+# Whether the official source reads a fork. The upstream signed feed answers for the
+# upstream catalog only: a fork carries the upstream's signed files as they were when
+# it last synced, and they would stand in for the fork's own catalog. The operator
+# chose the fork, so its catalog.json is read as it is, plugins included.
+OFFICIAL_CATALOG_IS_FORK = (
+    OFFICIAL_CATALOG_REPO.casefold() != _catalog_repo(DEFAULT_OFFICIAL_CATALOG_URL).casefold())
 # Catalog entries read from the snapshot bundled in the image carry this origin.
 ORIGIN_BUNDLED = "bundled"
 # The trust reason of an official source whose catalog came from that snapshot.
