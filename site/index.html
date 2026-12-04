@@ -36,7 +36,7 @@
     "name": "Bazarr+",
     "applicationCategory": "MultimediaApplication",
     "operatingSystem": "Docker, Linux, Windows, macOS",
-    "softwareVersion": "2.7.2",
+    "softwareVersion": "2.8.0",
     "license": "https://www.gnu.org/licenses/gpl-3.0.html",
     "url": "https://lavx.github.io/bazarr/",
     "codeRepository": "https://github.com/LavX/bazarr",
@@ -65,9 +65,12 @@
       "Standalone subtitle search and download, with no library connected",
       "Sonarr, Radarr and Sportarr as library sources, several of each",
       "Plex, Jellyfin, Emby and Silo library refresh, several of each",
-      "Provider Hub plugin catalog for subtitle sources",
+      "Provider Hub and Plugin Hub catalog for providers, translators and services",
       "Distribution Hub: multi-tenant OpenSubtitles-compatible API",
-      "AI translation through any OpenRouter model",
+      "In-process AI translation via OpenRouter, OpenAI-compatible, Gemini and Google Translate",
+      "Embedded subtitle track tools and manual Tesseract OCR for PGS and VobSub",
+      "Standalone local, Jellyfin and Emby media sources for Movies, Series and Sports",
+      "Play on media server links with per-destination Browser URLs",
       "Combined bilingual and trilingual subtitles",
       "Multi-engine subtitle sync with side-by-side compare",
       "Bulk operations across up to 10,000 items",
@@ -118,7 +121,7 @@
       "url": "https://lavx.github.io/bazarr/#q4",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Free and open source under the same GPL licence as upstream Bazarr. AI translation runs through OpenRouter, which has free model tiers with generous limits. Paid models are available if you want higher quality, and they are entirely optional."
+        "text": "Free and open source under the same GPL licence as upstream Bazarr. In-process AI translation supports OpenRouter (with free model tiers), OpenAI-compatible local or hosted endpoints such as Ollama and LM Studio, Gemini, and a seeded Google Translate plugin. Paid API models are entirely optional."
       }
     },
     {
@@ -287,7 +290,7 @@
           <div class="layer-name">Translate</div>
           <div>
             <h3>Make the language you wanted, when nobody made it</h3>
-            <p>Some languages simply do not exist for some titles. Bazarr+ can translate an existing subtitle, or a track already embedded in the file, using any model on OpenRouter including free tiers. It can also compose a bilingual subtitle with two languages stacked, which is the one in the frame above. <a class="inline" href="guides/subtitle-processing.html">How subtitle processing works</a>.</p>
+            <p>Some languages simply do not exist for some titles. Bazarr+ can translate an existing subtitle, or a track already embedded in the file (including PGS and VobSub via local OCR), using OpenRouter, OpenAI-compatible endpoints, Gemini or Google Translate. It can also compose a bilingual subtitle with two languages stacked, which is the one in the frame above. <a class="inline" href="guides/subtitle-processing.html">How subtitle processing works</a>.</p>
           </div>
         </div>
 
@@ -485,9 +488,9 @@
               <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Discover is the homepage: search any film or show by title, preview the result and download it, with no Sonarr, Radarr or Sportarr connected and nothing indexed</td>
             </tr>
             <tr>
-              <td class="feature">Provider Hub <span class="since">v2.4</span></td>
+              <td class="feature">Plugin Hub and Subtitle Hub <span class="since">v2.8</span></td>
               <td class="up"><span class="mark no" aria-hidden="true">&ndash;</span>Not available</td>
-              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Marketplace of subtitle provider plugins that replace the shipped providers, with startup auto-install of your enabled built-ins, local package installs, trust labels and an activity log</td>
+              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Marketplace of subtitle provider, translator and service plugins with an explicit install consent dialog, live attach and rollback for translators and services, offline catalog floor and mirror fallback</td>
             </tr>
             <tr>
               <td class="feature">OpenSubtitles.org</td>
@@ -514,14 +517,14 @@
               <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Bilingual and trilingual SRT or ASS composed from subtitles already on disk, per profile or on demand</td>
             </tr>
             <tr>
-              <td class="feature">Embedded tracks and multi-engine sync <span class="since">v2.4</span></td>
+              <td class="feature">Embedded tracks, OCR and multi-engine sync <span class="since">v2.8</span></td>
               <td class="up"><span class="mark no" aria-hidden="true">&ndash;</span>Not available</td>
-              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Score and translate directly from embedded tracks, plus multi-engine sync with side-by-side compare</td>
+              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Extract, edit, hide and run tools directly on embedded tracks, OCR PGS and VobSub tracks locally with Tesseract, plus multi-engine sync with side-by-side compare</td>
             </tr>
             <tr>
-              <td class="feature">AI translation</td>
+              <td class="feature">In-process AI translation <span class="since">v2.8</span></td>
               <td class="up"><span class="mark no" aria-hidden="true">&ndash;</span>Not available</td>
-              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Any OpenRouter model, free tiers included</td>
+              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>OpenRouter, OpenAI-compatible (OpenAI, LM Studio, Ollama), Gemini and seeded Google Translate directly inside Bazarr+, with spending caps</td>
             </tr>
             <tr>
               <td class="feature">Subtitle editor</td>
@@ -545,7 +548,7 @@
             <tr>
               <td class="feature">Bulk operations</td>
               <td class="up"><span class="mark no" aria-hidden="true">&ndash;</span>One at a time</td>
-              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>12 batch actions on any selection, up to 10,000 items per run</td>
+              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>14 batch actions on any selection, up to 10,000 items per run</td>
             </tr>
             <tr>
               <td class="feature">Sport as a media type <span class="since">v2.7</span></td>
@@ -663,7 +666,7 @@
       </div>
       <p class="prose">Open <code class="inline">http://localhost:6767</code>, or use your server's IP or hostname instead of <code class="inline">localhost</code>. Choose standalone Discover in the setup wizard, or connect your library under <strong>Settings &gt; Connections</strong>. The TV, movie and sports mounts are for Sonarr, Radarr and Sportarr libraries respectively; only <code class="inline">/config</code> is needed for standalone search.</p>
       <p class="prose"><strong>Already using Bazarr?</strong> Stop the old container, back up its <code class="inline">/config</code> directory, then change its image to <code class="inline">ghcr.io/lavx/bazarr:latest</code> while keeping your existing mounts. See the <a href="guides/migration.html">migration guide</a>.</p>
-      <p class="prose"><strong>Optional extras:</strong> add FlareSolverr for OpenSubtitles.org Cloudflare challenges or the AI translator sidecar for translation. The <a href="guides/getting-started.html">getting started guide</a> covers both.</p>
+      <p class="prose"><strong>Optional extras:</strong> add FlareSolverr for OpenSubtitles.org Cloudflare challenges. AI translation is built in, so no translator sidecar container is needed. See the <a href="guides/getting-started.html">getting started guide</a> and <a href="guides/ai-translation.html">AI translation guide</a>.</p>
     </div>
   </section>
 
@@ -709,7 +712,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
           <div class="faq-answer" id="a4" role="region" aria-labelledby="q4"><div>
-            <p>Free and open source under the same GPL licence as upstream Bazarr. AI translation runs through OpenRouter, which has free model tiers with generous limits. Paid models are available if you want higher quality, and they are entirely optional.</p>
+            <p>Free and open source under the same GPL licence as upstream Bazarr. In-process AI translation supports OpenRouter (with free model tiers), OpenAI-compatible local or hosted endpoints such as Ollama and LM Studio, Gemini, and a seeded Google Translate plugin. Paid API models are entirely optional.</p>
           </div></div>
         </div>
 
@@ -749,10 +752,9 @@
         <li class="near">
           <h3>Shipped</h3>
           <span class="horizon-when">The v2 line so far</span>
-          <p><strong>v2.7.2</strong> is a stability and security patch on the Atlas line. It masks credentials in logs and diagnostics, guards the request host while login is off, moves the editor's native playback to a signed token, and adds library filters for subtitle completeness, tags and score. <strong>v2.7.1</strong> is a stability and security patch on the Atlas line. It moves API keys out of request URLs, runs post-processing commands as argument lists, and binds Provider Hub trust to the catalog source. <strong>v2.7.0 &ldquo;Atlas&rdquo;</strong> opens on Discover: search and pull subtitles
-            for any title, whether or not it is in your library, and run with no library at all.
-            It adds Sports as a third media type, folds Emby, Silo, Jellyfin and Plex onto one
-            multi-instance layer, requests titles in Seerr, and gives Statistics a real page.
+          <p><strong>v2.8.0 &ldquo;Cortex&rdquo;</strong> moves AI translation in-process onto a dedicated Translation page with OpenRouter, OpenAI-compatible endpoints (OpenAI API, LM Studio, Ollama), Gemini and seeded Google Translate support, removing the sidecar container. It adds Plugin Hub with an install consent dialog and live hot attach/rollback, gives embedded tracks on-demand extraction, tools, Hide track and manual local Tesseract OCR for PGS and VobSub, adds standalone local, Jellyfin and Emby media sources for Movies, Series and Sports, and adds Play on media server links with per-destination Browser URLs. Before it, <strong>v2.7.2</strong> masked short credentials in logs, guarded unauthenticated hostnames, moved editor playback to signed tokens, and added library filters; <strong>v2.7.1</strong> moved API keys out of URLs and bound Provider Hub trust to the catalog source; and <strong>v2.7.0 &ldquo;Atlas&rdquo;</strong> opened on Discover: search and pull subtitles
+            for any title, whether or not it is in your library, and run with no library at all,
+            alongside Sports as a third media type, Emby and Silo media servers, Seerr requests, and Statistics.
             Before it, <strong>v2.6.2 &ldquo;Clockwork&rdquo;</strong> keeps subtitle history and sync outputs
             with the right media, saves useful partial OpenRouter translations with an incomplete
             status, lists uploads before background sync finishes, and adds explicit OpenRouter
@@ -768,9 +770,6 @@
           <h3>Next</h3>
           <span class="horizon-when">Coming on the v2 line</span>
           <ul>
-            <li><strong>A rebuilt translator.</strong> Translation moves in-process, with a catalog
-              of models, configuration per engine, and a choice of engine per language profile,
-              instead of a separate sidecar container.</li>
             <li><strong>Search inside your subtitles.</strong> Find the episode from a line of
               dialogue you half remember, across everything you have.</li>
             <li><strong>Install it like an app.</strong> Native installers for Windows, macOS and
