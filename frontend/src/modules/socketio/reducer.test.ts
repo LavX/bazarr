@@ -308,6 +308,76 @@ describe("socketio reducer", () => {
     ).toBe(false);
   });
 
+  it("refreshes source-scoped Movies and Series Blacklist queries when a source is removed", async () => {
+    const handler = reducerFor("source-removed").update as
+      | ((payload: Array<{ kinds: string[] }>) => void)
+      | undefined;
+    handler?.([{ kinds: [] }]);
+
+    await vi.waitFor(() =>
+      expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: [QueryKeys.Sports] }),
+      ),
+    );
+    const calls = queryClientMock.invalidateQueries.mock.calls.map(
+      ([value]) => value,
+    );
+    const prefixes = [
+      [QueryKeys.Movies, QueryKeys.Blacklist],
+      [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.Blacklist],
+    ] as const;
+
+    for (const prefix of prefixes) {
+      const blacklist = calls.find(
+        ({ queryKey }) =>
+          queryKey.length === prefix.length &&
+          prefix.every((part, index) => queryKey[index] === part),
+      );
+      expect(blacklist).toBeDefined();
+      expect(
+        blacklist.predicate({
+          queryKey: [
+            ...prefix,
+            { includeSources: true, sourceKeys: ["source:7"] },
+          ],
+        }),
+      ).toBe(true);
+      expect(
+        blacklist.predicate({
+          queryKey: [...prefix, { includeSources: true }],
+        }),
+      ).toBe(true);
+      expect(
+        blacklist.predicate({
+          queryKey: [...prefix, { sourceFilters: true }],
+        }),
+      ).toBe(true);
+      expect(
+        blacklist.predicate({
+          queryKey: [
+            ...prefix,
+            { includeSources: false, sourceKeys: undefined },
+          ],
+        }),
+      ).toBe(false);
+      expect(
+        blacklist.predicate({
+          queryKey: [...prefix, { includeSources: false }],
+        }),
+      ).toBe(false);
+      expect(
+        blacklist.predicate({
+          queryKey: [...prefix, {}],
+        }),
+      ).toBe(false);
+      expect(
+        blacklist.predicate({
+          queryKey: [...prefix],
+        }),
+      ).toBe(false);
+    }
+  });
+
   it("refreshes Sports activity containing source rows after a background source save", async () => {
     const update = reducerFor("source-sports").update as
       | ((payload: number[]) => void)

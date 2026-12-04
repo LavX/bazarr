@@ -72,6 +72,27 @@ function invalidateSourceLibrary() {
   void queryClient.invalidateQueries({ queryKey: ["source-detail"] });
 }
 
+function invalidateSourceBlacklist() {
+  const prefixes = [
+    [QueryKeys.Movies, QueryKeys.Blacklist],
+    [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.Blacklist],
+  ] as const;
+  for (const prefix of prefixes) {
+    void queryClient.invalidateQueries({
+      queryKey: prefix,
+      predicate: ({ queryKey }) => {
+        const scope = queryKey[prefix.length];
+        return (
+          typeof scope === "object" &&
+          scope !== null &&
+          (("includeSources" in scope && scope.includeSources === true) ||
+            ("sourceFilters" in scope && scope.sourceFilters === true))
+        );
+      },
+    });
+  }
+}
+
 const JOBS_KEY = [QueryKeys.System, QueryKeys.Jobs];
 
 // The backend remembers 50 failed and 50 completed jobs beside the ones still
@@ -436,6 +457,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
         });
         invalidateSourceWanted();
         invalidateSourceLibrary();
+        invalidateSourceBlacklist();
         void invalidateSportsSource(queryClient, { includeRemoved: true });
         void invalidateSourceHistory(
           queryClient,
