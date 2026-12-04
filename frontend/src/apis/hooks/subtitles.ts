@@ -10,6 +10,7 @@ import { AxiosError } from "axios";
 import { refreshWhenJobFinishes } from "@/apis/hooks/jobWatch";
 import { invalidateEpisodeHistory } from "@/apis/queries/episodeHistory";
 import { QueryKeys } from "@/apis/queries/keys";
+import { invalidateSportsSource } from "@/apis/queries/sourceDetails";
 import { scheduleSubtitleScoresRefresh } from "@/apis/queries/subtitleScores";
 import api from "@/apis/raw";
 import {
@@ -58,6 +59,7 @@ function refreshSourceSubtitleOwner(client: QueryClient, id: number) {
     client.invalidateQueries({
       queryKey: [QueryKeys.System, QueryKeys.Badges],
     }),
+    invalidateSportsSource(client, {}),
   ]).then(() => undefined);
 }
 

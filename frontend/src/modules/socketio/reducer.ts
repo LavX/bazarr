@@ -412,6 +412,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
       any: () => {
         invalidateSourceWanted();
         invalidateSourceLibrary();
+        void invalidateSportsSource(queryClient, {});
         void queryClient.invalidateQueries({
           queryKey: mediaSourcesKey,
           exact: true,
@@ -421,7 +422,10 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "source-group",
-      any: invalidateSourceLibrary,
+      any: () => {
+        invalidateSourceLibrary();
+        void invalidateSportsSource(queryClient, {});
+      },
     },
     {
       key: "source-removed",
@@ -430,6 +434,9 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
           queryKey: mediaSourcesKey,
           exact: true,
         });
+        invalidateSourceWanted();
+        invalidateSourceLibrary();
+        void invalidateSportsSource(queryClient, { includeRemoved: true });
         void invalidateSourceHistory(
           queryClient,
           items.flatMap((item) => item.kinds),

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mediaSourcesKey } from "@/apis/hooks/mediaSources";
 import {
   EPISODES_HISTORY_DEBOUNCE_MS,
   EPISODES_HISTORY_MAX_WAIT_MS,
@@ -192,6 +193,120 @@ describe("socketio reducer", () => {
       });
     },
   );
+
+  it.each(["source-item", "source-group"] as const)(
+    "refreshes Sports source queries after %s events",
+    async (event) => {
+      reducerFor(event).any?.();
+      await vi.waitFor(() =>
+        expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith(
+          expect.objectContaining({ queryKey: [QueryKeys.Sports] }),
+        ),
+      );
+      const options = queryClientMock.invalidateQueries.mock.calls
+        .map(([value]) => value)
+        .find(({ queryKey }) => queryKey[0] === QueryKeys.Sports);
+      expect(options).toBeDefined();
+      for (const kind of ["leagues", "wanted", "history", "blacklist"]) {
+        expect(
+          options.predicate({
+            queryKey: [QueryKeys.Sports, kind, { includeSources: true }],
+          }),
+        ).toBe(true);
+        expect(
+          options.predicate({
+            queryKey: [QueryKeys.Sports, kind, { includeSources: false }],
+          }),
+        ).toBe(false);
+        expect(
+          options.predicate({
+            queryKey: [
+              QueryKeys.Sports,
+              kind,
+              { includeSources: true, owner: 3 },
+            ],
+          }),
+        ).toBe(false);
+      }
+    },
+  );
+
+  it("refreshes mixed Wanted, Library, Sports, and source queries when a source is removed", async () => {
+    const handler = reducerFor("source-removed").update as
+      | ((payload: Array<{ kinds: string[] }>) => void)
+      | undefined;
+    handler?.([{ kinds: [] }]);
+
+    await vi.waitFor(() =>
+      expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: [QueryKeys.Sports] }),
+      ),
+    );
+    const calls = queryClientMock.invalidateQueries.mock.calls.map(
+      ([value]) => value,
+    );
+    expect(calls).toContainEqual({
+      queryKey: mediaSourcesKey,
+      exact: true,
+    });
+    expect(calls).toContainEqual({ queryKey: ["source-detail"] });
+    expect(calls).toContainEqual({
+      queryKey: [QueryKeys.System, QueryKeys.Badges],
+    });
+    expect(calls).toContainEqual({
+      queryKey: [QueryKeys.System, QueryKeys.Languages, "audio", true],
+    });
+    for (const kind of [QueryKeys.Series, QueryKeys.Movies]) {
+      const wanted = calls.find(
+        ({ queryKey }) =>
+          queryKey[0] === kind && queryKey[1] === QueryKeys.Wanted,
+      );
+      expect(wanted).toBeDefined();
+      expect(
+        wanted.predicate({
+          queryKey: [kind, QueryKeys.Wanted, { includeSources: true }],
+        }),
+      ).toBe(true);
+      expect(
+        wanted.predicate({
+          queryKey: [kind, QueryKeys.Wanted, { includeSources: false }],
+        }),
+      ).toBe(false);
+
+      const library = calls.find(
+        ({ queryKey }) => queryKey[0] === kind && queryKey[1] === "library",
+      );
+      expect(library).toBeDefined();
+      expect(
+        library.predicate({
+          queryKey: [kind, "library", { includeSources: true }],
+        }),
+      ).toBe(true);
+      expect(
+        library.predicate({
+          queryKey: [kind, "library", { includeSources: false }],
+        }),
+      ).toBe(false);
+    }
+    const sports = calls.find(
+      ({ queryKey }) => queryKey[0] === QueryKeys.Sports,
+    );
+    expect(sports).toBeDefined();
+    expect(
+      sports.predicate({
+        queryKey: [
+          QueryKeys.Sports,
+          "wanted",
+          { includeSources: true, sourceKeys: ["source:removed"] },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      sports.predicate({
+        queryKey: [QueryKeys.Sports, "wanted", { includeSources: false }],
+      }),
+    ).toBe(false);
+  });
 
   it("refreshes Sports activity containing source rows after a background source save", async () => {
     const update = reducerFor("source-sports").update as

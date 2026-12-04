@@ -746,11 +746,7 @@ def arr_claims_stored_path(path, target):
                     mapped = _sports_sql_path_key(mapped, fold)
                 sports_paths.append(sa.select(mapped.label('path')).where(*owned))
             continue
-        claim = model.path == path
-        if mapper.rules:
-            candidates = [_mapped_sql_path(path, [rule], reverse=True) for rule in mapper.rules]
-            alternatives = (model.path == candidate for candidate in candidates)
-            claim = sa.and_(sa.or_(claim, *alternatives), _mapped_sql_path(model.path, mapper.rules) == path)
+        claim = _mapped_sql_path(model.path, mapper.rules) == path if mapper.rules else model.path == path
         clauses[model].append(sa.and_(model.arr_instance_id == instance.id, claim))
     claims = [sa.select(model.id).where(sa.or_(*conditions)).correlate(path.table).exists()
               for model, conditions in clauses.items()]

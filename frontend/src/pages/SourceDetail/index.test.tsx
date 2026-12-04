@@ -1094,3 +1094,68 @@ it("does not upload to a replacement file after the upload dialog opens", async 
   expect(await within(dialog).findByText(/source item moved/)).toBeVisible();
   expect(upload).not.toHaveBeenCalled();
 });
+
+it("invalidates Sports source queries when a source subtitle action finishes", async () => {
+  const user = userEvent.setup();
+  const wantedSourceKey = [
+    QueryKeys.Sports,
+    "wanted",
+    { includeSources: true },
+  ];
+  const historySourceKey = [
+    QueryKeys.Sports,
+    "history",
+    { includeSources: true },
+  ];
+  const wantedArrKey = [QueryKeys.Sports, "wanted", { includeSources: false }];
+  queryClient.setQueryData(wantedSourceKey, []);
+  queryClient.setQueryData(historySourceKey, []);
+  queryClient.setQueryData(wantedArrKey, []);
+  try {
+    serveToolEvent();
+    server.use(
+      http.get("/api/subtitles", () =>
+        HttpResponse.json({
+          data: {
+            audio_tracks: [],
+            embedded_subtitles_tracks: [],
+            external_subtitles_tracks: [],
+          },
+        }),
+      ),
+      http.patch(
+        "/api/subtitles",
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    openPage("sports");
+    await user.click(
+      await screen.findByRole("button", { name: toolEvent.title }),
+    );
+    const event = within(
+      await screen.findByRole("dialog", { name: toolEvent.title }),
+    );
+    await user.click(
+      await event.findByRole("button", { name: "Subtitle Tools" }),
+    );
+    const tools = within(
+      await screen.findByRole("dialog", { name: "Subtitle Tools" }),
+    );
+    await user.click(await tools.findByRole("button", { name: "Actions" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Remove Style Tags" }),
+    );
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(wantedSourceKey)?.isInvalidated).toBe(
+        true,
+      ),
+    );
+    expect(queryClient.getQueryState(historySourceKey)?.isInvalidated).toBe(
+      true,
+    );
+    expect(queryClient.getQueryState(wantedArrKey)?.isInvalidated).toBe(false);
+  } finally {
+    queryClient.removeQueries({ queryKey: [QueryKeys.Sports] });
+  }
+});

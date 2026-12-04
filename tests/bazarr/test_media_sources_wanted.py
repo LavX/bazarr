@@ -1417,6 +1417,43 @@ def test_audio_filter_can_list_a_language_only_present_in_a_folder(client, arr_l
     assert client.get(url + '?sources=1', headers=HEADERS).get_json() == [{'code2': 'fr', 'name': 'French'}]
 
 
+def test_audio_filter_lists_completed_and_untracked_source_items(client, arr_library, tmp_path):
+    movie_source, movie_library, movie_root = add_source(
+        arr_library, tmp_path, name='Movies', folder='Movies', content_kind='movie', profile_id=1)
+    series_source, series_library, series_root = add_source(
+        arr_library, tmp_path, name='Series', folder='Series', content_kind='series', profile_id=None)
+    group = add_group(arr_library, series_source, series_library, title='Untracked Show')
+    add_item(arr_library, movie_source, movie_library, movie_root / 'Completed.mkv', kind='movie', profile_id=1,
+             audio_language="['German']", missing_subtitles="[]")
+    add_item(arr_library, series_source, series_library, series_root / 'Untracked.mkv', kind='episode',
+             group_id=group, profile_id=None, audio_language="['Dutch']", missing_subtitles="[]")
+    url = '/api/system/languages/audio'
+    assert client.get(url, headers=HEADERS).get_json() == []
+    assert client.get(url + '?sources=1', headers=HEADERS).get_json() == [
+        {'code2': 'nl', 'name': 'Dutch'},
+        {'code2': 'de', 'name': 'German'},
+    ]
+
+
+def test_arr_claim_matches_mapped_path_when_local_segment_repeats_in_suffix(client, arr_library, tmp_path):
+    from app.database import TableArrInstances, TableMovies
+
+    source, library, _ = add_source(arr_library, tmp_path, profile_id=1)
+    arr_library.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 2).values(
+        path_mappings=json.dumps([['/downloads', '/media']])))
+    arr_library.execute(sa.insert(TableMovies).values(
+        id=2, arr_instance_id=2, radarrId=52, tmdbId='702', title='Arr Mapped',
+        path='/downloads/media/Film.mkv', profileId=1, monitored='True', movie_file_id=100,
+        missing_subtitles="['en']"))
+    add_item(arr_library, source, library, '/media/media/Film.mkv',
+             title='Source Claimed Via Forward Mapping', arr_shadow=0, missing_subtitles="['en']")
+
+    wanted_rows = client.get('/api/movies/wanted?sources=1', headers=HEADERS).get_json()['data']
+    assert [row['title'] for row in wanted_rows if row['origin'] == 'source'] == []
+    assert 'Arr Mapped' in [row['title'] for row in wanted_rows if row['origin'] == 'arr']
+    assert client.get('/api/badges?sources=1', headers=HEADERS).get_json()['movies'] == 2
+
+
 def test_sports_badge_counts_folder_rows_only_with_source_opt_in(
         client, arr_library, tmp_path):
     source, library, root = add_source(arr_library, tmp_path, content_kind='sports', profile_id=1)
