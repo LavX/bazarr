@@ -10,7 +10,7 @@ import requests
 import mimetypes
 
 from flask import (request, abort, render_template, Response, send_file, send_from_directory,
-                   stream_with_context, Blueprint, jsonify, redirect, make_response)
+                   stream_with_context, Blueprint, jsonify, redirect, make_response, current_app)
 from functools import wraps
 from urllib.parse import unquote, urlparse
 
@@ -98,10 +98,69 @@ def _require_proxy_api_key():
         abort(401)
 
 
+_API_METHODS = ('GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'DELETE', 'PATCH')
+
+
+def _non_catch_all_methods(adapter, methods):
+    matched = []
+    for method in methods:
+        try:
+            rule, _ = adapter.match(method=method, return_rule=True)
+        except Exception:
+            continue
+        if rule.endpoint not in ('ui.catch_all', 'ui.api_root_not_found'):
+            matched.append(method)
+    return matched
+
+
+def _api_method_not_allowed_response(allowed):
+    response = jsonify({'message': 'The method is not allowed for the requested URL.'})
+    response.status_code = 405
+    response.allow.update(allowed)
+    return response
+
+
+@ui_bp.route('/api', methods=list(_API_METHODS))
+def api_root_not_found():
+    return jsonify({'message': 'Not Found'}), 404
+
+
+@ui_bp.app_errorhandler(405)
+def handle_method_not_allowed(error):
+    adapter = current_app.create_url_adapter(request)
+    if adapter is not None and error.valid_methods:
+        saw_api_catch_all = False
+        for valid_method in error.valid_methods:
+            try:
+                rule, view_args = adapter.match(method=valid_method, return_rule=True)
+            except Exception:
+                continue
+            if rule.endpoint != 'ui.catch_all':
+                if rule.endpoint.startswith('api.') and rule.endpoint not in ('api.doc', 'api.root'):
+                    allowed = _non_catch_all_methods(adapter, _API_METHODS)
+                    if allowed:
+                        return _api_method_not_allowed_response(allowed)
+                return error
+            subpath = view_args.get('path', '')
+            if subpath == 'api' or subpath.startswith('api/'):
+                saw_api_catch_all = True
+        if saw_api_catch_all:
+            allowed = _non_catch_all_methods(adapter, _API_METHODS)
+            if allowed:
+                return _api_method_not_allowed_response(allowed)
+            return jsonify({'message': 'Not Found'}), 404
+    return error
+
+
 @ui_bp.route('/', defaults={'path': ''})
 @ui_bp.route('/<path:path>')
 def catch_all(path):
     if path == 'api' or path.startswith('api/'):
+        adapter = current_app.create_url_adapter(request)
+        if adapter is not None:
+            allowed = _non_catch_all_methods(adapter, _API_METHODS)
+            if allowed:
+                return _api_method_not_allowed_response(allowed)
         return jsonify({'message': 'Not Found'}), 404
 
     if path.startswith('login') and settings.auth.type not in ['basic', 'form']:

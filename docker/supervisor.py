@@ -3794,6 +3794,8 @@ def create_app(config_dir: str, backend: BackendManager) -> web.Application:
                 return await sse_handler(request)
         elif method == "POST" and path == f"/{host_policy.APPROVAL_SEGMENT}":
             return await approval_proxy(request)
+        if path == "/api":
+            return await proxy_handler(request)
         for candidate in PROXY_PREFIXES:
             if path.startswith(candidate):
                 return await proxy_handler(request)
