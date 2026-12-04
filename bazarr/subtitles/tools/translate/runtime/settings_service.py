@@ -941,7 +941,29 @@ class TranslatorSettingsService:
     # ------------------------------------------------------------ options
     def options(self, instance_id: int, backend_type: str, field_key: str,
                 draft: Mapping[str, Any], *, plugin: InstalledPlugin | None = None) -> dict[str, Any]:
-        """The live choices of an ``options`` field, or ``available: false`` so the page offers free text.
+        """The live choices of an ``options`` field, or ``available: false`` so the page offers free text."""
+        choices = self._option_choices(instance_id, backend_type, field_key, draft, plugin=plugin)
+        items = []
+        for choice in choices or ():
+            if not isinstance(choice, Mapping):
+                continue
+            model_id = choice.get("id", choice.get("value"))
+            if not isinstance(model_id, str) or not model_id.strip():
+                continue
+            # SDK choices use value/label, while the editor reads id/name.
+            name = choice.get("name", choice.get("label"))
+            item = {key: value for key, value in choice.items() if key not in {"value", "label", "name"}}
+            item["id"] = model_id
+            if isinstance(name, str) and name.strip():
+                item["name"] = name
+            items.append(item)
+        if items:
+            return {"available": True, "items": items, "reason": ""}
+        return {"available": False, "items": [], "reason": "The model list could not be fetched."}
+
+    def _option_choices(self, instance_id: int, backend_type: str, field_key: str,
+                        draft: Mapping[str, Any], *, plugin: InstalledPlugin | None = None) -> list[Any] | None:
+        """Fetch a model list. An empty list still answers a connection test.
 
         The request is checked against the manifest before a source sees it: the back-end type and the
         field must exist, and only declared, non-secret draft values pass. The contract for a source
@@ -951,9 +973,8 @@ class TranslatorSettingsService:
         instance = self._instance(instance_id)
         plugin = plugin or self._plugin(instance.plugin_id)  # a connection served by an extension names its own
         display = self._display_schema(plugin)
-        unavailable = {"available": False, "items": [], "reason": "The model list could not be fetched."}
         if display is None:
-            return unavailable
+            return None
         if backend_type:
             definition = display["backend_types"].get(backend_type)
             if definition is None:
@@ -976,9 +997,8 @@ class TranslatorSettingsService:
             raise InvalidValuesError("The values are not valid.", field_errors=errors)
         source = self._options_source
         answer = source(instance_id, backend_type, field_key, clean) if source is not None else None
-        if not answer or not isinstance(answer.get("items"), list):
-            return unavailable
-        return {"available": True, "items": answer["items"], "reason": ""}
+        choices = answer.get("items") if answer else None
+        return choices if isinstance(choices, list) else None
 
     # --------------------------------------------------------------- test
     def test_connection(self, connection_id: int, payload: Any = None) -> dict[str, Any]:
@@ -1104,11 +1124,11 @@ class TranslatorSettingsService:
         draft = {**values, **({MODEL_KEY: connection.model} if connection.model else {})}
         started = time.monotonic()
         try:
-            answer = self.options(instance.id, connection.backend_type, listing, draft, plugin=plugin)
+            choices = self._option_choices(instance.id, connection.backend_type, listing, draft, plugin=plugin)
         except InvalidValuesError:
             return self._test_result(False, "The saved settings no longer fit this version of the plugin. Open "
                                             "this back end and save it again.", outcome=REFUSED)
-        if answer.get("available") is True:
+        if choices is not None:
             return self._test_result(True, "", started)
         return self._test_result(False, self._unanswered(where))
 
@@ -1201,7 +1221,8 @@ class TranslatorSettingsService:
         # A probe that says the request never left Bazarr+ (too many other tests running, one that would not
         # start) is not a verdict on the back end: the same test may go through in a moment.
         return self._test_result(False, self._said(answer.get("message"), held) or self._unanswered(where),
-                                 outcome=NOT_READY if answer.get("sent") is False else FAILED)
+                                 outcome=(REFUSED if answer.get("cost_refused") is True else
+                                          NOT_READY if answer.get("sent") is False else FAILED))
 
     def _run_probe(self, request: ProbeRequest, claim: _Claim) -> Mapping[str, Any]:
         """Call the probe, and stop waiting for it a little after the time it was given.
@@ -1239,16 +1260,19 @@ class TranslatorSettingsService:
                      limits: "CostLimits") -> None:
         """Replace the test's worst-case charge with what it used, when that is known.
 
-        The provider may bill a request whose answer never arrived, so a call that failed, raised or reported
-        no usage keeps its worst-case charge. It is settled at nothing only when the probe says the request
-        never left (``sent`` is false), which is the one definite free result besides reported usage.
+        The provider may bill a request whose answer never arrived, so a call with unknown usage keeps its
+        worst-case charge. A request the probe confirms never left (``sent`` is false) settles at nothing.
         """
         from .usage import UsageError, worst_case_micros
 
         prices = (_price(connection.price_input_per_million), _price(connection.price_output_per_million))
         used_in, used_out = answer.get("input_tokens"), answer.get("output_tokens")
+        tokens, measured = answer.get("tokens"), answer.get("actual_micros")
         if all(isinstance(item, int) and not isinstance(item, bool) and item >= 0 for item in (used_in, used_out)):
             actual = worst_case_micros(used_in, used_out, *prices)
+        elif type(tokens) is int and tokens >= 0 and type(measured) is int and measured >= 0:
+            # The SDK reports combined tokens and the actual cost, as it does for translation attempts.
+            used_in, used_out, actual = tokens, 0, measured
         elif answer.get("sent") is False:
             used_in = used_out = actual = 0
         else:

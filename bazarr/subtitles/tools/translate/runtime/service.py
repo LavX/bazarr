@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -39,6 +40,24 @@ from .dispatch import DispatchFailed, Dispatcher, JobSpec, LegacyDeclined, Legac
 from .jobs import line_digest, target_key
 
 logger = logging.getLogger(__name__)
+_SUBRIP_STYLE_MARKER = re.compile(r"\{\\([bius])([01])\}")
+
+
+def _subrip_style_tag(match: re.Match[str]) -> str:
+    tag, enabled = match.groups()
+    return f"<{tag}>" if enabled == "1" else f"</{tag}>"
+
+
+def _subrip_worker_text(cue: pysubs2.SSAEvent) -> str:
+    plain = cue.plaintext
+    if not plain.strip():
+        return plain
+    # pysubs2 reads supported SRT tags as SSA overrides. Convert only those standalone
+    # markers for the worker, keeping the original cue for an untranslated fallback.
+    styled = _SUBRIP_STYLE_MARKER.sub(_subrip_style_tag, cue.text)
+    if styled == cue.text or cue.OVERRIDE_SEQUENCE.search(styled):
+        return plain
+    return pysubs2.SSAEvent(text=styled).plaintext
 
 
 class TranslationRuntimeError(JobFailed):
@@ -195,7 +214,7 @@ class RuntimeTranslatorService:
         self._versions = capture_subtitle_versions(self.video_path, (self._source_real, self.dest_srt_file),
                                                    self.cancel)
         subs = load_translation_input(self, pysubs2.load)
-        lines = [x.plaintext for x in subs]
+        lines = [_subrip_worker_text(cue) if subs.format == "srt" else cue.plaintext for cue in subs]
         if not lines:
             if self.sports_operation:
                 raise RuntimeError("The source has no subtitle cues")

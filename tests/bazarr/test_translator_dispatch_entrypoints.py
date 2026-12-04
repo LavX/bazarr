@@ -418,16 +418,52 @@ def test_the_service_publishes_what_the_engine_translated_with_its_credit_line_a
     assert jobs_of(env).active_for(str(media.source), "fr") is None, "the job is over"
 
 
+def test_file_translation_carries_srt_markup_through_the_worker_and_preserves_timing(env, media, monkeypatch):
+    import pysubs2
+
+    from app.config import settings
+
+    monkeypatch.setattr(settings.translator, "translator_info", False)
+    source = (SRT.replace("One", "<i>One</i>")
+                 .replace("Two", "<b><u>Two</u></b>")
+                 .replace("Three", "<s>Three</s>")
+              + "\n4\n00:00:07,000 --> 00:00:08,000\nFour\n")
+    media.source.write_text(source, encoding="utf-8")
+    env.ai_engine()
+
+    assert build_service(env, media).translate() == str(media.dest)
+
+    before = pysubs2.load(media.source, keep_html_tags=True)
+    after = pysubs2.load(media.dest, keep_html_tags=True)
+    assert [(cue.start, cue.end) for cue in after] == [(cue.start, cue.end) for cue in before]
+    assert [cue.text for cue in after] == ["[fr] " + cue.text for cue in before]
+    assert media.source.read_text(encoding="utf-8") == source
+
+
+def test_file_translation_allows_a_complete_result_to_omit_a_formatting_only_cue(env, media, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings.translator, "translator_info", False)
+    media.source.write_text(SRT + "\n4\n00:00:07,000 --> 00:00:08,000\n<i></i>\n", encoding="utf-8")
+    env.ai_engine()
+    env.scripts[PLUGIN] = {"*": [{"corrupt": "drop"}]}
+    service = build_service(env, media)
+
+    assert service.translate() == str(media.dest)
+    assert service.partial_error is None
+
+
 def test_a_partial_answer_is_published_as_partial_and_says_so(env, media, monkeypatch):
     from app.config import settings
 
     monkeypatch.setattr(settings.translator, "translator_info", True)
+    media.source.write_text(SRT.replace("Two", r"<i>Two{\r} ordinary."), encoding="utf-8")
     env.ai_engine()
     env.scripts[PLUGIN] = {"*": [{"partial": [1]}]}
     service = build_service(env, media)
     service.translate(job_id=None)
     written = media.dest.read_text(encoding="utf-8")
-    assert "[fr] One" in written and "Two" in written and "[fr] Two" not in written
+    assert "[fr] One" in written and "<i>Two</i> ordinary." in written and "[fr] Two" not in written
     assert "partially translated with AI Subtitle Translator" in written
     assert service.partial_error == "No translated text was returned for 1 of 3 cues."
     assert "Some lines may remain in the source language" in media.logged[0]["result"].message
