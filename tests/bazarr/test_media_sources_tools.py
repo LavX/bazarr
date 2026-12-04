@@ -849,7 +849,7 @@ def test_manual_source_translation_dedup_uses_its_exact_sidecar(toolbox, toolbox
     assert stale.job_id == manual and toolbox.jobs._run_job(stale)
     assert not target.exists() and not env.requests()
     _run(toolbox, changed)
-    assert "[hu] Edited cue" in target.read_text()
+    assert "[hu] <i>Edited cue</i>" in target.read_text()
 
 
 @pytest.mark.parametrize("touch_metadata", [False, True])
@@ -993,7 +993,7 @@ def test_manual_source_translation_runs_through_v2_runtime(toolbox, monkeypatch)
     finally:
         env.close()
     target = Path(context.path).with_suffix('.hu.srt')
-    assert '[hu] Original cue' in target.read_text()
+    assert '[hu] <i>Original cue</i>' in target.read_text()
     (row,) = toolbox.db.execute(sa.select(repository.History)).all()
     assert (row.action, row.item_id, row.subtitles_path) == (6, context.item_id, str(target))
     load_owners.assert_not_called()
