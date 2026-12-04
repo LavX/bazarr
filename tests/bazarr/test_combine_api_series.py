@@ -171,6 +171,7 @@ def test_series_combine_queues_one_job(mock_db, mock_jobs, mock_list):
                                 'arr_instance_id': 8}
     assert kwargs['is_progress'] is True
     assert kwargs['progress_max'] == 2
+    assert kwargs['return_existing'] is True
 
 
 @patch.object(series_module, '_list_series_episodes')

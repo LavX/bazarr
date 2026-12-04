@@ -9,6 +9,7 @@ import {
   refreshMediaSources,
   serverSourceLibraryChoicesKey,
 } from "@/apis/hooks/mediaSources";
+import { invalidateNonSportsSourceViews } from "@/apis/queries/sourceDetails";
 import { invalidateSourceHistory } from "@/apis/queries/sourceHistory";
 import api from "@/apis/raw";
 import { inlineWhen } from "@/apis/raw/inlineWrites";
@@ -155,6 +156,7 @@ export function useDeleteMediaServerInstance(
         });
         await Promise.all([
           refreshMediaSources(client, scope),
+          invalidateNonSportsSourceViews(client),
           invalidateSourceHistory(client),
         ]);
       }

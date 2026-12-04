@@ -231,6 +231,77 @@ def test_scan_disk_is_queued_and_the_route_answers_202(queue, monkeypatch, kind)
     assert {key: job.kwargs[key] for key in ("arr_instance_id",)} == {"arr_instance_id": 3}
 
 
+def test_duplicate_movie_scan_disk_returns_existing_job_id(queue):
+    from api.movies import movies as api_module
+
+    resource = api_module.Movies()
+    app = Flask(__name__)
+    with app.test_request_context("/", method="PATCH",
+                                  data={"action": "scan-disk", "radarrid": "7", "arr_instance_id": "3"}):
+        first_body, first_status = type(resource).patch.__wrapped__(resource)
+    with app.test_request_context("/", method="PATCH",
+                                  data={"action": "scan-disk", "radarrid": "7", "arr_instance_id": "3"}):
+        second_body, second_status = type(resource).patch.__wrapped__(resource)
+
+    assert first_status == 202 and second_status == 202
+    assert first_body["job_id"] == second_body["job_id"]
+    assert len(pending(queue)) == 1
+
+
+def test_duplicate_mass_batch_operation_returns_existing_job_id(queue, monkeypatch):
+    from api.subtitles import batch as batch_module
+
+    monkeypatch.setattr(batch_module, "jobs_queue", queue)
+    resource = batch_module.BatchOperation()
+    app = Flask(__name__)
+    payload = {
+        "items": [{"type": "movie", "radarrId": 7, "arr_instance_id": 1}],
+        "action": "sync",
+        "options": {},
+    }
+    with app.test_request_context("/api/subtitles/batch", method="POST", json=payload):
+        first_body, first_status = type(resource).post.__wrapped__(resource)
+    with app.test_request_context("/api/subtitles/batch", method="POST", json=payload):
+        second_body, second_status = type(resource).post.__wrapped__(resource)
+
+    assert first_status == 200 and second_status == 200
+    assert first_body["job_id"] is not None
+    assert second_body["job_id"] == first_body["job_id"]
+    assert len(pending(queue)) == 1
+
+
+def test_duplicate_series_combine_returns_existing_job_id(queue, monkeypatch):
+    from api.series import series as series_api_module
+
+    monkeypatch.setattr(series_api_module, "jobs_queue", queue)
+    monkeypatch.setattr(
+        series_api_module,
+        "_list_series_episodes",
+        lambda series_id, arr_instance_id=None: [
+            {"sonarrEpisodeId": 1, "path": "/tv/Show/S01E01.mkv", "sonarrSeriesId": series_id, "arr_instance_id": 7}
+        ],
+    )
+    monkeypatch.setattr(
+        series_api_module,
+        "database",
+        SimpleNamespace(execute=lambda _stmt: SimpleNamespace(first=lambda: SimpleNamespace(title="Show"))),
+    )
+
+    resource = series_api_module.SeriesSubtitlesCombine()
+    app = Flask(__name__)
+    with app.test_request_context("/api/series/5/subtitles/combine?arr_instance_id=8", method="POST",
+                                  json={"languages": ["en"], "format": "srt"}):
+        first_body, first_status = type(resource).post.__wrapped__(resource, 5)
+    with app.test_request_context("/api/series/5/subtitles/combine?arr_instance_id=8", method="POST",
+                                  json={"languages": ["en"], "format": "srt"}):
+        second_body, second_status = type(resource).post.__wrapped__(resource, 5)
+
+    assert first_status == 202 and second_status == 202
+    assert first_body["job_id"] is not None
+    assert second_body["job_id"] == first_body["job_id"]
+    assert len(pending(queue)) == 1
+
+
 @pytest.mark.parametrize("kind", ["series", "movie"])
 def test_scan_disk_job_fails_with_the_title_and_reason(queue, monkeypatch, kind):
     from subtitles.indexer import movies as movies_indexer

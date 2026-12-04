@@ -160,7 +160,7 @@ describe("ItemOverview, tags badge", () => {
 
 describe("ItemOverview, null item", () => {
   it("renders without crashing when item is null", () => {
-    // Must not throw — the component should render the shell with no content.
+    // Must not throw: the component should render the shell with no content.
     expect(() => {
       customRender(<ItemOverview item={null} />);
     }).not.toThrow();

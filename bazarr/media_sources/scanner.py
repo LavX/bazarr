@@ -677,7 +677,8 @@ def _write_library(library, decisions, plan, group_identities, group_for_dir, re
 
 def _summary(result, matching, listing):
     count = result.unchanged + result.updated + result.inserted + result.moved + result.handed_over
-    summary = f"{result.inserted} added, {result.updated} changed, {result.deleted} removed, {count} files"
+    summary = (f"{result.inserted} added, {result.updated} changed, {result.deleted} removed, "
+               f"{count} file{'s' if count != 1 else ''}")
     if result.moved or result.handed_over:
         summary += f"; {result.moved + result.handed_over} renamed or moved"
     held = Counter()

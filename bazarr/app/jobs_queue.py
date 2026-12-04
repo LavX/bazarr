@@ -255,6 +255,15 @@ class Job:
         return self.job_id == other.job_id
 
 
+def _release_database_session():
+    try:
+        from app.database import database
+
+        database.remove()
+    except Exception:
+        logging.exception("BAZARR failed to release database session after job")
+
+
 class JobsQueue:
     """
     Manages a queue of jobs, tracks their states, and processes them.
@@ -1292,6 +1301,7 @@ class JobsQueue:
             self._trim_results()
             return True
         finally:
+            _release_database_session()
             try:
                 # Discard any buffered progress for this job so the completion
                 # event is always the last thing the client sees for it.

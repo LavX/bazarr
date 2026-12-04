@@ -6,7 +6,6 @@ from datetime import datetime
 
 import requests
 from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
 from app.config import settings, write_config  # noqa: F401
 from plexapi.server import PlexServer
@@ -33,9 +32,9 @@ def _build_pooled_session(verify: bool) -> requests.Session:
     connections, so subsequent calls to the same Plex server reuse the
     existing TCP+TLS connection.
 
-    Retries are limited to transient gateway statuses (502/503/504) so 4xx
-    responses still surface immediately to the caller, matching the
-    pre-existing behaviour of the rest of the code base.
+    Retries are disabled (``max_retries=0``) so 5xx/connection failures surface
+    immediately to the caller without resending ``X-Plex-Token`` or sleeping
+    on ``Retry-After``.
 
     Redirects are refused outright: this session carries the Plex token on
     every request (operations, refreshes, probes and the status page all
@@ -48,11 +47,7 @@ def _build_pooled_session(verify: bool) -> requests.Session:
     adapter = HTTPAdapter(
         pool_connections=20,
         pool_maxsize=50,
-        max_retries=Retry(
-            total=3,
-            backoff_factor=0.3,
-            status_forcelist=(502, 503, 504),
-        ),
+        max_retries=0,
     )
     s.mount('http://', adapter)
     s.mount('https://', adapter)

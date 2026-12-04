@@ -135,3 +135,41 @@ def test_both_combine_routes_refuse_while_use_sportarr_is_off(monkeypatch):
     for resource, item_id in routes:
         assert post(resource, item_id)[1] == 404
     assert len(resolved) == 2 and queued == []
+
+
+def test_duplicate_league_combine_returns_existing_job_id(monkeypatch):
+    from types import SimpleNamespace
+    from flask import Flask
+
+    from api.sports import subtitles as api_mod
+    from app import jobs_queue as jq_module
+    from app.config import settings
+
+    private_queue = jq_module.JobsQueue()
+    monkeypatch.setattr(jq_module, 'event_stream', lambda **kwargs: None)
+    monkeypatch.setattr(jq_module, 'jobs_queue', private_queue)
+    monkeypatch.setattr(settings.general, 'use_sportarr', True)
+    monkeypatch.setattr(api_mod, '_league_owner', lambda league_id, owner: 1)
+
+    class _FakeResult:
+        def scalars(self):
+            return SimpleNamespace(all=lambda: [101, 102])
+
+        def first(self):
+            return SimpleNamespace(title='Premier League')
+
+    monkeypatch.setattr(api_mod, 'database', SimpleNamespace(execute=lambda _stmt: _FakeResult()))
+
+    resource = api_mod.SportsLeagueSubtitlesCombine()
+    app = Flask(__name__)
+    with app.test_request_context('/sports/leagues/51/subtitles/combine', method='POST',
+                                  json={'arr_instance_id': 1}):
+        first_body, first_status = resource.post.__wrapped__(resource, 51)
+    with app.test_request_context('/sports/leagues/51/subtitles/combine', method='POST',
+                                  json={'arr_instance_id': 1}):
+        second_body, second_status = resource.post.__wrapped__(resource, 51)
+
+    assert first_status == 202 and second_status == 202
+    assert first_body['job_id'] is not None
+    assert second_body['job_id'] == first_body['job_id']
+    assert len(private_queue.jobs_pending_queue) == 1

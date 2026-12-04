@@ -673,3 +673,18 @@ def test_changed_files_are_parsed_before_the_write_transaction_opens(library, mo
     monkeypatch.setattr(identify, "parse_movie_file", parse)
     (result,) = _scan(source_id)
     assert result.updated == 3
+
+
+def test_scan_summary_singularizes_file_count(library):
+    _session, source_id, _library_id, root = library
+
+    (empty_result,) = _scan(source_id)
+    assert empty_result.message == "0 added, 0 changed, 0 removed, 0 files"
+
+    video(root / "Solo.2024.mkv")
+    (single_result,) = _scan(source_id)
+    assert single_result.message == "1 added, 0 changed, 0 removed, 1 file"
+
+    video(root / "Duo.2024.mkv")
+    (plural_result,) = _scan(source_id)
+    assert plural_result.message == "1 added, 0 changed, 0 removed, 2 files"

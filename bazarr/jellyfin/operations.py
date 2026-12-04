@@ -78,7 +78,7 @@ def jellyfin_test_connection(url: str = None, apikey: str = None,
             'version': info.get('Version', ''),
         }
     except ValueError as e:
-        # Configuration errors (missing url / apikey) are safe to surface —
+        # Configuration errors (missing url / apikey) are safe to surface:
         # they originate from our own code, not the server.
         logger.error(f"Failed to connect to Jellyfin server: {_redact(e, override_secret=apikey)}")  # noqa: G004
         return {

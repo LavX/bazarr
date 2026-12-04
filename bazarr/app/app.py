@@ -382,11 +382,14 @@ def create_app():
     def _db_connect():
         database.begin()
 
-    # This hook ensures that the connection is closed when we've finished
-    # processing the request.
+    # This hook ensures that the thread-local scoped session is removed when
+    # we've finished processing the request.
     @app.teardown_request
     def _db_close(exc):
-        database.close()
+        try:
+            database.remove()
+        except Exception:
+            logging.exception("BAZARR failed to remove database session at request teardown")
 
     return app
 

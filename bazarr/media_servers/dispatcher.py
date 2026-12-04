@@ -490,81 +490,89 @@ class RefreshDispatcher:
                 if name in supported and name in available]
 
     def _run(self, server, state):
-        # One drain, one scan per library. The memo dies with this worker, so a
-        # later pass asks again rather than inheriting a stale suppression.
-        scanned = {}
-        while True:
-            with self.condition:
+        try:
+            # One drain, one scan per library. The memo dies with this worker, so a
+            # later pass asks again rather than inheriting a stale suppression.
+            scanned = {}
+            while True:
+                with self.condition:
+                    try:
+                        revision, snapshot, changing = self._connection(server, state)
+                    except MediaServerError:
+                        state.worker = None
+                        if self.servers.get(server) is state:
+                            del self.servers[server]
+                        self.condition.notify_all()
+                        return
+                    target_pair = next(((key, value) for key, value in state.targets.items() if value.ready), None)
+                    if (target_pair is None or changing or not snapshot.enabled
+                            or not snapshot.sendable):
+                        if state.targets:
+                            state.state = 'unconfirmed'
+                            state.error_code = next((target.error_code for target in state.targets.values()
+                                                     if target.error_code), 'configuration_changed')
+                        if state.targets and (changing or not snapshot.enabled or not snapshot.sendable):
+                            state.state = "unconfirmed"
+                            state.error_code = ("configuration_changed" if changing
+                                                else "connection_disabled")
+                        state.worker = None
+                        self.condition.notify_all()
+                        return
+                    key, target = target_pair
+                    event, generation = target.event, target.generation
+                    publications = state.publications
+                    target.ready = False
+                    target.error_code = None
+                    state.state = "pending"
+                coalesce = _coalescer(scanned, publications)
                 try:
-                    revision, snapshot, changing = self._connection(server, state)
-                except MediaServerError:
-                    state.worker = None
-                    if self.servers.get(server) is state:
-                        del self.servers[server]
+                    result = self._refresh(server, revision, snapshot, event, coalesce)
+                    error_code = None
+                except Exception as error:
+                    coalesce.forget()
+                    # Classified by the code, not the class: see _refusal_code.
+                    code = _refusal_code(error)
+                    result = "unconfirmed"
+                    error_code = code if code in _ERROR_CODES else "internal_error"
+                with self.condition:
+                    if self.servers.get(server) is not state:
+                        state.worker = None
+                        self.condition.notify_all()
+                        return
+                    try:
+                        self.configuration.ensure_current(server, revision)
+                    except MediaServerError:
+                        result, error_code = "unconfirmed", "configuration_changed"
+                    if not error_code and state.targets[key].generation == generation:
+                        moved = _relocated(target.unsupported_event)
+                        if moved is not None:
+                            # The subtitle now sits where Silo reads it, so the
+                            # warning has real work again rather than a path the
+                            # user already fixed. Queue that work instead of
+                            # counting it as covered by the scan just finished.
+                            target.event, target.unsupported_event = moved, None
+                            target.generation += 1
+                            target.ready = True
+                        elif target.unsupported_event is None:
+                            del state.targets[key]
+                        else:
+                            # The scan completed eligible work only. Retry the
+                            # retained unsupported publication without claiming it
+                            # was covered by this scan.
+                            target.event = target.unsupported_event
+                            result, error_code = 'unconfirmed', 'sidecar_unsupported'
+                            target.error_code = error_code
+                    elif error_code:
+                        state.targets[key].error_code = error_code
+                    state.state, state.error_code = result, error_code
                     self.condition.notify_all()
-                    return
-                target_pair = next(((key, value) for key, value in state.targets.items() if value.ready), None)
-                if (target_pair is None or changing or not snapshot.enabled
-                        or not snapshot.sendable):
-                    if state.targets:
-                        state.state = 'unconfirmed'
-                        state.error_code = next((target.error_code for target in state.targets.values()
-                                                 if target.error_code), 'configuration_changed')
-                    if state.targets and (changing or not snapshot.enabled or not snapshot.sendable):
-                        state.state = "unconfirmed"
-                        state.error_code = ("configuration_changed" if changing
-                                            else "connection_disabled")
-                    state.worker = None
-                    self.condition.notify_all()
-                    return
-                key, target = target_pair
-                event, generation = target.event, target.generation
-                publications = state.publications
-                target.ready = False
-                target.error_code = None
-                state.state = "pending"
-            coalesce = _coalescer(scanned, publications)
+        finally:
             try:
-                result = self._refresh(server, revision, snapshot, event, coalesce)
-                error_code = None
-            except Exception as error:
-                coalesce.forget()
-                # Classified by the code, not the class: see _refusal_code.
-                code = _refusal_code(error)
-                result = "unconfirmed"
-                error_code = code if code in _ERROR_CODES else "internal_error"
-            with self.condition:
-                if self.servers.get(server) is not state:
-                    state.worker = None
-                    self.condition.notify_all()
-                    return
-                try:
-                    self.configuration.ensure_current(server, revision)
-                except MediaServerError:
-                    result, error_code = "unconfirmed", "configuration_changed"
-                if not error_code and state.targets[key].generation == generation:
-                    moved = _relocated(target.unsupported_event)
-                    if moved is not None:
-                        # The subtitle now sits where Silo reads it, so the
-                        # warning has real work again rather than a path the
-                        # user already fixed. Queue that work instead of
-                        # counting it as covered by the scan just finished.
-                        target.event, target.unsupported_event = moved, None
-                        target.generation += 1
-                        target.ready = True
-                    elif target.unsupported_event is None:
-                        del state.targets[key]
-                    else:
-                        # The scan completed eligible work only. Retry the
-                        # retained unsupported publication without claiming it
-                        # was covered by this scan.
-                        target.event = target.unsupported_event
-                        result, error_code = 'unconfirmed', 'sidecar_unsupported'
-                        target.error_code = error_code
-                elif error_code:
-                    state.targets[key].error_code = error_code
-                state.state, state.error_code = result, error_code
-                self.condition.notify_all()
+                from app.database import database
+
+                database.remove()
+            except Exception:
+                logging.exception("BAZARR failed to release database session after media server refresh")
 
     def status(self, server):
         with self.condition:

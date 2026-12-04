@@ -1,4 +1,8 @@
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import type {
+  QueryClient,
+  QueryFilters,
+  QueryKey,
+} from "@tanstack/react-query";
 import type { SportsFilters } from "@/apis/raw/sports";
 import { QueryKeys } from "./keys";
 
@@ -113,6 +117,61 @@ export async function invalidateSourceLibraryViews(client: QueryClient) {
   await Promise.all([
     invalidateSourceDetails(client, "non-sports"),
     ...views.map((queryKey) => client.invalidateQueries({ queryKey })),
+  ]);
+}
+
+function hasIncludeSources(scope: unknown) {
+  return (
+    typeof scope === "object" &&
+    scope !== null &&
+    "includeSources" in scope &&
+    scope.includeSources === true
+  );
+}
+
+function hasSourceBlacklistScope(scope: unknown) {
+  return (
+    typeof scope === "object" &&
+    scope !== null &&
+    (("includeSources" in scope && scope.includeSources === true) ||
+      ("sourceFilters" in scope && scope.sourceFilters === true))
+  );
+}
+
+export async function invalidateNonSportsSourceViews(client: QueryClient) {
+  const wantedQueries = [QueryKeys.Series, QueryKeys.Movies].map((kind) => ({
+    queryKey: [kind, QueryKeys.Wanted] as const,
+    predicate: ({ queryKey }: { queryKey: QueryKey }) =>
+      hasIncludeSources(queryKey[2]),
+  }));
+  const libraryQueries = [QueryKeys.Series, QueryKeys.Movies].map((kind) => ({
+    queryKey: [kind, "library"] as const,
+    predicate: ({ queryKey }: { queryKey: QueryKey }) =>
+      hasIncludeSources(queryKey[2]),
+  }));
+  const blacklistPrefixes = [
+    [QueryKeys.Movies, QueryKeys.Blacklist],
+    [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.Blacklist],
+  ] as const;
+  const blacklistQueries = blacklistPrefixes.map((prefix) => ({
+    queryKey: prefix,
+    predicate: ({ queryKey }: { queryKey: QueryKey }) =>
+      hasSourceBlacklistScope(queryKey[prefix.length]),
+  }));
+  const audioLanguages = {
+    queryKey: [QueryKeys.System, QueryKeys.Languages, "audio", true] as const,
+    exact: true,
+  };
+  const targets: QueryFilters[] = [
+    ...wantedQueries,
+    ...libraryQueries,
+    ...blacklistQueries,
+    audioLanguages,
+  ];
+  await Promise.all(targets.map((filter) => client.cancelQueries(filter)));
+  await Promise.all([
+    invalidateSourceDetails(client, "non-sports"),
+    ...targets.map((filter) => client.invalidateQueries(filter)),
   ]);
 }
 

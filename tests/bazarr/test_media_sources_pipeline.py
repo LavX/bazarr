@@ -1039,7 +1039,7 @@ def test_the_search_job_queues_itself_and_fails_on_a_missing_item_or_file(world,
     context = _movie(world)
     queued = []
     monkeypatch.setattr(service.jobs_queue, "add_job_from_function",
-                        lambda name, is_progress: queued.append(name) or 12)
+                        lambda name, is_progress, **_kwargs: queued.append(name) or 12)
     assert service.search_source_item(context.item_id) == 12 and queued == ["Searching subtitles for Film"]
     monkeypatch.setattr(service.jobs_queue, "update_job_progress", lambda **kwargs: None)
     with pytest.raises(JobFailed):
@@ -1048,6 +1048,23 @@ def test_the_search_job_queues_itself_and_fails_on_a_missing_item_or_file(world,
     os.unlink(context.path)
     with pytest.raises(JobFailed):
         service.search_source_item(context.item_id, job_id=1)
+
+
+def test_duplicate_search_source_item_returns_existing_job_id(world, monkeypatch):
+    from app import jobs_queue as jq_module
+    from media_sources import service
+
+    private_queue = jq_module.JobsQueue()
+    monkeypatch.setattr(jq_module, "event_stream", lambda **kwargs: None)
+    monkeypatch.setattr(service, "jobs_queue", private_queue)
+
+    context = _movie(world)
+    first_id = service.search_source_item(context.item_id)
+    second_id = service.search_source_item(context.item_id)
+
+    assert isinstance(first_id, int)
+    assert second_id == first_id
+    assert len(private_queue.jobs_pending_queue) == 1
 
 
 # Two keywords, never both

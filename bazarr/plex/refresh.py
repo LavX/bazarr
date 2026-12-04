@@ -38,9 +38,11 @@ def _refusal(error):
     return MediaServerError('connection_error')
 
 
-def _sections(server, names):
+def _sections(server, names, ensure_current=None):
     """Each configured section that exists, in the order the user listed them."""
     for name in names:
+        if ensure_current:
+            ensure_current()
         try:
             section = server.library.section(name)
         except NotFound:
@@ -55,7 +57,7 @@ def _sections(server, names):
         yield name, section
 
 
-def _by_guid(section, guid, matched):
+def _by_guid(section, guid, matched, ensure_current=None):
     """What ``section.getGuid(guid)`` returns, with the agent asked once per lookup.
 
     ``getGuid`` has the section's agent match the external id to a plex://
@@ -66,20 +68,26 @@ def _by_guid(section, guid, matched):
     """
     key = (section.agent, getattr(section, 'language', None), guid)
     if key not in matched:
+        if ensure_current:
+            ensure_current()
         sample = section.search(maxresults=1)
         if not sample:
             # An empty section holds nothing and has no item to match with;
             # the next section of this agent asks instead.
             raise NotFound(guid)
+        if ensure_current:
+            ensure_current()
         found = sample[0].matches(agent=section.agent, title=guid.replace('://', '-'))
         matched[key] = found[0].guid if found else None
+    if matched[key] and ensure_current:
+        ensure_current()
     items = section.search(guid=matched[key]) if matched[key] else None
     if not items:
         raise NotFound(guid)
     return items[0]
 
 
-def _item_for(section, guid, media_type, metadata, matched):
+def _item_for(section, guid, media_type, metadata, matched, ensure_current=None):
     """The item one guid names in one section, down to the episode, or nothing.
 
     The refresh and the link lookup both come through here, so a guid finds
@@ -89,8 +97,10 @@ def _item_for(section, guid, media_type, metadata, matched):
     refusing, in the shared vocabulary.
     """
     try:
-        item = _by_guid(section, guid, matched)
+        item = _by_guid(section, guid, matched, ensure_current=ensure_current)
         if media_type == 'episode':
+            if ensure_current:
+                ensure_current()
             item = item.episode(season=metadata.season, episode=metadata.episode)
     except NotFound:
         return None
@@ -177,13 +187,15 @@ class PlexRefreshClient:
             # must stop the refresh before the credential is sent anywhere.
             ensure_current()
         guid, matched = f'imdb://{metadata.imdb_id}', {}
-        for name, section in _sections(self.server, libraries):
+        for name, section in _sections(self.server, libraries, ensure_current=ensure_current):
             if ensure_current:
                 ensure_current()
-            item = _item_for(section, guid, media_type, metadata, matched)
+            item = _item_for(section, guid, media_type, metadata, matched, ensure_current=ensure_current)
             if item is None:
                 logger.debug('Plex section %r holds no item for this publication', name)
                 continue
+            if ensure_current:
+                ensure_current()
             try:
                 item.refresh()
             except Exception as error:
@@ -207,7 +219,7 @@ class PlexRefreshClient:
             ensure_current()
         updated = False
         failure = None
-        for name, section in _sections(self.server, names):
+        for name, section in _sections(self.server, names, ensure_current=ensure_current):
             if coalesce is not None and coalesce(name):
                 updated = True
                 continue
@@ -256,13 +268,13 @@ class PlexRefreshClient:
             # meanwhile must stop the lookup before the credential is sent.
             ensure_current()
         server = self._guarded(ensure_current) if ensure_current else self.server
-        sections = list(_sections(server, libraries))
+        sections = list(_sections(server, libraries, ensure_current=ensure_current))
         matched = {}
         for guid in guids:
             for _name, section in sections:
                 if ensure_current:
                     ensure_current()
-                item = _item_for(section, guid, media_type, metadata, matched)
+                item = _item_for(section, guid, media_type, metadata, matched, ensure_current=ensure_current)
                 if item is not None:
                     return item
         return None

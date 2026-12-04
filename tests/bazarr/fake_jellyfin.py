@@ -1,7 +1,7 @@
 """Fake Jellyfin client for testing.
 
 Returns configurable data that is validated against the OpenAPI spec on every call.
-Both requests and responses are validated — if you pass bad params or configure
+Both requests and responses are validated: if you pass bad params or configure
 bad fixture data, it fails immediately.
 """
 
@@ -257,7 +257,7 @@ class FakeJellyfinClient:
         self.report_media_updated_calls.append(path)
 
     def get(self, path, params=None):
-        raise RuntimeError(f"FakeJellyfinClient.get() called with {path} — use the high-level methods instead")
+        raise RuntimeError(f"FakeJellyfinClient.get() called with {path}: use the high-level methods instead")
 
     def post(self, path, json=None, params=None):
-        raise RuntimeError(f"FakeJellyfinClient.post() called with {path} — use the high-level methods instead")
+        raise RuntimeError(f"FakeJellyfinClient.post() called with {path}: use the high-level methods instead")

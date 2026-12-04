@@ -860,8 +860,142 @@ it.each(["jellyfin", "emby"] as const)(
     for (const key of [...affected, removedHistory, ...retainedHistory]) {
       expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     }
-    for (const key of [...untouched, ...untouchedLists, ...nativeHistory]) {
+    const nonSportsDetail = untouched.filter(
+      (key) => key[0] === sourceDetailKeys.root[0] && key[2] !== "league",
+    );
+    const untouchedNonDetail = untouched.filter(
+      (key) => !(key[0] === sourceDetailKeys.root[0] && key[2] !== "league"),
+    );
+    for (const key of nonSportsDetail) {
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    }
+    for (const key of [
+      ...untouchedNonDetail,
+      ...untouchedLists,
+      ...nativeHistory,
+    ]) {
       expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    }
+  },
+);
+
+it.each(["jellyfin", "emby"] as const)(
+  "deleting a %s connection invalidates scoped non-sports source views without touching native views",
+  async (kind) => {
+    const { client, wrapper, source } = setup();
+    const linked = {
+      ...source,
+      kind,
+      media_server_instance_id: "saved",
+    };
+    client.setQueryData(mediaSourcesKey, {
+      data: [linked],
+      availability: {
+        sports: {
+          browsable: false,
+          searchable: false,
+          retained: false,
+          removed: false,
+          retained_source_ids: [],
+        },
+      },
+    });
+    const scopedViews = [
+      [QueryKeys.Movies, "library", { includeSources: true }],
+      [QueryKeys.Series, "library", { includeSources: true }],
+      [QueryKeys.Movies, QueryKeys.Wanted, { includeSources: true }],
+      [QueryKeys.Series, QueryKeys.Wanted, { includeSources: true }],
+      [QueryKeys.Movies, QueryKeys.Blacklist, { includeSources: true }],
+      [QueryKeys.Movies, QueryKeys.Blacklist, { sourceFilters: true }],
+      [
+        QueryKeys.Series,
+        QueryKeys.Episodes,
+        QueryKeys.Blacklist,
+        { includeSources: true },
+      ],
+      [
+        QueryKeys.Series,
+        QueryKeys.Episodes,
+        QueryKeys.Blacklist,
+        { sourceFilters: true },
+      ],
+      [QueryKeys.System, QueryKeys.Languages, "audio", true],
+      sourceDetailKeys.group(17, "show"),
+      sourceDetailKeys.item(70, "movie"),
+      sourceDetailKeys.item(70, "episode"),
+    ];
+    const nativeUntouched = [
+      [QueryKeys.Movies, "library", { includeSources: false }],
+      [QueryKeys.Series, "library", { includeSources: false }],
+      [QueryKeys.Movies, "library", "unrelated"],
+      [QueryKeys.Movies, QueryKeys.Wanted, { includeSources: false }],
+      [QueryKeys.Series, QueryKeys.Wanted, { includeSources: false }],
+      [QueryKeys.Movies, QueryKeys.Blacklist, { includeSources: false }],
+      [
+        QueryKeys.Series,
+        QueryKeys.Episodes,
+        QueryKeys.Blacklist,
+        { includeSources: false },
+      ],
+      [QueryKeys.Movies, QueryKeys.History, false, { includeSources: false }],
+      [
+        QueryKeys.Series,
+        QueryKeys.Episodes,
+        QueryKeys.History,
+        false,
+        { includeSources: false },
+      ],
+      [QueryKeys.System, QueryKeys.Languages, "audio", false],
+      sourceDetailKeys.group(90, "league"),
+      nativeBadgesKey,
+    ];
+    for (const key of [...scopedViews, ...nativeUntouched]) {
+      client.setQueryData(
+        key,
+        key[0] === sourceDetailKeys.root[0] && key[2] === "league"
+          ? { source_id: 80, library_id: 90, id: 90, kind: "league" }
+          : { data: [], total: 0 },
+      );
+    }
+    let removed = false;
+    server.use(
+      http.get("/api/system/media-sources", () =>
+        HttpResponse.json({
+          data: removed ? [] : [linked],
+          availability: {
+            sports: {
+              browsable: false,
+              searchable: false,
+              retained: false,
+              removed,
+              retained_source_ids: [],
+            },
+          },
+        }),
+      ),
+      http.delete("/api/system/media-server-instances/saved", () => {
+        removed = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { result } = renderHook(
+      () => useDeleteMediaServerInstance(kind, "saved", { inlineErrors: true }),
+      { wrapper },
+    );
+    await act(async () => {
+      await result.current.mutateAsync();
+    });
+    for (const key of scopedViews) {
+      expect([key, client.getQueryState(key)?.isInvalidated]).toEqual([
+        key,
+        true,
+      ]);
+    }
+    for (const key of nativeUntouched) {
+      expect([key, client.getQueryState(key)?.isInvalidated]).toEqual([
+        key,
+        false,
+      ]);
     }
   },
 );

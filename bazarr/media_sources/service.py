@@ -704,7 +704,8 @@ def search_source_item(item_id, job_id=None, *, translation_gate=True, expected_
                 expected_source = resolve_item(item_id)
             except SourceItemGone as error:
                 raise JobFailed('The item no longer exists', reason='not_found') from error
-        return jobs_queue.add_job_from_function(f"Searching subtitles for {_search_label(item_id)}", is_progress=True)
+        return jobs_queue.add_job_from_function(f"Searching subtitles for {_search_label(item_id)}",
+                                                is_progress=True, return_existing=True)
     with source_search_probes(item_id):
         return _search_source_item(item_id, job_id, translation_gate=translation_gate, expected_source=expected_source)
 

@@ -452,7 +452,7 @@ describe("InstanceFormModal, edit mode", () => {
 
   it("does NOT show the Stored badge when api_key_set is false", () => {
     renderEdit(makeInstance({ api_key_set: false }));
-    // The badge text is exactly "Stored" — no key-mode radios either
+    // The badge text is exactly "Stored", with no key-mode radios either
     expect(
       screen.queryByRole("radio", { name: /keep current key/i }),
     ).not.toBeInTheDocument();

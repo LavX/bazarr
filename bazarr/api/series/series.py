@@ -441,5 +441,6 @@ class SeriesSubtitlesCombine(Resource):
                     'arr_instance_id': arr_instance_id},
             is_progress=True,
             progress_max=len(episodes),
+            return_existing=True,
         )
         return {'status': 'queued', 'job_id': job_id or None}, 202

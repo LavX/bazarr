@@ -1133,3 +1133,28 @@ def test_refused_server_handover_cleans_up_only_its_new_empty_group(saved, monke
         before.id, source_id, library_id, str(target), group.id)
     if groups:
         assert group.id == groups[0].id
+
+
+def test_deleting_a_media_server_instance_emits_source_removed_for_linked_sources(saved, monkeypatch):
+    from app import event_handler
+    from app.database import TableSourceHistory
+    from media_servers import service as ms_service
+
+    source = _register(saved)
+    saved.db.execute(sa.insert(TableSourceHistory).values(
+        source_id=source['id'],
+        item_kind='movie',
+        item_title='Test Film',
+        source_name='Server',
+        action=1,
+        description='Downloaded English subtitle',
+        language='en',
+    ))
+    saved.db.commit()
+
+    emitted = []
+    monkeypatch.setattr(event_handler, 'event_stream', lambda *args, **kwargs: emitted.append((args, kwargs)))
+
+    body, status = ms_service.delete_instance(saved.db, saved.instance)
+    assert (body, status) == (None, 204)
+    assert emitted == [(('source-removed',), {'payload': {'kinds': ['movie']}})]
