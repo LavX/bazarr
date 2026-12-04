@@ -509,11 +509,11 @@ validators = [
               cast=normalize_openrouter_provider_order),
     Validator('translator.openrouter_encryption_key', must_exist=True, default='', is_type_of=str, cast=str),
     Validator('translator.lingarr_token', must_exist=True, default='', is_type_of=str, cast=str),
-    # The v2 translation runtime. runtime_v2 is the one switch behind which all of it stays dark. engine
-    # and fallback_engine hold an engine instance id, or '' for none. All three are server-owned: the
-    # settings API neither shows nor writes them (SERVER_OWNED_SETTING_PATHS), because the pointers have
-    # rules a plain write would skip (the two never name the same instance).
-    Validator('translator.runtime_v2', must_exist=True, default=False, is_type_of=bool),
+    # The v2 translation runtime. runtime_v2 is the one switch behind which it stays on by default and can
+    # be turned off. engine and fallback_engine hold an engine instance id, or '' for none. All three are
+    # server-owned: the settings API neither shows nor writes them (SERVER_OWNED_SETTING_PATHS), because the
+    # pointers have rules a plain write would skip (the two never name the same instance).
+    Validator('translator.runtime_v2', must_exist=True, default=True, is_type_of=bool),
     Validator('translator.engine', must_exist=True, default='', is_type_of=str, cast=str),
     Validator('translator.fallback_engine', must_exist=True, default='', is_type_of=str, cast=str),
     # The translation cost caps, in whole micro-dollars (millionths of a dollar), None for no cap. They are

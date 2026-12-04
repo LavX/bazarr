@@ -1,7 +1,7 @@
 # coding=utf-8
 """The v2 translation runtime: engine instances, connections and everything built on them.
 
-One switch, ``translator.runtime_v2``, decides whether any of it runs. It is off
+One switch, ``translator.runtime_v2``, decides whether any of it runs. It is on
 by default, it is not offered by the settings API, and ``runtime_v2_enabled`` is
 the only place that reads it for dispatch. Startup code (the translator plugin
 kind's ``register_when_enabled``, the scrub refresh in init.py) reads the same

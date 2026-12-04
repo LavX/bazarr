@@ -1,4 +1,4 @@
-"""The translation runtime switch: off by default, read in one place, and dark while off."""
+"""The translation runtime switch: on by default, read in one place, and dark when turned off."""
 import sys
 from types import SimpleNamespace
 
@@ -31,10 +31,10 @@ def fresh_table_check(monkeypatch):
     return runtime
 
 
-def test_the_switch_is_off_by_default_and_the_pointers_are_empty():
+def test_the_switch_is_on_by_default_and_the_pointers_are_empty():
     from app.config import settings
 
-    assert settings.translator.runtime_v2 is False
+    assert settings.translator.runtime_v2 is True
     assert settings.translator.engine == ""
     assert settings.translator.fallback_engine == ""
 
@@ -322,15 +322,15 @@ def test_the_settings_save_cannot_flip_the_switch_or_repoint_the_engine(saveable
     score = settings.translator.default_score
     try:
         saveable.save_settings([
-            ("settings-translator-runtime_v2", ["true"]),
+            ("settings-translator-runtime_v2", ["false"]),
             ("settings-translator-engine", ["5"]),
             ("settings-translator-fallback_engine", ["6"]),
             ("settings-translator-default_score", [str(score + 1)]),
         ])
         assert (settings.translator.runtime_v2, settings.translator.engine,
                 settings.translator.fallback_engine) == before
-        saveable.save_settings([("settings-Translator-Runtime_V2", ["true"])])
-        assert settings.translator.runtime_v2 is False
+        saveable.save_settings([("settings-Translator-Runtime_V2", ["false"])])
+        assert settings.translator.runtime_v2 is True
         # An ordinary translator setting in the same request is still saved.
         assert settings.translator.default_score == score + 1
         assert [key for key in settings.translator if key.lower() == "runtime_v2"] == ["runtime_v2"]
@@ -511,10 +511,10 @@ def test_the_switch_and_pointers_are_written_to_the_config_file():
         config.write_config()
 
 
-def test_the_validators_default_the_switch_off():
+def test_the_validators_default_the_switch_on():
     from app.config import validators
 
     by_name = {validator.names[0]: validator for validator in validators if validator.names}
-    assert by_name["translator.runtime_v2"].default is False
+    assert by_name["translator.runtime_v2"].default is True
     assert by_name["translator.engine"].default == ""
     assert by_name["translator.fallback_engine"].default == ""
