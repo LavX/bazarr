@@ -64,6 +64,16 @@ class SubtitleObject(typing.TypedDict):
 
 
 class GeminiTranslatorService:
+    # Engines that send batches of cues to a hosted model and write the reply
+    # back by index (Claude) subclass this one. They override the label used in
+    # job messages, the model setting, the key and batch-size settings and
+    # _process_batch; everything around the request is shared.
+    ENGINE_LABEL = 'Gemini'
+
+    @staticmethod
+    def _configured_model():
+        return settings.translator.gemini_model
+
 
     def __init__(self, source_srt_file, dest_srt_file, to_lang, media_type, sonarr_series_id, sonarr_episode_id,
                  radarr_id, forced, hi, video_path, from_lang, orig_to_lang,
@@ -123,15 +133,15 @@ class GeminiTranslatorService:
         subs.remove_miscellaneous_events()
 
         try:
-            logger.debug(f'BAZARR is sending subtitle file to Gemini for translation')  # noqa: F541, G004
-            logger.info(f"BAZARR is sending subtitle file to Gemini for translation " + self.source_srt_file)  # noqa: F541, G003
+            logger.debug(f'BAZARR is sending subtitle file to {self.ENGINE_LABEL} for translation')  # noqa: G004
+            logger.info(f"BAZARR is sending subtitle file to {self.ENGINE_LABEL} for translation " + self.source_srt_file)  # noqa: G003
 
             self.api_keys = self._get_configured_api_keys()
             self.current_api_key = self._select_next_api_key()
             self.gemini_api_key = self.current_api_key
             self.target_language = language_from_alpha3(self.to_lang)
             self.input_file = self.source_srt_file
-            self.model_name = settings.translator.gemini_model
+            self.model_name = self._configured_model()
             self.batch_size = self._get_batch_size()
             self.description = get_description(self.media_type, self.radarr_id, self.sonarr_series_id,
                                                arr_instance_id=self.arr_instance_id,
@@ -155,25 +165,25 @@ class GeminiTranslatorService:
                         self._check_saved_progress()
                     self._translate_with_gemini()
                     if self.sports_operation and (not os.path.isfile(temporary) or not os.path.getsize(temporary)):
-                        raise RuntimeError("Gemini returned no translated text")
+                        raise RuntimeError(f"{self.ENGINE_LABEL} returned no translated text")
                     # A partial file says so: the footer is the file's own claim
                     # about itself, and it must not read as a full translation
                     # while source-language cues remain.
                     translated = 'partially translated' if self.partial_error else 'translated'
                     add_translator_info(
                         temporary,
-                        f"# Subtitles {translated} with {settings.translator.gemini_model} # ")
+                        f"# Subtitles {translated} with {self._configured_model()} # ")
             except JobCancelled:
                 raise
             except Exception as e:
-                jobs_queue.update_job_progress(job_id=job_id, progress_message=f'Gemini translation error: {str(e)}')
+                jobs_queue.update_job_progress(job_id=job_id, progress_message=f'{self.ENGINE_LABEL} translation error: {str(e)}')
                 raise
 
         except JobCancelled:
             self._clear_progress()
             raise
         except Exception as e:
-            logger.error(f'BAZARR encountered an error translating with Gemini: {str(e)}')  # noqa: G004
+            logger.error(f'BAZARR encountered an error translating with {self.ENGINE_LABEL}: {str(e)}')  # noqa: G004
             raise
 
         else:
@@ -574,14 +584,14 @@ class GeminiTranslatorService:
         if not self.api_keys:
             jobs_queue.update_job_progress(
                 job_id=self.job_id,
-                progress_message="Please provide at least one valid Gemini API key.",
+                progress_message=f"Please provide at least one valid {self.ENGINE_LABEL} API key.",
             )
             return
 
         if not self.current_api_key:
             jobs_queue.update_job_progress(
                 job_id=self.job_id,
-                progress_message="All Gemini API keys are currently rate limited. Please wait before retrying.",
+                progress_message=f"All {self.ENGINE_LABEL} API keys are currently rate limited. Please wait before retrying.",
             )
             return
 
@@ -660,9 +670,9 @@ class GeminiTranslatorService:
         except JobCancelled:
             raise
         except Exception as e:
-            logger.error(f'BAZARR encountered an error translating with Gemini: {str(e)}')  # noqa: G004
+            logger.error(f'BAZARR encountered an error translating with {self.ENGINE_LABEL}: {str(e)}')  # noqa: G004
             jobs_queue.update_job_progress(job_id=self.job_id, progress_value=total,
-                                           progress_message=f'Gemini translation failed: {str(e)}')
+                                           progress_message=f'{self.ENGINE_LABEL} translation failed: {str(e)}')
             raise
         finally:
             try:

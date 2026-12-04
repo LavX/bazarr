@@ -400,6 +400,13 @@ Upstream has Google Translate, Gemini, and Lingarr. Bazarr+ adds **OpenRouter** 
 - **AES-256-GCM encryption** for API keys in transit between Bazarr and the translator service, with a Test Connection button that validates encryption and API key status before saving
 - **Auto disk scan** triggers Sonarr/Radarr to rescan after translation completes
 
+### Claude Translator Engine
+Pick **Claude** in Settings > Translator to translate with Anthropic's models directly, without the OpenRouter sidecar. It needs only an Anthropic API key (create one at https://platform.claude.com/settings/keys).
+- **Model**: any Anthropic model id; `claude-opus-5-5` by default, with `claude-sonnet-5-5` and `claude-haiku-5-5` as faster and cheaper choices
+- **Batch size**: subtitle lines per request (100 by default); a batch that runs out of output room is split in half and sent again
+- **Reliable replies**: each batch's reply is held to a JSON schema, so it always parses, and lines are matched back by index
+- **Partial, not failed**: lines the model leaves out or declines keep the source text and the job is reported as partially translated, as with the Gemini engine
+
 ### Combined Subtitles (Bilingual / Trilingual)
 Combine existing on-disk subtitles into a single bilingual or trilingual file. This is pure composition of subtitles already on disk: it never triggers translation, and it is skipped silently if the source languages are not all present.
 
@@ -474,7 +481,7 @@ Select multiple movies or series from the library pages and apply operations in 
 - **Remove Style Tags**: remove `<i>`, `<b>`, `<font>` and other formatting tags
 - **Fix Uppercase**: convert ALL CAPS subtitles to proper case
 - **Reverse RTL**: fix right-to-left punctuation for Arabic, Hebrew, and similar languages
-- **Translate**: batch translate subtitles using any configured translator engine (Google, Gemini, Lingarr, or OpenRouter with 300+ LLMs)
+- **Translate**: batch translate subtitles using any configured translator engine (Google, Gemini, Claude, Lingarr, or OpenRouter with 300+ LLMs)
 
 **Media operations** (search and scan actions for selected items):
 - **Scan Disk**: rescan selected items for on-disk subtitle files

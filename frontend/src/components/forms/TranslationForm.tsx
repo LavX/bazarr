@@ -196,6 +196,11 @@ const TranslationForm: FunctionComponent<Props> = ({
           service: "Gemini",
           model: ` (${settings?.data?.translator?.gemini_model || ""})`,
         };
+      case "claude":
+        return {
+          service: "Claude",
+          model: ` (${settings?.data?.translator?.claude_model || ""})`,
+        };
       case "lingarr":
         return { service: "Lingarr", model: "" };
       case "openrouter":

@@ -267,6 +267,11 @@ const MassTranslateForm: FunctionComponent<Props> = ({ items, onComplete }) => {
           service: "Gemini",
           model: ` (${settingsData?.data?.translator?.gemini_model || ""})`,
         };
+      case "claude":
+        return {
+          service: "Claude",
+          model: ` (${settingsData?.data?.translator?.claude_model || ""})`,
+        };
       case "lingarr":
         return { service: "Lingarr", model: "" };
       case "openrouter":

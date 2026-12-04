@@ -4,6 +4,7 @@ export const translatorOption: SelectorOption<string>[] = [
   { label: "OpenRouter", value: "openrouter" },
   { label: "Google Translate", value: "google_translate" },
   { label: "Gemini", value: "gemini" },
+  { label: "Claude", value: "claude" },
   { label: "Lingarr", value: "lingarr" },
 ];
 

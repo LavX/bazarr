@@ -49,6 +49,7 @@ const engineOptions = [
   { value: "openrouter", label: "OpenRouter" },
   { value: "google_translate", label: "Google Translate" },
   { value: "gemini", label: "Gemini" },
+  { value: "claude", label: "Claude" },
   { value: "lingarr", label: "Lingarr" },
 ];
 
@@ -419,6 +420,40 @@ const SettingsTranslatorView: FunctionComponent = () => {
           <Message>
             You can generate keys here: https://aistudio.google.com/apikey. Add
             as many keys as needed; Bazarr rotates across available keys.
+          </Message>
+        </Section>
+      </CollapseBox>
+
+      {/* Claude config (Anthropic API) */}
+      <CollapseBox
+        settingKey="settings-translator-translator_type"
+        on={(val) => val === "claude"}
+      >
+        <Section header="Claude Configuration">
+          <Text
+            label="Claude model"
+            settingKey="settings-translator-claude_model"
+          />
+          <Message>
+            An Anthropic model id, such as claude-opus-5-5 (default),
+            claude-sonnet-5-5 or claude-haiku-5-5.
+          </Message>
+          <Number
+            label="Claude batch size"
+            settingKey="settings-translator-claude_batch_size"
+            min={1}
+          />
+          <Message>
+            Number of subtitle lines sent in each Claude request. A batch that
+            runs out of output room is split in half and sent again. Start with
+            100 (default).
+          </Message>
+          <Password
+            label="Anthropic API key"
+            settingKey="settings-translator-claude_api_key"
+          />
+          <Message>
+            You can create a key here: https://platform.claude.com/settings/keys
           </Message>
         </Section>
       </CollapseBox>
