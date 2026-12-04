@@ -12,6 +12,10 @@ class TranslatorFactory:
             from .gemini_translator import GeminiTranslatorService
             return GeminiTranslatorService(**kwargs)
 
+        elif translator_type == 'claude':
+            from .claude_translator import ClaudeTranslatorService
+            return ClaudeTranslatorService(**kwargs)
+
         elif translator_type == 'lingarr':
             from .lingarr_translator import LingarrTranslatorService
             return LingarrTranslatorService(**kwargs)

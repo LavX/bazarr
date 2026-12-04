@@ -86,6 +86,8 @@ USER_VISIBLE_SECRETS = frozenset({
     "translator.openrouter_api_key",
     "translator.openrouter_encryption_key",
     "translator.lingarr_token",
+    # Claude translator engine (Anthropic API key)
+    "translator.claude_api_key",
     # Subtitle providers - full login pairs (username + password) so a
     # leaked config.yaml doesn't expose which provider accounts the
     # operator owns even when the password is the only crackable bit.

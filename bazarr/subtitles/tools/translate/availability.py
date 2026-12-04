@@ -34,7 +34,7 @@ NO_TRANSLATOR_SPELLINGS = (None, '', 'None', 'none')
 # The engines that translate with an AI model. Google Translate (the shipped
 # default) and Lingarr are not on the list: the first needs no setup and the
 # second is a bridge to whatever its own service runs.
-AI_TRANSLATOR_TYPES = ('openrouter', 'gemini')
+AI_TRANSLATOR_TYPES = ('openrouter', 'gemini', 'claude')
 
 
 def runtime_active():
@@ -95,6 +95,10 @@ def translation_available(translator_type=None, pin=None):
             keys = settings.translator.gemini_keys
             if not any(isinstance(key, str) and key.strip() for key in (keys or [])):
                 return TranslationAvailability(False, 'The Gemini engine has no API key configured')
+            return TranslationAvailability(True, '')
+        if translator_type == 'claude':
+            if not str(getattr(settings.translator, 'claude_api_key', '') or '').strip():
+                return TranslationAvailability(False, 'The Claude engine has no API key configured')
             return TranslationAvailability(True, '')
         if translator_type == 'lingarr':
             if not str(settings.translator.lingarr_url or '').strip():

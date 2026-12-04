@@ -245,6 +245,9 @@ declare namespace Settings {
     gemini_keys: string[];
     gemini_model: string;
     gemini_batch_size: number;
+    claude_api_key: string;
+    claude_model: string;
+    claude_batch_size: number;
     lingarr_url: string;
     lingarr_token: string;
     translator_info: boolean;

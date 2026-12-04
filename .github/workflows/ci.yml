@@ -597,6 +597,7 @@ jobs:
             tests/bazarr/test_embedded_history_indexer.py \
             tests/bazarr/test_encryption.py \
             tests/bazarr/test_extra_languages.py \
+            tests/bazarr/test_claude_translator.py \
             tests/bazarr/test_gemini_translator.py \
             tests/bazarr/test_get_video_scenename_fallback.py \
             tests/bazarr/test_jellyfin_client.py \

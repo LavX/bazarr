@@ -42,10 +42,11 @@ describe("Translator options", () => {
     expect(aiTranslatorConcurrentOptions.length).toBe(5);
   });
 
-  it("includes all 4 translator engines", () => {
+  it("includes all 5 translator engines", () => {
     const values = translatorOption.map((o) => o.value);
     expect(values).toContain("google_translate");
     expect(values).toContain("gemini");
+    expect(values).toContain("claude");
     expect(values).toContain("lingarr");
     expect(values).toContain("openrouter");
   });
@@ -291,5 +292,35 @@ describe("Translator minimum source wait field", () => {
       await screen.findByText("Minimum wait before translating (minutes)"),
     ).toBeInTheDocument();
     expect(await screen.findByDisplayValue("45")).toBeInTheDocument();
+  });
+});
+
+describe("Translator Claude section", () => {
+  it("shows the Claude settings when Claude is the selected engine", async () => {
+    server.use(
+      http.get("/api/system/settings", () =>
+        HttpResponse.json({
+          general: { theme: "auto" },
+          translator: {
+            // eslint-disable-next-line camelcase -- the settings API names this field
+            translator_type: "claude",
+            // eslint-disable-next-line camelcase -- the settings API names this field
+            claude_model: "claude-haiku-5-5",
+            // eslint-disable-next-line camelcase -- the settings API names this field
+            claude_batch_size: 80,
+          },
+        }),
+      ),
+      http.get("/api/system/status", () => HttpResponse.json({ data: {} })),
+    );
+
+    customRender(<SettingsTranslatorView />);
+
+    expect(await screen.findByText("Claude Configuration")).toBeInTheDocument();
+    expect(
+      await screen.findByDisplayValue("claude-haiku-5-5"),
+    ).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("80")).toBeInTheDocument();
+    expect(screen.getByText("Anthropic API key")).toBeInTheDocument();
   });
 });
