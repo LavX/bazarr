@@ -3697,6 +3697,11 @@ def test_source_provider_sees_cutoff_sidecar_before_index_refresh(world, monkeyp
         assert (folder / media.with_suffix(".hu.srt").name).is_file()
         assert all(entry[1] != str(cutoff) for entry in index_item(context.item_id))
         return
+    if location == "sync":
+        # Generated sync outputs are excluded during publication sidecar rechecks
+        # so a sync artifact alone does not block downloading a real subtitle.
+        assert (folder / media.with_suffix(".hu.srt").name).is_file()
+        return
     assert not (folder / media.with_suffix(".hu.srt").name).exists()
     assert world.db.execute(sa.select(repository.History)).all() == []
     assert not world.published
