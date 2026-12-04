@@ -191,7 +191,7 @@ parse_env_file() {
     line="${line%%#*}"; line="${line// /}"
     [[ -z "$line" ]] && continue
     local key="${line%%=*}" val="${line#*=}"
-    case "$key" in PUID|PGID|TZ|OPENROUTER_API_KEY)
+    case "$key" in PUID|PGID|TZ)
       ENV_VALS["$key"]="$val" ;; esac
   done < "$file"
 }
@@ -739,9 +739,9 @@ do_upgrade() {
 
 # --- Generate compose ---
 generate_compose() {
-  local bazarr_port="$1" movies="$2" tv="$3" translator="$4" translator_port="$5" flaresolverr="$6"
-  local sports="${7:-}"
-  local movies_vol="" tv_vol="" sports_vol="" translator_block="" flare_block="" bazarr_depends="" volumes_block=""
+  local bazarr_port="$1" movies="$2" tv="$3" flaresolverr="$4"
+  local sports="${5:-}"
+  local movies_vol="" tv_vol="" sports_vol="" flare_block="" bazarr_depends=""
 
   [[ -n "$movies" ]] && movies_vol="      - ${movies}:/movies"
   [[ -n "$tv" ]]     && tv_vol="      - ${tv}:/tv"
@@ -775,30 +775,6 @@ generate_compose() {
     bazarr_depends="    depends_on:
       flaresolverr:
         condition: service_healthy"
-  fi
-
-  # Translator service
-  if [[ "$translator" == "y" ]]; then
-    translator_block="
-  ai-subtitle-translator:
-    image: ghcr.io/lavx/ai-subtitle-translator:latest
-    container_name: ai-subtitle-translator
-    restart: unless-stopped
-    ports:
-      - \"${translator_port}:8765\"
-    env_file:
-      - .env
-    volumes:
-      - translator-data:/app/data
-    healthcheck:
-      test: [\"CMD\", \"curl\", \"-sf\", \"http://localhost:8765/health\"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s"
-    volumes_block="
-volumes:
-  translator-data:"
   fi
 
   local template
@@ -837,20 +813,16 @@ __SPORTS_VOLUME__
       timeout: 10s
       retries: 3
       start_period: 30s
-__FLARE_SERVICE__
-__TRANSLATOR_SERVICE__
-__VOLUMES_BLOCK__'
+__FLARE_SERVICE__'
 
   template="${template//__BAZARR_PORT__/$bazarr_port}"
   template="${template//__BAZARR_DEPENDS__/$bazarr_depends}"
   template="${template//__FLARE_SERVICE__/$flare_block}"
-  template="${template//__VOLUMES_BLOCK__/$volumes_block}"
   # The volume replacements are quoted: unquoted, bash 5.2 reads an & in a
   # folder name as the matched placeholder and writes it into the mount.
   template="${template//__MOVIES_VOLUME__/"$movies_vol"}"
   template="${template//__TV_VOLUME__/"$tv_vol"}"
   template="${template//__SPORTS_VOLUME__/"$sports_vol"}"
-  template="${template//__TRANSLATOR_SERVICE__/$translator_block}"
 
   # Remove blank lines from empty volume slots
   printf '%s\n' "$template" | sed '/^$/d'
@@ -875,15 +847,6 @@ generate_config() {
   local use_sonarr="false" use_radarr="false"
   [[ -n "$SONARR_KEY" ]] && use_sonarr="true"
   [[ -n "$RADARR_KEY" ]] && use_radarr="true"
-
-  # Build translator section
-  local translator_type="none" translator_url="" translator_key="" translator_enc_key=""
-  if [[ "$TRANSLATOR" == "y" ]]; then
-    translator_type="openrouter"
-    translator_url="http://ai-subtitle-translator:8765"
-    translator_key="$API_KEY"
-    translator_enc_key="$ENC_KEY"
-  fi
 
   cat > "$config_file" <<YAML
 ---
@@ -952,15 +915,6 @@ radarr:
   port: ${RADARR_PORT}
   ssl: false
   use_ffprobe_cache: true
-translator:
-  openrouter_api_key: '${translator_key}'
-  openrouter_encryption_key: '${translator_enc_key}'
-  openrouter_model: google/gemini-2.5-flash-lite-preview-09-2025
-  openrouter_parallel_batches: 4
-  openrouter_max_concurrent: 2
-  openrouter_temperature: 0.3
-  openrouter_url: '${translator_url}'
-  translator_type: ${translator_type}
 subsync:
   gss: true
   max_offset_seconds: 60
@@ -981,7 +935,7 @@ YAML
 
 # --- Write .env atomically with mode 600 ---
 write_env() {
-  local dir="$1" puid="$2" pgid="$3" tz="$4" api_key="$5" enc_key="${6:-}"
+  local dir="$1" puid="$2" pgid="$3" tz="$4"
   local tmp; tmp=$(mktemp "${dir}/.env.XXXXXX")
   chmod 600 "$tmp"
   (
@@ -991,8 +945,6 @@ PUID=${puid}
 PGID=${pgid}
 TZ=${tz}
 EOF
-    [[ -n "$api_key" ]] && printf 'OPENROUTER_API_KEY=%s\n' "$api_key" >> "$tmp"
-    [[ -n "$enc_key" ]] && printf 'ENCRYPTION_KEY=%s\n' "$enc_key" >> "$tmp"
   )
   mv "$tmp" "${dir}/.env"
 }
@@ -1043,15 +995,6 @@ if confirm "Install FlareSolverr? (helps bypass Cloudflare challenges)"; then
   FLARESOLVERR="y"
 fi
 
-# AI translator
-TRANSLATOR="n"; API_KEY=""
-if confirm "Install AI subtitle translator?"; then
-  TRANSLATOR="y"
-  printf "${BLD}OpenRouter API key${RST}: " >&2
-  read -rs API_KEY </dev/tty; printf "\n" >&2
-  [[ -z "$API_KEY" ]] && warn "No API key provided. You can add it later in Settings > AI Translator."
-fi
-
 # Auto-detect system values
 TZ=$(detect_timezone)
 BAZARR_PORT=6767
@@ -1059,7 +1002,6 @@ if check_port "$BAZARR_PORT"; then
   BAZARR_PORT=$(read_input "Port 6767 is in use. Bazarr port" "$(find_free_port 6767)")
   validate_port "$BAZARR_PORT"
 fi
-TRANSLATOR_PORT=$(find_free_port 8765)
 
 # --- Confirmation ---
 printf "\n"
@@ -1074,10 +1016,6 @@ printf "${DIM}%-24s${RST} %s\n" "User/Group:" "${PUID}:${PGID}"
 [[ "$FLARESOLVERR" == "y" ]] && printf "${DIM}%-24s${RST} %s\n" "FlareSolverr:" "enabled"
 [[ -n "$SONARR_KEY" ]] && printf "${DIM}%-24s${RST} %s\n" "Sonarr:" "${SONARR_IP}:${SONARR_PORT}"
 [[ -n "$RADARR_KEY" ]] && printf "${DIM}%-24s${RST} %s\n" "Radarr:" "${RADARR_IP}:${RADARR_PORT}"
-if [[ "$TRANSLATOR" == "y" ]]; then
-  printf "${DIM}%-24s${RST} %s\n" "AI translator:" "enabled (port ${TRANSLATOR_PORT})"
-  [[ -n "$API_KEY" ]] && printf "${DIM}%-24s${RST} %s\n" "API key:" "${API_KEY:0:8}..."
-fi
 printf "\n"
 
 confirm "Proceed with installation?" "y" || { info "Cancelled."; exit 0; }
@@ -1087,17 +1025,13 @@ printf "\n"
 cd "$INSTALL_DIR"
 mkdir -p config
 
-# Generate shared encryption key for translator communication
-ENC_KEY=""
-[[ "$TRANSLATOR" == "y" ]] && ENC_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-
-write_env "$INSTALL_DIR" "$PUID" "$PGID" "$TZ" "$API_KEY" "$ENC_KEY"
+write_env "$INSTALL_DIR" "$PUID" "$PGID" "$TZ"
 success "Created .env (mode 600)"
 
 # ./config is mounted as /config, and Bazarr+ reads /config/config/config.yaml.
 generate_config "$INSTALL_DIR/config"
 
-generate_compose "$BAZARR_PORT" "$MOVIES_PATH" "$TV_PATH" "$TRANSLATOR" "$TRANSLATOR_PORT" "$FLARESOLVERR" "$SPORTS_PATH" \
+generate_compose "$BAZARR_PORT" "$MOVIES_PATH" "$TV_PATH" "$FLARESOLVERR" "$SPORTS_PATH" \
   > docker-compose.yml
 success "Created docker-compose.yml"
 
@@ -1127,7 +1061,6 @@ else
 fi
 
 printf "\n${BLD}${GRN}Bazarr+${RST}  http://localhost:${BAZARR_PORT}\n"
-[[ "$TRANSLATOR" == "y" ]] && printf "${BLD}${GRN}Translator${RST}  http://localhost:${TRANSLATOR_PORT}\n"
 printf "\n"
 printf "${DIM}Useful commands:${RST}\n"
 printf "  Logs:      docker compose -f %s/docker-compose.yml logs -f\n" "$INSTALL_DIR"

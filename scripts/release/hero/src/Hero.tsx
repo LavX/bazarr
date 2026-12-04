@@ -24,6 +24,7 @@ import {
 
 import { drawAtlasGlobe } from "./AtlasGlobe";
 import { drawClockwork } from "./Clockwork";
+import { drawCortex } from "./Cortex";
 import { Ctx, getBackdrop, Geometry, paintGrade, paintGrain, paintText, paintVignette } from "./brand";
 import { FONT_FAMILY } from "./theme";
 
@@ -119,6 +120,8 @@ export const Hero: React.FC<HeroProps> = ({ version, codename, seed, loopFrames 
     // 2. motif
     if (codename.toLowerCase() === "atlas") {
       drawAtlasGlobe(c, geo, { frame, dur });
+    } else if (codename.toLowerCase() === "cortex") {
+      drawCortex(c, geo, { frame, dur, seed });
     } else {
       drawClockwork(c, geo, { frame, dur });
     }

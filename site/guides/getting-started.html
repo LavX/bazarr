@@ -129,10 +129,10 @@
         <pre><code>curl -fsSL https://lavx.github.io/bazarr/install.sh | bash</code></pre>
       </div>
 
-      <p>The script asks for optional movie, TV and sports folders, and whether to add FlareSolverr or the AI translator. It detects your timezone and user/group IDs automatically. Leave all media paths empty and skip library connections for standalone Discover. Connect Sonarr, Radarr or Sportarr later under <strong>Settings &gt; Connections</strong>. You can <a href="https://github.com/LavX/bazarr/blob/gh-pages/install.sh" target="_blank" rel="noopener">review the script</a> before running it.</p>
+      <p>The script asks for optional movie, TV and sports folders, and whether to add FlareSolverr. It detects your timezone and user/group IDs automatically. Leave all media paths empty and skip library connections for standalone Discover. Connect Sonarr, Radarr, Sportarr or local and media-server sources later under <strong>Settings &gt; Connections</strong>. You can <a href="https://github.com/LavX/bazarr/blob/gh-pages/install.sh" target="_blank" rel="noopener">review the script</a> before running it.</p>
 
       <h2 id="docker-compose-setup">Docker Compose setup</h2>
-      <p>For a minimal standalone install, use the <a href="../#start">homepage Compose example</a>. The example below includes FlareSolverr and the AI translator; remove either service if you do not need it. Uncomment only the movie, TV or sports mounts you use and replace their host paths. Standalone Discover needs only <code>/config</code>.</p>
+      <p>For a minimal standalone install, use the <a href="../#start">homepage Compose example</a>. The example below includes FlareSolverr for OpenSubtitles.org Cloudflare challenges; remove that service if you do not need it. Uncomment only the movie, TV or sports mounts you use and replace their host paths. Standalone Discover needs only <code>/config</code>. AI translation runs in-process, so no translator sidecar container is needed.</p>
 
       <div class="code">
         <div class="code-head">
@@ -188,22 +188,7 @@
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 60s
-
-  # AI translation via OpenRouter (free tiers available)
-  # Configure the API key in Settings > AI Translator
-  ai-subtitle-translator:
-    image: ghcr.io/lavx/ai-subtitle-translator:latest
-    container_name: ai-subtitle-translator
-    restart: unless-stopped
-    ports:
-      - 8765:8765
-    healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8765/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s</code></pre>
+      start_period: 60s</code></pre>
       </div>
 
       <p>Then start it:</p>
@@ -302,7 +287,7 @@
         <li><a href="provider-hub.html">Install Provider Hub plugins</a> from the official catalog source</li>
         <li><a href="subtitle-processing.html">Process subtitles</a> with combined bilingual output, embedded-track scoring, and multi-engine sync</li>
         <li><a href="distribution-hub.html">Serve subtitles to other apps</a> with the Distribution Hub multi-tenant API and named keys</li>
-        <li><a href="ai-translation.html">Set up AI translation</a> to translate subtitles into any language using OpenRouter models</li>
+        <li><a href="ai-translation.html">Set up AI translation</a> to translate subtitles into any language with OpenRouter, OpenAI-compatible endpoints, Gemini, or Google Translate</li>
         <li><a href="migration.html">Migrating from upstream?</a> Your existing config and database carry over</li>
       </ul>
 

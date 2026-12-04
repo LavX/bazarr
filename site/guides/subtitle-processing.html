@@ -103,7 +103,7 @@
     <nav class="breadcrumb" aria-label="Breadcrumb">
       <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>Subtitle Processing</span>
     </nav>
-    <h1>Subtitle Processing <span class="badge-new" aria-label="New in v2.4">v2.4</span></h1>
+    <h1>Subtitle Processing <span class="badge-new" aria-label="Updated in v2.8">v2.8</span></h1>
 
     <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
 
@@ -258,7 +258,7 @@ POST /api/series/&lt;id&gt;/subtitles/combine</code></pre>
         <li><strong>ALASS</strong> aligns against the reference itself and is built for timing that drifts in blocks: adverts cut out, a different edit, or a subtitle that is right at the start and progressively wrong later. This is usually the one that rescues a file the other two cannot.</li>
       </ul>
 
-      <p>All three correct a subtitle that is uniformly early or late. A <strong>framerate</strong> mismatch, where the subtitle drifts further out the longer the file runs, needs more than a shift. autosubsync estimates that stretch on every run as a matter of course. ffsubsync and ALASS can try framerate ratios too, but do not by default: <strong>No fix framerate</strong> ships enabled, and both mass sync and the subtitle editor keep it that way. Turn it off if you want those engines to attempt framerate correction.</p>
+      <p>All three correct a subtitle that is uniformly early or late. A <strong>framerate</strong> mismatch, where the subtitle drifts further out the longer the file runs, needs more than a shift. autosubsync estimates that stretch on every run as a matter of course. ffsubsync and ALASS can try framerate ratios too, but do not by default: <strong>Do Not Fix Framerate Mismatch</strong> ships enabled under <strong>Settings &gt; Subtitles</strong>. Mass sync reads its initial <strong>No Fix Framerate</strong> state from that saved setting, the subtitle editor starts with <strong>Assume identical framerates</strong> enabled, and the individual manual sync dialog starts with <strong>No Fix Framerate</strong> unchecked. Turn the option off when you want those engines to attempt framerate correction.</p>
 
       <p>On a bare-metal install, ffsubsync and autosubsync arrive with the Python requirements. <strong>ALASS is an external binary</strong> and must be on your <code>PATH</code> as <code>alass</code> or <code>alass-cli</code>. ffsubsync and autosubsync read the audio out of the video, so they need <strong>ffmpeg</strong> and <strong>ffprobe</strong> too; ALASS handles the reference itself and only reaches for ffprobe when that reference is a video.</p>
 
