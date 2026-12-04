@@ -101,6 +101,9 @@ def _require_proxy_api_key():
 @ui_bp.route('/', defaults={'path': ''})
 @ui_bp.route('/<path:path>')
 def catch_all(path):
+    if path == 'api' or path.startswith('api/'):
+        return jsonify({'message': 'Not Found'}), 404
+
     if path.startswith('login') and settings.auth.type not in ['basic', 'form']:
         # login page has been accessed when no authentication is enabled
         return redirect(base_url or "/", code=302)

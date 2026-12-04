@@ -38,9 +38,9 @@ def _make_session(kind, tmp_path):
     from sqlalchemy.orm import scoped_session, sessionmaker
 
     from app.database import (Base, TableTranslatorConnection, TableTranslatorEngineInstance,
-                              TableTranslatorSecret)
+                              TableTranslatorLegacyMigration, TableTranslatorSecret)
     tables = [TableTranslatorEngineInstance.__table__, TableTranslatorConnection.__table__,
-              TableTranslatorSecret.__table__]
+              TableTranslatorSecret.__table__, TableTranslatorLegacyMigration.__table__]
     if kind == "sqlite":
         engine = create_engine(f"sqlite:///{tmp_path / 'store.db'}")
 

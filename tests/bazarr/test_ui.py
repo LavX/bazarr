@@ -784,3 +784,16 @@ def test_backup_download_serves_a_real_backup(backup_app):
         assert response.status_code == 200
         assert response.get_data() == b"zip-bytes"
         assert "attachment" in response.headers["Content-Disposition"]
+
+
+def test_catch_all_returns_404_for_unregistered_api_paths():
+    from app import ui
+
+    app = Flask(__name__)
+    app.register_blueprint(ui.ui_bp)
+    client = app.test_client()
+
+    for path in ("/api/translation/state", "/api/translation/history", "/api"):
+        resp = client.get(path)
+        assert resp.status_code == 404
+        assert resp.get_json() == {"message": "Not Found"}

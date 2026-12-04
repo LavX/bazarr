@@ -852,6 +852,15 @@ def _wait_for_hls_encoder(cache_dir, process, video_path, encoding_marker):
                         f.write('#EXT-X-ENDLIST\n')
                 except OSError:
                     logger.exception('Failed to close HLS playlist for %s', cache_dir)
+            try:
+                os.unlink(encoding_marker)
+            except OSError:
+                pass
+            if returncode != 0 and not interrupted:
+                _hls_failures.pop(cache_dir, None)
+                _hls_failures[cache_dir] = _ffmpeg_failure_reason(stderr_data, returncode)
+                while len(_hls_failures) > HLS_FAILURES_KEPT:
+                    _hls_failures.pop(next(iter(_hls_failures)))
             _hls_encoders.pop(cache_dir, None)
     if not still_registered:
         return
@@ -863,16 +872,6 @@ def _wait_for_hls_encoder(cache_dir, process, video_path, encoding_marker):
             video_path, returncode,
             scrub_text((stderr_data or b'').decode(errors='replace')[-500:]),
         )
-        if not interrupted:
-            with _hls_encoders_guard:
-                _hls_failures.pop(cache_dir, None)
-                _hls_failures[cache_dir] = _ffmpeg_failure_reason(stderr_data, returncode)
-                while len(_hls_failures) > HLS_FAILURES_KEPT:
-                    _hls_failures.pop(next(iter(_hls_failures)))
-    try:
-        os.unlink(encoding_marker)
-    except OSError:
-        pass
 
 
 def _spawn_hls_encoder(video_path, audio_track_idx, start_time_sec, cache_dir, player=None,

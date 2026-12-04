@@ -5,7 +5,7 @@ import os
 
 from datetime import timedelta
 
-from flask import Flask, redirect, request, Request
+from flask import Flask, jsonify, redirect, request, Request
 from flask.sessions import SecureCookieSessionInterface
 from itsdangerous import BadData
 
@@ -374,6 +374,9 @@ def create_app():
 
     @app.errorhandler(404)
     def page_not_found(_):
+        api_prefix = f"{base_url.rstrip('/')}/api/"
+        if request.path == api_prefix.rstrip('/') or request.path.startswith(api_prefix):
+            return jsonify({'message': 'Not Found'}), 404
         return redirect(base_url, code=302)
 
     # This hook ensures that a connection is opened to handle any queries

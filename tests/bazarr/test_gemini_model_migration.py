@@ -52,7 +52,7 @@ def test_startup_default_and_persisted_migration(tmp_path, configured, expected)
     config_dir = tmp_path / "install"
     (config_dir / "config").mkdir(parents=True)
     config_file = config_dir / "config" / "config.yaml"
-    translator = {"translator_type": "gemini"}
+    translator = {"translator_type": "gemini", "runtime_v2": False}
     if configured is not None:
         translator["gemini_model"] = configured
     config_file.write_text(yaml.safe_dump({"translator": translator}), encoding="utf-8")

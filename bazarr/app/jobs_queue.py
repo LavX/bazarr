@@ -10,7 +10,7 @@ from time import sleep
 from datetime import datetime, timezone
 from collections import deque
 from typing import Union
-from threading import Thread, Lock, RLock
+from threading import Thread, Lock, RLock, current_thread, main_thread
 
 from app import activity
 from app.event_handler import event_stream
@@ -256,10 +256,14 @@ class Job:
 
 
 def _release_database_session():
+    if current_thread() is main_thread():
+        return
     try:
         from app.database import database
 
-        database.remove()
+        remove = getattr(database, "remove", None)
+        if callable(remove):
+            remove()
     except Exception:
         logging.exception("BAZARR failed to release database session after job")
 

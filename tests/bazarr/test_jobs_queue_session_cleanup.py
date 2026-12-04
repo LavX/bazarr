@@ -203,7 +203,13 @@ def test_run_job_swallows_database_remove_errors(tmp_path, monkeypatch):
     monkeypatch.setattr(jq_module, "event_stream", lambda **kwargs: events.append(kwargs))
     monkeypatch.setattr(jq_module.activity, "finish", lambda *args, **kwargs: None)
 
-    broken_db = SimpleNamespace(remove=lambda: (_ for _ in ()).throw(RuntimeError("remove boom")))
+    removed = []
+
+    def broken_remove():
+        removed.append(True)
+        raise RuntimeError("remove boom")
+
+    broken_db = SimpleNamespace(remove=broken_remove)
     monkeypatch.setattr(app_db, "database", broken_db)
 
     fake_mod_name = "_test_jq_cleanup_remove_error"
@@ -214,9 +220,48 @@ def test_run_job_swallows_database_remove_errors(tmp_path, monkeypatch):
     queue = JobsQueue()
     job_id = queue.feed_jobs_pending_queue("Remove Error", fake_mod_name, "noop")
     job = queue._reserve_next_job()
-    assert queue._run_job(job) is True
+    _run_in_thread(queue._run_job, job)
+    assert removed == [True]
     assert queue.list_jobs_from_queue(job_id=job_id)[0]["status"] == "completed"
     assert any(e.get("action") == "update" and e["payload"].get("status") == "completed" for e in events)
+
+
+def test_run_job_skips_remove_for_plain_session_and_main_thread(monkeypatch, caplog):
+    import logging
+    import sys
+    from types import ModuleType
+
+    import app.database as app_db
+    from app import jobs_queue as jq_module
+    from app.jobs_queue import JobsQueue
+
+    monkeypatch.setattr(jq_module, "event_stream", lambda **kwargs: None)
+    monkeypatch.setattr(jq_module.activity, "finish", lambda *args, **kwargs: None)
+
+    fake_mod_name = "_test_jq_cleanup_plain_session"
+    fake_mod = ModuleType(fake_mod_name)
+    fake_mod.noop = lambda job_id=None: "ok"
+    monkeypatch.setitem(sys.modules, fake_mod_name, fake_mod)
+
+    queue = JobsQueue()
+
+    # Plain Session without .remove() on a worker thread must not raise or log ERROR.
+    monkeypatch.setattr(app_db, "database", SimpleNamespace())
+    job_id = queue.feed_jobs_pending_queue("Plain Session", fake_mod_name, "noop")
+    job = queue._reserve_next_job()
+    with caplog.at_level(logging.ERROR):
+        _run_in_thread(queue._run_job, job)
+    assert queue.list_jobs_from_queue(job_id=job_id)[0]["status"] == "completed"
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+    # Direct synchronous call on the main test thread preserves caller's scoped_session.
+    removed = []
+    monkeypatch.setattr(app_db, "database", SimpleNamespace(remove=lambda: removed.append(True)))
+    main_job_id = queue.feed_jobs_pending_queue("Main Thread", fake_mod_name, "noop")
+    main_job = queue._reserve_next_job()
+    assert queue._run_job(main_job) is True
+    assert queue.list_jobs_from_queue(job_id=main_job_id)[0]["status"] == "completed"
+    assert removed == []
 
 
 def test_signalr_consume_queue_and_start_release_database_session(tmp_path, monkeypatch):

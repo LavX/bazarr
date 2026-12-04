@@ -622,6 +622,7 @@ def test_the_servers_shutdown_path_ends_a_render_registered_in_the_decode_module
     would find nothing and leave the render running."""
     import ast
     import sys
+    import threading
     import types
 
     path = os.path.join(os.path.dirname(decode.__file__), "..", "..", "..", "app", "server.py")
@@ -643,7 +644,7 @@ def test_the_servers_shutdown_path_ends_a_render_registered_in_the_decode_module
     with decode._registry_lock:
         decode._live_renders.add(render)
     try:
-        namespace["close_all"](types.SimpleNamespace(server=None))
+        namespace["close_all"](types.SimpleNamespace(server=None, _close_lock=threading.Lock(), _closing=False))
         assert _wait_gone(render.pid), "close_all did not end the render registered in the decode module"
     finally:
         with decode._registry_lock:
