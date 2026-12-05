@@ -224,7 +224,7 @@ export default function TitleDetails({
     label:
       libraryDestinations.filter((other) => other.label === destination.label)
         .length > 1
-        ? `${destination.label} · Copy ${destination.to.split("/").pop()}`
+        ? `${destination.label}, Copy ${destination.to.split("/").pop()}`
         : destination.label,
   }));
   // What the page knows about local copies and owned seasons is incomplete.
@@ -321,7 +321,7 @@ export default function TitleDetails({
                   {movie.title}
                 </Title>
                 <Text className={styles.detailMeta}>
-                  {movie.year ?? "Year unavailable"} ·{" "}
+                  {movie.year ?? "Year unavailable"},{" "}
                   {movie.media_type === "show" ? "Series" : "Film"}
                 </Text>
               </div>
@@ -332,7 +332,7 @@ export default function TitleDetails({
                 <span className={styles.libraryStatus} data-local={inLibrary}>
                   <FontAwesomeIcon icon={inLibrary ? faCheck : faCloud} />
                   {seerrClause
-                    ? `${libraryLabel} · ${seerrClause}`
+                    ? `${libraryLabel}, ${seerrClause}`
                     : libraryLabel}
                 </span>
                 {destinations.length === 1 && (

@@ -107,7 +107,7 @@ export default function WantedQueue() {
         // pages both address media by the local id.
         key: `episode:${item.id}`,
         title: item.seriesTitle,
-        detail: `${episodeLabel(item.episode_number)} · ${item.episodeTitle}`,
+        detail: `${episodeLabel(item.episode_number)}, ${item.episodeTitle}`,
         to: `/series/${item.series_id}`,
         missing: item.missing_subtitles,
         search: (language: Subtitle) =>

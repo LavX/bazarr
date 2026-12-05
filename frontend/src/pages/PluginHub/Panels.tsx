@@ -60,14 +60,12 @@ const Grid: FunctionComponent<{ rows: PluginRow[] } & CardActions> = ({
 );
 
 const Header: FunctionComponent<{
-  eyebrow: string;
   title: string;
   description: string;
   action?: ReactNode;
-}> = ({ eyebrow, title, description, action }) => (
+}> = ({ title, description, action }) => (
   <div className={styles.panelHeader}>
     <div>
-      <div className={styles.eyebrow}>{eyebrow}</div>
       <h2 className={styles.panelTitle}>{title}</h2>
       <p className={styles.panelDescription}>{description}</p>
     </div>
@@ -90,7 +88,6 @@ export const MarketplacePanel: FunctionComponent<PanelProps> = ({
 }) => (
   <Stack gap="md">
     <Header
-      eyebrow="Marketplace"
       title="Browse the catalog"
       description="Translators, translator back ends and services from the official catalog. Subtitle providers are in the Subtitle Hub."
     />
@@ -117,7 +114,6 @@ export const InstalledPanel: FunctionComponent<
 > = ({ rows, filter, searching, onBrowse, ...actions }) => (
   <Stack gap="md">
     <Header
-      eyebrow="Installed"
       title="Your plugins"
       description="What is installed, where it came from and what it may do."
     />
@@ -167,7 +163,6 @@ export const UpdatesPanel: FunctionComponent<
 }) => (
   <Stack gap="md">
     <Header
-      eyebrow="Updates"
       title="Updates for your plugins"
       description="An update that adds a destination, a permission, a program or a plugin asks you again first. An ordinary one does not."
       action={

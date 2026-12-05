@@ -40,11 +40,11 @@ function expectedSummary(providers: ProviderOutcome[]): string {
   const unavailable =
     providers.length - searched - unverified - skipped - outOfTime;
   return [
-    `Search details · ${searched} searched`,
-    unverified ? ` · ${unverified} unverified` : "",
-    skipped ? ` · ${skipped} skipped` : "",
-    outOfTime ? ` · ${outOfTime} out of time` : "",
-    unavailable ? ` · ${unavailable} unavailable` : "",
+    `Search details ${searched} searched`,
+    unverified ? `, ${unverified} unverified` : "",
+    skipped ? `, ${skipped} skipped` : "",
+    outOfTime ? `, ${outOfTime} out of time` : "",
+    unavailable ? `, ${unavailable} unavailable` : "",
   ].join("");
 }
 
@@ -63,7 +63,7 @@ test.describe(
 
       const details = page.getByRole("article", { name: "Heat details" });
       await expect(details).toBeVisible();
-      await expect(details.getByText("1995 · Film")).toBeVisible();
+      await expect(details.getByText("1995, Film")).toBeVisible();
       await expect(
         page.getByRole("heading", { name: "Find the subtitles you need" }),
       ).toBeVisible();

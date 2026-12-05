@@ -23,7 +23,7 @@ const STEP_POSITIONS = [2, 3, 4];
 /** Waits for the configure step at this position and returns its server. */
 async function onServerStep(page: Page, position: number): Promise<string> {
   await expect(progress(page)).toHaveText(
-    `Connect · Media servers ${position} of 4`,
+    `Connect: Media servers ${position} of 4`,
   );
   await expect(serverHeading(page)).toHaveText(/Jellyfin|Emby/);
   return (await serverHeading(page).innerText()).trim();
@@ -100,7 +100,7 @@ test.describe(
         await skipStep(page);
         if (position < 4) {
           await expect(progress(page)).toHaveText(
-            `Connect · Media servers ${position + 1} of 4`,
+            `Connect: Media servers ${position + 1} of 4`,
           );
         }
         expect(await listMediaServers(api)).toEqual([]);

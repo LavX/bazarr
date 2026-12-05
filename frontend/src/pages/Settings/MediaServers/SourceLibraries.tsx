@@ -9,7 +9,7 @@ import {
   Divider,
   Group,
   Modal,
-  NativeSelect,
+  Select,
   Stack,
   Text,
   TextInput,
@@ -302,41 +302,38 @@ function SourceLibraryEditor({
                     </Stack>
                   </Alert>
                 ) : (
-                  <NativeSelect
+                  <Select
                     label="Server library"
                     required
-                    value={selection}
+                    value={selection || null}
+                    allowDeselect={false}
+                    placeholder={
+                      discovery.isSuccess && !choices.length
+                        ? "No libraries available to add"
+                        : "Select a library"
+                    }
                     disabled={
                       pending || discovery.isFetching || !choices.length
                     }
-                    onChange={(event) =>
-                      selectLibrary(event.currentTarget.value)
-                    }
-                    data={[
-                      {
-                        value: "",
-                        label:
-                          discovery.isSuccess && !choices.length
-                            ? "No libraries available to add"
-                            : "Select a library",
-                        disabled: true,
-                      },
-                      ...choices.map(({ id, name }) => ({
-                        value: id,
-                        label: name,
-                      })),
-                    ]}
+                    onChange={(value) => {
+                      if (value) selectLibrary(value);
+                    }}
+                    data={choices.map(({ id, name }) => ({
+                      value: id,
+                      label: name,
+                    }))}
                   />
                 )}
                 {!!currentChoice && (
                   <>
-                    <NativeSelect
+                    <Select
                       label="Content kind"
                       required
-                      value={content}
+                      value={content || null}
+                      allowDeselect={false}
+                      placeholder="Choose a content kind"
                       disabled={pending}
-                      onChange={(event) => {
-                        const value = event.currentTarget.value;
+                      onChange={(value) => {
                         if (
                           value === "movie" ||
                           value === "series" ||
@@ -346,24 +343,16 @@ function SourceLibraryEditor({
                           clearFeedback();
                         }
                       }}
-                      data={[
-                        {
-                          value: "",
-                          label: "Choose a content kind",
-                          disabled: true,
-                        },
-                        ...Object.entries(CONTENT_KIND_LABELS).map(
-                          ([value, label]) => ({ value, label }),
-                        ),
-                      ]}
+                      data={Object.entries(CONTENT_KIND_LABELS).map(
+                        ([value, label]) => ({ value, label }),
+                      )}
                     />
-                    <NativeSelect
+                    <Select
                       label="Language profile"
                       value={profile}
+                      allowDeselect={false}
                       disabled={pending}
-                      onChange={(event) =>
-                        setProfile(event.currentTarget.value)
-                      }
+                      onChange={(value) => setProfile(value ?? "")}
                       data={[
                         { value: "", label: "No profile" },
                         ...(profiles ?? []).map(({ profileId, name }) => ({

@@ -502,7 +502,7 @@ export default function UniversalSearch() {
                             ? "Series"
                             : "Movie"}
                         {item.arr_instance_id != null
-                          ? ` · Library ${item.arr_instance_id}`
+                          ? `, Library ${item.arr_instance_id}`
                           : ""}
                       </small>
                     </Link>
@@ -825,11 +825,11 @@ export default function UniversalSearch() {
                       {movie.year ? ` (${movie.year})` : ""}
                     </Anchor>
                     <Text size="sm">
-                      {movie.media_type === "show" ? "Show" : "Movie"} ·{" "}
+                      {movie.media_type === "show" ? "Show" : "Movie"},{" "}
                       {movie.source === "local"
                         ? "Local library"
                         : movie.source.toUpperCase()}
-                      {movie.provenance === "cached" ? " · Cached" : ""}
+                      {movie.provenance === "cached" ? ", Cached" : ""}
                     </Text>
                   </Stack>
                 </div>

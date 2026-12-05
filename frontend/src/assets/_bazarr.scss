@@ -133,6 +133,7 @@ body::after {
 }
 
 :root[data-mantine-color-scheme="dark"] {
+  color-scheme: dark;
   --bz-action-bg: var(--mantine-color-brand-5);
   --bz-action-hover: var(--mantine-color-brand-4);
   --bz-action-fg: var(--mantine-color-dark-9);
@@ -176,6 +177,7 @@ body::after {
 }
 
 :root[data-mantine-color-scheme="light"] {
+  color-scheme: light;
   --bz-action-bg: var(--mantine-color-brand-7);
   --bz-action-hover: var(--mantine-color-brand-8);
   --bz-action-fg: #ffffff;
@@ -231,6 +233,12 @@ body::after {
   .mantine-AppShell-navbar {
     background: transparent;
     border-right: none;
+  }
+
+  select option,
+  select optgroup {
+    background-color: var(--bz-surface-card);
+    color: var(--bz-text-primary);
   }
 
   // The header's background is deliberately not styled here. It belongs to the

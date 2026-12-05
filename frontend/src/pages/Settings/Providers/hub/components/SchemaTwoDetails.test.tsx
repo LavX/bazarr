@@ -133,7 +133,7 @@ describe("a schema 2 provider on its Subtitle Hub card", () => {
 
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(toggle()).toHaveTextContent(
-      "Declares 2 permissions (declared only) · 1 destination · needs 1 capability · supplies 1 capability",
+      "Declares 2 permissions (declared only), 1 destination, needs 1 capability, supplies 1 capability",
     );
     expect(screen.queryByRole("region")).not.toBeInTheDocument();
   });

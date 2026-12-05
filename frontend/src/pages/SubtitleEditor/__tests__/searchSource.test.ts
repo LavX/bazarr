@@ -16,7 +16,7 @@ it("finds literal subtitle text and navigates to the original cue index", () => 
     "[THAN WE KNOW]",
   );
   expect(matches).toHaveLength(1);
-  expect(matches[0].detail).toBe("00:01:24 · Cue 2");
+  expect(matches[0].detail).toBe("00:01:24, Cue 2");
   matches[0].select();
   expect(select).toHaveBeenCalledWith(1);
   expect(cues[1].text).toBe("There is more to this place [than we know].");

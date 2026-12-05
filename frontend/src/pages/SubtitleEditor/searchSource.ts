@@ -28,7 +28,7 @@ export function createSubtitleSearchSource(
             {
               id: cue.id,
               title: `${start ? "…" : ""}${cue.text.slice(start, start + 160)}${cue.text.length > start + 160 ? "…" : ""}`,
-              detail: `${timestamp} · Cue ${index + 1}`,
+              detail: `${timestamp}, Cue ${index + 1}`,
               select: () => select(index),
             },
           ];

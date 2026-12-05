@@ -74,7 +74,6 @@ export const ActivityPanel: FunctionComponent = () => {
     <Stack gap="md">
       <div className={styles.panelHeader}>
         <div>
-          <div className={styles.eyebrow}>Activity</div>
           <h2 className={styles.panelTitle}>Background jobs</h2>
           <p className={styles.panelDescription}>
             Catalog refreshes, installs, update checks, and other provider hub

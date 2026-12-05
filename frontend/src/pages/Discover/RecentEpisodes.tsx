@@ -196,7 +196,7 @@ export default function RecentEpisodes() {
                       {item.season === 0 ? "Special" : `S${item.season}`} E
                       {item.episode}
                     </span>
-                    {" · "}
+                    {", "}
                     {item.title}
                   </span>
                   {item.identity_status === "conflict" && (

@@ -280,7 +280,7 @@ it("downloads the exact raw row and recovers 410 with the original query and lan
     search: "raw-1",
   });
   expect(await screen.findByText(/Saved to your device:/)).toHaveTextContent(
-    `${query} (unverified release query) · eng`,
+    `${query} (unverified release query), eng`,
   );
   server.use(
     http.post("/api/discover/download", () =>

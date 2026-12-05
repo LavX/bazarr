@@ -5,7 +5,6 @@ import {
   Group,
   List,
   Modal,
-  NativeSelect,
   NumberInput,
   Select,
   Stack,
@@ -172,12 +171,12 @@ export default function SourceFormModal({
           )}
           {showLibrary && (
             <>
-              <NativeSelect
+              <Select
                 label="Content kind"
                 value={kind}
+                allowDeselect={false}
                 disabled={!newLibrary}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
+                onChange={(value) => {
                   if (
                     value === "movie" ||
                     value === "series" ||

@@ -116,9 +116,10 @@ function describe(
     return {
       tone: "attention",
       icon: faTriangleExclamation,
-      line: `${attentionItems.length} thing${
-        attentionItems.length === 1 ? "" : "s"
-      } need attention`,
+      line:
+        attentionItems.length === 1
+          ? "1 thing needs attention"
+          : `${attentionItems.length} things need attention`,
     };
   // "Nothing running" is an absence, and an absence is a poor thing to lead a
   // page with. An idle install's most interesting status is when it last did
@@ -269,9 +270,8 @@ export default function LibraryHero() {
                 <span className={styles.heroStatusLead}>{status.line}</span>
                 {status.fetchedAt && (
                   <>
-                    {" "}
                     <span className={styles.heroStatusWhen}>
-                      <span className={styles.heroStatusSeparator}>·</span> last
+                      <span className={styles.heroStatusSeparator}>,</span> last
                       fetched{" "}
                       <time dateTime={status.fetchedAt}>
                         {readableTime(status.fetchedAt)}

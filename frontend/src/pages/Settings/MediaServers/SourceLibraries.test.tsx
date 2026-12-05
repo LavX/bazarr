@@ -205,15 +205,20 @@ it.each([
     const dialog = within(await screen.findByRole("dialog"));
     if (mode !== "roots") {
       const library = mode === "add" ? "Events" : "Cinema";
-      await dialog.findByRole("option", { name: library });
-      await userEvent.selectOptions(
-        dialog.getByRole("combobox", { name: "Server library" }),
-        mode === "add" ? "events" : "movies",
+      const serverLibrary = dialog.getByRole("combobox", {
+        name: "Server library",
+      });
+      await waitFor(() => expect(serverLibrary).toBeEnabled());
+      await userEvent.click(serverLibrary);
+      await userEvent.click(
+        await screen.findByRole("option", { name: library }),
       );
       if (mode === "add") {
-        await userEvent.selectOptions(
+        await userEvent.click(
           dialog.getByRole("combobox", { name: "Content kind" }),
-          "sports",
+        );
+        await userEvent.click(
+          await screen.findByRole("option", { name: "Sports" }),
         );
       }
     }
@@ -314,10 +319,13 @@ it.each(["jellyfin", "emby"] as const)(
       await screen.findByRole("button", { name: "Use as a library source" }),
     );
     const dialog = within(await screen.findByRole("dialog"));
-    await dialog.findByRole("option", { name: "Cinema" });
-    await userEvent.selectOptions(
-      dialog.getByRole("combobox", { name: "Server library" }),
-      "movies",
+    const serverLibrary = dialog.getByRole("combobox", {
+      name: "Server library",
+    });
+    await waitFor(() => expect(serverLibrary).toBeEnabled());
+    await userEvent.click(serverLibrary);
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Cinema" }),
     );
     const local = dialog.getByLabelText("Local path 1");
     const submit = dialog.getByRole("button", { name: "Add source" });
@@ -387,14 +395,17 @@ it.each(["jellyfin", "emby"] as const)(
       await screen.findByRole("button", { name: "Use as a library source" }),
     );
     const first = within(await screen.findByRole("dialog"));
-    await first.findByRole("option", { name: "Cinema" });
-    await userEvent.selectOptions(
-      first.getByRole("combobox", { name: "Server library" }),
-      "movies",
+    const firstServerLibrary = first.getByRole("combobox", {
+      name: "Server library",
+    });
+    await waitFor(() => expect(firstServerLibrary).toBeEnabled());
+    await userEvent.click(firstServerLibrary);
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Cinema" }),
     );
     expect(first.getByLabelText("Server path 1")).toHaveValue("/server/movies");
     expect(first.getByRole("combobox", { name: "Content kind" })).toHaveValue(
-      "movie",
+      "Movies",
     );
     const local = first.getByLabelText("Local path 1");
     await userEvent.type(local, "media/movies");
@@ -432,20 +443,24 @@ it.each(["jellyfin", "emby"] as const)(
 
     await userEvent.click(screen.getByRole("button", { name: "Add library" }));
     const second = within(await screen.findByRole("dialog"));
-    await second.findByRole("option", { name: "Events" });
-    expect(second.queryByRole("option", { name: "Cinema" })).toBeNull();
-    await userEvent.selectOptions(
-      second.getByRole("combobox", { name: "Server library" }),
-      "events",
-    );
+    const secondServerLibrary = second.getByRole("combobox", {
+      name: "Server library",
+    });
+    await waitFor(() => expect(secondServerLibrary).toBeEnabled());
+    await userEvent.click(secondServerLibrary);
+    await screen.findByRole("option", { name: "Events" });
+    expect(screen.queryByRole("option", { name: "Cinema" })).toBeNull();
+    await userEvent.click(screen.getByRole("option", { name: "Events" }));
     await userEvent.type(
       second.getByLabelText("Local path 1"),
       "/local/events",
     );
     expect(second.getByRole("button", { name: "Add library" })).toBeDisabled();
-    await userEvent.selectOptions(
+    await userEvent.click(
       second.getByRole("combobox", { name: "Content kind" }),
-      "sports",
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Sports" }),
     );
     await waitFor(() =>
       expect(second.getByRole("button", { name: "Add library" })).toBeEnabled(),

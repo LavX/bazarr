@@ -145,7 +145,6 @@ export const UpdatesPanel: FunctionComponent<UpdatesPanelProps> = ({
     <Stack gap="md">
       <div className={styles.panelHeader}>
         <div>
-          <div className={styles.eyebrow}>Updates</div>
           <h2 className={styles.panelTitle}>{title}</h2>
           <p className={styles.panelDescription}>
             Review catalog updates and staged Provider Hub changes.

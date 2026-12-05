@@ -646,7 +646,7 @@
     white-space: nowrap;
   }
   > * + *::before {
-    content: "\00b7";
+    content: ",";
     margin-inline-end: 0.5ch;
   }
 }
