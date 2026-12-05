@@ -185,7 +185,10 @@ def test_the_container_config_states_every_limit_and_none_of_the_escapes():
     assert body["Image"] == f"{REPO}@{DIGEST}"
     assert host["Privileged"] is False and host["CapDrop"] == ["ALL"]
     assert host["SecurityOpt"] == ["no-new-privileges:true"]
-    assert host["ReadonlyRootfs"] is True
+    assert host["ReadonlyRootfs"] is False
+    default_body = container_config(ContainerSpec(plugin_id="example", image=REPO, index_digest=DIGEST, port=8080),
+                                    owner_id=OWNER)
+    assert default_body["HostConfig"]["ReadonlyRootfs"] is True
     assert host["Memory"] == host["MemorySwap"] == 1536 * 1024 * 1024
     assert host["PidsLimit"] == 512
     assert host["PortBindings"] == {} and host["PublishAllPorts"] is False and "ExposedPorts" not in body
@@ -473,7 +476,8 @@ def test_a_container_that_never_gets_healthy_times_out_and_is_removed(docker):
     (lambda view: view["HostConfig"].update(PidMode="host"), "shares a namespace"),
     (lambda view: view["HostConfig"].update(Memory=0), "memory cap"),
     (lambda view: view["HostConfig"].update(PidsLimit=0), "process cap"),
-    (lambda view: view["HostConfig"].update(ReadonlyRootfs=False), "root filesystem"),
+    (lambda view: view["HostConfig"].update(ReadonlyRootfs=not view["HostConfig"].get("ReadonlyRootfs")),
+     "root filesystem"),
     (lambda view: view["HostConfig"].update(RestartPolicy={"Name": "always"}), "restarts by itself"),
     (lambda view: view["HostConfig"].update(NetworkMode="bridge"), "wrong network"),
     (lambda view: view["NetworkSettings"]["Networks"].update(bridge={}), "another network"),

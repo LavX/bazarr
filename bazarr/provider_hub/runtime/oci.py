@@ -353,8 +353,10 @@ class ContainerSpec:
 def flaresolverr_spec(plugin_id: str, image: str, index_digest: str, **overrides) -> ContainerSpec:
     """The spec for a managed FlareSolverr: its port, a 1.5 GiB cap and ``LOG_LEVEL=warning``.
 
-    Logging stays at warning because FlareSolverr logs cookies at info. The root filesystem is read-only
-    with tmpfs for ``/tmp`` and the home folder; the first box run decides whether it needs more.
+    Logging stays at warning because FlareSolverr logs cookies at info. FlareSolverr's upstream image patches
+    ``/app/chromedriver`` in place and stores browser/fontconfig state under its ``/app`` home directory, so its
+    rootfs stays writable while keeping all other sandboxing limits; ``ContainerSpec`` still defaults
+    ``read_only_rootfs=True`` for services and fronts that support it.
     """
     values: dict[str, Any] = {
         "plugin_id": plugin_id,
@@ -363,7 +365,8 @@ def flaresolverr_spec(plugin_id: str, image: str, index_digest: str, **overrides
         "port": 8191,
         "env": {"LOG_LEVEL": "warning", "LOG_HTML": "false", "CAPTCHA_SOLVER": "none"},
         "memory_bytes": 1536 * MIB,
-        "tmpfs": (("/tmp", 256 * MIB), ("/home/flaresolverr", 128 * MIB)),
+        "read_only_rootfs": False,
+        "tmpfs": (("/tmp", 256 * MIB),),
         "health": HealthSpec(test=("python3", "-c",
                                    "import urllib.request,sys;"
                                    "sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8191/health',"

@@ -59,6 +59,13 @@ def start_after_migrations() -> bool:
     except Exception:  # pragma: no cover - hub failures must not prevent startup
         registration_ok = False
         logger.exception("Unable to register active Provider Hub providers on startup")
+    try:
+        from provider_hub.managed_services import start_managed_services
+        started_services = start_managed_services()
+        if started_services:
+            logger.info("Registered managed OCI services on startup: %s", started_services)
+    except Exception:  # pragma: no cover - managed container setup must not prevent startup
+        logger.exception("Unable to start managed OCI services on startup")
     existing_providers = provider_registry.names()
     enabled_providers = settings.general.enabled_providers
     disabled_providers = list(getattr(settings.general, 'disabled_providers', None) or [])

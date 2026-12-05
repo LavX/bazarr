@@ -7,9 +7,9 @@ service runs is one of two things:
 
 * a service the user runs and points Bazarr+ at: a remote binding, an address with a Test, a health status and an
   "External" label. Bazarr+ never starts, stops or upgrades it, and it is not a plugin at all;
-* a service plugin Bazarr+ runs itself, a managed container behind its authenticating front. That tier is dormant
-  here: nothing in this kind starts a container, and a daemon runtime is offered only where the Docker
-  runtime is switched on (``BAZARR_MANAGED_CONTAINERS``). What starts one registers it in ``leases``.
+* a service plugin Bazarr+ runs itself, a managed container behind its authenticating front. Enabled when
+  ``BAZARR_MANAGED_CONTAINERS`` is set and a Docker daemon is reachable; ``provider_hub.managed_services``
+  handles boot orphan cleanup, on-demand worker/front startup, idle shutdown, and uninstall cleanup.
 
 A service is switched off, removed or revoked live. The detach closes every lease the service gave out, so no
 token outlives it, and stops what it runs.
@@ -17,6 +17,7 @@ token outlives it, and stops what it runs.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from . import ATTACH_ON_RESTART, DETACH_LIVE, SERVICE, Kind, register_kind
 
@@ -43,6 +44,45 @@ class ServiceKind(Kind):
         from .. import leases
 
         return leases.detach_service(plugin_id)
+
+    def after_removed(self, plugin_id: str, keep_data: bool = False) -> bool | None:
+        from ..managed_services import remove_managed_service
+
+        remove_managed_service(plugin_id)
+        return True
+
+    def on_activated(self, plugin_id: str, previous_manifest: dict[str, Any] | None,
+                     manifest: dict[str, Any]) -> str | None:
+        from ..managed_services import register_active_service
+
+        try:
+            register_active_service(plugin_id, manifest)
+        except Exception as error:
+            logger.warning("Could not register activated service %s (%s)", plugin_id, type(error).__name__)
+            return f"Could not register managed service ({type(error).__name__})."
+        return None
+
+    def set_enabled(self, installation: dict[str, Any], enabled: bool) -> bool:
+        installation["enabled"] = bool(enabled)
+        if enabled and installation.get("state") == "active" and installation.get("active_version") and installation.get("trusted"):
+            manifest = installation.get("manifest")
+            plugin_id = str(installation.get("provider_id") or "")
+            if isinstance(manifest, dict) and plugin_id:
+                try:
+                    from ..managed_services import register_active_service
+
+                    register_active_service(plugin_id, manifest)
+                except Exception as error:
+                    logger.warning("Could not re-register service %s (%s)", plugin_id, type(error).__name__)
+        return True
+
+    def smoke_test(self, validated, bundle_path, python_path, timeout=None, *, data_dir=None) -> None:
+        from ..managed_services import build_service_spec
+        from ..plugin_manifest import OCI, parse_plugin_manifest
+
+        plugin = parse_plugin_manifest(validated.raw)
+        if plugin.artifact == OCI:
+            build_service_spec(plugin)
 
     def validate_manifest(self, manifest, trusted: bool):
         from ..manifest import ManifestValidationError, validate_plugin_bundle
