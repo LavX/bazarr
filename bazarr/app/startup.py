@@ -54,6 +54,13 @@ def prepare_database_and_plugins(app, *, legacy_drain_scheduler=None) -> bool:
                 pending_google_release = pending_google_seed_release()
     except Exception:  # pragma: no cover - the engine must not prevent startup
         logger.exception("Unable to start the seeded Google Translate engine")
+    try:
+        if getattr(settings.translator, "runtime_v2", False) is True:
+            from subtitles.tools.translate.runtime.startup import start_ai_translator_from_seed
+
+            start_ai_translator_from_seed()
+    except Exception:  # pragma: no cover - the engine must not prevent startup
+        logger.exception("Unable to start the seeded AI Subtitle Translator engine")
     registration_ok = start_after_migrations()
     if pending_google_release is not None:
         try:

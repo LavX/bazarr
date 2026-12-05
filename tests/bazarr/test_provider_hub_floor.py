@@ -2287,3 +2287,166 @@ def test_deferred_google_activation_finishes_default_selection_on_that_boot(
         assert store.pointers() == (google.id, None)
         assert store.session.get(TableTranslatorLegacyMigration, 1, populate_existing=True).receipt == receipt
         assert hub.load_state()["installations"]["google_translate"]["activated_at"] == active["activated_at"]
+
+
+def _build_dual_translator_snapshot(
+    tmp_path, monkeypatch, keys, *, offline=False, with_ai=True, omit_ai_index=False,
+):
+    import subprocess
+    from provider_hub import seed
+    from plugin_platform_helpers import service_manifest
+    from test_provider_hub_bundled_wheels import _make_wheel
+
+    wheel = _make_wheel(tmp_path / "wheels", "seedfixture", "1.0")
+    wheel_name = f"wheels/{wheel.name}"
+    google_files = {
+        "translator.py": (
+            b"from bazarr_plugin_sdk.translator.v1 import TranslatorPlugin\n\n"
+            b"class GoogleFixtureTranslator(TranslatorPlugin):\n"
+            b"    def describe(self):\n"
+            b"        return {'name': 'Google Translate'}\n"
+        ),
+        wheel_name: wheel.read_bytes(),
+    }
+    google = service_manifest(
+        seed.GOOGLE_PLUGIN_ID,
+        kind="translator",
+        kind_api="bazarr.translator.v1",
+        entry_module="translator",
+        entry_class="GoogleFixtureTranslator",
+        file_payloads=google_files,
+        dependencies={"requirements": [{"name": "seedfixture", "version": "1.0",
+                                        "hashes": ["sha256:" + _sha(google_files[wheel_name])]}]},
+        source={"type": "github", "repo": OFFICIAL_REPO, "ref": "main", "commit": FLOOR_COMMIT,
+                "path": "plugins/google_translate"},
+    )
+    ai_files = {
+        "ai_translator.py": (
+            b"from bazarr_plugin_sdk.translator.v1 import TranslatorPlugin\n\n"
+            b"class AiFixtureTranslator(TranslatorPlugin):\n"
+            b"    def describe(self):\n"
+            b"        return {'name': 'AI Subtitle Translator'}\n"
+        ),
+    }
+    ai = service_manifest(
+        seed.AI_TRANSLATOR_PLUGIN_ID,
+        kind="translator",
+        kind_api="bazarr.translator.v1",
+        entry_module="ai_translator",
+        entry_class="AiFixtureTranslator",
+        file_payloads=ai_files,
+        dependencies={"requirements": [{"name": "lavx-ai-subtitle-translator", "version": "2.2.0",
+                                        "hashes": ["sha256:" + ("a" * 64)]}]},
+        source={"type": "github", "repo": OFFICIAL_REPO, "ref": "main", "commit": FLOOR_COMMIT,
+                "path": "plugins/ai_translator"},
+    )
+    providers = [{"manifest": _manifest()}]
+    plugins = [{"manifest": google}] + ([{"manifest": ai}] if with_ai else [])
+    signed = _signed_files(keys, providers=providers, plugins=plugins)
+    data = {
+        "catalog.json": json.dumps({"schema_version": 1, "providers": providers}).encode(),
+        "providers/examplehub/provider.py": PROVIDER_FILE,
+        **signed,
+        **{f"plugins/google_translate/{name}": content for name, content in google_files.items()},
+        **({f"plugins/ai_translator/{name}": content for name, content in ai_files.items()} if with_ai else {}),
+    }
+    pip_calls = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if len(cmd) >= 4 and cmd[1:4] == ["-I", "-m", "pip"]:
+            pip_calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(seed.subprocess, "run", fake_run)
+    lock = {"lock_version": 1, "repo": OFFICIAL_REPO, "branch": "main", "commit": FLOOR_COMMIT}
+    root = tmp_path / "dual_floor"
+    builder = _builder()
+    def build_runtime(path):
+        raw_index = seed.build(
+            path, repo=OFFICIAL_REPO, commit=FLOOR_COMMIT, catalog=data["catalog.json"],
+            signed_catalog=signed.get(SIGNED_FILES[0]), files=data, offline=offline,
+        )
+        if not omit_ai_index:
+            return raw_index
+        index = json.loads(raw_index.decode("utf-8"))
+        index["releases"] = [
+            entry for entry in index["releases"]
+            if entry["manifest"].get("provider_id", entry["manifest"].get("id")) != seed.AI_TRANSLATOR_PLUGIN_ID
+        ]
+        return (json.dumps(index, sort_keys=True) + "\n").encode("utf-8")
+
+    builder.write_floor(lock, data, root, build_runtime=build_runtime)
+    builder.check_modes(root)
+    monkeypatch.setenv("BAZARR_CATALOG_FLOOR", str(root))
+    return root, pip_calls
+
+
+def test_ai_translator_seed_builds_online_without_bundled_wheels(
+    tmp_path, monkeypatch, keys, register_seed_translator,
+):
+    from provider_hub import floor, seed
+
+    with pytest.raises(seed.SeedError, match="ai_translator has no bundled wheels"):
+        _build_dual_translator_snapshot(tmp_path / "offline", monkeypatch, keys, offline=True)
+
+    root, pip_calls = _build_dual_translator_snapshot(tmp_path / "online", monkeypatch, keys, offline=False)
+    assert len(pip_calls) == 2
+    assert any("--no-index" in cmd and "--find-links" in cmd for cmd in pip_calls)
+    assert any("--no-index" not in cmd and "--only-binary=:all:" in cmd and "--require-hashes" in cmd
+               for cmd in pip_calls)
+
+    seed.check_image_interpreter(root)
+    google = seed.select_release(tmp_path / "hub", seed.GOOGLE_PLUGIN_ID)
+    ai = seed.select_release(tmp_path / "hub", seed.AI_TRANSLATOR_PLUGIN_ID)
+    assert google is not None and google.seeded
+    assert ai is not None and ai.seeded
+
+    incomplete, _ = _build_dual_translator_snapshot(
+        tmp_path / "missing_ai_index", monkeypatch, keys, offline=False, omit_ai_index=True,
+    )
+    assert floor.load_floor(incomplete) is not None
+    with pytest.raises(seed.SeedError, match="no ai_translator release compatible"):
+        seed.check_image_interpreter(incomplete)
+
+
+def test_ai_translator_seed_activates_at_boot_without_overriding_selection(
+    tmp_path, monkeypatch, keys, register_seed_translator, hub, google_startup,
+):
+    from provider_hub import seed
+    from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, TRANSLATOR_MIGRATION_SUPPRESSED, mutate_state
+    from subtitles.tools.translate.runtime import startup
+
+    root, _pip_calls = _build_dual_translator_snapshot(tmp_path, monkeypatch, keys, offline=False)
+    assert root.is_dir()
+    _no_network(monkeypatch, hub)
+    start_google, store = google_startup
+
+    assert start_google()
+    assert startup.start_ai_translator_from_seed()
+
+    installations = hub.load_state()["installations"]
+    ai_row = installations[seed.AI_TRANSLATOR_PLUGIN_ID]
+    assert ai_row["state"] == "active"
+    assert ai_row["active_version"] == "1.0.0"
+    assert Path(ai_row["active_path"]).is_relative_to(root)
+
+    google_inst, = store.list_instances(seed.GOOGLE_PLUGIN_ID)
+    ai_inst, = store.list_instances(seed.AI_TRANSLATOR_PLUGIN_ID)
+    assert ai_inst.enabled
+    assert store.pointers() == (google_inst.id, None)
+
+    mutate_state(lambda state: state.setdefault(TRANSLATOR_MIGRATION_SUPPRESSED, {}).update({seed.AI_TRANSLATOR_PLUGIN_ID: True}))
+    assert not startup.start_ai_translator_from_seed()
+    mutate_state(lambda state: (state.get(TRANSLATOR_MIGRATION_SUPPRESSED) or {}).pop(seed.AI_TRANSLATOR_PLUGIN_ID, None))
+
+    mutate_state(lambda state: state["catalog_sources"][OFFICIAL_CATALOG_SOURCE_ID].update({"dev_ref": "beta"}))
+    assert not startup.start_ai_translator_from_seed()
+    mutate_state(lambda state: state["catalog_sources"][OFFICIAL_CATALOG_SOURCE_ID].pop("dev_ref", None))
+
+    mutate_state(lambda state: state["installations"][seed.AI_TRANSLATOR_PLUGIN_ID].update({"enabled": False}))
+    assert not startup.start_ai_translator_from_seed()
+
+    mutate_state(lambda state: state["installations"][seed.AI_TRANSLATOR_PLUGIN_ID].update({"state": "removed"}))
+    assert not startup.start_ai_translator_from_seed()

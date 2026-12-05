@@ -49,6 +49,7 @@ import {
 } from "@/components/plugin-consent";
 import { needsPassword, reasonOf } from "@/components/plugin-consent/refusal";
 import { notification } from "@/modules/notification";
+import { SourcesDrawer } from "@/pages/Settings/Providers/hub/SourcesDrawer";
 import { explainFailure } from "./components/failure";
 import { LogDialog } from "./components/LogDialog";
 import { RemoveDialog } from "./components/RemoveDialog";
@@ -174,6 +175,7 @@ const PluginHubView: FunctionComponent = () => {
   const [logOf, setLogOf] = useState<PluginRow | null>(null);
   const [removing, setRemoving] = useState<PluginRow | null>(null);
   const [removeProblem, setRemoveProblem] = useState("");
+  const [sourcesOpened, setSourcesOpened] = useState(false);
   // Focus goes back to the card's actions button when a dialog opened from its menu is closed. The menu
   // item that was used is gone by then, so the button that stays is the one remembered.
   const lastTrigger = useRef<HTMLElement | null>(null);
@@ -272,6 +274,15 @@ const PluginHubView: FunctionComponent = () => {
   const officialSource = catalog.data?.sources.find(
     (source) => source.id === OFFICIAL_SOURCE_ID,
   );
+  const installedSourceUsage = useMemo(() => {
+    const usage: Record<string, number> = {};
+    for (const item of installed) {
+      if (item.source_id) {
+        usage[item.source_id] = (usage[item.source_id] ?? 0) + 1;
+      }
+    }
+    return usage;
+  }, [installed]);
   const sandbox = status.data?.sandbox;
 
   const install = (row: PluginRow) => {
@@ -483,7 +494,10 @@ const PluginHubView: FunctionComponent = () => {
         </Alert>
       )}
       <RestartBanner count={restartCount} />
-      <SourceBand source={officialSource} />
+      <SourceBand
+        source={officialSource}
+        onOpenSources={() => setSourcesOpened(true)}
+      />
       <Tabs
         value={tab}
         keepMounted={false}
@@ -618,6 +632,12 @@ const PluginHubView: FunctionComponent = () => {
         row={logOf}
         onClose={() => setLogOf(null)}
         onClosed={restoreFocus}
+      />
+      <SourcesDrawer
+        opened={sourcesOpened}
+        onClose={() => setSourcesOpened(false)}
+        sources={catalog.data?.sources ?? []}
+        installedSourceUsage={installedSourceUsage}
       />
     </Container>
   );

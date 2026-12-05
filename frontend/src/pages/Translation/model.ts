@@ -20,8 +20,16 @@ export const orderedEngines = (engines: TranslationEngine[]) =>
     (a, b) => Number(b.official) - Number(a.official) || a.id - b.id,
   );
 
+const KNOWN_ENGINE_NAMES: Record<string, string> = {
+  ai_translator: "AI Subtitle Translator",
+  google_translate: "Google Translate",
+};
+
 export const engineName = (engine: TranslationEngine) =>
-  engine.name || engine.plugin?.name || engine.plugin_id;
+  engine.name ||
+  engine.plugin?.name ||
+  KNOWN_ENGINE_NAMES[engine.plugin_id] ||
+  engine.plugin_id;
 
 export const backendTypes = (engine: TranslationEngine) =>
   engine.schema?.backend_types ?? {};

@@ -4088,7 +4088,11 @@ def _staged_installation(
         "staged_version": validated.version,
         "active_path": existing.get("active_path"),
         **({"active_data_key": existing["active_data_key"]} if existing.get("active_data_key") else {}),
-        **({"google_seed_rollback": existing["google_seed_rollback"]} if existing.get("google_seed_rollback") else {}),
+        **{
+            field: existing[field]
+            for field in _TRANSLATOR_SEED_ROLLBACK_FIELDS.values()
+            if existing.get(field)
+        },
         **({_PROVIDER_SEED_ROLLBACK: existing[_PROVIDER_SEED_ROLLBACK]} if existing.get(_PROVIDER_SEED_ROLLBACK) else {}),
         **({_PENDING_ROLLBACK_HOOK: existing[_PENDING_ROLLBACK_HOOK]} if _PENDING_ROLLBACK_HOOK in existing else {}),
         **({release_settings.RETAINED: existing[release_settings.RETAINED]} if release_settings.RETAINED in existing else {}),
@@ -4710,15 +4714,9 @@ def stage_install(
             _persist_transport()
 
 
-def activate_google_seed() -> bool:
-    """Start Google's verified image release at boot, or keep a valid config release.
-
-    The translator startup code decides whether the engine is wanted. This
-    function stages only the designated Google release and uses normal
-    activation. An explicit rollback keeps its verified release until another
-    release activates. Baked trust is read-only and no fetched catalog is needed.
-    """
-    plugin_id = seed.GOOGLE_PLUGIN_ID
+def _activate_seeded_translator(plugin_id: str) -> bool:
+    """Start a verified image translator release at boot, or keep a valid config release."""
+    rollback_field = _TRANSLATOR_SEED_ROLLBACK_FIELDS[plugin_id]
     kind = get_kind(TRANSLATOR)
     state = load_state_strict()
     official = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID) or {}
@@ -4734,7 +4732,7 @@ def activate_google_seed() -> bool:
 
     config = _running_release_candidate(existing, kind)
     if config is not None and _seed_rollback_held(existing, _release_slots(state, plugin_id).get(releases.ACTIVE),
-                                                  "google_seed_rollback"):
+                                                  rollback_field):
         # Reverify the exact restored release, whether it lives in config or in the image.
         restored = seed.select_release(
             provider_hub_dir(), plugin_id, config_candidate=config, requested=config[0].raw,
@@ -4775,6 +4773,22 @@ def activate_google_seed() -> bool:
             return False
         ready, _ = _boot_data_workers_ready(plugin_id, staged)
         return ready and activate_release(plugin_id, at_boot=True).activated
+
+
+def activate_google_seed() -> bool:
+    """Start Google's verified image release at boot, or keep a valid config release.
+
+    The translator startup code decides whether the engine is wanted. This
+    function stages only the designated Google release and uses normal
+    activation. An explicit rollback keeps its verified release until another
+    release activates. Baked trust is read-only and no fetched catalog is needed.
+    """
+    return _activate_seeded_translator(seed.GOOGLE_PLUGIN_ID)
+
+
+def activate_ai_translator_seed() -> bool:
+    """Start AI Subtitle Translator's verified image release at boot when present."""
+    return _activate_seeded_translator(seed.AI_TRANSLATOR_PLUGIN_ID)
 
 
 def _find_catalog_entry(
@@ -6067,11 +6081,12 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
                     row[_PENDING_ROLLBACK_HOOK]["provider_settings_copy"] = provider_settings_copy
             else:
                 row.pop(_PENDING_ROLLBACK_HOOK, None)
-            if provider_id == seed.GOOGLE_PLUGIN_ID:
+            rollback_field = _TRANSLATOR_SEED_ROLLBACK_FIELDS.get(provider_id)
+            if rollback_field:
                 if rollback:
-                    row["google_seed_rollback"] = _rollback_artifact_identity(row, staged_release)
+                    row[rollback_field] = _rollback_artifact_identity(row, staged_release)
                 else:
-                    row.pop("google_seed_rollback", None)
+                    row.pop(rollback_field, None)
             if kind_of(row) == SUBTITLE_PROVIDER:
                 if rollback:
                     row[_PROVIDER_SEED_ROLLBACK] = _rollback_artifact_identity(row, staged_release)
@@ -6210,6 +6225,10 @@ _ROLLBACK_STAGED_FIELDS = (releases.STAGED_ROLLBACK, "staged_version", "staged_p
 _ROLLBACK_CHANGED = "The previous release changed; review the rollback again"
 _PENDING_ROLLBACK_HOOK = release_settings.PENDING_HOOK
 _PROVIDER_SEED_ROLLBACK = "provider_seed_rollback"
+_TRANSLATOR_SEED_ROLLBACK_FIELDS = {
+    seed.GOOGLE_PLUGIN_ID: "google_seed_rollback",
+    seed.AI_TRANSLATOR_PLUGIN_ID: "ai_translator_seed_rollback",
+}
 _ACTIVATION_HOOK_ERROR = "Its saved settings could not be brought up to date with this version."
 
 
@@ -7081,10 +7100,11 @@ def _repair_environment(provider_id: str, row, deadline: float, checkpoint=None)
                 # Another repair or an activation moved the installation while
                 # this one was building; theirs stands.
                 return {}
-            if provider_id == seed.GOOGLE_PLUGIN_ID:
+            rollback_field = _TRANSLATOR_SEED_ROLLBACK_FIELDS.get(provider_id)
+            if rollback_field:
                 slot = _release_slots(state, provider_id).get(releases.ACTIVE)
-                if _seed_rollback_held(current, slot, "google_seed_rollback"):
-                    current["google_seed_rollback"] = _rollback_artifact_identity(current, slot)
+                if _seed_rollback_held(current, slot, rollback_field):
+                    current[rollback_field] = _rollback_artifact_identity(current, slot)
             current["python_path"] = str(python_path)
             if current.pop("needs_repair", None):
                 # A plugin held back at boot keeps saying why.

@@ -9,7 +9,7 @@ import React, {
 import { matchPath, NavLink, RouteObject, useLocation } from "react-router";
 import { AppShell, Badge, Collapse, Drawer, Stack, Text } from "@mantine/core";
 import { useHover, useMediaQuery } from "@mantine/hooks";
-import { IconDefinition } from "@fortawesome/free-solid-svg-icons";
+import { faStore, IconDefinition } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import clsx from "clsx";
 import { useNavbar } from "@/contexts/Navbar";
@@ -64,14 +64,24 @@ function useBadgeValue(route: Route.Item) {
   }, [badge, children]);
 }
 
+function resolveRoutePath(parent: string, routePath: string) {
+  return routePath.startsWith("/") ? routePath : pathJoin(parent, routePath);
+}
+
 function useIsActive(parent: string, route: RouteObject) {
   const { path, children } = route;
 
   const { pathname } = useLocation();
-  const root = useMemo(() => pathJoin(parent, path ?? ""), [parent, path]);
+  const root = useMemo(
+    () => resolveRoutePath(parent, path ?? ""),
+    [parent, path],
+  );
 
   const paths = useMemo(
-    () => [root, ...(children?.map((v) => pathJoin(root, v.path ?? "")) ?? [])],
+    () => [
+      root,
+      ...(children?.map((v) => resolveRoutePath(root, v.path ?? "")) ?? []),
+    ],
     [root, children],
   );
 
@@ -84,6 +94,8 @@ function useIsActive(parent: string, route: RouteObject) {
   );
 }
 
+const hubPaths = ["subtitle-hub", "plugin-hub", "distribution-hub"];
+
 // Section grouping configuration.
 // Routes are matched by their path property.
 const sectionGroups = [
@@ -91,14 +103,7 @@ const sectionGroups = [
   { label: "Management", paths: ["history", "wanted", "blacklist"] },
   {
     label: "System",
-    paths: [
-      "subtitle-hub",
-      "plugin-hub",
-      "translation",
-      "distribution-hub",
-      "settings",
-      "system",
-    ],
+    paths: ["hubs", "translation", "settings", "system"],
   },
 ];
 
@@ -108,11 +113,30 @@ export function groupRoutes(routes: CustomRouteObject[]) {
     (r) => r.path !== undefined && !r.hidden && !r.path.includes(":") && r.name,
   );
 
+  const hubRoutes = hubPaths
+    .map((p) => navItems.find((r) => r.path === p))
+    .filter((r): r is CustomRouteObject => r !== undefined);
+
+  const syntheticHubs: CustomRouteObject | undefined =
+    hubRoutes.length > 1
+      ? {
+          path: "hubs",
+          name: "Hubs",
+          icon: hubRoutes[0].icon ?? faStore,
+          children: hubRoutes.map((r) => ({
+            ...r,
+            path: r.path!.startsWith("/") ? r.path : `/${r.path}`,
+          })),
+        }
+      : hubRoutes[0];
+
   const groups: { label: string; items: CustomRouteObject[] }[] = [];
 
   for (const section of sectionGroups) {
     const items = section.paths
-      .map((p) => navItems.find((r) => r.path === p))
+      .map((p) =>
+        p === "hubs" ? syntheticHubs : navItems.find((r) => r.path === p),
+      )
       .filter((r): r is CustomRouteObject => r !== undefined);
 
     if (items.length > 0) {
@@ -121,7 +145,10 @@ export function groupRoutes(routes: CustomRouteObject[]) {
   }
 
   // Catch any remaining items not in a defined group
-  const groupedPaths = new Set(sectionGroups.flatMap((s) => s.paths));
+  const groupedPaths = new Set([
+    ...sectionGroups.flatMap((s) => s.paths),
+    ...hubPaths,
+  ]);
   const ungrouped = navItems.filter((r) => !groupedPaths.has(r.path ?? ""));
   if (ungrouped.length > 0) {
     groups.push({ label: "Other", items: ungrouped });
@@ -238,7 +265,10 @@ const RouteItem: FunctionComponent<{
 
   const { select } = useSelection();
 
-  const link = useMemo(() => pathJoin(parent, path ?? ""), [parent, path]);
+  const link = useMemo(
+    () => resolveRoutePath(parent, path ?? ""),
+    [parent, path],
+  );
 
   const badge = useBadgeValue(route);
 

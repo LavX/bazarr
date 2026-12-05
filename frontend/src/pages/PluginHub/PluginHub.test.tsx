@@ -889,3 +889,46 @@ describe("a plugin that is being removed while Bazarr+ runs", () => {
     }
   });
 });
+
+describe("official catalog channel and sources controls", () => {
+  it("switches between Stable and Beta and opens the Sources drawer", async () => {
+    server.use(
+      http.patch(
+        "/api/provider-hub/catalog/sources/:name",
+        async ({ request }) => {
+          const body = (await request.json()) as { dev_ref?: string | null };
+          record("patch", "source", body);
+          current = {
+            ...current,
+            sources: current.sources.map((item) =>
+              item.id === "official"
+                ? {
+                    ...item,
+                    dev_ref: body.dev_ref ?? null,
+                    catalog_channel: body.dev_ref === "beta" ? "beta" : "main",
+                  }
+                : item,
+            ),
+          };
+          return HttpResponse.json(current.sources[0]);
+        },
+      ),
+    );
+
+    showPage();
+    expect(
+      await screen.findByRole("button", { name: "Sources" }),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole("radio", { name: "Beta" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: "patch",
+        path: "source",
+        body: { dev_ref: "beta" },
+      }),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Sources" }));
+    expect(await dialogNamed("Catalog sources")).toBeVisible();
+  });
+});

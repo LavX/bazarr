@@ -114,3 +114,18 @@ def start_google_from_seed(*, activated_release=None) -> bool:
     if not load_state_strict().get(_GOOGLE_SEED_SELECTED):
         mutate_state(lambda state: state.update({_GOOGLE_SEED_SELECTED: True}))
     return True
+
+
+def start_ai_translator_from_seed() -> bool:
+    """Activate the seeded AI Subtitle Translator release at boot when allowed."""
+    if not runtime_v2_enabled():
+        return False
+
+    from provider_hub.seed import AI_TRANSLATOR_PLUGIN_ID
+    from provider_hub.service import activate_ai_translator_seed
+    from provider_hub.state import TRANSLATOR_MIGRATION_SUPPRESSED, load_state_strict
+
+    state = load_state_strict()
+    if AI_TRANSLATOR_PLUGIN_ID in (state.get(TRANSLATOR_MIGRATION_SUPPRESSED) or {}):
+        return False
+    return activate_ai_translator_seed()

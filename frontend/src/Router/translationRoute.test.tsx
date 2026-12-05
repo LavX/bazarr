@@ -36,15 +36,24 @@ function Routes() {
   const [{ children }] = useRoutes();
   const top: CustomRouteObject[] = children ?? [];
   const settings = top.find((route) => route.path === "settings");
-  const navigation = groupRoutes(top).flatMap((group) =>
+  const groups = groupRoutes(top);
+  const navigation = groups.flatMap((group) =>
     group.items.map((item) => item.path),
   );
+  const hubs = groups
+    .flatMap((group) => group.items)
+    .find((item) => item.path === "hubs");
   const { isFetched } = useSystemStatus();
   return (
     <>
       <span>{isFetched ? "status loaded" : "status loading"}</span>
       <span data-testid="top">{top.map((route) => route.path).join(",")}</span>
       <span data-testid="navigation">{navigation.join(",")}</span>
+      <span data-testid="hubs">
+        {(hubs?.children ?? [])
+          .map((route) => route.path?.replace(/^\//, ""))
+          .join(",")}
+      </span>
       <span data-testid="settings">
         {(settings?.children ?? [])
           .filter((route: CustomRouteObject) => !route.hidden)
@@ -117,9 +126,9 @@ it("shows it as a first-level entry in the System group once the switch is on, w
   expect(await screen.findByText("status loaded")).toBeInTheDocument();
   await waitFor(() => expect(list("navigation")).toContain("translation"));
   const navigation = list("navigation");
-  // Plugin Hub sits directly after Subtitle Hub, and Translation follows it.
+  // Hubs sits before Translation in the System group.
   expect(navigation.indexOf("translation")).toBe(
-    navigation.indexOf("plugin-hub") + 1,
+    navigation.indexOf("hubs") + 1,
   );
   expect(list("settings")).not.toContain("translator");
   expect(list("settings")).not.toContain("translation");
@@ -163,10 +172,8 @@ it("lists the Plugin Hub directly after Subtitle Hub whatever the switch says", 
   showStatus(false);
   showRoutes();
   expect(await screen.findByText("status loaded")).toBeInTheDocument();
-  const navigation = list("navigation");
-  expect(navigation.indexOf("plugin-hub")).toBe(
-    navigation.indexOf("subtitle-hub") + 1,
-  );
+  const hubs = list("hubs");
+  expect(hubs.indexOf("plugin-hub")).toBe(hubs.indexOf("subtitle-hub") + 1);
 });
 
 describe("Translation addresses in the mounted application router", () => {

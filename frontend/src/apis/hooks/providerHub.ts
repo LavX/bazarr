@@ -9,6 +9,12 @@ import { waitForJob } from "@/utilities/jobs";
 
 const providerHubKey = [QueryKeys.ProviderHub];
 
+function invalidateHubAndPlugins(client: ReturnType<typeof useQueryClient>) {
+  void client.invalidateQueries({ queryKey: providerHubKey });
+  void client.invalidateQueries({ queryKey: [QueryKeys.Plugins] });
+  void client.invalidateQueries({ queryKey: [QueryKeys.Translation] });
+}
+
 export function useProviderHubCatalog() {
   return useQuery({
     queryKey: [...providerHubKey, QueryKeys.All],
@@ -49,7 +55,7 @@ export function useProviderHubRefreshCatalog({
     // Settled, not success: a refresh that failed for one source still
     // refreshed the others and recorded the failure on the source.
     onSettled: () => {
-      client.invalidateQueries({ queryKey: providerHubKey });
+      invalidateHubAndPlugins(client);
     },
   });
 }
@@ -61,7 +67,7 @@ export function useProviderHubAddCatalogSource() {
     mutationFn: (param: { name: string; url: string }) =>
       api.providerHub.addCatalogSource(param.name, param.url),
     onSuccess: () => {
-      client.invalidateQueries({ queryKey: providerHubKey });
+      invalidateHubAndPlugins(client);
     },
   });
 }
@@ -72,7 +78,7 @@ export function useProviderHubRemoveCatalogSource() {
     mutationKey: [...providerHubKey, QueryKeys.Actions, "remove-source"],
     mutationFn: (name: string) => api.providerHub.removeCatalogSource(name),
     onSuccess: () => {
-      client.invalidateQueries({ queryKey: providerHubKey });
+      invalidateHubAndPlugins(client);
     },
   });
 }
@@ -86,7 +92,7 @@ export function useProviderHubPatchCatalogSource() {
         dev_ref: param.dev_ref,
       }),
     onSuccess: () => {
-      client.invalidateQueries({ queryKey: providerHubKey });
+      invalidateHubAndPlugins(client);
     },
   });
 }
