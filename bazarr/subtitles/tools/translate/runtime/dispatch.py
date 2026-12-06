@@ -820,41 +820,48 @@ class Dispatcher:
                     logger.debug("A translation progress callback failed", exc_info=True)
 
         state.engine_started = True
-        try:
-            with self.holds.drain_admission():
-                self._check_drain(instance, serving_id)
-                handle = self.workers.submit(
-                    serving_id, request, secrets, context=context, on_progress=on_progress,
-                    **({"before_send": spec.before_send} if spec.before_send is not None else {}))
-        except GateClosed:
-            raise
-        except JobCancelled:
-            raise
-        except BaseException as error:
-            raise fail.classify(error) from None
-        def stop(reason: str) -> None:
-            # A stop of the host's own (the budget ran out): the grace period starts now, and the answer of an
-            # attempt that was told to stop is not taken.
-            state.stop_reason = state.stop_reason or reason
-            state.watch.cancel_requested(reason)
-            handle.cancel(reason)
+        from . import ai_harness
 
-        context.cancel = stop
-        if context.cancel_pending:
-            stop(context.cancel_pending)
+        conn_cfg = request.get("config", {}).get("connection")
         try:
-            outcome = self._await(handle, spec, state, serving_id)
-        except JobCancelled:
-            raise
-        except AttemptFailure:
-            raise
-        except _CheckFailed as failed:
-            raise failed.original from None
-        except BaseException as error:
-            if state.stop_reason:
-                raise self._stopped(state.stop_reason) from None
-            refusal = context.refusal or ("job_budget" if context.over_budget else None)
-            raise fail.classify(error, budget_refusal=refusal) from None
+            with ai_harness.leased_connection(conn_cfg, secrets):
+                try:
+                    with self.holds.drain_admission():
+                        self._check_drain(instance, serving_id)
+                        handle = self.workers.submit(
+                            serving_id, request, secrets, context=context, on_progress=on_progress,
+                            **({"before_send": spec.before_send} if spec.before_send is not None else {}))
+                except GateClosed:
+                    raise
+                except JobCancelled:
+                    raise
+                except BaseException as error:
+                    raise fail.classify(error) from None
+                def stop(reason: str) -> None:
+                    # A stop of the host's own (the budget ran out): the grace period starts now, and the answer of an
+                    # attempt that was told to stop is not taken.
+                    state.stop_reason = state.stop_reason or reason
+                    state.watch.cancel_requested(reason)
+                    handle.cancel(reason)
+
+                context.cancel = stop
+                if context.cancel_pending:
+                    stop(context.cancel_pending)
+                try:
+                    outcome = self._await(handle, spec, state, serving_id)
+                except JobCancelled:
+                    raise
+                except AttemptFailure:
+                    raise
+                except _CheckFailed as failed:
+                    raise failed.original from None
+                except BaseException as error:
+                    if state.stop_reason:
+                        raise self._stopped(state.stop_reason) from None
+                    refusal = context.refusal or ("job_budget" if context.over_budget else None)
+                    raise fail.classify(error, budget_refusal=refusal) from None
+        except ai_harness.HarnessNotReadyError as error:
+            raise AttemptFailure(fail.DEPENDENCY_UNAVAILABLE, str(error)) from None
         return wire.read_result(outcome.result, getattr(outcome, "data", b""), len(spec.lines))
 
     def _stopped(self, reason: str) -> AttemptFailure:

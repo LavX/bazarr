@@ -293,6 +293,39 @@ networks:
         <li><strong>Not offered inside Docker:</strong> to keep the Bazarr+ container image small and avoid running Chromium inside the main app container, <strong>FlareSolverr (Native)</strong> is hidden or marked unavailable when Bazarr+ runs inside Docker.</li>
       </ul>
 
+      <h2 id="ai-harness">AI Harness (Claude Code, Codex CLI, OpenCode)</h2>
+      <p>To keep the main Bazarr+ image small and decoupled from vendor CLI release cycles, CLI harnesses run in a dedicated container image (<code>ghcr.io/lavx/bazarr-ai-harness</code>) that exposes Claude Code (<code>claude -p</code>), OpenAI Codex CLI (<code>codex exec</code>), and OpenCode (<code>opencode run</code>) behind an OpenAI-compatible HTTP endpoint with shell, file, hook, MCP, and auto-updater features turned off per call.</p>
+
+      <h3 id="ai-harness-managed">Bazarr-managed mode</h3>
+      <ol>
+        <li>Enable <code>BAZARR_MANAGED_CONTAINERS=true</code> with a socket proxy or direct socket mount as described above.</li>
+        <li>Open <strong>Plugin Hub</strong> (<code>/plugin-hub?type=service</code>) and install <strong>AI Harness</strong>.</li>
+        <li>Open <strong>Translation</strong> (<code>/translation</code>), expand <strong>CLI AI harnesses</strong>, and enter your Claude <code>setup-token</code> (or Anthropic API key), complete the guided ChatGPT device-code login for Codex CLI, or save an OpenCode Zen / Go key. Bazarr+ stores those credentials encrypted on disk and syncs them only over per-call authenticating leases.</li>
+        <li>Click <strong>Add to back ends</strong> to place the harness anywhere in your failover list. Subscription harnesses draw from the same rolling usage limits as your interactive CLI sessions.</li>
+      </ol>
+
+      <h3 id="ai-harness-external">Standalone container mode</h3>
+      <p>If you run Bazarr+ without Docker daemon access, run the harness container yourself and enter its URL under <strong>External URL</strong> in <strong>Translation &gt; CLI AI harnesses</strong> (or set <code>AI_HARNESS_URL</code> and optional <code>AI_HARNESS_TOKEN</code>):</p>
+      <div class="code-wrap">
+        <pre><code>services:
+  ai-harness:
+    image: ghcr.io/lavx/bazarr-ai-harness:latest
+    container_name: bazarr-ai-harness
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "8195:8195"
+    environment:
+      - HARNESS_PORT=8195
+      - HARNESS_BEARER_TOKEN=replace-with-a-random-secret
+    tmpfs:
+      - /tmp:size=512m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true</code></pre>
+      </div>
+
       <h2 id="troubleshooting">Troubleshooting</h2>
       <p><strong>FlareSolverr container plugin shows Unavailable in Plugin Hub.</strong> Hover or check the card status. The most common causes are missing <code>BAZARR_MANAGED_CONTAINERS=true</code>, running Bazarr+ with <code>network_mode: host</code>, a missing or unreadable socket mount (wrong host GID under <code>group_add</code>), or a socket proxy missing one of <code>CONTAINERS=1</code>, <code>IMAGES=1</code>, <code>NETWORKS=1</code>, <code>INFO=1</code>, <code>POST=1</code>.</p>
       <p><strong>Permission denied on <code>/var/run/docker.sock</code>.</strong> Run <code>stat -c '%g' /var/run/docker.sock</code> on the Docker host and pass that numeric GID in <code>group_add</code> on the Bazarr+ container, or switch to the socket proxy setup.</p>

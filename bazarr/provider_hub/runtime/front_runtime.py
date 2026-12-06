@@ -171,6 +171,7 @@ class FrontSpec:
     upstream_timeout: float = front_server.DEFAULT_UPSTREAM_TIMEOUT
     start_timeout: float = 60.0
     stop_timeout: int = 5
+    route_profile: str = front_server.ROUTE_PROFILE_FLARESOLVERR
 
     def __post_init__(self):
         if not PLUGIN_ID_RE.fullmatch(str(self.plugin_id)):
@@ -187,6 +188,8 @@ class FrontSpec:
         if not 1 <= self.upstream_timeout <= 900 or not 1 <= self.start_timeout <= 900 \
                 or not 0 <= self.stop_timeout <= 120:
             raise ValueError("a timeout is out of range")
+        if self.route_profile not in (front_server.ROUTE_PROFILE_FLARESOLVERR, front_server.ROUTE_PROFILE_AI_HARNESS):
+            raise ValueError("route_profile is invalid")
 
     @classmethod
     def for_daemon(cls, daemon, **kwargs) -> "FrontSpec":
@@ -626,6 +629,8 @@ class FrontRuntime:
             front_server.ENV_MAX_RESPONSE: str(spec.max_response_bytes),
             front_server.ENV_UPSTREAM_TIMEOUT: str(int(spec.upstream_timeout)),
         }
+        if spec.route_profile != front_server.ROUTE_PROFILE_FLARESOLVERR:
+            env[front_server.ENV_ROUTE_PROFILE] = spec.route_profile
         resolved = _FrontContainer(
             plugin_id=spec.plugin_id, reference=self._image_id or "", env=env, memory_bytes=spec.memory_bytes,
             pids_limit=spec.pids_limit, stop_timeout=spec.stop_timeout,

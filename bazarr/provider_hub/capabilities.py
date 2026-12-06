@@ -31,6 +31,7 @@ from .plugin_manifest import PluginManifest
 logger = logging.getLogger(__name__)
 
 FLARESOLVERR = endpoints.FLARESOLVERR_CAPABILITY
+AI_HARNESS = endpoints.AI_HARNESS_CAPABILITY
 HOST_CAPTCHA = "host.captcha.v1"
 
 DELIVERY_URL = "url"
@@ -48,6 +49,7 @@ _CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.v[1-9][0-9
 # someone else's to provide (another plugin) and is not bound by the host.
 CAPABILITIES: Mapping[str, str] = {
     FLARESOLVERR: DELIVERY_URL,
+    AI_HARNESS: DELIVERY_URL,
     HOST_CAPTCHA: DELIVERY_CALL,
 }
 
@@ -111,6 +113,8 @@ def _eligible(capability: str, installation) -> bool:
     """
     if capability == FLARESOLVERR:
         return endpoints.may_receive_flaresolverr(installation)
+    if capability == AI_HARNESS:
+        return _trusted(installation) and capability in declared_capabilities(_manifest_of(installation))
     if capability == HOST_CAPTCHA:
         return _trusted(installation) and capability in declared_capabilities(_manifest_of(installation))
     return False
@@ -133,6 +137,16 @@ def resolve(capability: str, installation, settings=None) -> Binding:
                     return Binding(capability, SOURCE_MANAGED, True)
                 return Binding(capability, SOURCE_MANAGED, False, "The managed FlareSolverr is not running yet.")
             return Binding(capability, SOURCE_NONE, False, "No FlareSolverr address is set.")
+        if capability == AI_HARNESS:
+            url, source = endpoints.ai_harness_url_source(settings)
+            if url:
+                return Binding(capability, source, True, external=True)
+            managed = leases.managed_service_for(capability)
+            if managed is not None:
+                if managed.ready():
+                    return Binding(capability, SOURCE_MANAGED, True)
+                return Binding(capability, SOURCE_MANAGED, False, "The managed AI Harness is not running yet.")
+            return Binding(capability, SOURCE_NONE, False, "No AI Harness service is configured.")
         if capability == HOST_CAPTCHA:
             from . import captcha
 

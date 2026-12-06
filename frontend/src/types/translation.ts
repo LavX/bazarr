@@ -159,6 +159,45 @@ export interface TranslationLimitsBody {
   job_cap: number | null;
 }
 
+export type HarnessName = "claude" | "codex" | "opencode";
+
+export interface HarnessModelChoice {
+  id: string;
+  label: string;
+}
+
+export interface HarnessEntryStatus {
+  authenticated: boolean;
+  method: string | null;
+  models: HarnessModelChoice[];
+  connection: {
+    id: number;
+    model: string;
+    enabled: boolean;
+  } | null;
+}
+
+export interface TranslationHarnessStatus {
+  external_url: string;
+  external_source: string;
+  has_external_token: boolean;
+  managed_containers_available: boolean;
+  managed_containers_reason: string | null;
+  managed_service_installed: boolean;
+  managed_service_ready: boolean;
+  ready: boolean;
+  sentinel_url: string;
+  harnesses: Record<HarnessName, HarnessEntryStatus>;
+}
+
+export interface CodexDeviceAuthResponse {
+  session_id: string;
+  status: "pending" | "complete" | "failed" | "expired";
+  verification_url: string | null;
+  user_code: string | null;
+  error?: string;
+}
+
 /**
  * What a connection test came to, beside `ok`: `failed` when a request went
  * out (or may have) and the back end did not answer as it should, `not_ready`

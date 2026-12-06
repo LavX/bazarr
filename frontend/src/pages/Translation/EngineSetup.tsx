@@ -4,6 +4,7 @@ import type { TranslationEngine } from "@/types/translation";
 import AttentionNotice from "./AttentionNotice";
 import BackendList from "./BackendList";
 import EngineSettings from "./EngineSettings";
+import HarnessPanel from "./HarnessPanel";
 import LegacyInstall from "./LegacyInstall";
 import {
   canRun,
@@ -111,6 +112,10 @@ const EngineSetup: FunctionComponent<{
             </div>
             <BackendList engine={engine} canTest={canTest} />
           </section>
+        )}
+
+        {engine.plugin_id === "ai_translator" && !unavailable && (
+          <HarnessPanel />
         )}
 
         {fields.length > 0 && !unavailable && (

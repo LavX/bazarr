@@ -72,10 +72,16 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
                                     "price_output_per_million": request.price_output_per_million}},
         "limits": {"input_tokens": request.input_token_limit, "output_tokens": request.output_token_limit},
     }
+    from . import ai_harness
+
+    probe_secrets = dict(request.secrets)
     try:
-        outcome = port.call(request.plugin_id, workers.TEST_OP, {"config": config}, dict(request.secrets),
-                            timeout=request.timeout_seconds, context=meter)
+        with ai_harness.leased_connection(config.get("connection"), probe_secrets):
+            outcome = port.call(request.plugin_id, workers.TEST_OP, {"config": config}, probe_secrets,
+                                timeout=request.timeout_seconds, context=meter)
         value = None if meter.refused_before_send else wire.unwrap(outcome.result, outcome.data)
+    except ai_harness.HarnessNotReadyError as error:
+        return {"ok": False, "sent": False, "message": str(error)}
     except workers.NotSent as refused:
         if refused.code == "unverified_limit" and refused.retry_after:
             minutes = max(1, round(refused.retry_after / 60))
@@ -127,8 +133,13 @@ def worker_options(instance_id: int, backend_type: str, field_key: str, values: 
                                                  "settings": dict(values)}}
     else:
         config = {"settings": {**engine_settings, **dict(values)}}
+    from . import ai_harness
+
     try:
-        outcome = port.call(plugin_id, workers.OPTIONS_OP, {"field": field_key, "config": config}, {}, timeout=15.0)
+        with ai_harness.leased_connection(config.get("connection"), {}):
+            outcome = port.call(plugin_id, workers.OPTIONS_OP, {"field": field_key, "config": config}, {}, timeout=15.0)
+    except ai_harness.HarnessNotReadyError:
+        return None
     except workers.NotSent:
         return None
     except Exception as error:

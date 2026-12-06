@@ -27,6 +27,10 @@ const server = setupServer(
     HttpResponse.json({ data: [] }),
   ),
   // The searches the Discover tests queue finish with the answer they describe.
+  http.get(
+    "/api/translation/harness/status",
+    () => new HttpResponse(null, { status: 404 }),
+  ),
   searchJobResultHandler,
 );
 

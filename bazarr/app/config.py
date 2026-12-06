@@ -19,7 +19,12 @@ import yaml
 import platform
 
 from urllib.parse import quote_plus
-from provider_hub.endpoints import FLARESOLVERR_SETTING_PATH, normalize_endpoint_url
+from provider_hub.endpoints import (
+    AI_HARNESS_SETTING_PATH,
+    AI_HARNESS_TOKEN_SETTING_PATH,
+    FLARESOLVERR_SETTING_PATH,
+    normalize_endpoint_url,
+)
 from provider_hub.runtime.pool import DEFAULT_MAX_RESIDENT
 from utilities.binaries import BinaryNotFound, get_binary
 from literals import (EXIT_VALIDATION_ERROR, LOG_BACKUP_COUNT_DEFAULT, LOG_BACKUP_COUNT_MAX, LOG_BACKUP_COUNT_MIN,
@@ -936,6 +941,9 @@ validators = [
     # settings save and every validator keep their two-level shape.
     Validator(FLARESOLVERR_SETTING_PATH, default='', is_type_of=str, cast=str, condition=validate_endpoint_url,
               messages={'condition': 'Invalid FlareSolverr address. Use HTTP or HTTPS with a host and a valid port if specified.'}),
+    Validator(AI_HARNESS_SETTING_PATH, default='', is_type_of=str, cast=str, condition=validate_endpoint_url,
+              messages={'condition': 'Invalid AI Harness address. Use HTTP or HTTPS with a host and a valid port if specified.'}),
+    Validator(AI_HARNESS_TOKEN_SETTING_PATH, default=''),
     Validator('discover.locale', default='en-US'),
     Validator('general.metadata_language', default=''),
 ]
@@ -1029,7 +1037,11 @@ while failed_validator:
         logging.error(f"Validator failed for {setting_name}: {e}")  # noqa: G004
         if hasattr(current_validator_details, 'default') and current_validator_details.default is not empty:
             # An endpoint URL can contain credentials even when it fails validation.
-            old_value = '[redacted]' if setting_name == FLARESOLVERR_SETTING_PATH else settings.get(setting_name, 'undefined')
+            old_value = (
+                '[redacted]'
+                if setting_name in (FLARESOLVERR_SETTING_PATH, AI_HARNESS_SETTING_PATH, AI_HARNESS_TOKEN_SETTING_PATH)
+                else settings.get(setting_name, 'undefined')
+            )
             settings[setting_name] = current_validator_details.default
             logging.warning(f"VALIDATOR RESET: {setting_name} from '{old_value}' to '{current_validator_details.default}'")  # noqa: G004
         else:

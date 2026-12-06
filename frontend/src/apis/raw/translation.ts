@@ -1,8 +1,11 @@
 /* eslint-disable camelcase -- transport names. */
 import type {
+  CodexDeviceAuthResponse,
+  HarnessName,
   TranslationConnection,
   TranslationConnectionBody,
   TranslationEngine,
+  TranslationHarnessStatus,
   TranslationHistoryPage,
   TranslationLimitsBody,
   TranslationNotice,
@@ -124,6 +127,57 @@ class TranslationApi extends BaseApi {
     const response = await this.postRaw<TranslationTestResult>(
       `/connections/${id}/test`,
       {},
+    );
+    return response.data;
+  }
+
+  async harnessStatus() {
+    return this.get<TranslationHarnessStatus>("/harness/status");
+  }
+
+  async saveHarnessConfig(body: {
+    external_url: string;
+    external_token?: string;
+    clear_token?: boolean;
+  }) {
+    const response = await this.putRaw<{
+      external_url: string;
+      has_token: boolean;
+    }>("/harness/config", body);
+    return response.data;
+  }
+
+  async saveHarnessToken(harness: HarnessName, body: Record<string, unknown>) {
+    const response = await this.postRaw<{
+      harness: HarnessName;
+      authenticated: boolean;
+      method: string;
+    }>(`/harness/${harness}/auth/token`, body);
+    return response.data;
+  }
+
+  async startHarnessDeviceAuth(harness: HarnessName) {
+    const response = await this.postRaw<CodexDeviceAuthResponse>(
+      `/harness/${harness}/auth/start`,
+      {},
+    );
+    return response.data;
+  }
+
+  async pollHarnessDeviceAuth(harness: HarnessName, sessionId: string) {
+    return this.get<CodexDeviceAuthResponse>(
+      `/harness/${harness}/auth/poll/${encodeURIComponent(sessionId)}`,
+    );
+  }
+
+  async clearHarnessAuth(harness: HarnessName) {
+    return this.delete(`/harness/${harness}/auth`);
+  }
+
+  async connectHarnessBackend(harness: HarnessName, model?: string) {
+    const response = await this.postRaw<{ connection: TranslationConnection }>(
+      `/harness/${harness}/connect`,
+      model ? { model } : {},
     );
     return response.data;
   }

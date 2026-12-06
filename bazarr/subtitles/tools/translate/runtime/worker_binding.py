@@ -46,6 +46,11 @@ KIND = "translator"
 KEPT_MARKER = ".kept"
 DEFAULT_PORTS = frozenset({80, 443})
 _DEFAULT_PORT_OF = {"http": 80, "https": 443}
+_HARNESS_SENTINEL_PREFIX = "http://ai-harness.bazarr.internal:8080/v1"
+
+
+def _is_harness_url(dest: str) -> bool:
+    return dest.strip().rstrip("/").lower() == _HARNESS_SENTINEL_PREFIX
 _PLUGIN_ID = re.compile(r"\A[a-z0-9][a-z0-9_.-]{0,63}\Z")
 _ENTRY_PART = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
 _CLASS_NAME = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -169,7 +174,12 @@ class TranslatorWorkers:
                 if not connection.enabled or (connection.plugin_id or instance.plugin_id) != plugin_id:
                     continue
                 schema = schema_for_backend(manifest, connection.backend_type)
-                found |= ports_of(effective_destinations(schema, store.settings_of(connection)))
+                conn_dests = effective_destinations(schema, store.settings_of(connection))
+                found |= ports_of(conn_dests)
+                if any(_is_harness_url(dest) for dest in conn_dests):
+                    from . import ai_harness
+
+                    found |= ai_harness.harness_ports()
         return frozenset(found - set(self._reserved_ports()))
 
     def draft_ports(self, plugin_id: str, params: Mapping[str, Any]) -> frozenset[int]:
@@ -189,7 +199,12 @@ class TranslatorWorkers:
             if isinstance(connection, Mapping) and isinstance(connection.get("type"), str):
                 values = connection.get("settings")
                 schema = schema_for_backend(manifest, connection["type"])
-                found |= ports_of(effective_destinations(schema, values if isinstance(values, Mapping) else {}))
+                draft_dests = effective_destinations(schema, values if isinstance(values, Mapping) else {})
+                found |= ports_of(draft_dests)
+                if any(_is_harness_url(dest) for dest in draft_dests):
+                    from . import ai_harness
+
+                    found |= ai_harness.harness_ports()
         return frozenset(found - set(self._reserved_ports()))
 
     # ----------------------------------------------------------------------------------------------- definitions

@@ -15,7 +15,7 @@ from . import closure, leases
 from .compatibility import host_platform, running_in_container
 from .kinds import SERVICE, kind_of
 from .plugin_manifest import ARCHIVE, OCI, PluginManifest, parse_plugin_manifest
-from .runtime import archive_daemon, archive_store, oci
+from .runtime import archive_daemon, archive_store, front as front_server, oci
 from .runtime.docker_api import DockerClient, endpoint_from_env
 from .runtime.front_runtime import FrontRuntime, FrontSpec
 from .runtime.pool import PoolClosed, PoolLimits, UnknownWorker, WorkerPool, WorkerState
@@ -24,6 +24,7 @@ from .state import load_state, provider_hub_dir
 logger = logging.getLogger(__name__)
 
 _FLARESOLVERR_CAPABILITY = "flaresolverr.v1"
+_AI_HARNESS_CAPABILITY = "ai_harness.v1"
 _OWNER_ID_FILENAME = "oci_owner_id"
 
 
@@ -66,6 +67,8 @@ def build_service_spec(plugin: PluginManifest) -> oci.ContainerSpec:
     """Build the validated container specification for an ``(oci, daemon)`` service plugin."""
     if plugin.artifact != OCI or plugin.process != "daemon" or not plugin.oci_image or not plugin.oci_index_digest:
         raise ValueError("the manifest does not declare an (oci, daemon) runtime")
+    if _AI_HARNESS_CAPABILITY in plugin.provides or plugin.plugin_id == "ai_harness":
+        return oci.ai_harness_spec(plugin.plugin_id, plugin.oci_image, plugin.oci_index_digest)
     if _FLARESOLVERR_CAPABILITY in plugin.provides or plugin.plugin_id == "flaresolverr":
         return oci.flaresolverr_spec(plugin.plugin_id, plugin.oci_image, plugin.oci_index_digest)
     raise ValueError(f"unsupported managed OCI service {plugin.plugin_id!r}")
@@ -309,8 +312,17 @@ class ManagedOciService(_ManagedFrontService):
         )
 
     def _default_front_factory(self) -> FrontRuntime:
+        is_harness = _AI_HARNESS_CAPABILITY in self.capabilities or self.plugin_id == "ai_harness"
+        front_spec = FrontSpec.for_daemon(
+            self.spec,
+            route_profile=(
+                front_server.ROUTE_PROFILE_AI_HARNESS if is_harness else front_server.ROUTE_PROFILE_FLARESOLVERR
+            ),
+            max_body_bytes=(4 * 1024 * 1024) if is_harness else front_server.DEFAULT_MAX_BODY,
+            upstream_timeout=300.0 if is_harness else front_server.DEFAULT_UPSTREAM_TIMEOUT,
+        )
         return FrontRuntime(
-            FrontSpec.for_daemon(self.spec),
+            front_spec,
             client=self._client_factory(),
             owner_id=self.owner_id,
             poll_interval=self._poll_interval,

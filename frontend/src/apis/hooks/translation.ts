@@ -12,6 +12,7 @@ import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import { withInlineErrors } from "@/apis/raw/inlineWrites";
 import type {
+  HarnessName,
   TranslationConnectionBody,
   TranslationLimitsBody,
   TranslationRefusal,
@@ -20,6 +21,7 @@ import type {
 
 const stateKey = [QueryKeys.Translation, "state"] as const;
 const summaryKey = [QueryKeys.Translation, "summary"] as const;
+const harnessKey = [QueryKeys.Translation, "harness"] as const;
 
 /**
  * Whether the v2 translation runtime is on. The Translation page exists only
@@ -432,5 +434,78 @@ export function useTranslationHistory(
     refetchOnWindowFocus: false,
     refetchInterval,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useHarnessStatus(enabled = true) {
+  return useQuery({
+    enabled,
+    queryKey: harnessKey,
+    queryFn: () => withInlineErrors(() => api.translation.harnessStatus()),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useSaveHarnessConfig() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      external_url: string;
+      external_token?: string;
+      clear_token?: boolean;
+    }) => withInlineErrors(() => api.translation.saveHarnessConfig(body)),
+    onSuccess: () => void client.invalidateQueries({ queryKey: harnessKey }),
+  });
+}
+
+export function useSaveHarnessToken() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      harness,
+      body,
+    }: {
+      harness: HarnessName;
+      body: Record<string, unknown>;
+    }) =>
+      withInlineErrors(() => api.translation.saveHarnessToken(harness, body)),
+    onSuccess: () => void client.invalidateQueries({ queryKey: harnessKey }),
+  });
+}
+
+export function useStartHarnessDeviceAuth() {
+  return useMutation({
+    mutationFn: (harness: HarnessName) =>
+      withInlineErrors(() => api.translation.startHarnessDeviceAuth(harness)),
+  });
+}
+
+export function useClearHarnessAuth() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (harness: HarnessName) =>
+      withInlineErrors(() => api.translation.clearHarnessAuth(harness)),
+    onSuccess: () => void client.invalidateQueries({ queryKey: harnessKey }),
+  });
+}
+
+export function useConnectHarnessBackend() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      harness,
+      model,
+    }: {
+      harness: HarnessName;
+      model?: string;
+    }) =>
+      withInlineErrors(() =>
+        api.translation.connectHarnessBackend(harness, model),
+      ),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: harnessKey });
+      void client.invalidateQueries({ queryKey: stateKey });
+    },
   });
 }
