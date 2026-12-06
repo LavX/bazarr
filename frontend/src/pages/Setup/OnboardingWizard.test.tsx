@@ -137,7 +137,7 @@ describe("OnboardingWizardView", () => {
     ).toBeInTheDocument();
     // A phase and a position inside it, never a step total: the total is not
     // knowable before the path is answered and moves once servers are ticked.
-    expect(screen.getByText(/connect \u00b7 1 of 5/i)).toBeInTheDocument();
+    expect(screen.getByText(/connect: 1 of 5/i)).toBeInTheDocument();
   });
 
   it("the discover path asks for no arr instance at all", async () => {
@@ -152,7 +152,7 @@ describe("OnboardingWizardView", () => {
       await screen.findByRole("heading", { name: /^media servers$/i }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/connect \u00b7 media servers 1 of 1/i),
+      screen.getByText(/connect: media servers 1 of 1/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("heading", { name: /^sonarr$/i }),
@@ -238,7 +238,7 @@ describe("OnboardingWizardView", () => {
     expect(
       screen.getByRole("heading", { name: /you are all set/i }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/finish \u00b7 2 of 2/i)).toBeInTheDocument();
+    expect(screen.getByText(/finish: 2 of 2/i)).toBeInTheDocument();
   });
 
   it("Set up later asks before it ends onboarding", async () => {

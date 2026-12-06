@@ -23,7 +23,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { useBadges } from "@/apis/hooks";
 import { useMediaNavigation } from "@/apis/hooks/site";
-import { useTranslationRuntime } from "@/apis/hooks/translation";
+import { useTranslationRouteStatus } from "@/apis/hooks/translation";
 import App from "@/App";
 import { Lazy } from "@/components/async";
 import Authentication from "@/pages/Authentication";
@@ -48,9 +48,13 @@ import SettingsNotificationsView from "@/pages/Settings/Notifications";
 import SettingsProvidersView from "@/pages/Settings/Providers";
 import SettingsSchedulerView from "@/pages/Settings/Scheduler";
 import SettingsSubtitlesView from "@/pages/Settings/Subtitles";
-import SettingsTranslatorView from "@/pages/Settings/Translator";
 import SettingsUIView from "@/pages/Settings/UI";
 import OnboardingWizardView from "@/pages/Setup/OnboardingWizard";
+import {
+  SourceLeagueDetailView,
+  SourceMovieDetailView,
+  SourceSeriesDetailView,
+} from "@/pages/SourceDetail";
 import Sports from "@/pages/Sports";
 import SportsEvents from "@/pages/SportsEvents";
 import SystemAnnouncementsView from "@/pages/System/Announcements";
@@ -68,6 +72,9 @@ import ArrMediaRoute from "./ArrMediaRoute";
 import Redirector from "./Redirector";
 import { RouterNames } from "./RouterNames";
 import TranslationGate from "./TranslationGate";
+import TranslationSettingsRoute, {
+  TranslationRedirect,
+} from "./TranslationSettingsRoute";
 import { CustomRouteObject } from "./type";
 
 const StatisticsView = lazy(() => import("@/pages/Statistics"));
@@ -83,6 +90,8 @@ export function useRoutes(): CustomRouteObject[] {
     series,
     movies,
     sports,
+    folderSeries,
+    folderMovies,
     seriesActivity,
     movieActivity,
     sportsActivity,
@@ -91,9 +100,13 @@ export function useRoutes(): CustomRouteObject[] {
     sonarrBadges,
     radarrBadges,
     sportarrBadges,
+    folderSeriesSearchable,
+    folderMoviesSearchable,
+    folderSportsSearchable,
   } = useMediaNavigation();
-  // The Translation page exists only while the v2 translation runtime is on.
-  const translationRuntime = useTranslationRuntime();
+  const { runtime } = useTranslationRouteStatus();
+  const translationReady = runtime === "ready";
+  const showLegacyTranslator = runtime === "legacy";
 
   return useMemo(
     () => [
@@ -121,10 +134,14 @@ export function useRoutes(): CustomRouteObject[] {
               {
                 index: true,
                 element: (
-                  <ArrMediaRoute kind="sonarr">
+                  <ArrMediaRoute kind="sonarr" sourceBrowsable={folderSeries}>
                     <SeriesView />
                   </ArrMediaRoute>
                 ),
+              },
+              {
+                path: "source/:id",
+                element: <SourceSeriesDetailView />,
               },
               {
                 path: ":id",
@@ -146,10 +163,14 @@ export function useRoutes(): CustomRouteObject[] {
               {
                 index: true,
                 element: (
-                  <ArrMediaRoute kind="radarr">
+                  <ArrMediaRoute kind="radarr" sourceBrowsable={folderMovies}>
                     <MovieView />
                   </ArrMediaRoute>
                 ),
+              },
+              {
+                path: "source/:id",
+                element: <SourceMovieDetailView />,
               },
               {
                 path: ":id",
@@ -173,6 +194,7 @@ export function useRoutes(): CustomRouteObject[] {
             hidden: !sports,
             children: [
               { index: true, element: <Sports /> },
+              { path: "source/:id", element: <SourceLeagueDetailView /> },
               { path: ":id", element: <SportsEvents /> },
             ],
           },
@@ -180,7 +202,7 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faClock,
             name: "History",
             path: "history",
-            hidden: !sonarr && !radarr && !sportsActivity,
+            hidden: !seriesActivity && !movieActivity && !sportsActivity,
             children: [
               {
                 path: "sports",
@@ -191,22 +213,28 @@ export function useRoutes(): CustomRouteObject[] {
               {
                 path: "series",
                 name: "Episodes",
-                hidden: !sonarr,
-                element: (
-                  <ArrMediaRoute kind="sonarr">
+                hidden: !seriesActivity,
+                element:
+                  !sonarr && seriesActivity ? (
                     <SeriesHistoryView />
-                  </ArrMediaRoute>
-                ),
+                  ) : (
+                    <ArrMediaRoute kind="sonarr">
+                      <SeriesHistoryView />
+                    </ArrMediaRoute>
+                  ),
               },
               {
                 path: "movies",
                 name: "Movies",
-                hidden: !radarr,
-                element: (
-                  <ArrMediaRoute kind="radarr">
+                hidden: !movieActivity,
+                element:
+                  !radarr && movieActivity ? (
                     <MoviesHistoryView />
-                  </ArrMediaRoute>
-                ),
+                  ) : (
+                    <ArrMediaRoute kind="radarr">
+                      <MoviesHistoryView />
+                    </ArrMediaRoute>
+                  ),
               },
               {
                 // Statistics lived here through 2.6, so old bookmarks point at it.
@@ -226,15 +254,24 @@ export function useRoutes(): CustomRouteObject[] {
                 path: "sports",
                 name: "Sports",
                 hidden: !sportsActivity,
-                badge: sportarrBadges ? data?.sports : undefined,
+                badge:
+                  sportarrBadges || folderSportsSearchable
+                    ? data?.sports
+                    : undefined,
                 element: <WantedSportsView></WantedSportsView>,
               },
               {
                 name: "Episodes",
                 path: "series",
-                badge: sonarrBadges ? data?.episodes : undefined,
+                badge: sonarrBadges
+                  ? data?.episodes
+                  : folderSeriesSearchable
+                    ? data?.source_episodes
+                    : undefined,
                 hidden: !seriesActivity,
-                element: (
+                element: folderSeries ? (
+                  <WantedSeriesView />
+                ) : (
                   <ArrMediaRoute kind="sonarr">
                     <WantedSeriesView />
                   </ArrMediaRoute>
@@ -243,9 +280,15 @@ export function useRoutes(): CustomRouteObject[] {
               {
                 name: "Movies",
                 path: "movies",
-                badge: radarrBadges ? data?.movies : undefined,
+                badge: radarrBadges
+                  ? data?.movies
+                  : folderMoviesSearchable
+                    ? data?.source_movies
+                    : undefined,
                 hidden: !movieActivity,
-                element: (
+                element: folderMovies ? (
+                  <WantedMoviesView />
+                ) : (
                   <ArrMediaRoute kind="radarr">
                     <WantedMoviesView />
                   </ArrMediaRoute>
@@ -269,7 +312,9 @@ export function useRoutes(): CustomRouteObject[] {
                 path: "series",
                 name: "Episodes",
                 hidden: !seriesActivity,
-                element: (
+                element: seriesActivity ? (
+                  <BlacklistSeriesView />
+                ) : (
                   <ArrMediaRoute kind="sonarr">
                     <BlacklistSeriesView />
                   </ArrMediaRoute>
@@ -279,7 +324,9 @@ export function useRoutes(): CustomRouteObject[] {
                 path: "movies",
                 name: "Movies",
                 hidden: !movieActivity,
-                element: (
+                element: movieActivity ? (
+                  <BlacklistMoviesView />
+                ) : (
                   <ArrMediaRoute kind="radarr">
                     <BlacklistMoviesView />
                   </ArrMediaRoute>
@@ -306,7 +353,7 @@ export function useRoutes(): CustomRouteObject[] {
             // Out of the navigation while the runtime is off; the gate makes
             // its address Not Found. See TranslationGate for why the route
             // itself is always here.
-            hidden: !translationRuntime,
+            hidden: !translationReady,
             element: (
               <TranslationGate>
                 <TranslationView />
@@ -380,13 +427,14 @@ export function useRoutes(): CustomRouteObject[] {
               {
                 path: "translator",
                 name: "AI Translator",
-                element: <SettingsTranslatorView></SettingsTranslatorView>,
+                hidden: !showLegacyTranslator,
+                element: <TranslationSettingsRoute />,
               },
               {
                 // The page lived under Settings while it was being built.
                 path: "translation",
                 hidden: true,
-                element: <Navigate to="/translation" replace />,
+                element: <TranslationRedirect />,
               },
               {
                 path: "external",
@@ -530,6 +578,8 @@ export function useRoutes(): CustomRouteObject[] {
     [
       data?.episodes,
       data?.movies,
+      data?.source_episodes,
+      data?.source_movies,
       data?.sports,
       data?.providers,
       data?.sonarr_signalr,
@@ -540,6 +590,8 @@ export function useRoutes(): CustomRouteObject[] {
       series,
       movies,
       sports,
+      folderSeries,
+      folderMovies,
       seriesActivity,
       movieActivity,
       sportsActivity,
@@ -548,7 +600,11 @@ export function useRoutes(): CustomRouteObject[] {
       sonarrBadges,
       radarrBadges,
       sportarrBadges,
-      translationRuntime,
+      folderSeriesSearchable,
+      folderMoviesSearchable,
+      folderSportsSearchable,
+      translationReady,
+      showLegacyTranslator,
     ],
   );
 }

@@ -99,7 +99,7 @@
 .logo {
   flex-shrink: 0;
   width: 54px;
-  height: 72px;
+  height: 60px;
   display: grid;
   place-items: center;
 }
@@ -108,13 +108,18 @@
   min-height: 0;
   width: 100%;
   overflow-y: auto;
-  scrollbar-width: thin;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
   padding: 0 8px;
 }
 .railGroup {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 2px;
   padding-block: 2px;
 }
 
@@ -129,10 +134,11 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  gap: 4px;
-  width: 54px;
-  min-height: 52px;
-  padding: 5px 2px;
+  gap: 3px;
+  width: 100%;
+  max-width: 54px;
+  min-height: 46px;
+  padding: 4px 2px;
   color: var(--bz-text-tertiary);
   font: inherit;
   font-size: 11px;

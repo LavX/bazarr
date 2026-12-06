@@ -121,7 +121,9 @@ it("opens every selected existing subtitle in an owned manual search and dismiss
   await user.click(await screen.findByText("Search"));
 
   await waitFor(() =>
-    expect(screen.getByLabelText("Language")).toHaveValue("de"),
+    expect(screen.getByRole("combobox", { name: "Language" })).toHaveValue(
+      "German",
+    ),
   );
   expect(screen.getByRole("checkbox", { name: "Forced" })).toBeChecked();
   expect(
@@ -132,7 +134,9 @@ it("opens every selected existing subtitle in an owned manual search and dismiss
   await user.keyboard("{Escape}");
 
   await waitFor(() =>
-    expect(screen.getByLabelText("Language")).toHaveValue("en"),
+    expect(screen.getByRole("combobox", { name: "Language" })).toHaveValue(
+      "English",
+    ),
   );
   expect(
     screen.getByRole("checkbox", { name: "Hearing impaired" }),

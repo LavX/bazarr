@@ -29,6 +29,7 @@ import {
   backendLabel,
   backendName,
   backendTypes,
+  hasStaleKey,
   keyState,
   pricePair,
   StartingPoint,
@@ -353,7 +354,14 @@ const BackendList: FunctionComponent<{
                     ) : hold === "gone" ? (
                       <StatusBadge tone="warning" label="No longer offered" />
                     ) : item.awaiting_secrets ? (
-                      <StatusBadge tone="warning" label="Needs its key again" />
+                      <StatusBadge
+                        tone="warning"
+                        label={
+                          hasStaleKey(item)
+                            ? "Needs its key again"
+                            : "Needs a key"
+                        }
+                      />
                     ) : (
                       item.enabled &&
                       !item.usable && (

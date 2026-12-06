@@ -471,7 +471,7 @@ const OnboardingWizardBody: FunctionComponent = () => {
             <h1 className={styles.brandTitle}>Bazarr+ Setup</h1>
             <Text className={styles.progress}>
               {PHASE_LABELS[current.phase]}
-              {showCount ? ` · ${counter}` : ""}
+              {showCount ? `: ${counter}` : ""}
             </Text>
           </div>
           <Group gap="sm">

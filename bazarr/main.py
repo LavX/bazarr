@@ -59,7 +59,9 @@ if args.create_db_revision:
     create_db_revision(app)
     stop_bazarr(EXIT_NORMAL)
 else:
-    prepare_database_and_plugins(app)
+    from app.scheduler import scheduler
+
+    prepare_database_and_plugins(app, legacy_drain_scheduler=scheduler.aps_scheduler)
 
 # Sweep leftovers not involved in a pending plugin-data operation. Init
 # already marked this run's workers and checked deferred data removals.
@@ -123,4 +125,8 @@ if not args.no_signalr:
 
 
 if __name__ == "__main__":
-    webserver.start()
+    exit_status = webserver.start()
+    if exit_status is not None:
+        # The listener loop owns this exit. Bypass interpreter shutdown's
+        # join of lookup workers still blocked inside requests.
+        os._exit(exit_status)

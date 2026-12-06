@@ -86,10 +86,8 @@ describe("folder path validation", () => {
       screen.getByRole("textbox", { name: "Source name" }),
       "Local series",
     );
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Content kind" }),
-      "series",
-    );
+    await user.click(screen.getByRole("combobox", { name: "Content kind" }));
+    await user.click(await screen.findByRole("option", { name: "Series" }));
     await user.type(
       screen.getByRole("textbox", { name: "Folder path" }),
       "/media/series",

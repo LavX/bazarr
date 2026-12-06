@@ -1241,6 +1241,7 @@ def test_translator_onboarding_item_retires_for_a_sidecar_with_its_own_key(summa
                                                                            monkeypatch):
     """The API key stays empty when the sidecar holds its own credential."""
     from app.config import settings
+    monkeypatch.setattr(settings.translator, "runtime_v2", False)
     monkeypatch.setattr(settings.translator, "translator_type", "openrouter")
     monkeypatch.setattr(settings.translator, "openrouter_api_key", "")
     monkeypatch.setattr(settings.translator, "openrouter_encryption_key", "a" * 64)
@@ -1252,6 +1253,7 @@ def test_translator_onboarding_item_stays_while_the_gate_refuses_the_ai_engine(s
                                                                               quiet_queue,
                                                                               monkeypatch):
     from app.config import settings
+    monkeypatch.setattr(settings.translator, "runtime_v2", False)
     monkeypatch.setattr(settings.translator, "translator_type", "openrouter")
     monkeypatch.setattr(settings.translator, "openrouter_api_key", "sk-or-configured")
     monkeypatch.setattr(settings.translator, "openrouter_encryption_key", "not-hex")

@@ -780,18 +780,18 @@ export default function Discover() {
               {state.browsing.recentContext && (
                 <Stack gap="xs" mb="md" aria-label="Selected recent episode">
                   <Text size="sm">
-                    {state.browsing.recentContext.item.show_title} · S
+                    {state.browsing.recentContext.item.show_title}, S
                     {state.browsing.recentContext.item.season} E
                     {state.browsing.recentContext.item.episode}:{" "}
-                    {state.browsing.recentContext.item.title} · Original air
+                    {state.browsing.recentContext.item.title}, Original air
                     date:{" "}
                     <time
                       className={styles.dateValue}
                       dateTime={state.browsing.recentContext.item.air_date}
                     >
                       {state.browsing.recentContext.item.air_date}
-                    </time>{" "}
-                    · TMDB season record
+                    </time>
+                    , TMDB season record
                   </Text>
                   {recentMismatch && draft.episodeIdentity && (
                     <Alert color="yellow">
@@ -1232,12 +1232,12 @@ export default function Discover() {
                         language.code2 === snapshot.context.language ||
                         language.code3 === snapshot.context.language,
                     )?.name ?? snapshot.context.language}
-                    {` · ${snapshot.results.length} subtitle ${snapshot.results.length === 1 ? "result" : "results"}`}
+                    {`, ${snapshot.results.length} subtitle ${snapshot.results.length === 1 ? "result" : "results"}`}
                     {snapshot.context.mode === "release"
-                      ? " · Unverified release query"
+                      ? ", Unverified release query"
                       : ""}
                     {snapshot.cache_status === "cached"
-                      ? " · Cached search"
+                      ? ", Cached search"
                       : ""}
                   </Text>
                   <Text className={styles.visuallyHidden}>
@@ -1253,8 +1253,8 @@ export default function Discover() {
                       {snapshot.context.episode_identity.episode}:{" "}
                       {snapshot.context.episode_identity.title}
                       {snapshot.context.episode_identity.air_date
-                        ? ` · Original air date: ${snapshot.context.episode_identity.air_date}`
-                        : " · Original air date unavailable"}
+                        ? `, Original air date: ${snapshot.context.episode_identity.air_date}`
+                        : ", Original air date unavailable"}
                     </Text>
                   )}
                   {snapshot.context.media_type === "episode" && (

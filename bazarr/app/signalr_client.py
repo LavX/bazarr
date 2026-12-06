@@ -43,6 +43,13 @@ last_episode_event_data = {}
 last_movie_event_data = {}
 
 
+def _release_database_session(context):
+    try:
+        database.remove()
+    except Exception:
+        logging.exception("BAZARR failed to release database session after %s", context)
+
+
 def _enabled_instances(kind):
     """Enabled instances of a kind, or [] if the registry can't be read yet."""
     try:
@@ -251,6 +258,8 @@ class _SignalrClientLifecycle:
                 _stop_connection_quietly(connection)
                 if not self._keep_retrying(generation):
                     break
+                if self.arr_instance_id is not None:
+                    _release_database_session(f"{self.arr_name} SignalR connect retry")
                 time.sleep(5)
                 continue
             if _signalr_connection_active(connection):
@@ -297,33 +306,38 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
         return _instance_sonarr_signalr_core_support_state(self.arr_instance_id)
 
     def start(self):
-        generation = self._begin_generation()
-        supports_signalr, sonarr_version = self._support_state()
-        if supports_signalr is None:
-            logging.warning(
-                'BAZARR cannot confirm Sonarr version yet. '
-                'Retrying before starting the Sonarr SignalR feed.'
-            )
-        while supports_signalr is None:
-            if not self._keep_retrying(generation):
-                return
-            time.sleep(5)
+        try:
+            generation = self._begin_generation()
             supports_signalr, sonarr_version = self._support_state()
+            if supports_signalr is None:
+                logging.warning(
+                    'BAZARR cannot confirm Sonarr version yet. '
+                    'Retrying before starting the Sonarr SignalR feed.'
+                )
+            while supports_signalr is None:
+                if not self._keep_retrying(generation):
+                    return
+                if self.arr_instance_id is not None:
+                    _release_database_session("Sonarr SignalR version probe")
+                time.sleep(5)
+                supports_signalr, sonarr_version = self._support_state()
 
-        if not supports_signalr:
-            logging.warning(
-                'BAZARR requires Sonarr v4 or newer for the SignalR feed. '
-                'Current Sonarr version is %s, Sonarr live updates are disabled.',
-                sonarr_version,
-            )
-            self.connected = False
-            event_stream(type='badges')
-            return
+            if not supports_signalr:
+                logging.warning(
+                    'BAZARR requires Sonarr v4 or newer for the SignalR feed. '
+                    'Current Sonarr version is %s, Sonarr live updates are disabled.',
+                    sonarr_version,
+                )
+                self.connected = False
+                event_stream(type='badges')
+                return
 
-        connection = self._configure_if_current(generation)
-        if connection is None:
-            return
-        self._connect(generation, connection)
+            connection = self._configure_if_current(generation)
+            if connection is None:
+                return
+            self._connect(generation, connection)
+        finally:
+            _release_database_session("Sonarr SignalR start")
 
     def restart(self):
         if self.connection:
@@ -420,11 +434,14 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
         self._feed_lost = False
 
     def start(self):
-        generation = self._begin_generation()
-        connection = self._configure_if_current(generation)
-        if connection is None:
-            return
-        self._connect(generation, connection)
+        try:
+            generation = self._begin_generation()
+            connection = self._configure_if_current(generation)
+            if connection is None:
+                return
+            self._connect(generation, connection)
+        finally:
+            _release_database_session("Radarr SignalR start")
 
     def restart(self):
         if self.connection:
@@ -691,7 +708,10 @@ def consume_queue(queue):
         except (KeyboardInterrupt, SystemExit):
             break
         else:
-            dispatcher(data)
+            try:
+                dispatcher(data)
+            finally:
+                _release_database_session("SignalR event")
         sleep(0.1)
 
 

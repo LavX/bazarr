@@ -158,7 +158,7 @@ export default function LibraryActivity() {
                     <span>
                       S{String(item.season).padStart(2, "0")}E
                       {String(item.episode).padStart(2, "0")}
-                      {item.episode_title ? ` · ${item.episode_title}` : ""}
+                      {item.episode_title ? `, ${item.episode_title}` : ""}
                     </span>
                   )}
                   <span className={styles.libraryLanguage}>

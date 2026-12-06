@@ -967,7 +967,7 @@ def test_a_supplier_that_is_switched_off_is_still_recorded_as_the_supplier(tmp_p
 def test_a_supplier_whose_kind_is_not_defined_does_not_count_as_running(tmp_path, monkeypatch, service_kind):
     from plugin_platform_helpers import service_manifest
 
-    undefined = service_manifest("ghost", "1.0.0", kind="translator", kind_api="bazarr.translator.v1",
+    undefined = service_manifest("ghost", "1.0.0", kind="future_kind", kind_api="bazarr.future_kind.v1",
                                  provides=[PARENT_CAPABILITY])
     user = _manifest("user", requires=[PARENT_CAPABILITY])
 
@@ -1285,7 +1285,7 @@ def test_an_alternative_of_a_kind_this_bazarr_does_not_define_is_not_counted(tmp
     from provider_hub.state import load_state
 
     first = _manifest("first", provides=["translit.v1"])
-    ghost = service_manifest("ghost", "1.0.0", kind="translator", kind_api="bazarr.translator.v1",
+    ghost = service_manifest("ghost", "1.0.0", kind="future_kind", kind_api="bazarr.future_kind.v1",
                              provides=["translit.v1"])
     dropped = _manifest("first", "2.0.0")
     user = _manifest("user", requires=["translit.v1"])

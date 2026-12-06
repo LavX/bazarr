@@ -839,7 +839,11 @@ describe("Translation page", () => {
         second,
         engine({
           connections: [
-            connection(1, { awaiting_secrets: true, usable: false }),
+            connection(1, {
+              awaiting_secrets: true,
+              usable: false,
+              secrets: { api_key: { configured: true, stale: true } },
+            }),
             connection(2),
           ],
         }),
@@ -869,6 +873,17 @@ describe("Translation page", () => {
   const withBackEnds = (...connections: TranslationConnection[]) => {
     state = { ...state, instances: [second, engine({ connections })] };
   };
+
+  it("asks for a missing key without claiming the back end changed address", async () => {
+    withBackEnds(connection(1, { awaiting_secrets: true, usable: false }));
+    await showPage();
+    expect(
+      within(row("OpenAI compatible, model-1")).getByText("Needs a key"),
+    ).toBeVisible();
+    const editor = await openEditor("OpenAI compatible, model-1");
+    expect(within(editor).getByText("Enter a key")).toBeVisible();
+    expect(screen.queryByText(/address changed/)).toBeNull();
+  });
 
   it("marks a back end an update turned off, and says above the list what to do", async () => {
     withBackEnds(connection(1), heldBackEnd(2));
@@ -2078,6 +2093,8 @@ describe("Translation page, defaults and activity", () => {
             status: "failed",
             error_class: "content_error",
             error_detail: "The model returned 211 lines for 214.",
+            input_tokens: 5495,
+            output_tokens: 0,
           }),
         ].filter((item) => !status || item.status === status);
         return HttpResponse.json({ data: rows, total: rows.length });
@@ -2100,6 +2117,7 @@ describe("Translation page, defaults and activity", () => {
     expect(flow).toHaveAttribute("aria-expanded", "false");
     expect(flow).not.toHaveAttribute("aria-controls");
     await user.click(flow);
+    expect(within(history).getByText(/for 5,495 tokens$/)).toBeVisible();
     expect(
       await screen.findByText(
         "The model returned 211 lines for 214. (content_error)",

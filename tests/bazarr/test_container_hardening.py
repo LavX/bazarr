@@ -65,8 +65,8 @@ def _installer_compose():
     body = re.search(r'^generate_compose\(\) \{.*?^\}', script, re.S | re.M)
     assert body, 'generate_compose() is gone from install.sh, or no longer starts at column 0'
 
-    # bazarr_port, movies, tv, translator, translator_port, flaresolverr
-    program = body.group(0) + '\ngenerate_compose 6767 /srv/movies /srv/tv n 8765 y\n'
+    # bazarr_port, movies, tv, flaresolverr
+    program = body.group(0) + '\ngenerate_compose 6767 /srv/movies /srv/tv y\n'
     result = subprocess.run(['bash', '-c', program], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, f'generate_compose failed: {result.stderr}'
     return yaml.safe_load(result.stdout)

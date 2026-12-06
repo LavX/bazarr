@@ -378,6 +378,17 @@ class TranslatorSettingsService:
         declared = {item["key"] for item in fields}
         return [dict(item) for item in HOST_FIELDS if item["key"] not in declared] + [dict(item) for item in fields]
 
+    @staticmethod
+    def _retained_secrets(plugin_id: str, backend_type: str | None = None) -> frozenset[str]:
+        from provider_hub.service import retained_settings_manifest
+        from .destinations import schema_for_backend, schema_for_engine
+
+        manifest = retained_settings_manifest(plugin_id)
+        if manifest is None:
+            return frozenset()
+        schema = schema_for_engine(manifest) if backend_type is None else schema_for_backend(manifest, backend_type)
+        return schema.secret_fields
+
     def _serving_plugin(self, instance, connection=None) -> InstalledPlugin | None:
         plugin_id = (connection.plugin_id if connection is not None and connection.plugin_id else instance.plugin_id)
         return self._plugin(plugin_id)
@@ -449,6 +460,11 @@ class TranslatorSettingsService:
         }
         if isinstance(description, str) and description.strip():
             view["description"] = description.strip()[:300]
+        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID and self._legacy:
+            from . import cached_install, runtime_v2_flag
+
+            if runtime_v2_flag() and (install := cached_install.view(store, instance)) is not None:
+                view["legacy_install"] = install
         return view
 
     @staticmethod
@@ -504,11 +520,13 @@ class TranslatorSettingsService:
 
     def _secret_view(self, owner, fields, destinations) -> dict[str, dict[str, Any]]:
         """What may be said about each stored secret: that it is set, stale, and a hint. Never a value."""
-        summary = self._store.secret_summary(owner, destinations)
+        secret_fields = DestinationSchema(fields=tuple(fields)).secret_fields
+        summary = self._store.secret_summary(owner, destinations, fields=secret_fields)
         lists = {item["key"] for item in fields if item.get("type") in ("key_list", "list")}
-        # frozenset() is covered by every binding, so this reads every secret this owner holds. The values
-        # are counted here and dropped; only the count leaves.
-        held = self._store.secrets_for_request(owner, frozenset()) if lists & set(summary) else {}
+        # An empty destination set is covered by every binding. This reads only the active fields, then
+        # counts the entries without including their values in the view.
+        held = (self._store.secrets_for_request(owner, frozenset(), fields=secret_fields)
+                if lists & set(summary) else {})
         view = {}
         for name, entry in summary.items():
             entry = dict(entry)
@@ -526,6 +544,9 @@ class TranslatorSettingsService:
     # ------------------------------------------------------------ pointers
     def set_pointers(self, payload: Mapping[str, Any]) -> list[dict[str, Any]]:
         """Change the engine, the fallback or both. Both are checked before either is saved."""
+        from . import runtime_v2_flag
+        from .legacy_migration import settle_legacy_selection
+
         proposed: dict[str, Any] = {}
         for key, name in (("engine", "engine"), ("fallback_engine", "fallback")):
             if key in payload:
@@ -534,7 +555,10 @@ class TranslatorSettingsService:
                     raise ServiceError(f"{key} must be an engine instance id or null")
                 proposed[name] = value
         try:
-            change = self._store.set_pointer_pair(**proposed)
+            with self._store._pointer_cycle():
+                change = self._store.set_pointer_pair(**proposed)
+                if proposed and runtime_v2_flag():
+                    settle_legacy_selection(self._store)
         except TranslatorStoreError as error:
             raise ServiceError(str(error)) from error
         return [self._notice(item) for item in change.notices]
@@ -614,7 +638,7 @@ class TranslatorSettingsService:
             return
         schema = self._engine_schema(plugin)
         owner = (INSTANCE, instance.id)
-        stored = frozenset(self._store.secret_summary(owner, frozenset()))
+        stored = frozenset(self._store.secret_summary(owner, frozenset(), fields=schema.secret_fields))
         self._validate(schema, self._merged(self._store.settings_of(instance), {}, schema), stored, plugin.plugin_id,
                        "engine", "", contents=self._store.secret_contents(owner, schema.fields))
 
@@ -623,7 +647,7 @@ class TranslatorSettingsService:
         schema = self._engine_schema(plugin)
         owner = (INSTANCE, instance.id)
         before = self._store.settings_of(instance)
-        stored = frozenset(self._store.secret_summary(owner, frozenset())) - frozenset(clear)
+        stored = frozenset(self._store.secret_summary(owner, frozenset(), fields=schema.secret_fields)) - frozenset(clear)
         self._check_clear(clear, schema)
         # Every save is checked, one that only clears a secret included: the stored settings, with the values
         # sent laid over them and the secrets that remain after the clear, must still satisfy the manifest.
@@ -636,6 +660,7 @@ class TranslatorSettingsService:
         self._require_consent(schema, before, after, payload, new_owner=False)
         parsed = self._parsed(plugin)
         self._make_key_durable(validated)  # before the lock and the transaction, never inside them
+        retained_secrets = self._retained_secrets(plugin.plugin_id)
 
         def commit() -> None:
             # The revision claim, the settings and every secret write or clear commit together. A save that only
@@ -646,11 +671,11 @@ class TranslatorSettingsService:
                     self._store.save_instance_settings(
                         instance.id, after, schema=schema,
                         settings_version=parsed.settings_version if parsed else None,
-                        plugin_version=plugin.version, expected_revision=expected)
+                        plugin_version=plugin.version, expected_revision=expected, retained_secrets=retained_secrets)
                 except StoreStale as error:
                     raise StaleRevisionError("The engine settings changed since they were loaded.",
                                              revision=error.revision) from error
-                self._write_secrets(owner, validated, clear, effective_destinations(schema, after))
+                self._write_secrets(owner, validated, clear, effective_destinations(schema, after), schema.secret_fields)
 
         return commit
 
@@ -734,6 +759,28 @@ class TranslatorSettingsService:
             return undo
 
     # -------------------------------------------------------- connections
+    def request_legacy_install(self, connection_id: int, payload: Mapping[str, Any], *, decline: bool = False):
+        """Schedule a reviewed release for the next boot, or withdraw a pending install."""
+        from provider_hub.service import ProviderHubConsentError, ProviderHubInstallError
+        from .cached_install import request_install
+
+        allowed = {"expected_revision"} if decline else {"expected_revision", "consent"}
+        if payload.keys() - allowed:
+            raise ServiceError("Installing the translator uses the saved back end settings.")
+        digest = None if decline else payload.get("consent")
+        if not decline and (not isinstance(digest, str) or not digest):
+            raise ConsentRequiredError("Review the plugin permissions before installing it.")
+        expected = self._expected(payload, required=True)
+        row = self._connection(connection_id)
+        if row.revision != expected:
+            raise StaleRevisionError("The back end changed since it was loaded.", revision=row.revision)
+        try:
+            request_install(self._store, row, self._instance(row.instance_id), digest)
+        except ProviderHubConsentError as error:
+            raise ConsentRequiredError(str(error)) from error
+        except ProviderHubInstallError as error:
+            raise PluginUnavailableError(str(error)) from error
+
     def create_connection(self, instance_id: int, payload: Mapping[str, Any]) -> dict[str, Any]:
         instance = self._instance(instance_id)
         if legacy_engines.legacy_engine_for(instance.plugin_id) is not None:
@@ -766,7 +813,7 @@ class TranslatorSettingsService:
                 price_input_per_million=host[PRICE_KEYS[0]], price_output_per_million=host[PRICE_KEYS[1]],
                 enabled=self._flag(payload, "enabled", True))
             self._write_secrets((CONNECTION, row.id), validated, [],
-                                effective_destinations(schema, validated.settings))
+                                effective_destinations(schema, validated.settings), schema.secret_fields)
         return {"connection": self.connection_view(instance, self._store.get_connection(row.id)), "notices": []}
 
     def update_connection(self, connection_id: int, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -790,7 +837,7 @@ class TranslatorSettingsService:
             return {"connection": self.connection_view(instance, connection), "notices": []}
         owner = (CONNECTION, connection_id)
         before = self._store.settings_of(connection)
-        stored = frozenset(self._store.secret_summary(owner, frozenset())) - frozenset(clear)
+        stored = frozenset(self._store.secret_summary(owner, frozenset(), fields=schema.secret_fields)) - frozenset(clear)
         self._check_clear(clear, schema)
         # Every save that changes what the connection holds, or turns it on, is checked, a clear-only one
         # included: the stored settings, the values sent and the secrets that remain must satisfy the manifest.
@@ -810,17 +857,43 @@ class TranslatorSettingsService:
         self._require_consent(schema, before, after, payload, new_owner=False)
         parsed = self._parsed(plugin)
         self._make_key_durable(validated)
+        retained_secrets = self._retained_secrets(plugin.plugin_id, connection.backend_type)
+        retired = False
+        pending = None
         with self._store.transaction():
+            if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
+                from . import runtime_v2_flag
+                from .legacy_migration import pending_secret_field, record_legacy_connection_edit
+
+                if runtime_v2_flag():
+                    pending = pending_secret_field(self._store, connection)
+                changed_fields = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+                if host[MODEL_KEY] != connection.model:
+                    changed_fields.add(MODEL_KEY)
+                destinations = effective_destinations(schema, after)
+                held = (self._store.secrets_for_request(owner, destinations, fields=schema.secret_fields)
+                        if validated.secrets else {})
+                changed_secrets = set(clear) | {
+                    name for name, value in validated.secrets.items() if _json_secret(value) != held.get(name)
+                }
+                retired = record_legacy_connection_edit(self._store, connection, changed_fields, changed_secrets)
             try:
                 self._store.update_connection(
                     connection_id, schema=schema, model=host[MODEL_KEY], settings=after,
                     settings_version=parsed.settings_version if parsed else None, plugin_version=plugin.version,
                     price_input_per_million=host[PRICE_KEYS[0]], price_output_per_million=host[PRICE_KEYS[1]],
-                    enabled=enabled, expected_revision=expected)
+                    enabled=enabled, expected_revision=expected, retained_secrets=retained_secrets)
             except StoreStale as error:
                 raise StaleRevisionError("The back end changed since it was loaded.",
                                          revision=error.revision) from error
-            self._write_secrets(owner, validated, clear, effective_destinations(schema, after))
+            self._write_secrets(owner, validated, clear, effective_destinations(schema, after), schema.secret_fields)
+            if pending is not None and pending not in clear and pending not in validated.secrets:
+                # Writes to other secret fields also recompute the generic stale-secret flag.
+                connection.awaiting_secrets = 1
+        if retired:
+            from .legacy_migration import cleanup_legacy_credentials
+
+            cleanup_legacy_credentials(self._store)
         return {"connection": self.connection_view(instance, self._connection(connection_id)), "notices": []}
 
     def delete_connection(self, connection_id: int, expected_revision: Any = None) -> None:
@@ -829,11 +902,17 @@ class TranslatorSettingsService:
         expected = self._expected({"expected_revision": self._revision_arg(expected_revision)}, required=True)
         if connection.revision != expected:
             raise StaleRevisionError("The back end changed since it was loaded.", revision=connection.revision)
+        instance = self._instance(connection.instance_id)
+        legacy_owner = (connection.id, connection.created_at.isoformat(), connection.instance_id,
+                        connection.backend_type)
         try:
             self._store.delete_connection(connection_id, expected_revision=expected)
         except StoreStale as error:
             raise StaleRevisionError("The back end changed since it was loaded.",
                                      revision=error.revision) from error
+        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
+            from .legacy_migration import retire_legacy_credentials
+            retire_legacy_credentials(self._store, connection=legacy_owner)
 
     @staticmethod
     def _revision_arg(value: Any) -> Any:
@@ -862,7 +941,29 @@ class TranslatorSettingsService:
     # ------------------------------------------------------------ options
     def options(self, instance_id: int, backend_type: str, field_key: str,
                 draft: Mapping[str, Any], *, plugin: InstalledPlugin | None = None) -> dict[str, Any]:
-        """The live choices of an ``options`` field, or ``available: false`` so the page offers free text.
+        """The live choices of an ``options`` field, or ``available: false`` so the page offers free text."""
+        choices = self._option_choices(instance_id, backend_type, field_key, draft, plugin=plugin)
+        items = []
+        for choice in choices or ():
+            if not isinstance(choice, Mapping):
+                continue
+            model_id = choice.get("id", choice.get("value"))
+            if not isinstance(model_id, str) or not model_id.strip():
+                continue
+            # SDK choices use value/label, while the editor reads id/name.
+            name = choice.get("name", choice.get("label"))
+            item = {key: value for key, value in choice.items() if key not in {"value", "label", "name"}}
+            item["id"] = model_id
+            if isinstance(name, str) and name.strip():
+                item["name"] = name
+            items.append(item)
+        if items:
+            return {"available": True, "items": items, "reason": ""}
+        return {"available": False, "items": [], "reason": "The model list could not be fetched."}
+
+    def _option_choices(self, instance_id: int, backend_type: str, field_key: str,
+                        draft: Mapping[str, Any], *, plugin: InstalledPlugin | None = None) -> list[Any] | None:
+        """Fetch a model list. An empty list still answers a connection test.
 
         The request is checked against the manifest before a source sees it: the back-end type and the
         field must exist, and only declared, non-secret draft values pass. The contract for a source
@@ -872,9 +973,8 @@ class TranslatorSettingsService:
         instance = self._instance(instance_id)
         plugin = plugin or self._plugin(instance.plugin_id)  # a connection served by an extension names its own
         display = self._display_schema(plugin)
-        unavailable = {"available": False, "items": [], "reason": "The model list could not be fetched."}
         if display is None:
-            return unavailable
+            return None
         if backend_type:
             definition = display["backend_types"].get(backend_type)
             if definition is None:
@@ -897,9 +997,8 @@ class TranslatorSettingsService:
             raise InvalidValuesError("The values are not valid.", field_errors=errors)
         source = self._options_source
         answer = source(instance_id, backend_type, field_key, clean) if source is not None else None
-        if not answer or not isinstance(answer.get("items"), list):
-            return unavailable
-        return {"available": True, "items": answer["items"], "reason": ""}
+        choices = answer.get("items") if answer else None
+        return choices if isinstance(choices, list) else None
 
     # --------------------------------------------------------------- test
     def test_connection(self, connection_id: int, payload: Any = None) -> dict[str, Any]:
@@ -937,11 +1036,11 @@ class TranslatorSettingsService:
         if any(item.startswith("invalid:") for item in destinations):
             return self._test_result(False, "The saved address is not a valid web address. Open this back end, "
                                             "correct the address and save it.", outcome=REFUSED)
-        summary = self._store.secret_summary(owner, destinations)
+        summary = self._store.secret_summary(owner, destinations, fields=schema.secret_fields)
         if connection.awaiting_secrets or any(entry.get("stale") for entry in summary.values()):
             return self._test_result(False, "The address changed after the key was saved, so the saved key is not "
                                             "sent to the new one. Enter the key again and save.", outcome=REFUSED)
-        secrets = self._store.secrets_for_request(owner, destinations)
+        secrets = self._store.secrets_for_request(owner, destinations, fields=schema.secret_fields)
         engine_values = dict(self._store.settings_of(instance))
         engine_refusal, engine_secrets = self._engine_secrets(instance, engine_values)
         if engine_refusal:
@@ -1025,11 +1124,11 @@ class TranslatorSettingsService:
         draft = {**values, **({MODEL_KEY: connection.model} if connection.model else {})}
         started = time.monotonic()
         try:
-            answer = self.options(instance.id, connection.backend_type, listing, draft, plugin=plugin)
+            choices = self._option_choices(instance.id, connection.backend_type, listing, draft, plugin=plugin)
         except InvalidValuesError:
             return self._test_result(False, "The saved settings no longer fit this version of the plugin. Open "
                                             "this back end and save it again.", outcome=REFUSED)
-        if answer.get("available") is True:
+        if choices is not None:
             return self._test_result(True, "", started)
         return self._test_result(False, self._unanswered(where))
 
@@ -1039,18 +1138,15 @@ class TranslatorSettingsService:
         The same rule a translation keeps: a key entered for other addresses is never sent to these.
         """
         owner = (INSTANCE, instance.id)
-        if not self._store.secrets_for_request(owner, frozenset()):
+        schema = self._engine_schema(self._plugin(instance.plugin_id))
+        if not self._store.secrets_for_request(owner, frozenset(), fields=schema.secret_fields):
             return "", {}
-        parsed = self._parsed(self._plugin(instance.plugin_id))
-        if parsed is None:
-            return "", {}
-        destinations = effective_destinations(DestinationSchema(fields=parsed.settings_fields,
-                                                                endpoints=parsed.endpoints), engine_values)
-        if (instance.awaiting_secrets or self._store.has_stale_secrets(owner, destinations)
+        destinations = effective_destinations(schema, engine_values)
+        if (instance.awaiting_secrets or self._store.has_stale_secrets(owner, destinations, fields=schema.secret_fields)
                 or any(item.startswith("invalid:") for item in destinations)):
             return ("The address of the engine changed after its key was saved, so the saved key is not sent to "
                     "the new one. Enter the key again and save."), {}
-        return "", dict(self._store.secrets_for_request(owner, destinations))
+        return "", dict(self._store.secrets_for_request(owner, destinations, fields=schema.secret_fields))
 
     def _paid_test(self, connection, instance, values, destinations, secrets, held, where,
                    claim: _Claim, engine_values: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -1125,7 +1221,8 @@ class TranslatorSettingsService:
         # A probe that says the request never left Bazarr+ (too many other tests running, one that would not
         # start) is not a verdict on the back end: the same test may go through in a moment.
         return self._test_result(False, self._said(answer.get("message"), held) or self._unanswered(where),
-                                 outcome=NOT_READY if answer.get("sent") is False else FAILED)
+                                 outcome=(REFUSED if answer.get("cost_refused") is True else
+                                          NOT_READY if answer.get("sent") is False else FAILED))
 
     def _run_probe(self, request: ProbeRequest, claim: _Claim) -> Mapping[str, Any]:
         """Call the probe, and stop waiting for it a little after the time it was given.
@@ -1163,16 +1260,19 @@ class TranslatorSettingsService:
                      limits: "CostLimits") -> None:
         """Replace the test's worst-case charge with what it used, when that is known.
 
-        The provider may bill a request whose answer never arrived, so a call that failed, raised or reported
-        no usage keeps its worst-case charge. It is settled at nothing only when the probe says the request
-        never left (``sent`` is false), which is the one definite free result besides reported usage.
+        The provider may bill a request whose answer never arrived, so a call with unknown usage keeps its
+        worst-case charge. A request the probe confirms never left (``sent`` is false) settles at nothing.
         """
         from .usage import UsageError, worst_case_micros
 
         prices = (_price(connection.price_input_per_million), _price(connection.price_output_per_million))
         used_in, used_out = answer.get("input_tokens"), answer.get("output_tokens")
+        tokens, measured = answer.get("tokens"), answer.get("actual_micros")
         if all(isinstance(item, int) and not isinstance(item, bool) and item >= 0 for item in (used_in, used_out)):
             actual = worst_case_micros(used_in, used_out, *prices)
+        elif type(tokens) is int and tokens >= 0 and type(measured) is int and measured >= 0:
+            # The SDK reports combined tokens and the actual cost, as it does for translation attempts.
+            used_in, used_out, actual = tokens, 0, measured
         elif answer.get("sent") is False:
             used_in = used_out = actual = 0
         else:
@@ -1404,14 +1504,14 @@ class TranslatorSettingsService:
         except ValueError:
             raise ServiceError("The encryption key could not be saved, so no secret was stored. Try again.") from None
 
-    def _write_secrets(self, owner, validated: ValidatedValues, clear: list[str], destinations) -> None:
+    def _write_secrets(self, owner, validated: ValidatedValues, clear: list[str], destinations, fields) -> None:
         for name in clear:
             # Clear, then type: a secret sent in the same request replaces the stored one instead of being dropped.
             if name not in validated.secrets:
-                self._store.clear_secret(owner, name, destinations=destinations)
+                self._store.clear_secret(owner, name, destinations=destinations, fields=fields)
         for name, value in validated.secrets.items():
             try:
-                self._store.set_secret(owner, name, _json_secret(value), destinations=destinations)
+                self._store.set_secret(owner, name, _json_secret(value), destinations=destinations, fields=fields)
             except TranslatorStoreError as error:
                 raise InvalidValuesError(str(error), field_errors={name: str(error)}) from error
 

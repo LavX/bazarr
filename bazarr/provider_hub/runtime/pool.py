@@ -237,6 +237,7 @@ import stat
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
@@ -2272,7 +2273,8 @@ class WorkerPool:
     # ---------------------------------------------------------------- requests
 
     def submit(self, key: str, op: str, params=None, *, timeout=None, max_result_bytes=None,
-               secrets=None, on_progress=None, context=None) -> PoolRequest:
+               secrets=None, on_progress=None, context=None,
+               before_send: Callable[[], None] | None = None) -> PoolRequest:
         """Send a request to the worker for ``key``, starting it if needed.
 
         ``secrets`` travel in the request frame only; they are never stored in
@@ -2284,22 +2286,18 @@ class WorkerPool:
         see for this request (a job record, say). It is attached before the
         worker can issue a call, so the very first call already carries it as
         ``PoolHostCall.context``. It is dropped when the request finishes.
+
+        ``before_send`` may refuse a request after worker admission. It runs
+        without the pool lock, immediately before the request is submitted.
         """
         self._check_request(timeout, secrets)
         last_error: BaseException | None = None
         for _attempt in range(3):
             entry, slot = self._lease(key)
             try:
-                self._preflight_running(entry, slot)
-                self._sample(slot)
-                problem = self._memory_problem(slot, slot.definition.memory_limit())
-                if problem is not None:
-                    # Over its limit, or too big to measure, before it has been given
-                    # anything: end it and send nothing.
-                    self._kill_current(entry, slot, problem, requested=True)
-                    refused = WorkerKilled(problem[1], code=problem[0])
-                    refused.before_send = True
-                    raise refused
+                self._preflight_request(entry, slot)
+                if before_send is not None:
+                    before_send()
                 handle = slot.session.submit(
                     op, params, timeout=timeout, max_result_bytes=max_result_bytes,
                     secrets=secrets, on_progress=on_progress)
@@ -2352,6 +2350,24 @@ class WorkerPool:
     def run(self, key: str, op: str, params=None, *, timeout=None, **kwargs) -> RequestResult:
         """Submit and wait. ``timeout`` is the deadline for the whole request."""
         return self.submit(key, op, params, timeout=timeout, **kwargs).wait()
+
+    @contextmanager
+    def borrow(self, key: str):
+        """Keep a slot busy for one synchronous operation on its runtime."""
+        entry, slot = self._lease(key)
+        error = None
+        try:
+            self._preflight_request(entry, slot)
+            yield slot.session
+        except BaseException as caught:
+            error = caught
+            raise
+        finally:
+            with self._cond:
+                slot.last_used = self._clock()
+                slot.pending -= 1
+                self._cond.notify_all()
+            self._after_request(entry, slot, error)
 
     def warm(self, key: str) -> None:
         """Start the worker without sending anything."""
@@ -3332,6 +3348,16 @@ class WorkerPool:
             # only refuses work (the guard stops the heaviest /dev/shm user on its own).
             self._kill_current(entry, slot, problem, requested=True)
         raise PoolUnavailable(problem[1], code=problem[0])
+
+    def _preflight_request(self, entry, slot):
+        self._preflight_running(entry, slot)
+        self._sample(slot)
+        problem = self._memory_problem(slot, slot.definition.memory_limit())
+        if problem is not None:
+            self._kill_current(entry, slot, problem, requested=True)
+            refused = WorkerKilled(problem[1], code=problem[0])
+            refused.before_send = True
+            raise refused
 
     def _kill_current(self, entry, slot, problem, requested=False):
         with self._cond:

@@ -460,6 +460,7 @@ jobs:
             tests/bazarr/test_arr_local_id_cutover_migration.py \
             tests/bazarr/test_activity_registry.py \
             tests/bazarr/test_jobs_queue_progress.py \
+            tests/bazarr/test_jobs_queue_session_cleanup.py \
             tests/bazarr/test_jobs_concurrency_limit.py \
             tests/bazarr/test_processing_sync_substep.py \
             tests/bazarr/test_mass_download_path_mapping.py \
@@ -627,6 +628,7 @@ jobs:
             tests/bazarr/test_translator_model_migration.py \
             tests/bazarr/test_gemini_model_migration.py \
             tests/bazarr/test_provider_hub_floor.py \
+            tests/bazarr/test_provider_hub_seeded_startup.py \
             tests/bazarr/test_provider_hub_install_serialization.py \
             tests/bazarr/test_provider_hub_language_fallback.py \
             tests/bazarr/test_provider_hub_release_scoring.py \
@@ -661,6 +663,7 @@ jobs:
             tests/bazarr/test_translator_sidecar_errors.py \
             tests/bazarr/test_upgrade_embedded_history.py \
             tests/bazarr/test_upgrade_subtitle_toggles.py \
+            tests/test_save_hi_metadata.py \
             tests/subliminal_patch/test_animetosho.py \
             tests/subliminal_patch/test_core.py \
             tests/subliminal_patch/test_prioritized_satisfaction.py \
@@ -918,6 +921,7 @@ jobs:
             tests/bazarr/test_plugin_front.py \
             tests/bazarr/test_plugin_front_runtime.py \
             tests/bazarr/test_service_leases.py \
+            tests/bazarr/test_managed_oci_services.py \
             tests/bazarr/test_plugin_sandbox_sweep.py \
             tests/bazarr/test_provider_hub_ai_events.py \
             tests/bazarr/test_ai_translated_history.py \
@@ -975,6 +979,9 @@ jobs:
             tests/bazarr/test_ai_translated_history_migration.py \
             tests/bazarr/test_media_server_external_url_migration.py \
             tests/bazarr/test_translator_runtime_migration.py \
+            tests/bazarr/test_translator_legacy_migration.py \
+            tests/bazarr/test_translator_cached_install.py \
+            tests/bazarr/test_translator_legacy_drain.py \
             tests/bazarr/test_episode_forced_search_migration.py \
             tests/bazarr/test_episode_forced_search_api.py \
             tests/bazarr/test_provider_hub_state_pg.py \
@@ -1019,6 +1026,7 @@ jobs:
             tests/bazarr/test_sportarr_release_mismatch.py \
             tests/bazarr/test_sportarr_manual_toolbox.py \
             tests/bazarr/test_history_blacklist_scope.py \
+            tests/bazarr/test_catalog_blacklist_upgrade.py \
             tests/bazarr/test_history_metrics_postgres.py \
             tests/bazarr/test_movies_history_scoping.py \
             tests/bazarr/test_list_subtitle_scores.py \
@@ -1030,9 +1038,21 @@ jobs:
             tests/bazarr/test_episode_subtitle_job_completion.py \
             tests/bazarr/test_parser_owner_threading.py \
             tests/bazarr/test_media_sources_schema.py \
+            tests/bazarr/test_media_sources_tools.py \
+            tests/bazarr/test_source_subtitle_ownership.py \
+            tests/bazarr/test_source_legacy_translation.py \
             tests/bazarr/test_media_sources_analysis.py \
+            tests/bazarr/test_media_sources_wanted.py \
+            tests/bazarr/test_media_sources_manual.py \
+            tests/bazarr/test_media_sources_upgrade.py \
+            tests/bazarr/test_media_sources_history.py \
+            tests/bazarr/test_media_sources_sports.py \
             tests/bazarr/test_media_sources_api.py \
+            tests/bazarr/test_media_server_item_pages.py \
+            tests/bazarr/test_media_server_sources.py \
+            tests/bazarr/test_media_source_search_eligibility.py \
             tests/bazarr/test_media_sources_no_change.py \
+            tests/bazarr/test_source_library_pages.py \
             tests/bazarr/test_postgres_driver_pin.py ; do
             echo "::group::$f"
             pytest "$f" -p no:cacheprovider -q

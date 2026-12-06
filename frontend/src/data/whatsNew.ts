@@ -5,10 +5,15 @@ import {
   faCompass,
   faDatabase,
   faDownload,
+  faFileExport,
   faFileZipper,
+  faFolderOpen,
   faGaugeHigh,
+  faLanguage,
   faLayerGroup,
   faListCheck,
+  faPlay,
+  faPlug,
   faScaleBalanced,
   faServer,
   faShieldHalved,
@@ -40,7 +45,7 @@ export interface WhatsNewSlide {
  * cutting a release. Kept as an explicit token so the wizard never has to parse the
  * fork's `version + YYMMDD` runtime string.
  */
-export const latestWhatsNewVersion = "2.7.2";
+export const latestWhatsNewVersion = "2.8.0";
 
 // v2.6.0 feature slides; v2.6.1 (a patch on the same line) leads with its
 // fix and keeps the whole Clockwork tour behind it.
@@ -95,6 +100,38 @@ const clockworkSlides: WhatsNewSlide[] = [
 ];
 
 export const whatsNew: Record<string, WhatsNewSlide[]> = {
+  "2.8.0": [
+    {
+      title: "Your video's own subtitles get the full toolbox",
+      body: "Extract embedded tracks to SRT, run Sync and cleanup tools, View, Edit, Download or Hide them. PGS and VobSub image tracks can also be converted to SRT locally with manual Tesseract OCR.",
+      icon: faFileExport,
+      cta: { label: "Open your movies", to: "/movies" },
+    },
+    {
+      title: "AI translation moves inside Bazarr+",
+      body: "Configure OpenRouter, OpenAI-compatible servers (OpenAI, LM Studio, Ollama), Gemini or Google Translate directly on the new Translation page with spending caps and live models. No sidecar container is needed.",
+      icon: faLanguage,
+      cta: { label: "Open Translation", to: "/translation" },
+    },
+    {
+      title: "Plugin Hub with consent and live updates",
+      body: "Install, update and roll back translator and service plugins without restarting Bazarr+. Every install or update shows its permissions, endpoints and caps for your approval first.",
+      icon: faPlug,
+      cta: { label: "Open Plugin Hub", to: "/plugin-hub" },
+    },
+    {
+      title: "Local folders, Jellyfin and Emby as Media Sources",
+      body: "Index local media folders or Jellyfin and Emby libraries directly for Movies, Series and Sports without Sonarr or Radarr. Everything shares Wanted, History, Upgrades and Subtitle Tools.",
+      icon: faFolderOpen,
+      cta: { label: "Open Connections", to: "/settings/connections" },
+    },
+    {
+      title: "Jump straight to Play on your media server",
+      body: "Launch any owned movie, episode, sports event or History row directly in Plex, Jellyfin, Emby or Silo. Set an optional Browser URL per server in Connections when your browser uses a different address.",
+      icon: faPlay,
+      cta: { label: "Open your series", to: "/series" },
+    },
+  ],
   // v2.7.2 (a patch on the Atlas line) stands alone: the patch's own
   // story is the tour.
   "2.7.2": [

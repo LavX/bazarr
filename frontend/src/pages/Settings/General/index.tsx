@@ -345,14 +345,13 @@ const SettingsGeneralView: FunctionComponent = () => {
       </Section>
       <Section header="Provider Hub">
         <Check
-          label="Auto-install catalog versions on startup"
+          label="Download missing catalog providers on startup"
           settingKey="settings-general-provider_hub_auto_install"
         ></Check>
         <Message>
-          When enabled, Bazarr replaces enabled built-in providers with their
-          official Provider Hub catalog versions at startup. Off by default.
-          Installing or replacing providers manually from the Provider Hub
-          Marketplace always works regardless of this setting.
+          Bazarr uses verified providers included with the application when
+          available. This setting lets it download official catalog versions for
+          remaining enabled providers on startup. Downloads are off by default.
         </Message>
         <Check
           label="Read the catalog from the GitHub Pages mirror when GitHub refuses"
@@ -377,6 +376,16 @@ const SettingsGeneralView: FunctionComponent = () => {
           download before Bazarr gives up. Plugins that declare a longer timeout
           (for example WhisperAI's transcription timeout) raise the deadline
           above this value. Default 120 seconds.
+        </Message>
+        <Number
+          label="Maximum resident subtitle provider workers"
+          settingKey="settings-general-provider_hub_max_resident_workers"
+          min={1}
+          step={1}
+        ></Number>
+        <Message>
+          When the limit is reached, the least recently used idle worker stops
+          to make room. Default 8 workers. Changes take effect after restart.
         </Message>
       </Section>
       <Section header="Proxy">

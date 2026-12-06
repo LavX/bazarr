@@ -2041,6 +2041,29 @@ def test_worker_eof_keeps_its_cause_until_the_request_consumes_it(monkeypatch, c
             client.request("search")
 
 
+def test_a_cancel_that_lands_while_the_worker_launches_leaves_no_process_running(monkeypatch):
+    from types import SimpleNamespace
+
+    from provider_hub import worker
+
+    client = worker.ProviderWorkerClient(["fake"], provider_id=PLUGIN)
+    process = SimpleNamespace(stdin=None, stdout=None, stderr=None, pid=8889)
+    killed = []
+
+    def spawn(env):
+        client.cancel()
+        return process
+
+    monkeypatch.setattr(client, "_spawn", spawn)
+    monkeypatch.setattr(client, "_kill_worker", lambda: None)
+    monkeypatch.setattr(client, "_kill_tree", lambda target, timeout: killed.append(target))
+
+    with pytest.raises(worker.WorkerCancelled):
+        client.start()
+    assert client.process is None
+    assert killed == [process]
+
+
 @pytest.mark.parametrize("cut_first", [False, True], ids=["failed-before-cut", "failed-during-cut"])
 @pytest.mark.parametrize("supervised", [False, True], ids=["direct", "launcher"])
 def test_the_host_reply_writer_preserves_the_cancellation_state_it_observed(monkeypatch, cut_first, supervised):

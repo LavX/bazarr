@@ -391,7 +391,6 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
     <Stack gap="md">
       <div className={styles.panelHeader}>
         <div>
-          <div className={styles.eyebrow}>Marketplace</div>
           <h2 className={styles.panelTitle}>Browse the catalog</h2>
           <p className={styles.panelDescription}>
             Browse and manage Provider Hub plugins from your configured catalog
@@ -500,7 +499,6 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
           {localCards.length > 0 && (
             <Stack gap="md">
               <div>
-                <div className={styles.eyebrow}>Local</div>
                 <h3 className={styles.panelTitle} style={{ fontSize: 18 }}>
                   Local / manually installed
                 </h3>

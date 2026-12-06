@@ -1,5 +1,6 @@
 # coding=utf-8
 
+from flask import request
 from flask_restx import Resource, Namespace, reqparse
 
 from app.announcements import get_all_announcements, mark_announcement_as_dismissed
@@ -32,4 +33,24 @@ class SystemAnnouncements(Resource):
         hashed_announcement = args.get('hash')
 
         mark_announcement_as_dismissed(hashed_announcement=hashed_announcement)
+        return '', 204
+
+
+@api_ns_system_announcements.route('system/announcements/legacy-translator-stopped')
+class LegacyTranslatorStopped(Resource):
+    @authenticate
+    def post(self):
+        """Confirm the old translator is stopped for good for the current notice."""
+        from app.config import settings
+
+        if getattr(settings.translator, "runtime_v2", False) is not True:
+            return '', 404
+        from subtitles.tools.translate.runtime.legacy_drain import confirm_stopped
+
+        notice = request.form.get("notice")
+        if not isinstance(notice, str) or len(notice) != 32:
+            return {"message": "The current translator notice is required."}, 400
+        if not confirm_stopped(notice):
+            return {"message": "The old translator may still be active or the notice may have changed. "
+                               "Check that the old translator is stopped, then refresh and try again."}, 409
         return '', 204

@@ -26,7 +26,7 @@ def test_startup_persists_only_known_model_replacements(tmp_path, configured, ex
     config_dir = tmp_path / 'install'
     (config_dir / 'config').mkdir(parents=True)
     config_file = config_dir / 'config' / 'config.yaml'
-    translator = {'openrouter_temperature': 0.42, 'translator_type': 'openrouter'}
+    translator = {'openrouter_temperature': 0.42, 'translator_type': 'openrouter', 'runtime_v2': False}
     if configured is not None:
         translator['openrouter_model'] = configured
     config_file.write_text(yaml.safe_dump({'translator': translator}), encoding='utf-8')

@@ -5,7 +5,7 @@ import os
 
 from datetime import timedelta
 
-from flask import Flask, redirect, request, Request
+from flask import Flask, jsonify, redirect, request, Request
 from flask.sessions import SecureCookieSessionInterface
 from itsdangerous import BadData
 
@@ -374,6 +374,9 @@ def create_app():
 
     @app.errorhandler(404)
     def page_not_found(_):
+        api_prefix = f"{base_url.rstrip('/')}/api/"
+        if request.path == api_prefix.rstrip('/') or request.path.startswith(api_prefix):
+            return jsonify({'message': 'Not Found'}), 404
         return redirect(base_url, code=302)
 
     # This hook ensures that a connection is opened to handle any queries
@@ -382,11 +385,14 @@ def create_app():
     def _db_connect():
         database.begin()
 
-    # This hook ensures that the connection is closed when we've finished
-    # processing the request.
+    # This hook ensures that the thread-local scoped session is removed when
+    # we've finished processing the request.
     @app.teardown_request
     def _db_close(exc):
-        database.close()
+        try:
+            database.remove()
+        except Exception:
+            logging.exception("BAZARR failed to remove database session at request teardown")
 
     return app
 

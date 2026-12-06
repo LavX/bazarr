@@ -215,6 +215,7 @@ class SportsLeagueSubtitlesCombine(Resource):
             kwargs={"league_id": league_id, "arr_instance_id": owner},
             is_progress=True,
             progress_max=event_count,
+            return_existing=True,
         )
         return {"status": "queued", "job_id": job_id or None}, 202
 

@@ -375,3 +375,27 @@ it("identifies the current System subpage and preserves running-job feedback in 
     ).toHaveAttribute("aria-description", "1 running"),
   );
 });
+
+it("groups Subtitle Hub, Plugin Hub and Distribution Hub under one Hubs flyout", async () => {
+  const { groupRoutes } = await import("./Navbar");
+  const groups = groupRoutes([
+    { path: "discover", name: "Discover", element: <div /> },
+    { path: "subtitle-hub", name: "Subtitle Hub", element: <div /> },
+    { path: "plugin-hub", name: "Plugin Hub", element: <div /> },
+    { path: "translation", name: "Translation", element: <div /> },
+    { path: "distribution-hub", name: "Distribution Hub", element: <div /> },
+    { path: "settings", name: "Settings", children: [] },
+  ]);
+  const systemGroup = groups.find((group) => group.label === "System");
+  expect(systemGroup?.items.map((item) => item.name)).toEqual([
+    "Hubs",
+    "Translation",
+    "Settings",
+  ]);
+  const hubs = systemGroup?.items.find((item) => item.name === "Hubs");
+  expect(hubs?.children?.map((child) => child.path)).toEqual([
+    "/subtitle-hub",
+    "/plugin-hub",
+    "/distribution-hub",
+  ]);
+});

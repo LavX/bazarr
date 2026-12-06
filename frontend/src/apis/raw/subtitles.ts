@@ -1,6 +1,8 @@
+import type { QueuedSearch } from "@/utilities/jobs";
 import type { SubtitleSyncStatus } from "@/utilities/subtitles";
 import BaseApi from "./base";
 import client from "./client";
+import { withInlineErrors } from "./inlineWrites";
 
 export interface SubtitleContentResponse {
   exists?: boolean;
@@ -182,13 +184,21 @@ export interface TrackLanguage {
   forced: boolean;
 }
 
-/** What a hide changed, read back from the row after the re-index. */
+/** The stored Wanted and subtitle results after a hide re-indexes the title. */
 export interface HideTrackResult {
-  /** True when the language is now missing, so it is searched for. */
+  /** Legacy flag for a missing variant of the same language and forced status after the hide. */
   wanted: boolean;
-  hidden: TrackLanguage;
-  /** The subtitles of the same language that still satisfy it. */
+  /** Legacy list of remaining standalone subtitles of the same language and forced status. */
   covered_by: (TrackLanguage & { embedded: boolean })[];
+  hidden: TrackLanguage;
+  /** The variants added to Wanted by the re-index. */
+  newly_wanted: TrackLanguage[];
+  /** Variants of the hidden track's language that were already in Wanted and remain there. */
+  still_wanted: TrackLanguage[];
+  /** Other standalone subtitles of the hidden track's language that remain indexed. */
+  remaining_subtitles: (TrackLanguage & { embedded: boolean })[];
+  /** Remaining subtitles counted toward coverage with the same actual forced status. */
+  covering_subtitles: (TrackLanguage & { embedded: boolean })[];
 }
 
 /**
@@ -212,11 +222,26 @@ export interface ArchiveExtractResponse {
 // One place mapping a media type to its subtitle route segment. It used to be
 // an inline "episode ? episodes : movies" in each caller, which silently sent
 // a sports event to the movies route.
-const SUBTITLE_ROUTE_BASE: Record<string, string> = {
+type SubtitleMediaType = "episode" | "movie" | "sports" | "source";
+
+const SUBTITLE_ROUTE_BASE: Record<SubtitleMediaType, string> = {
   episode: "episodes",
   movie: "movies",
   sports: "sports/events",
+  source: "sources/items",
 };
+
+function subtitleRouteBase(mediaType: string): string {
+  if (
+    mediaType === "episode" ||
+    mediaType === "movie" ||
+    mediaType === "sports" ||
+    mediaType === "source"
+  ) {
+    return SUBTITLE_ROUTE_BASE[mediaType];
+  }
+  throw new Error(`Unsupported subtitle media type: ${mediaType}`);
+}
 
 class SubtitlesApi extends BaseApi {
   constructor() {
@@ -272,6 +297,17 @@ class SubtitlesApi extends BaseApi {
     return response.data;
   }
 
+  async getRefTracksBySourceItemId(
+    subtitlesPath: string,
+    sourceItemId: number,
+  ) {
+    const response = await this.get<DataWrapper<Item.RefTracks>>("", {
+      subtitlesPath,
+      sourceItemId,
+    });
+    return response.data;
+  }
+
   async info(names: string[]) {
     const response = await this.get<DataWrapper<SubtitleInfo[]>>(`/info`, {
       filenames: names,
@@ -280,11 +316,18 @@ class SubtitlesApi extends BaseApi {
   }
 
   async modify(action: string, form: FormType.ModifySubtitle) {
-    const response = await this.patch<{ job_id: number | null } | undefined>(
-      "",
-      form,
-      { action },
-    );
+    const { validateSource, ...payload } = form;
+    delete payload.sourceLanguage;
+    if (form.type === "source") {
+      await validateSource?.(action.startsWith("two_point_fit("));
+    }
+    const write = () =>
+      this.patch<QueuedSearch | undefined>("", payload, {
+        action,
+      });
+    const response = await (form.type === "source"
+      ? withInlineErrors(write)
+      : write());
     return response.data;
   }
 
@@ -372,7 +415,7 @@ class SubtitlesApi extends BaseApi {
     source?: SubtitleSource,
     codec?: string,
   ) {
-    const base = SUBTITLE_ROUTE_BASE[mediaType] ?? "movies";
+    const base = subtitleRouteBase(mediaType);
     const url = `/${base}/${mediaId}/subtitles/${encodeURIComponent(language)}/content`;
     const response = await client.axios.get<SubtitleContentResponse>(url, {
       // undefined params are dropped, so a file read is unchanged.
@@ -393,7 +436,7 @@ class SubtitlesApi extends BaseApi {
     etag?: string,
     arrInstanceId?: number,
   ) {
-    const base = SUBTITLE_ROUTE_BASE[mediaType] ?? "movies";
+    const base = subtitleRouteBase(mediaType);
     const url = `/${base}/${mediaId}/subtitles/${encodeURIComponent(language)}/content`;
     const headers: Record<string, string> = {};
     if (etag) {
@@ -414,7 +457,7 @@ class SubtitlesApi extends BaseApi {
     sourceLanguage: string,
     arrInstanceId?: number,
   ) {
-    const base = SUBTITLE_ROUTE_BASE[mediaType] ?? "movies";
+    const base = subtitleRouteBase(mediaType);
     const url = `/${base}/${mediaId}/subtitles/${encodeURIComponent(targetLanguage)}/promote`;
     const response = await client.axios.post<{
       sourceLanguage: string;
@@ -430,7 +473,7 @@ class SubtitlesApi extends BaseApi {
     language: string,
     arrInstanceId?: number,
   ): Promise<SubtitleSyncStatus> {
-    const base = SUBTITLE_ROUTE_BASE[mediaType] ?? "movies";
+    const base = subtitleRouteBase(mediaType);
     const url = `/${base}/${mediaId}/subtitles/${encodeURIComponent(language)}/sync-status`;
     const response = await client.axios.get<SubtitleSyncStatus>(url, {
       params: { arr_instance_id: arrInstanceId },
@@ -449,7 +492,10 @@ class SubtitlesApi extends BaseApi {
     arrInstanceId?: number,
     overwrite = false,
   ) {
-    const base = SUBTITLE_ROUTE_BASE[mediaType] ?? "movies";
+    if (mediaType === "source") {
+      throw new Error("Creating subtitles for source items is not supported");
+    }
+    const base = subtitleRouteBase(mediaType);
     // /sports/events/<id>/subtitles is the indexer's own POST, so creating a
     // subtitle there needs its own path rather than a second handler on that one.
     const suffix = mediaType === "sports" ? "subtitles/create" : "subtitles";

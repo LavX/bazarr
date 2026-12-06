@@ -202,7 +202,18 @@ export function useRestartAware() {
     if (!state || !snapshot) {
       return { state, waiting: snapshot?.changes.size ?? 0 };
     }
-    const { changes, removing, engineRows } = snapshot;
+    const { removing, engineRows } = snapshot;
+    const changes = new Map(snapshot.changes);
+    // The Hub can still list a migration stage whose settings no longer qualify.
+    for (const engine of state.instances) {
+      if (
+        engine.legacy_install &&
+        engine.legacy_install.staged_eligible !== true &&
+        changes.get(engine.plugin_id) === "install"
+      ) {
+        changes.delete(engine.plugin_id);
+      }
+    }
     const mark = <T extends { plugin_id: string }>(engine: T): T => {
       const change = changes.get(engine.plugin_id);
       return change ? { ...engine, awaiting_restart: change } : engine;

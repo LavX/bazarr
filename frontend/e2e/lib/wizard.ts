@@ -16,9 +16,9 @@ export function stepHeading(page: Page, name: string | RegExp) {
   return page.getByRole("heading", { name, exact: typeof name === "string" });
 }
 
-/** The "Getting started · 2 of 2" line under the brand in the header. */
+/** The "Getting started: 2 of 2" line under the brand in the header. */
 export function progress(page: Page) {
-  return page.locator("header").getByText(/ · /);
+  return page.locator("header").getByText(/: /);
 }
 
 export async function openWelcome(page: Page) {

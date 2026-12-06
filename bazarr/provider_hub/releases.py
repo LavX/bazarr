@@ -88,6 +88,9 @@ KEEP_FAILED = 1
 # calls are still being served. ``split`` consumes it: the replaced release goes
 # to ``draining`` instead of straight to ``retired``.
 DRAIN_PREVIOUS = "drain_previous"
+# The rollback carries the exact released row approved by the user.
+STAGED_ROLLBACK = "staged_rollback"
+PROMOTE_ROLLBACK = "promote_rollback"
 # Set on an installation row when a staged release is dropped because it failed to activate, with the reason.
 # ``split`` consumes it: that release is kept as failed, or as the previous release again when it came from there.
 # A staged release that leaves its slot for any other reason is forgotten, whatever error the row shows.
@@ -155,6 +158,10 @@ _STAGED_KEYS = ("staged_version", "staged_path", "staged_python_path", "staged_m
 NULL_BINDINGS = "supplied_by:null"
 # The existing per-release field metadata also carries the opaque data folder key.
 _DATA_KEY = "data:"
+# Catalog-default activation requires the verified floor throughout the release's lifetime.
+_SIGNED_SEED = "signed_seed"
+ACTIVE_SIGNED_SEED = "active_signed_seed"
+STAGED_SIGNED_SEED = "staged_signed_seed"
 # A release written now can belong to a catalog that was registered before IDs were recorded.
 _CATALOG_REGISTRATION = "catalog_registration:"
 _LEGACY_CATALOG_REGISTRATION = "legacy"
@@ -199,6 +206,7 @@ class Release:
     origin: str | None = None
     data_key: str | None = None
     catalog_registration: str | None = None
+    signed_seed: bool = False
 
 
 def release_of(row: dict[str, Any]) -> Release:
@@ -211,6 +219,7 @@ def release_of(row: dict[str, Any]) -> Release:
         retired_at=row.get("retired_at"), ended_seq=row.get("ended_seq"), source_id=row.get("source_id"),
         origin=row.get("origin"), data_key=_data_key(row),
         catalog_registration=_field_value(row, _CATALOG_REGISTRATION),
+        signed_seed=_has_signed_seed(row),
     )
 
 
@@ -221,6 +230,10 @@ def _field_value(row: dict[str, Any], prefix: str) -> str | None:
 
 def _data_key(row: dict[str, Any]) -> str | None:
     return _field_value(row, _DATA_KEY)
+
+
+def _has_signed_seed(row: dict[str, Any]) -> bool:
+    return _SIGNED_SEED in json.loads(row.get("fields") or "[]")
 
 
 def catalog_registration(data: dict[str, Any], source_id: str | None) -> str | None:
@@ -392,6 +405,8 @@ def _slot(row: dict[str, Any], keys: tuple[str, ...], with_activation: bool) -> 
         present.append(NULL_BINDINGS)
     if data_key:
         present.append(_DATA_KEY + data_key)
+    if row.get(ACTIVE_SIGNED_SEED if with_activation else STAGED_SIGNED_SEED):
+        present.append(_SIGNED_SEED)
     return _Slot(version, path, python, manifest, dict(supplied or {}), activated, data_key, present)
 
 
@@ -433,7 +448,11 @@ class SlotIdentity:
 
 
 class StateDocument(dict):
-    """The composed state with release metadata that is never stored in the document or state.json."""
+    """The composed installation state with snapshot metadata omitted from state.json.
+
+    Cleanup uses retained releases to protect their files. Alias matching uses the active release's
+    original catalog binding.
+    """
 
     retained_releases: tuple[dict[str, Any], ...] = ()
     adopting_staged_data: tuple[str, str | None] | None = None
@@ -442,7 +461,9 @@ class StateDocument(dict):
 
     def __init__(self, data: dict[str, Any]):
         super().__init__(data)
+        self.active_releases: dict[str, dict[str, Any]] = {}
         self.release_slots: dict[str, dict[str, SlotIdentity]] = {}
+        self.staged_releases: dict[str, dict[str, Any]] = {}
         self.inline_releases: set[str] = set()
 
 
@@ -460,8 +481,9 @@ def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument"
     # The previous and draining releases, and every release of a plugin the document does not list (what a
     # damaged document lost): they are kept until discarded on purpose, and so are their files.
     document.retained_releases = tuple(
-        {"plugin_id": release["plugin_id"], "version": release["version"], "state": release["state"],
-         "bundle_path": release.get("bundle_path"), "python_path": release.get("python_path"),
+        {**{key: release.get(key) for key in (
+            "id", "plugin_id", "version", "state", "bundle_path", "python_path", "bundle_digest", "env_key",
+            "created_at", "ended_seq", "source_id", "origin", "fields")},
          "data_key": _data_key(release)}
         for release in rows
         if release["state"] in (RETIRED, DRAINING) or release["plugin_id"] not in listed)
@@ -471,6 +493,8 @@ def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument"
     for release in rows:
         if release["state"] in SLOT_STATES:
             by_plugin.setdefault(release["plugin_id"], {})[release["state"]] = release
+        if release["state"] == STAGED:
+            document.staged_releases[release["plugin_id"]] = release
     for plugin_id, installation in installations.items():
         if not isinstance(installation, dict):
             continue
@@ -489,6 +513,8 @@ def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument"
             release = slots.get(state)
             if release is None:
                 continue
+            if state == ACTIVE:
+                document.active_releases[plugin_id] = release
             installation[keys[0]] = release["version"]
             data_field = "active_data_key" if state == ACTIVE else "staged_data_key"
             if data_key := _data_key(release):
@@ -498,6 +524,11 @@ def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument"
             recorded = release.get("fields")
             names = _FIELD_NAMES if state == ACTIVE else _FIELD_NAMES[:4]
             present = set(json.loads(recorded)) if recorded else set(names)
+            seed_field = ACTIVE_SIGNED_SEED if state == ACTIVE else STAGED_SIGNED_SEED
+            if _SIGNED_SEED in present:
+                installation[seed_field] = True
+            else:
+                installation.pop(seed_field, None)
             for name, key in zip(names, keys[1:]):
                 if name not in present:
                     installation.pop(key, None)
@@ -569,7 +600,8 @@ def backfill_legacy_registrations(data: dict[str, Any], rows: list[dict[str, Any
 
 def _matches(release: dict[str, Any], slot: _Slot) -> bool:
     return (release["version"] == slot.version and release.get("bundle_path") == slot.bundle_path
-            and _data_key(release) == slot.data_key)
+            and _data_key(release) == slot.data_key
+            and _has_signed_seed(release) == (_SIGNED_SEED in slot.present))
 
 
 def split(data: dict[str, Any], rows: list[dict[str, Any]], *, now: str | None = None,
@@ -609,6 +641,7 @@ def split(data: dict[str, Any], rows: list[dict[str, Any]], *, now: str | None =
             continue
         drain = bool(installation.pop(DRAIN_PREVIOUS, False))
         failure = installation.pop(FAIL_STAGED, None)
+        promote_rollback = installation.pop(PROMOTE_ROLLBACK, None)
         promote_staged = PROMOTE_STAGED_DATA in installation
         staged_data = installation.pop(PROMOTE_STAGED_DATA, None)
         active = _slot(installation, _ACTIVE_KEYS, True)
@@ -621,10 +654,12 @@ def split(data: dict[str, Any], rows: list[dict[str, Any]], *, now: str | None =
         existing = by_plugin.get(plugin_id, [])
         claimed: set[int] = set()
 
-        def find(slot: _Slot, states: tuple[str, ...], *, for_install: bool = False) -> dict[str, Any] | None:
+        def find(slot: _Slot, states: tuple[str, ...], *,
+                 for_install: bool = False, release_id: int | None = None) -> dict[str, Any] | None:
             for state in states:
                 for release in existing:
-                    if release["id"] not in claimed and release["state"] == state and _matches(release, slot):
+                    if (release["id"] not in claimed and release["state"] == state and _matches(release, slot)
+                            and (release_id is None or release["id"] == release_id)):
                         if for_install and (
                                 (release.get("source_id"), release.get("origin"))
                                 != (row.get("source_id"), row.get("origin"))
@@ -690,18 +725,36 @@ def split(data: dict[str, Any], rows: list[dict[str, Any]], *, now: str | None =
                         or staged_release.get("origin") != row.get("origin")):
                     raise ReleaseTransitionError("the staged release changed before its data key could be recorded")
             else:
-                staged_release = find(staged, (STAGED, RETIRED),
-                                      for_install=getattr(data, "staging_install", None) == plugin_id)
+                rollback = row.get(STAGED_ROLLBACK)
+                rollback_id = rollback.get("release_id") if isinstance(rollback, dict) else None
+                for_install = getattr(data, "staging_install", None) == plugin_id
+                def same_contents(release):
+                    return (release.get("python_path") == staged.python_path
+                            and release.get("manifest") == _dumps(staged.manifest))
+
+                staged_release = find(staged, (STAGED,), for_install=for_install)
+                if (staged_release is not None and staged_release.get("retired_at")
+                        and not same_contents(staged_release)):
+                    # A replacement must leave the protected rollback row intact.
+                    staged_release = None
+                if staged_release is None:
+                    retained = find(staged, (RETIRED,), for_install=for_install, release_id=rollback_id)
+                    if retained is not None and (rollback_id is None or same_contents(retained)):
+                        staged_release = retained
             settle(staged, staged_release, STAGED, source_id=rebound_source)
         if active is not None:
-            if promote_staged and staged is None:
+            if promote_rollback is not None:
+                active_release = find(active, (STAGED,), release_id=promote_rollback)
+                if active_release is None:
+                    raise ReleaseTransitionError("the confirmed rollback release is no longer staged")
+            elif promote_staged and staged is None:
                 # Match the saved stage using its old key and write the active slot with the new key.
-                promoted = find(replace(active, data_key=staged_data), (STAGED,))
+                active_release = find(replace(active, data_key=staged_data), (STAGED,))
             else:
                 states = ((STAGED, ACTIVE, DRAINING, RETIRED) if getattr(data, "promoting_stage", None) == plugin_id
                           else (ACTIVE, STAGED, DRAINING, RETIRED))
-                promoted = find(active, states)
-            settle(active, promoted, ACTIVE)
+                active_release = find(active, states)
+            settle(active, active_release, ACTIVE)
         # What the slots no longer name.
         for release in existing:
             if release["id"] in claimed:
@@ -727,10 +780,12 @@ def split(data: dict[str, Any], rows: list[dict[str, Any]], *, now: str | None =
         # The slots that did not become releases keep their fields in the document.
         if active is not None:
             row.pop("active_data_key", None)
+            row.pop(ACTIVE_SIGNED_SEED, None)
             for key in _ACTIVE_KEYS:
                 row.pop(key, None)
         if staged is not None:
             row.pop("staged_data_key", None)
+            row.pop(STAGED_SIGNED_SEED, None)
             for key in _STAGED_KEYS:
                 row.pop(key, None)
         stored_rows[plugin_id] = row

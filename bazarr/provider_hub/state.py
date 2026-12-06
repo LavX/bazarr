@@ -15,7 +15,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import releases
-from .kinds import SUBTITLE_PROVIDER, kind_of
+from .kinds import SUBTITLE_PROVIDER, TRANSLATOR, kind_of
 
 
 OFFICIAL_CATALOG_SOURCE_ID = "official"
@@ -26,6 +26,8 @@ OFFICIAL_CATALOG_REPO = "LavX/bazarr-provider-catalog"
 ORIGIN_BUNDLED = "bundled"
 # The trust reason of an official source whose catalog came from that snapshot.
 RELEASE_FLOOR_TRUST_REASON = "release floor"
+# Translator ids explicitly removed by the user, for legacy startup migration.
+TRANSLATOR_MIGRATION_SUPPRESSED = "translator_migration_suppressed"
 _STATE_LOCK = threading.RLock()
 # The mutate_state calls this thread is inside, each as the store it edits and
 # the document it holds. A nested call coalesces only into one on the same store.
@@ -52,6 +54,7 @@ class ProviderHubInstallation:
     kind: str = SUBTITLE_PROVIDER
     needs_repair: bool = False
     active_data_key: str | None = None
+    active_signed_seed: bool = False
 
 
 def official_catalog_source() -> dict[str, Any]:
@@ -506,7 +509,8 @@ def _listed_ids(text: str | None) -> set[str]:
 
 def _database_step(compute: Callable[[], dict[str, Any]], mutate: Callable[[dict[str, Any]], Any] | None,
                    written: list[dict[str, Any]], *, whole: bool = False,
-                   recovered: list[Any] | None = None, stored_text: str | None = None) -> tuple[str, Any, Any]:
+                   recovered: list[Any] | None = None, stored_text: str | None = None,
+                   connection=None) -> tuple[str, Any, Any]:
     """The step of one database write: the dict the callers see, changed by ``mutate``, stored as document and releases.
 
     ``compute`` builds that dict from the stored text (it may raise); the stored
@@ -522,7 +526,8 @@ def _database_step(compute: Callable[[], dict[str, Any]], mutate: Callable[[dict
     """
     from . import secret_paths, state_store
     data = compute()
-    rows = state_store.read_release_rows(include_history=True)
+    rows = (state_store.read_release_rows(include_history=True) if connection is None
+            else releases.read_rows(connection, manifests=releases.RELEASE_STATES))
     if not whole:
         data = releases.compose(data, rows)
     if whole:
@@ -637,6 +642,29 @@ def mutate_state(
 
         written: list[dict[str, Any]] = []
         return _commit_to_database(step, written, retry_on_conflict)
+
+
+def mutate_state_with_settings(mutator):
+    """Commit a Hub decision and its SQL settings on one database connection."""
+    from . import state_store
+
+    with state_write_lock():
+        if _uses_file(None) or _DATABASE_HELD or _enclosing("database") is not None:
+            raise StateNotReadyError("Plugin Hub activation needs a writable database")
+        written = []
+
+        def step(text, connection):
+            return _database_step(lambda: _normalized_state(_stored_document(text)),
+                                  lambda data: mutator(data, connection), written, connection=connection)
+
+        def publish(held):
+            if held:
+                _write_snapshot(written[-1])
+
+        result = state_store.update_document_with_settings(step, around=snapshot_lock, after_commit=publish)
+        if result:
+            _bump_version()
+        return result
 
 
 def _read_document(current: Path) -> dict[str, Any] | None:
@@ -857,6 +885,8 @@ def _normalized_state(data: dict[str, Any]) -> dict[str, Any]:
     data.setdefault("plugin_secret_paths", [])
     if not isinstance(data.get("kept_data"), dict):
         data["kept_data"] = {}
+    if TRANSLATOR_MIGRATION_SUPPRESSED in data and not isinstance(data[TRANSLATOR_MIGRATION_SUPPRESSED], dict):
+        data[TRANSLATOR_MIGRATION_SUPPRESSED] = {}
     data.setdefault("plugin_envs", {})
     return data
 
@@ -897,6 +927,7 @@ def _installation_from_row(provider_id: str, item: dict[str, Any],
         source_id=item.get("source_id"),
         kind=kind_of(item),
         needs_repair=bool(item.get("needs_repair", False)), active_data_key=item.get("active_data_key"),
+        active_signed_seed=item.get(releases.ACTIVE_SIGNED_SEED) is True,
     )
 
 
@@ -910,6 +941,8 @@ def active_installations(
     Defaults to subtitle providers, which is what every caller before kinds
     meant. ``kind=None`` returns every kind and is for kind-neutral code only.
     """
+    from .release_settings import provider_restore_pending
+
     data = load_state(path)
     installations = []
     for provider_id, item in (data.get("installations") or {}).items():
@@ -917,7 +950,8 @@ def active_installations(
             continue
         if kind is not None and kind_of(item) != kind:
             continue
-        if item.get("state") != "active" or item.get("pending_restart") or item.get("blocked"):
+        if (item.get("state") != "active" or item.get("pending_restart") or item.get("blocked")
+                or provider_restore_pending(item)):
             continue
         manifest = item.get("manifest")
         if not isinstance(manifest, dict):
@@ -935,10 +969,14 @@ def blocked_installations(
 
     They are installed and keep their settings, so a caller that decides what is gone from what is running
     reads this to tell the two apart."""
+    from .release_settings import provider_restore_pending
+
     data = load_state(path)
     installations = []
     for provider_id, item in (data.get("installations") or {}).items():
-        if not isinstance(item, dict) or not item.get("blocked") or not item.get("active_version"):
+        if not isinstance(item, dict) or not item.get("active_version"):
+            continue
+        if not item.get("blocked") and not provider_restore_pending(item):
             continue
         if kind is not None and kind_of(item) != kind:
             continue
@@ -963,6 +1001,8 @@ def running_installations(
     the non-pending rows would let a provider be admitted on a
     settings-section credential that never reaches its worker config.
     Defaults to subtitle providers; ``kind=None`` returns every kind."""
+    from .release_settings import PENDING_HOOK, provider_restore_pending
+
     data = load_state(path)
     installations = []
     for provider_id, item in (data.get("installations") or {}).items():
@@ -971,7 +1011,8 @@ def running_installations(
         if kind is not None and kind_of(item) != kind:
             continue
         # A plugin held back at boot because what it relies on is not running does not run.
-        if not item.get("active_version") or item.get("blocked"):
+        if (not item.get("active_version") or item.get("blocked") or provider_restore_pending(item)
+                or (kind_of(item) == TRANSLATOR and item.get(PENDING_HOOK))):
             continue
         # A removal that waits for no restart was detached while Bazarr+ ran: its row stays until its calls are
         # done, and nothing reads it as running.

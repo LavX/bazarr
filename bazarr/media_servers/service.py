@@ -1,6 +1,8 @@
 # coding=utf-8
 """Validated instance operations, publishing only durable saved snapshots."""
 
+import logging
+
 from .http import MediaServerError
 from .instances import VALID_KINDS, validate_fields
 from .repository import MediaServerInstanceRepository, atomic, to_safe_dict
@@ -125,7 +127,7 @@ def _refuse_mask_key(repo, operation, instance_id, body):
         raise MediaServerError('invalid_credential', refusal)
 
 
-def _write(session, operation, instance_id=None, body=None):
+def _write(session, operation, instance_id=None, body=None, *, removed_sources=None):
     from app.config import settings
     from .dispatcher import get_native_configuration
     repo = MediaServerInstanceRepository(session)
@@ -148,6 +150,20 @@ def _write(session, operation, instance_id=None, body=None):
                     if row is None:
                         return {'error_code': 'not_found'}, 404
                 else:
+                    if removed_sources is not None:
+                        from app.database import TableMediaSources, TableSourceHistory, select
+                        linked_ids = session.scalars(
+                            select(TableMediaSources.id).where(
+                                TableMediaSources.media_server_instance_id == instance_id
+                            )
+                        ).all()
+                        if linked_ids:
+                            removed_sources['found'] = True
+                            removed_sources['kinds'] = sorted(session.scalars(
+                                select(TableSourceHistory.item_kind)
+                                .where(TableSourceHistory.source_id.in_(linked_ids))
+                                .distinct()
+                            ).all())
                     if not repo.delete(instance_id):
                         return {'error_code': 'not_found'}, 404
                 # The snapshot is built with the account row held rather than
@@ -241,7 +257,19 @@ def delete_instance(session, instance_id):
         # The next startup would rebuild it from the signed-in account, so it is
         # removed by disconnecting from Plex rather than by a delete.
         return {'error_code': 'account_owned'}, 409
-    return _write(session, 'delete', instance_id)
+    removed_sources = {'found': False, 'kinds': []}
+    result = _write(session, 'delete', instance_id, removed_sources=removed_sources)
+    if result[1] == 204:
+        from media_sources.schedule import refresh_tasks
+
+        refresh_tasks()
+        if removed_sources['found']:
+            from app.event_handler import event_stream
+            try:
+                event_stream('source-removed', payload={'kinds': removed_sources['kinds']})
+            except (AttributeError, RuntimeError):
+                logging.debug('BAZARR could not notify clients of the removed media source', exc_info=True)
+    return result
 
 
 def probe_instance(session, instance_id, body, *, libraries=False):

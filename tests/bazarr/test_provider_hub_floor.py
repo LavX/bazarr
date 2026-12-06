@@ -1087,7 +1087,7 @@ def register_seed_translator():
 
 def _build_runtime_snapshot(
     tmp_path, monkeypatch, keys, *, tag="py3-none-any", bad_bytes=False, missing_provider_wheel=False,
-    google_fields=None, unsigned=False, revocations=None,
+    google_fields=None, unsigned=False, revocations=None, provider_files=None,
 ):
     from provider_hub import seed
     from plugin_platform_helpers import service_manifest
@@ -1125,13 +1125,17 @@ def _build_runtime_snapshot(
         provider_manifest["dependencies"]["requirements"] = [
             {"name": "missingfixture", "version": "1.0", "hashes": ["sha256:" + "0" * 64]}
         ]
-    providers = [{"manifest": provider_manifest}, {"manifest": _manifest(provider_id="exampleother")}]
+    if provider_files is None:
+        provider_files = {"examplehub": PROVIDER_FILE, "exampleother": PROVIDER_FILE}
+        providers = [{"manifest": provider_manifest}, {"manifest": _manifest(provider_id="exampleother")}]
+    else:
+        providers = [{"manifest": _manifest(provider_id=key, content=content)}
+                     for key, content in provider_files.items()]
     signed = (_signed_files(keys, providers=providers, plugins=[{"manifest": google}, {"manifest": _service_manifest()}],
                             revocations=revocations) if not unsigned else {})
     data = {
         "catalog.json": json.dumps({"schema_version": 1, "providers": providers}).encode(),
-        "providers/examplehub/provider.py": PROVIDER_FILE,
-        "providers/exampleother/provider.py": PROVIDER_FILE,
+        **{f"providers/{key}/provider.py": content for key, content in provider_files.items()},
         **signed,
         **{f"plugins/google_translate/{name}": content for name, content in plugin_files.items()},
     }
@@ -1875,6 +1879,170 @@ def test_seeded_translator_update_waits_for_previous_release_data_writers(
     assert store.pointers() == selection
 
 
+@pytest.mark.parametrize("failed_update_first", [False, True])
+def test_google_rollback_survives_two_ordinary_application_startups(
+    tmp_path, monkeypatch, register_seed_translator, hub_store, google_startup, failed_update_first,
+):
+    import sys
+
+    from app.config import settings
+    from app.startup import prepare_database_and_plugins
+    from plugin_platform_helpers import service_manifest
+    from provider_hub import datadir, releases, seed, service as hub, state
+    from provider_hub.kinds import TRANSLATOR, get_kind
+    from subtitles.tools.translate import runtime
+    from subtitles.tools.translate.runtime.plugin_update import NEEDS_ATTENTION
+
+    plugin_id = seed.GOOGLE_PLUGIN_ID
+    monkeypatch.setattr(state, "state_file", hub_store.legacy_state_path)
+    _no_network(monkeypatch, hub)
+    monkeypatch.setenv("BAZARR_CATALOG_FLOOR", str(tmp_path / "absent-image"))
+    root = hub.provider_hub_dir()
+    interpreter = root / "shared_envs" / "fixture" / "bin" / "python"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.symlink_to(Path(sys.executable).resolve())
+    (interpreter.parent.parent / "pyvenv.cfg").write_text(f"version = {sys.version.split()[0]}\n")
+    payload = (
+        b"from bazarr_plugin_sdk.translator.v1 import TranslatorPlugin\n"
+        b"class FixtureTranslator(TranslatorPlugin):\n"
+        b"    def describe(self): return {'name': 'fixture'}\n"
+        b"    async def test(self, config, secrets, ctx=None): return {'ok': True}\n"
+    )
+
+    def prepared(version, *, seeded):
+        fields = [{"key": "mode", "type": "text"}, {
+            "key": "region", "type": "text", "required": version == "1.0.0",
+            "show_if": {"key": "mode", "equals": "special"},
+        }]
+        manifest = get_kind(TRANSLATOR).validate_manifest(service_manifest(
+            plugin_id, version, kind=TRANSLATOR, kind_api="bazarr.translator.v1",
+            entry_module="translator", entry_class="FixtureTranslator", permissions=["data_dir"],
+            settings_version=1, settings={"fields": fields},
+            file_payloads={"translator.py": payload}), True)
+        bundle = root / "bundles" / plugin_id / version / manifest.source_commit
+        bundle.mkdir(parents=True)
+        (bundle / "translator.py").write_bytes(payload)
+        return seed.Release(manifest, bundle, interpreter, seeded)
+
+    # Supply the already verified seed inventory. Config release checks, selection,
+    # staging, worker smoke tests and activation remain the ordinary production path.
+    inventory = []
+
+    def seed_inventory(wanted_id, _revocations, exact_version=None, requested=None, *, require_signed=False):
+        assert not require_signed
+        return [release for release in inventory if release.manifest.provider_id == wanted_id
+                and (exact_version is None or release.manifest.version == exact_version)
+                and (requested is None or seed._same_manifest(release.manifest.raw, requested))]
+
+    monkeypatch.setattr(seed, "_seed_releases", seed_inventory)
+    old = prepared("1.0.0", seeded=False)
+    hub._stage_validated(old.manifest, True, "catalog", "official", None,
+                         catalog_list="plugins", ready_release=old)
+    assert hub.activate_staged_installations() == [plugin_id]
+    start, store = google_startup
+    assert start()
+    original, = hub_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    original_data = datadir.release_path(hub.provider_hub_dir(), plugin_id, original.data_key)
+    (original_data / "settings").write_text("restored settings")
+    selection = store.pointers()
+
+    inventory.append(prepared("1.1.0", seeded=True))
+    monkeypatch.setattr(hub, "_previous_workers_stopped", lambda **_: True)
+    assert start()
+    updated, = hub_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    updated_data = datadir.release_path(hub.provider_hub_dir(), plugin_id, updated.data_key)
+    (updated_data / "settings").write_text("updated settings")
+    incompatible = store.create_instance(plugin_id, settings={"mode": "special"}, plugin_version="1.1.0")
+    incompatible_id = incompatible.id
+    preview = hub.rollback_preview(plugin_id)
+    assert preview["blocked_reason"] is None
+    result = hub.rollback_release(plugin_id, consent_digest=preview["consent"]["digest"],
+                                  expected_version="1.0.0", confirmation_identity=preview["confirmation_identity"])
+    assert result.outcome == hub.ACTIVATION_WAITING
+
+    database = sys.modules["app.database"]
+    monkeypatch.setattr(database, "migrate_db", lambda _app: None, raising=False)
+    monkeypatch.setattr(database, "upgrade_languages_profile_values", lambda: None, raising=False)
+    monkeypatch.setattr(database, "fix_languages_profiles_with_duplicate_ids", lambda: None, raising=False)
+    monkeypatch.setattr(runtime, "run_startup_tasks", lambda: True)
+    monkeypatch.setattr("app.config.write_config", lambda: True)
+    monkeypatch.setattr(settings.general, "enabled_providers", [])
+    monkeypatch.setattr(settings.general, "disabled_providers", [])
+
+    kind = get_kind(TRANSLATOR)
+    on_activated = kind.on_activated
+
+    def interrupted_hook(*args):
+        active, = hub_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+        assert active.id == original.id
+        if failed_update_first:
+            on_activated(*args)
+        raise SystemExit("interrupted rollback activation")
+
+    with monkeypatch.context() as activation:
+        activation.setattr(kind, "on_activated", interrupted_hook)
+        with pytest.raises(SystemExit, match="interrupted rollback activation"):
+            prepare_database_and_plugins(object())
+    promoted = hub.load_state()["installations"][plugin_id]
+    assert not promoted.get("staged_version") and promoted["pending_rollback_hook"]
+    store._session.expire_all()
+    assert store.get_instance(incompatible_id).enabled == int(not failed_update_first)
+
+    assert prepare_database_and_plugins(object())
+    reconciled = hub.load_state()["installations"][plugin_id]
+    assert reconciled["last_error"] == NEEDS_ATTENTION and "pending_rollback_hook" not in reconciled
+    store._session.expire_all()
+    held = store.get_instance(incompatible_id)
+    assert (held.enabled, held.awaiting_secrets, held.revision) == (0, 1, 2)
+
+    repaired_env = root / "shared_envs" / "repaired"
+    repaired_python = repaired_env / "bin" / "python"
+    repaired_python.parent.mkdir(parents=True)
+    repaired_python.symlink_to(Path(sys.executable).resolve())
+    (repaired_env / "pyvenv.cfg").write_text(f"version = {sys.version.split()[0]}\n")
+    monkeypatch.setattr(hub.PluginEnvironment, "install", lambda *_args, **_kwargs: repaired_env)
+    hub.repair_installation_environment(plugin_id)
+    repaired, = hub_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    assert (repaired.id, repaired.python_path) == (original.id, str(repaired_python))
+
+    if failed_update_first:
+        update = inventory[0]
+        hub._stage_validated(update.manifest, True, "catalog", "official", None,
+                             catalog_list="plugins", ready_release=update)
+
+        def no_health_response(*args, **kwargs):
+            raise RuntimeError("fixture translator did not start")
+
+        with monkeypatch.context() as activation:
+            activation.setattr(get_kind(TRANSLATOR), "smoke_test", no_health_response)
+            assert hub.activate_staged_installations() == []
+        row = hub.load_state()["installations"][plugin_id]
+        assert row["active_version"] == "1.0.0" and row["state"] == "active"
+        assert not row.get("staged_version") and row["google_seed_rollback"]
+
+    for _boot in range(2):
+        assert prepare_database_and_plugins(object())
+        restored, = hub_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+        assert (restored.id, restored.created_at, restored.data_key) == (
+            original.id, original.created_at, original.data_key)
+        row = hub.load_state()["installations"][plugin_id]
+        assert row["active_version"] == "1.0.0" and not row.get("staged_version")
+        assert "pending_rollback_hook" not in row
+        store._session.expire_all()
+        assert store.get_instance(incompatible_id).revision == 2
+        assert (original_data / "settings").read_text() == "restored settings"
+        assert (updated_data / "settings").read_text() == "updated settings"
+        assert store.pointers() == selection
+
+    # An explicit update still replaces the restored release and ends its boot preference.
+    update = inventory[0]
+    hub._stage_validated(update.manifest, True, "catalog", "official", None,
+                         catalog_list="plugins", ready_release=update)
+    assert hub.activate_staged_installations() == [plugin_id]
+    row = hub.load_state()["installations"][plugin_id]
+    assert row["active_version"] == "1.1.0" and "google_seed_rollback" not in row
+
+
 def test_failed_seed_smoke_keeps_the_data_of_a_concurrently_staged_release(
     tmp_path, monkeypatch, keys, register_seed_translator, hub,
 ):
@@ -2042,7 +2210,7 @@ def test_refused_first_activation_preserves_owner_settings_for_a_retired_provide
     assert getattr(settings, provider_id) == saved_section and provider_id not in removed
 
 
-@pytest.mark.parametrize("boot", ["same", "next", "same-with-choice"])
+@pytest.mark.parametrize("boot", ["same", "next", "same-with-choice", "cleared", "fallback-only"])
 def test_deferred_google_activation_finishes_default_selection_on_that_boot(
     boot, tmp_path, monkeypatch, keys, register_seed_translator, hub, google_startup,
 ):
@@ -2052,6 +2220,7 @@ def test_deferred_google_activation_finishes_default_selection_on_that_boot(
     from provider_hub import startup as hub_startup
     from provider_hub.state import mutate_state
     from subtitles.tools.translate import runtime
+    from subtitles.tools.translate.runtime.legacy_migration import TableTranslatorLegacyMigration
 
     _no_network(monkeypatch, hub)
     _build_runtime_snapshot(tmp_path / "old-image", monkeypatch, keys,
@@ -2059,7 +2228,8 @@ def test_deferred_google_activation_finishes_default_selection_on_that_boot(
     start, store = google_startup
     assert start()
     store.set_engine(None)
-    mutate_state(lambda state: state.pop("google_seed_selected", None))
+    if boot != "cleared":
+        mutate_state(lambda state: state.pop("google_seed_selected", None))
     new_image = _build_runtime_snapshot(tmp_path / "new-image", monkeypatch, keys,
                                         google_fields={"version": "1.1.0", "permissions": ["data_dir"]})
     workers_ready = [False]
@@ -2073,10 +2243,12 @@ def test_deferred_google_activation_finishes_default_selection_on_that_boot(
     monkeypatch.setattr(settings.general, "enabled_providers", [])
     monkeypatch.setattr(settings.general, "disabled_providers", [])
     real_start = hub_startup.start_after_migrations
-    other_engine = store.create_instance("example_engine") if boot == "same-with-choice" else None
+    other_engine = store.create_instance("example_engine") if boot in ("same-with-choice", "fallback-only") else None
+    if boot == "fallback-only":
+        store.set_fallback(other_engine.id)
 
     def finish_boot():
-        if other_engine is not None:
+        if boot == "same-with-choice":
             store.set_engine(other_engine.id)
         workers_ready[0] = True
         return real_start()
@@ -2089,10 +2261,18 @@ def test_deferred_google_activation_finishes_default_selection_on_that_boot(
         assert hub.load_state()["installations"]["google_translate"]["state"] == "staged"
         assert store.pointers() == (None, None)
         assert not hub.load_state().get("google_seed_selected")
+        assert store.session.get(TableTranslatorLegacyMigration, 1) is None
         workers_ready[0] = True
     assert prepare_database_and_plugins(object())
+    assert store.session.get(TableTranslatorLegacyMigration, 1) is not None
     active = hub.load_state()["installations"]["google_translate"]
-    assert active["state"] == "active" and active["active_version"] == "1.1.0"
+    assert active["state"] == "active"
+    if boot in ("cleared", "fallback-only"):
+        assert active["active_version"] == "1.0.0"
+        assert store.pointers() == (None, other_engine.id if other_engine is not None else None)
+        assert bool(hub.load_state().get("google_seed_selected")) == (boot == "cleared")
+        return
+    assert active["active_version"] == "1.1.0"
     assert Path(active["active_path"]).is_relative_to(new_image)
     google, = store.list_instances("google_translate")
     if other_engine is None:
@@ -2101,3 +2281,172 @@ def test_deferred_google_activation_finishes_default_selection_on_that_boot(
     else:
         assert store.pointers() == (other_engine.id, None)
         assert "google_seed_selected" not in hub.load_state()
+    if boot == "same":
+        receipt = store.session.get(TableTranslatorLegacyMigration, 1).receipt
+        assert prepare_database_and_plugins(object())
+        assert store.pointers() == (google.id, None)
+        assert store.session.get(TableTranslatorLegacyMigration, 1, populate_existing=True).receipt == receipt
+        assert hub.load_state()["installations"]["google_translate"]["activated_at"] == active["activated_at"]
+
+
+def _build_dual_translator_snapshot(
+    tmp_path, monkeypatch, keys, *, offline=False, with_ai=True, omit_ai_index=False,
+):
+    import subprocess
+    from provider_hub import seed
+    from plugin_platform_helpers import service_manifest
+    from test_provider_hub_bundled_wheels import _make_wheel
+
+    wheel = _make_wheel(tmp_path / "wheels", "seedfixture", "1.0")
+    wheel_name = f"wheels/{wheel.name}"
+    google_files = {
+        "translator.py": (
+            b"from bazarr_plugin_sdk.translator.v1 import TranslatorPlugin\n\n"
+            b"class GoogleFixtureTranslator(TranslatorPlugin):\n"
+            b"    def describe(self):\n"
+            b"        return {'name': 'Google Translate'}\n"
+        ),
+        wheel_name: wheel.read_bytes(),
+    }
+    google = service_manifest(
+        seed.GOOGLE_PLUGIN_ID,
+        kind="translator",
+        kind_api="bazarr.translator.v1",
+        entry_module="translator",
+        entry_class="GoogleFixtureTranslator",
+        file_payloads=google_files,
+        dependencies={"requirements": [{"name": "seedfixture", "version": "1.0",
+                                        "hashes": ["sha256:" + _sha(google_files[wheel_name])]}]},
+        source={"type": "github", "repo": OFFICIAL_REPO, "ref": "main", "commit": FLOOR_COMMIT,
+                "path": "plugins/google_translate"},
+    )
+    ai_files = {
+        "ai_translator.py": (
+            b"from bazarr_plugin_sdk.translator.v1 import TranslatorPlugin\n\n"
+            b"class AiFixtureTranslator(TranslatorPlugin):\n"
+            b"    def describe(self):\n"
+            b"        return {'name': 'AI Subtitle Translator'}\n"
+        ),
+    }
+    ai = service_manifest(
+        seed.AI_TRANSLATOR_PLUGIN_ID,
+        kind="translator",
+        kind_api="bazarr.translator.v1",
+        entry_module="ai_translator",
+        entry_class="AiFixtureTranslator",
+        file_payloads=ai_files,
+        dependencies={"requirements": [{"name": "lavx-ai-subtitle-translator", "version": "2.2.0",
+                                        "hashes": ["sha256:" + ("a" * 64)]}]},
+        source={"type": "github", "repo": OFFICIAL_REPO, "ref": "main", "commit": FLOOR_COMMIT,
+                "path": "plugins/ai_translator"},
+    )
+    providers = [{"manifest": _manifest()}]
+    plugins = [{"manifest": google}] + ([{"manifest": ai}] if with_ai else [])
+    signed = _signed_files(keys, providers=providers, plugins=plugins)
+    data = {
+        "catalog.json": json.dumps({"schema_version": 1, "providers": providers}).encode(),
+        "providers/examplehub/provider.py": PROVIDER_FILE,
+        **signed,
+        **{f"plugins/google_translate/{name}": content for name, content in google_files.items()},
+        **({f"plugins/ai_translator/{name}": content for name, content in ai_files.items()} if with_ai else {}),
+    }
+    pip_calls = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if len(cmd) >= 4 and cmd[1:4] == ["-I", "-m", "pip"]:
+            pip_calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(seed.subprocess, "run", fake_run)
+    lock = {"lock_version": 1, "repo": OFFICIAL_REPO, "branch": "main", "commit": FLOOR_COMMIT}
+    root = tmp_path / "dual_floor"
+    builder = _builder()
+    def build_runtime(path):
+        raw_index = seed.build(
+            path, repo=OFFICIAL_REPO, commit=FLOOR_COMMIT, catalog=data["catalog.json"],
+            signed_catalog=signed.get(SIGNED_FILES[0]), files=data, offline=offline,
+        )
+        if not omit_ai_index:
+            return raw_index
+        index = json.loads(raw_index.decode("utf-8"))
+        index["releases"] = [
+            entry for entry in index["releases"]
+            if entry["manifest"].get("provider_id", entry["manifest"].get("id")) != seed.AI_TRANSLATOR_PLUGIN_ID
+        ]
+        return (json.dumps(index, sort_keys=True) + "\n").encode("utf-8")
+
+    builder.write_floor(lock, data, root, build_runtime=build_runtime)
+    builder.check_modes(root)
+    monkeypatch.setenv("BAZARR_CATALOG_FLOOR", str(root))
+    return root, pip_calls
+
+
+def test_ai_translator_seed_builds_online_without_bundled_wheels(
+    tmp_path, monkeypatch, keys, register_seed_translator,
+):
+    from provider_hub import floor, seed
+
+    with pytest.raises(seed.SeedError, match="ai_translator has no bundled wheels"):
+        _build_dual_translator_snapshot(tmp_path / "offline", monkeypatch, keys, offline=True)
+
+    root, pip_calls = _build_dual_translator_snapshot(tmp_path / "online", monkeypatch, keys, offline=False)
+    assert len(pip_calls) == 2
+    assert any("--no-index" in cmd and "--find-links" in cmd for cmd in pip_calls)
+    assert any("--no-index" not in cmd and "--only-binary=:all:" in cmd and "--require-hashes" in cmd
+               for cmd in pip_calls)
+
+    seed.check_image_interpreter(root)
+    google = seed.select_release(tmp_path / "hub", seed.GOOGLE_PLUGIN_ID)
+    ai = seed.select_release(tmp_path / "hub", seed.AI_TRANSLATOR_PLUGIN_ID)
+    assert google is not None and google.seeded
+    assert ai is not None and ai.seeded
+
+    incomplete, _ = _build_dual_translator_snapshot(
+        tmp_path / "missing_ai_index", monkeypatch, keys, offline=False, omit_ai_index=True,
+    )
+    assert floor.load_floor(incomplete) is not None
+    with pytest.raises(seed.SeedError, match="no ai_translator release compatible"):
+        seed.check_image_interpreter(incomplete)
+
+
+def test_ai_translator_seed_activates_at_boot_without_overriding_selection(
+    tmp_path, monkeypatch, keys, register_seed_translator, hub, google_startup,
+):
+    from provider_hub import seed
+    from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, TRANSLATOR_MIGRATION_SUPPRESSED, mutate_state
+    from subtitles.tools.translate.runtime import startup
+
+    root, _pip_calls = _build_dual_translator_snapshot(tmp_path, monkeypatch, keys, offline=False)
+    assert root.is_dir()
+    _no_network(monkeypatch, hub)
+    start_google, store = google_startup
+
+    assert start_google()
+    assert startup.start_ai_translator_from_seed()
+
+    installations = hub.load_state()["installations"]
+    ai_row = installations[seed.AI_TRANSLATOR_PLUGIN_ID]
+    assert ai_row["state"] == "active"
+    assert ai_row["active_version"] == "1.0.0"
+    assert Path(ai_row["active_path"]).is_relative_to(root)
+
+    google_inst, = store.list_instances(seed.GOOGLE_PLUGIN_ID)
+    ai_inst, = store.list_instances(seed.AI_TRANSLATOR_PLUGIN_ID)
+    assert ai_inst.enabled
+    assert store.pointers() == (google_inst.id, None)
+
+    mutate_state(lambda state: state.setdefault(TRANSLATOR_MIGRATION_SUPPRESSED, {}).update({seed.AI_TRANSLATOR_PLUGIN_ID: True}))
+    assert not startup.start_ai_translator_from_seed()
+    mutate_state(lambda state: (state.get(TRANSLATOR_MIGRATION_SUPPRESSED) or {}).pop(seed.AI_TRANSLATOR_PLUGIN_ID, None))
+
+    mutate_state(lambda state: state["catalog_sources"][OFFICIAL_CATALOG_SOURCE_ID].update({"dev_ref": "beta"}))
+    assert not startup.start_ai_translator_from_seed()
+    mutate_state(lambda state: state["catalog_sources"][OFFICIAL_CATALOG_SOURCE_ID].pop("dev_ref", None))
+
+    mutate_state(lambda state: state["installations"][seed.AI_TRANSLATOR_PLUGIN_ID].update({"enabled": False}))
+    assert not startup.start_ai_translator_from_seed()
+
+    mutate_state(lambda state: state["installations"][seed.AI_TRANSLATOR_PLUGIN_ID].update({"state": "removed"}))
+    assert not startup.start_ai_translator_from_seed()

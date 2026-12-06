@@ -5,6 +5,7 @@ translator kind registered, not through the store helper.
 """
 import json
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -46,6 +47,7 @@ def lifecycle(monkeypatch, tmp_path, schema_session):
     pointers = Pointers()
     before = kinds._KINDS.pop("translator", None)
     register_translator_kind()
+    default_active = store_module.default_plugin_active
     monkeypatch.setattr(store_module, "ConfigPointers", lambda: pointers)
     monkeypatch.setattr(store_module, "default_plugin_active", lambda plugin_id: True)
     monkeypatch.setitem(sys.modules, "app.database", SimpleNamespace(database=schema_session))
@@ -67,7 +69,8 @@ def lifecycle(monkeypatch, tmp_path, schema_session):
         path.write_text(json.dumps(state), encoding="utf-8")
         monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(path))
 
-    world = SimpleNamespace(store=store, pointers=pointers, stage=stage, scrubbed=scrubbed)
+    world = SimpleNamespace(store=store, pointers=pointers, stage=stage, scrubbed=scrubbed,
+                            default_active=default_active)
     try:
         yield world
     finally:
@@ -109,6 +112,49 @@ def test_activating_a_release_that_drops_a_field_removes_it_from_what_is_stored(
     assert _activate()["last_error"] is None
     store._session.expire_all()
     assert store.settings_of(store.get_instance(instance.id)) == {"label": "mine"}
+
+
+@pytest.mark.parametrize("legacy_marker", [False, True])
+def test_failed_file_backed_reconciliation_holds_worker_until_retry(lifecycle, monkeypatch, legacy_marker):
+    from provider_hub import service, state
+    from provider_hub.kinds import TRANSLATOR, get_kind
+    from provider_hub.release_settings import PENDING_HOOK
+
+    store = lifecycle.store
+    instance = store.create_instance(PLUGIN, settings={"label": "mine", "token": SECRET})
+    new_fields = [{"key": "label", "type": "text"}, {"key": "token", "type": "secret"}]
+    lifecycle.stage(_manifest("1.0.0", OLD_FIELDS), _manifest("2.0.0", new_fields))
+    kind = get_kind(TRANSLATOR)
+    on_activated = kind.on_activated
+
+    def fail_once(*_args):
+        assert not lifecycle.default_active(PLUGIN)
+        assert state.running_installations(kind=TRANSLATOR) == []
+        raise RuntimeError("fixture reconciliation interrupted")
+
+    monkeypatch.setattr(kind, "on_activated", fail_once)
+    assert _activate()[PENDING_HOOK]["identity"]
+    assert not lifecycle.default_active(PLUGIN)
+
+    monkeypatch.setattr(kind, "on_activated", on_activated)
+    if legacy_marker:
+        document = state.load_state()
+        active = document["installations"][PLUGIN]
+        active[PENDING_HOOK]["identity"] = None
+        state.save_state(document)
+        service.resume_rollback_activations()
+        assert not lifecycle.default_active(PLUGIN)
+        Path(active["active_path"]).mkdir(parents=True, exist_ok=True)
+        interpreter = Path(active["python_path"])
+        interpreter.parent.mkdir(parents=True, exist_ok=True)
+        interpreter.touch()
+        interpreter.chmod(0o700)
+    service.resume_rollback_activations()
+    assert PENDING_HOOK not in state.load_state()["installations"][PLUGIN]
+    assert lifecycle.default_active(PLUGIN)
+    assert [item.provider_id for item in state.running_installations(kind=TRANSLATOR)] == [PLUGIN]
+    assert store.settings_of(store.get_instance(instance.id, fresh=True)) == {"label": "mine"}
+    assert store.secrets_for_request(("instance", instance.id), frozenset()) == {"token": SECRET}
 
 
 def test_a_secret_of_a_field_the_release_removed_does_not_keep_the_owner_waiting(lifecycle):

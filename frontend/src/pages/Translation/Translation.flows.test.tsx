@@ -1,4 +1,5 @@
 /* eslint-disable camelcase -- transport names. */
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -144,6 +145,163 @@ const editNames = () =>
   screen
     .getAllByRole("button", { name: /^Edit / })
     .map((item) => item.getAttribute("aria-label"));
+
+it("refreshes a fresh staged approval on reconnect after its key is cleared", async () => {
+  const retryAt = 2_000_000_000;
+  let staged = true;
+  state.instances = [
+    {
+      ...engine(),
+      configured: false,
+      plugin: {
+        name: "AI Subtitle Translator",
+        version: "2.2.0",
+        active: false,
+      },
+      schema: null,
+      legacy_install: {
+        retry_at: retryAt,
+        staged_eligible: null,
+        offer: {
+          plugin_id: "ai_translator",
+          name: "AI Subtitle Translator",
+          source: "official",
+          version: "2.2.0",
+        },
+        connections: [
+          {
+            id: 21,
+            revision: 3,
+            backend_type: "gemini",
+            pending: false,
+            can_install: true,
+            can_decline: false,
+          },
+        ],
+      },
+    },
+  ];
+  server.use(
+    consentHandler(),
+    http.get("/api/plugins/installations", () =>
+      HttpResponse.json({
+        data: [
+          {
+            provider_id: "ai_translator",
+            kind: "translator",
+            state: staged ? "staged" : "failed",
+            staged_version: staged ? "2.2.0" : null,
+            needs_restart: staged,
+          },
+        ],
+      }),
+    ),
+    http.post(
+      "/api/translation/connections/21/install",
+      async ({ request }) => {
+        record("post", "legacy-install", await request.json());
+        const install = state.instances[0].legacy_install!;
+        install.connections[0] = {
+          ...install.connections[0],
+          pending: true,
+          can_decline: true,
+        };
+        install.staged_eligible = true;
+        staged = true;
+        return new HttpResponse(null, { status: 204 });
+      },
+    ),
+    http.delete("/api/translation/connections/21/install", ({ request }) => {
+      record(
+        "delete",
+        "legacy-install",
+        new URL(request.url).searchParams.get("expected_revision"),
+      );
+      const install = state.instances[0].legacy_install!;
+      staged = false;
+      install.staged_eligible = null;
+      install.connections[0] = {
+        ...install.connections[0],
+        pending: false,
+        can_decline: false,
+      };
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  const user = userEvent.setup();
+  await showPage();
+  await user.click(
+    await screen.findByRole("button", { name: "Review install for Gemini" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Install AI Subtitle Translator?",
+  });
+  expect(calls).toEqual([]);
+  await agree(user, dialog);
+  expect(
+    await screen.findByText(
+      `Install approved. Restart Bazarr+ at or after ${new Date(retryAt * 1000).toLocaleString()} to retry.`,
+    ),
+  ).toBeInTheDocument();
+  expect(calls).toEqual([
+    {
+      method: "post",
+      path: "legacy-install",
+      body: { expected_revision: 3, consent: plainSummary.digest },
+    },
+  ]);
+  expect(
+    await screen.findByRole("button", { name: "Restart Bazarr now" }),
+  ).toBeVisible();
+
+  expect(
+    screen.getByRole("button", { name: "Cancel install for Gemini" }),
+  ).toBeVisible();
+  const approval = queryClient.getQueryState([QueryKeys.Translation, "state"]);
+  expect(approval?.isInvalidated).toBe(false);
+  expect(Date.now() - approval!.dataUpdatedAt).toBeLessThan(60_000);
+  const wasOnline = onlineManager.isOnline();
+  try {
+    onlineManager.setOnline(false);
+    const install = state.instances[0].legacy_install!;
+    install.staged_eligible = false;
+    install.connections[0] = {
+      ...install.connections[0],
+      pending: false,
+      can_install: false,
+    };
+    onlineManager.setOnline(true);
+    expect(
+      await screen.findByRole("link", { name: "AI Translator settings" }),
+    ).toHaveAttribute("href", "/settings/translator");
+  } finally {
+    onlineManager.setOnline(wasOnline);
+  }
+  expect(screen.queryByText(/Install approved/)).toBeNull();
+  expect(screen.queryByText("Pending restart")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Restart Bazarr now" }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Review install for Gemini" }),
+  ).toBeNull();
+  await user.click(
+    screen.getByRole("button", {
+      name: "Skip install for Gemini",
+    }),
+  );
+  await waitFor(() =>
+    expect(calls[1]).toEqual({
+      method: "delete",
+      path: "legacy-install",
+      body: "3",
+    }),
+  );
+  expect(screen.queryByText(/Install approved/)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Restart Bazarr now" }),
+  ).toBeNull();
+});
 
 describe("Translation page, first run that fails half way", () => {
   it("keeps the panel and its error when the engine cannot be selected, and a retry only selects it", async () => {

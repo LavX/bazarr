@@ -35,7 +35,6 @@ export const ActivityPanel: FunctionComponent<{ pluginIds: Set<string> }> = ({
     <Stack gap="md">
       <div className={styles.panelHeader}>
         <div>
-          <div className={styles.eyebrow}>Activity</div>
           <h2 className={styles.panelTitle}>Plugin activity</h2>
           <p className={styles.panelDescription}>
             Installs, updates and catalog checks for the plugins on this page.

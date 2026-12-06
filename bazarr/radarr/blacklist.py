@@ -7,6 +7,7 @@ from datetime import datetime
 from app.database import TableBlacklistMovie, TableMovies, database, insert, delete, select, func
 from app.event_handler import event_stream
 from arr_instances.resolution import scoped, default_instance_id
+from provider_hub.legacy_subs_id import blacklist_from_rows
 
 
 def _resolve_movie_owner_row(radarr_id, arr_instance_id):
@@ -35,10 +36,8 @@ def _resolve_movie_owner_row(radarr_id, arr_instance_id):
 
 
 def get_blacklist_movie():
-    return [(item.provider, item.subs_id) for item in
-            database.execute(
-                select(TableBlacklistMovie.provider, TableBlacklistMovie.subs_id))
-            .all()]
+    return blacklist_from_rows(database.execute(
+        select(TableBlacklistMovie.provider, TableBlacklistMovie.subs_id, TableBlacklistMovie.language)).all())
 
 
 def blacklist_log_movie(radarr_id, provider, subs_id, language, arr_instance_id=None):

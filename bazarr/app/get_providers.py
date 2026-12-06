@@ -20,6 +20,7 @@ from subliminal_patch.exceptions import (TooManyRequests, APIThrottled, ParseRes
                                          MustGetBlacklisted, SearchLimitReached, ProviderError, ForbiddenError)
 from subliminal.exceptions import DownloadLimitExceeded, ServiceUnavailable, AuthenticationError, ConfigurationError
 from subliminal import region as subliminal_cache_region
+from subliminal_patch.core import owns_provider_backoff
 from subliminal_patch.extensions import provider_registry
 from subliminal_patch.score import ComputeScore
 
@@ -45,21 +46,13 @@ _PROVIDER_HUB_REGISTRATION_DONE = False
 _REPORTED_RESERVED_SECTION_PLUGINS = set()
 
 
-def _decrypt_blocked_provider_ids():
-    """Provider ids whose stored credentials will not decrypt.
-
-    Carried through configuration, selection and admission, so a provider
-    left without a usable credential is left out of searches completely
-    instead of only out of the runtime config: without the selection and
-    admission legs the pool rebuilt its config from the installation row
-    and queried it anyway. Unavailable answers empty, because the pool has
-    to be built either way and runtime_provider_configs already refuses
-    the blocked providers their config."""
+def _runtime_blocked_provider_ids():
+    """Omit held providers from configuration, search selection and pool admission."""
     try:
-        from provider_hub.service import decrypt_blocked_provider_ids
-        return decrypt_blocked_provider_ids()
+        from provider_hub.service import runtime_blocked_provider_ids
+        return runtime_blocked_provider_ids()
     except Exception:
-        logging.exception("Unable to load the Provider Hub decrypt-blocked providers")
+        logging.exception("Unable to load unavailable Provider Hub providers")
         return set()
 
 
@@ -221,11 +214,12 @@ def provider_is_usable(name):
     download naming a provider from a stale cached search cannot resurrect
     one the user disabled, the backoff excluded, or the secret store
     withheld the credential of."""
-    if name not in settings.general.enabled_providers:
+    if (name not in settings.general.enabled_providers
+            or name in (getattr(settings.general, "disabled_providers", None) or ())):
         return False
     if provider_is_throttled(name):
         return False
-    if name in _decrypt_blocked_provider_ids():
+    if name in _runtime_blocked_provider_ids():
         return False
     if _provider_detached(name):
         return False
@@ -338,11 +332,10 @@ def get_providers(include_throttled=False):
     _ensure_provider_hub_registered()
     providers_list = []
     existing_providers = provider_registry.names()
-    blocked = _decrypt_blocked_provider_ids()
-    # Selection: a provider whose stored credential will not decrypt is
-    # left out here, so no search asks the pool for it at all.
+    blocked = _runtime_blocked_provider_ids()
+    disabled = set(getattr(settings.general, "disabled_providers", None) or ())
     providers = [x for x in settings.general.enabled_providers
-                 if x in existing_providers and x not in blocked]
+                 if x in existing_providers and x not in blocked and x not in disabled]
     for provider in providers:
         reason, until, throttle_desc = tp.get(provider, (None, None, None))
         providers_list.append(provider)
@@ -602,7 +595,7 @@ def get_providers_auth():
     # kind owns that overlay.
     try:
         from provider_hub.kinds.subtitle_provider import apply_settings_overlay
-        blocked = _decrypt_blocked_provider_ids()
+        blocked = _runtime_blocked_provider_ids()
     except Exception:
         logging.exception("Unable to load Provider Hub settings config")
     else:
@@ -746,7 +739,7 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
     whether a backoff was recorded; False is the caller's signal that there is
     nothing to announce later.
     """
-    if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+    if not owns_provider_backoff(provider_registry, name, provider_owner, exception):
         return False
     if isinstance(exception, MustGetBlacklisted) and isinstance(ids, dict) and isinstance(language, Language):
         _handle_mgb(name, exception, ids, language, sports_context, source_context)
@@ -818,8 +811,8 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
             with _THROTTLE_LOCK:
                 # The handover clears this table under the same lock. A write
                 # before that clear belongs to the old owner, and a late write
-                # must still match the class and stamp of the call that failed.
-                if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+                # must still belong to the owner or its catalog-default handover.
+                if not owns_provider_backoff(provider_registry, name, provider_owner, exception):
                     return False
                 # Two searches can have the same provider in flight and compute
                 # their deadlines before either gets here, so the second writer
@@ -899,8 +892,11 @@ def _get_traceback_info(exc: Exception):
 
 def throttled_count(name, exception=None, wait=True, operation=None, provider_owner=None):
     with _THROTTLE_LOCK:
-        if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+        if not owns_provider_backoff(provider_registry, name, provider_owner, exception):
             return False
+        # An old backend cannot be retried after a catalog-default handover.
+        if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+            wait = False
         now = datetime.datetime.now()
         entry = throttle_count.setdefault(name, {})
         entry.setdefault('time', now + datetime.timedelta(seconds=120))
@@ -939,12 +935,14 @@ def throttled_count(name, exception=None, wait=True, operation=None, provider_ow
                     _provider_failure_words(exception or Exception()), _failure_class_name(exception or Exception()),
                     count)
     time.sleep(wait_seconds)
-    return False
+    return (provider_owner is not None and provider_registry.owner(name) != provider_owner
+            and owns_provider_backoff(provider_registry, name, provider_owner, exception))
 
 
 def update_throttled_provider():
-    existing_providers = provider_registry.names()
-    providers_list = [x for x in settings.general.enabled_providers if x in existing_providers]
+    # A configured seed provider can temporarily have no registered backend.
+    # Its absence does not settle a previously recorded provider backoff.
+    providers_list = set(settings.general.enabled_providers)
 
     # Held across the whole sweep: it both deletes from the table and hands the
     # table to the writer, so a recorder arriving mid-sweep would otherwise

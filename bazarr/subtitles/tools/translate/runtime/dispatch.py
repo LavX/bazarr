@@ -44,11 +44,13 @@ from .destinations import effective_destinations, schema_for_backend, schema_for
 from .failure import AttemptFailure
 from .history import HistoryStore
 from .host_calls import AttemptContext, stored_checkpoints
-from .jobs import (AWAITING_RETRY, DEADLINE_EXCEEDED, INACTIVITY_TIMEOUT, QUEUED, DeadlineAction, DeadlineWatch,
+from .jobs import (AWAITING_RETRY, DEADLINE_EXCEEDED, INACTIVITY_TIMEOUT, QUEUED, RUNNING,
+                   DeadlineAction, DeadlineWatch,
                    TranslationJobs, line_digest, retry_hold)
 from .output_checks import add_rtl_marks, check_line
 from .request import LanguageSpec, UnsupportedLanguage, normalize_request_languages
 from .store import CONNECTION, INSTANCE, Notice, TranslatorStore
+from .transaction import ledger_transaction, write_transaction
 from .usage import JOB_CAP_SPENT, MONTH_SPENT, RESERVED, WAIT, CostLimits, UsageLedger
 from .workers import WorkerPort, bound_port
 
@@ -87,12 +89,18 @@ class JobSpec:
     # request made is on the record, not in the spec. A request that carries no pick and finds a record that has one
     # (the editor, which makes its record here) clears the pick, because a pick belongs to the request that made it.
     pin_from_job: bool = False
+    queue_job_id: int | None = None
     # Raises JobCancelled when the person stopped the job.
     check_cancel: Callable[[], None] = lambda: None
     # progress(done, total, message): shown on the job in the queue.
     progress: Callable[[int, int, str], None] | None = None
     # Runs the in-core service for an engine that has no worker: ``legacy(engine, instance) -> LegacyResult``.
     legacy: Callable[[Any, Any], "LegacyResult"] | None = None
+    # Revalidates a library source after the plugin worker has been admitted.
+    before_send: Callable[[], None] | None = None
+    # A source scan may requeue a recorded retry when setup failed before any engine invocation.
+    retry_setup_errors: bool = False
+    owns_native_queue_job: bool = False
 
 
 @dataclass
@@ -259,12 +267,19 @@ class _Run:
     job_id: int
     ledger_id: str
     watch: DeadlineWatch
+    queue_job_id: int | None = None
+    claimed: bool = False
     budget: Any = None
     # True once this dispatcher reserved the job's budget: only that one gives it back.
     budget_reserved: bool = False
+    engine_started: bool = False
     stop_reason: str | None = None
     declines: list[str] = field(default_factory=list)
     notices: list[Notice] = field(default_factory=list)
+
+    @property
+    def owner(self) -> tuple[str, int | None]:
+        return (RUNNING if self.claimed else QUEUED, self.queue_job_id)
 
 
 class Dispatcher:
@@ -300,34 +315,55 @@ class Dispatcher:
     # ------------------------------------------------------------------------------------------ the entry
     def run(self, spec: JobSpec) -> DispatchOutcome:
         from app.jobs_queue import JobCancelled
+        from ..core.translator_utils import SourceTranslationChanged
 
         jobs = TranslationJobs(self.session, clock=self.clock)
         history = HistoryStore(self.session, clock=self.clock)
         ledger = UsageLedger(self.session, clock=self.clock)
-        row = self._ensure_job(jobs, spec)
-        if row is None:
+        with self.holds.drain_admission():
+            if self.holds.has_drain_pauses():
+                pending = jobs.active_for(spec.source_key, spec.target_key) if spec.pin_from_job else None
+                pin = spec.pinned_connection_id
+                if pin is None and pending is not None:
+                    pin = pending.pinned_connection_id
+                if gate_module.drain_blocks(self.store, self.holds, pin):
+                    reason = gate_module.REASONS[gate_module.SIDECAR_DRAIN]
+                    if (pending is not None and pending.state == QUEUED
+                            and pending.queue_job_id in (None, spec.queue_job_id)):
+                        jobs.await_retry(pending.id, fail.GATE_CLOSED, reason, queued_only=True,
+                                         owner=(QUEUED, spec.queue_job_id))
+                    raise GateClosed(reason, gate_module.SIDECAR_DRAIN)
+            row = self._ensure_job(jobs, spec)
+        if row is None or row.queue_job_id not in (None, spec.queue_job_id):
             return DispatchOutcome("skipped")
         _maintain_when_due(self.session, self.clock, self.monotonic, self.limits)
-        state = _Run(row.id, str(row.id), DeadlineWatch(clock=self.monotonic, **self.deadlines))
+        state = _Run(row.id, str(row.id), DeadlineWatch(clock=self.monotonic, **self.deadlines),
+                     queue_job_id=spec.queue_job_id)
         try:
-            chain, state.notices = self._plan(spec)
-        except GateClosed as closed:
-            self._end_gate_closed(jobs, history, spec, state, closed)
+            try:
+                chain, state.notices = self._plan(spec)
+                return self._run_chain(spec, chain, state, jobs, history, ledger, line_digest(spec.lines))
+            except GateClosed as closed:
+                # Closed before the plan or, for a drain, while the chain was admitting or sending.
+                if not self._end_gate_closed(jobs, history, spec, state, closed):
+                    return DispatchOutcome("skipped", job_id=state.job_id)
+                raise
+        except SourceTranslationChanged as changed:
+            jobs.cancel(state.job_id, fail.SOURCE_CHANGED, str(changed))
+            self._finish_history(history, state, "cancelled", fail.SOURCE_CHANGED, str(changed))
             raise
-        digest = line_digest(spec.lines)
-        try:
-            return self._run_chain(spec, chain, state, jobs, history, ledger, digest)
         except JobCancelled:
-            jobs.cancel(state.job_id)
-            self._finish_history(history, state, "cancelled")
+            if jobs.cancel(state.job_id, owner=state.owner):
+                self._finish_history(history, state, "cancelled")
             raise
         except (DispatchFailed, Declined, GateClosed):
             raise  # already recorded
         except Exception as error:
             # A bug or a database fault: the job must not stay "running" for a worker that is no longer on it.
             logger.exception("A translation job failed unexpectedly")
-            jobs.await_retry(state.job_id, fail.INTERNAL, type(error).__name__)
-            self._finish_history(history, state, "awaiting_retry", fail.INTERNAL, type(error).__name__)
+            recorded = self._await_retry(jobs, history, state, fail.INTERNAL, type(error).__name__)
+            if recorded and spec.retry_setup_errors and not state.engine_started:
+                raise DispatchFailed(fail.INTERNAL, "The translation failed unexpectedly.", retry_later=True) from error
             raise
         finally:
             if state.budget_reserved:
@@ -341,6 +377,13 @@ class Dispatcher:
         """The job's record, ready to start. None when another job already runs it or it has ended."""
         row = jobs.active_for(spec.source_key, spec.target_key)
         picked = spec.pinned_connection_id
+        if row is not None and row.queue_job_id not in (None, spec.queue_job_id):
+            # The replacement can start before its enqueue callback attaches it.
+            if not spec.owns_native_queue_job or not jobs.replace_stale_queue_attachment(row, spec.queue_job_id):
+                return None
+            row = jobs.get(row.id)
+            if row is None or row.state != QUEUED or row.queue_job_id != spec.queue_job_id:
+                return None
         if row is not None and picked is not None and row.pinned_connection_id != picked \
                 and row.state in (QUEUED, AWAITING_RETRY):
             # A new pick replaces the one the job has: the old job ends superseded and its checkpoints go.
@@ -369,8 +412,9 @@ class Dispatcher:
             if hold:
                 # The editor asks again with the pick it already had, and the engine asked to be left alone.
                 raise DispatchFailed(row.error_class or fail.INTERNAL, hold, retry_later=True, retry_at=row.retry_at)
-            if not jobs.requeue(row.id):
-                return None
+            # The enqueue thread may already have made this retry ready with our queue ID.
+            # Keep the retry bound to its worker and check the fresh owner before dispatch.
+            jobs.requeue(row.id, spec.queue_job_id, retry_snapshot=(row.updated_at, row.retry_at))
             row = jobs.get(row.id)
         if row is None or row.state != QUEUED:
             return None
@@ -400,7 +444,7 @@ class Dispatcher:
             instance = store.get_instance(connection.instance_id, fresh=True) if connection is not None else None
             if connection is None or instance is None:
                 raise GateClosed("The back end that was picked no longer exists", gate_module.ENGINE_MISSING)
-            state = gate_module.engine_state(store, instance, self.holds, self.workers)
+            state = gate_module.engine_state(store, instance, self.holds, self.workers, connection=connection)
             if not state.available:
                 raise GateClosed(state.reason, state.cause)
             if not store.connection_usable(connection):
@@ -433,13 +477,18 @@ class Dispatcher:
             legacy = legacy_engines.legacy_engine_for(instance.plugin_id)
             info = None if legacy is not None else self.plugins(instance.plugin_id)
             release = "" if info is None else info.digest
-            if position == 0:
-                if not jobs.start(state.job_id, source_digest=digest, engine_instance_id=instance.id,
-                                  settings_revision=instance.revision, release_digest=release):
+            with self.holds.drain_admission():
+                self._check_drain(instance)
+                if position == 0:
+                    if not jobs.start(state.job_id, source_digest=digest, engine_instance_id=instance.id,
+                                      settings_revision=instance.revision, release_digest=release,
+                                      owner=state.owner):
+                        return DispatchOutcome("skipped", job_id=state.job_id)
+                    state.claimed = True
+                elif not jobs.switch_engine(state.job_id, engine_instance_id=instance.id,
+                                            settings_revision=instance.revision, release_digest=release,
+                                            owner=state.owner):
                     return DispatchOutcome("skipped", job_id=state.job_id)
-            elif not jobs.switch_engine(state.job_id, engine_instance_id=instance.id,
-                                        settings_revision=instance.revision, release_digest=release):
-                return DispatchOutcome("skipped", job_id=state.job_id)
             plugin_id = legacy.plugin_id if legacy is not None else instance.plugin_id
             history.open_job(
                 state.ledger_id, **{key: value for key, value in spec.history_media.items() if value is not None},
@@ -447,18 +496,22 @@ class Dispatcher:
                 plugin_version=None if info is None else info.version, engine_instance_id=instance.id)
             try:
                 if legacy is not None:
-                    output = self._run_legacy(spec, legacy, instance)
+                    output = self._run_legacy(spec, legacy, instance, state)
                 else:
                     output = self._run_plugin(spec, choice, info, state, jobs, history, ledger)
             except EngineDeclined as declined:
                 state.declines.append(declined.reason)
                 taken_over = chain[position + 1].instance.id if position + 1 < len(chain) else None
-                history.note_declined(state.ledger_id, instance_id=chain[0].instance.id,
-                                      reason="; ".join(state.declines), taken_over_by=taken_over)
+                reason = "; ".join(state.declines)
+                with ledger_transaction(self.session):
+                    if taken_over is None and not jobs.fail(
+                            state.job_id, fail.DECLINED, reason, owner=state.owner):
+                        return DispatchOutcome("skipped", job_id=state.job_id)
+                    history.note_declined(state.ledger_id, instance_id=chain[0].instance.id,
+                                          reason=reason, taken_over_by=taken_over)
+                    if taken_over is None:
+                        history.finish_job(state.ledger_id, "declined", error_class=fail.DECLINED, error_detail=reason)
                 if taken_over is None:
-                    jobs.fail(state.job_id, fail.DECLINED, "; ".join(state.declines))
-                    history.finish_job(state.ledger_id, "declined", error_class=fail.DECLINED,
-                                       error_detail="; ".join(state.declines))
                     raise Declined(state.declines) from None
                 continue
             except AttemptFailure as failure:
@@ -473,10 +526,14 @@ class Dispatcher:
             return output
         raise Declined(state.declines)  # pragma: no cover - the loop returns or raises
 
+    def _check_drain(self, instance, serving_plugin_id=None) -> None:
+        if self.holds.paused(instance.id, instance.plugin_id, serving_plugin_id=serving_plugin_id):
+            raise GateClosed(gate_module.REASONS[gate_module.SIDECAR_DRAIN], gate_module.SIDECAR_DRAIN)
+
     # ------------------------------------------------------------------------------------------ endings
     def _complete(self, jobs, history, state, output) -> None:
-        jobs.complete(state.job_id)
-        self._finish_history(history, state, "partial" if output.partial_error else "completed")
+        if jobs.complete(state.job_id, owner=state.owner):
+            self._finish_history(history, state, "partial" if output.partial_error else "completed")
 
     def _publication_failed(self, jobs, history, state, error: BaseException) -> str:
         """The subtitle could not be written. The job awaits a retry with its batches when the write failed or the
@@ -485,21 +542,41 @@ class Dispatcher:
         ``"cancelled"``, ``"failed"``, or the error class of the retry."""
         from app.jobs_queue import JobCancelled
         from subtitles.tools.subsync_engines import SubtitleDestinationChanged, SubtitleSourceChanged
+        from ..core.translator_utils import EmptySourceTranslation
 
         if isinstance(error, JobCancelled):
-            jobs.cancel(state.job_id)
-            self._finish_history(history, state, "cancelled")
+            if jobs.cancel(state.job_id, owner=state.owner):
+                self._finish_history(history, state, "cancelled")
             return "cancelled"
+        if isinstance(error, EmptySourceTranslation):
+            self._end_failed(jobs, history, state, AttemptFailure(error.reason, str(error)))
+            return "failed"
         if isinstance(error, SubtitleDestinationChanged):
-            jobs.fail(state.job_id, fail.DESTINATION_CHANGED, fail.MESSAGES[fail.DESTINATION_CHANGED])
-            self._finish_history(history, state, "failed", fail.DESTINATION_CHANGED,
-                                 fail.MESSAGES[fail.DESTINATION_CHANGED])
+            if jobs.fail(state.job_id, fail.DESTINATION_CHANGED, fail.MESSAGES[fail.DESTINATION_CHANGED],
+                         owner=state.owner):
+                self._finish_history(history, state, "failed", fail.DESTINATION_CHANGED,
+                                     fail.MESSAGES[fail.DESTINATION_CHANGED])
             return "failed"
         error_class = fail.SOURCE_CHANGED if isinstance(error, SubtitleSourceChanged) else fail.PUBLISH_FAILED
-        jobs.await_retry(state.job_id, error_class, fail.MESSAGES[error_class],
-                         retry_at=self.clock() + timedelta(seconds=DEFAULT_RETRY_SECONDS))
-        self._finish_history(history, state, "awaiting_retry", error_class, type(error).__name__)
+        self._await_retry(jobs, history, state, error_class, fail.MESSAGES[error_class],
+                          retry_at=self.clock() + timedelta(seconds=DEFAULT_RETRY_SECONDS), detail=type(error).__name__)
         return error_class
+
+    def _await_retry(self, jobs, history, state, error_class, message, *, retry_at=None, detail=None) -> bool:
+        # A replacement can cancel the retry as soon as the job state is visible.
+        with ledger_transaction(self.session):
+            recorded = jobs.await_retry(state.job_id, error_class, message, retry_at=retry_at,
+                                        owner=state.owner)
+            if recorded:
+                try:
+                    # History failure must not roll back the job's retry.
+                    with write_transaction(self.session):
+                        if history.get_by_job(state.ledger_id) is not None:
+                            history.finish_job(state.ledger_id, "awaiting_retry", error_class=error_class,
+                                               error_detail=detail or message)
+                except Exception:
+                    logger.warning("A translation history row could not be finished", exc_info=True)
+        return recorded
 
     def _finish_history(self, history, state, status, error_class=None, detail=None):
         try:
@@ -507,12 +584,19 @@ class Dispatcher:
         except Exception:
             logger.warning("A translation history row could not be finished", exc_info=True)
 
-    def _end_gate_closed(self, jobs, history, spec, state, closed: GateClosed) -> None:
-        jobs.cancel(state.job_id, fail.GATE_CLOSED, closed.reason)
-        history.open_job(state.ledger_id, **{key: value for key, value in spec.history_media.items()
-                                             if value is not None},
-                         source_language=spec.source_language, target_language=spec.target_language)
-        history.finish_job(state.ledger_id, "declined", error_class=fail.GATE_CLOSED, error_detail=closed.reason)
+    def _end_gate_closed(self, jobs, history, spec, state, closed: GateClosed) -> bool:
+        with ledger_transaction(self.session):
+            if closed.cause == gate_module.SIDECAR_DRAIN:
+                ended = jobs.await_retry(state.job_id, fail.GATE_CLOSED, closed.reason, owner=state.owner)
+            else:
+                ended = jobs.cancel(state.job_id, fail.GATE_CLOSED, closed.reason, owner=state.owner)
+            if not ended:
+                return False
+            history.open_job(state.ledger_id, **{key: value for key, value in spec.history_media.items()
+                                                 if value is not None},
+                             source_language=spec.source_language, target_language=spec.target_language)
+            history.finish_job(state.ledger_id, "declined", error_class=fail.GATE_CLOSED, error_detail=closed.reason)
+        return True
 
     def _end_failed(self, jobs, history, state, failure: AttemptFailure) -> DispatchFailed:
         retry_later = failure.retries_later or failure.error_class == INACTIVITY_TIMEOUT
@@ -520,10 +604,8 @@ class Dispatcher:
         retry_at = None
         if retry_later:
             retry_at = self._retry_at(failure)
-            jobs.await_retry(state.job_id, failure.error_class, message, retry_at=retry_at)
-            self._finish_history(history, state, "awaiting_retry", failure.error_class, message)
-        else:
-            jobs.fail(state.job_id, failure.error_class, message)
+            self._await_retry(jobs, history, state, failure.error_class, message, retry_at=retry_at)
+        elif jobs.fail(state.job_id, failure.error_class, message, owner=state.owner):
             self._finish_history(history, state, "failed", failure.error_class, message)
         return DispatchFailed(failure.error_class, message, retry_later=retry_later, retry_at=retry_at)
 
@@ -534,13 +616,18 @@ class Dispatcher:
         return now + timedelta(seconds=failure.retry_after or DEFAULT_RETRY_SECONDS)
 
     # ------------------------------------------------------------------------------------------- legacy
-    def _run_legacy(self, spec: JobSpec, legacy, instance) -> DispatchOutcome:
+    def _run_legacy(self, spec: JobSpec, legacy, instance, state: _Run) -> DispatchOutcome:
+        from ..core.translator_utils import EmptySourceTranslation
+
         if spec.legacy is None:
             raise AttemptFailure(fail.WORKER_UNAVAILABLE, "This caller cannot run an engine served by Bazarr+.")
+        state.engine_started = True
         try:
             result = spec.legacy(legacy, instance)
         except LegacyDeclined as declined:
             raise EngineDeclined(declined.reason) from None
+        except EmptySourceTranslation as error:
+            raise AttemptFailure(error.reason, str(error)) from None
         if result.published is not None:
             return DispatchOutcome("published", published=result.published, partial_error=result.partial_error,
                                    plugin_id=legacy.plugin_id, engine_name=legacy.name)
@@ -621,6 +708,9 @@ class Dispatcher:
         usable = [item for item in connections if store.connection_usable(item)]
         if not usable:
             raise AttemptFailure(fail.NO_USABLE_CONNECTION, fail.MESSAGES[fail.NO_USABLE_CONNECTION])
+        usable = [item for item in usable if not self.holds.paused(instance.id, item.plugin_id)]
+        if not usable:
+            raise GateClosed(gate_module.REASONS[gate_module.SIDECAR_DRAIN], gate_module.SIDECAR_DRAIN)
         open_ones, soonest = [], None
         for item in usable:
             waiting = self.windows.waiting(item.id)
@@ -663,13 +753,14 @@ class Dispatcher:
         try:
             engine_schema = schema_for_engine(info.manifest)
             engine_destinations = effective_destinations(engine_schema, store.settings_of(instance))
-            self._refuse_stale((INSTANCE, instance.id), engine_destinations)
-            granted = dict(store.secrets_for_request((INSTANCE, instance.id), engine_destinations))
+            self._refuse_stale((INSTANCE, instance.id), engine_destinations, engine_schema.secret_fields)
+            granted = dict(store.secrets_for_request((INSTANCE, instance.id), engine_destinations,
+                                                     fields=engine_schema.secret_fields))
             if connection is not None:
                 schema = schema_for_backend(serving.manifest, connection.backend_type)
                 destinations = effective_destinations(schema, store.settings_of(connection))
-                self._refuse_stale((CONNECTION, connection.id), destinations)
-                granted.update(store.secrets_for_request((CONNECTION, connection.id), destinations))
+                self._refuse_stale((CONNECTION, connection.id), destinations, schema.secret_fields)
+                granted.update(store.secrets_for_request((CONNECTION, connection.id), destinations, fields=schema.secret_fields))
         except AttemptFailure:
             raise
         except Exception:
@@ -685,10 +776,10 @@ class Dispatcher:
         hold = ledger.job_hold(state.ledger_id)
         return None if hold is None else hold / 1_000_000
 
-    def _refuse_stale(self, owner, destinations) -> None:
+    def _refuse_stale(self, owner, destinations, fields) -> None:
         """A key entered for other destinations is never sent to these. The owner's own flag normally keeps such
         a connection out of the list; this is the check at the point of sending."""
-        if self.store.has_stale_secrets(owner, destinations):
+        if self.store.has_stale_secrets(owner, destinations, fields=fields):
             raise AttemptFailure(fail.AUTH_REQUIRED, "The address changed after the key was saved, so the saved "
                                                      "key is not sent to the new one. Enter the key again.")
 
@@ -728,8 +819,15 @@ class Dispatcher:
                 except Exception:
                     logger.debug("A translation progress callback failed", exc_info=True)
 
+        state.engine_started = True
         try:
-            handle = self.workers.submit(serving_id, request, secrets, context=context, on_progress=on_progress)
+            with self.holds.drain_admission():
+                self._check_drain(instance, serving_id)
+                handle = self.workers.submit(
+                    serving_id, request, secrets, context=context, on_progress=on_progress,
+                    **({"before_send": spec.before_send} if spec.before_send is not None else {}))
+        except GateClosed:
+            raise
         except JobCancelled:
             raise
         except BaseException as error:

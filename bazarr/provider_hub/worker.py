@@ -286,6 +286,8 @@ def reap_idle_workers(idle_seconds: float) -> int:
 
     reaped = 0
     for client in candidates:
+        if getattr(client, "resident_pool_managed", False):
+            continue
         try:
             if client.stop_if_idle(idle_seconds):
                 reaped += 1
@@ -663,6 +665,7 @@ class ProviderWorkerClient:
         # the lock for its archive member selection.
         self._outcome_latch = threading.Event()
         self._outcome_latch.set()
+        self.outcome_pending = False
         # Which thread cleared the latch; only that thread may set it again.
         self._latch_owner = threading.local()
         # Set by stop(): a retired client admits no gated request, so a waiter
@@ -725,7 +728,16 @@ class ProviderWorkerClient:
 
         self.last_used = time.monotonic()
         if source_media is None:
-            self.process = self._spawn(env)
+            spawned = self._spawn(env)
+            # Published under the lock cancel() takes: a cancel that landed while the worker was launching either
+            # sees this process and kills it, or has already closed the client and nothing is published.
+            with self._launch_lock:
+                closed = getattr(self, "_closed", False)
+                if not closed:
+                    self.process = spawned
+            if closed:
+                self._kill_tree(spawned, 5.0)
+                raise self._closed_worker_error("worker client is stopped")
         else:
             self._spawn(env, source_media=source_media)  # Published at launch under _launch_lock.
         if self._is_launcher(self.process):
@@ -1587,6 +1599,7 @@ class ProviderWorkerClient:
         if owner is None or not getattr(owner, "cleared", False):
             return
         owner.cleared = False
+        self.outcome_pending = False
         self._outcome_latch.set()
 
     def _acquire_gated(self, timeout: float, admit) -> None:
@@ -1622,6 +1635,7 @@ class ProviderWorkerClient:
             if not admitted:
                 self._lock.release()
                 raise RequestNotAdmitted("provider is excluded")
+            self.outcome_pending = True
             self._outcome_latch.clear()
             self._latch_owner.cleared = True
             return

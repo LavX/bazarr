@@ -50,14 +50,18 @@ def test_an_event_without_a_profile_is_skipped_not_failed():
 def test_the_engine_rejects_an_override_for_sports():
     """Pinned because the route relies on it: a sports composition must follow
     the profile it captured, not whatever the request body asked for."""
-    import inspect
+    from types import SimpleNamespace
 
     from subtitles.tools.combine.main import try_combine_for_video
 
-    source = inspect.getsource(try_combine_for_video)
-    sports = source[source.index("if media_type == 'sports':"):source.index("else:")]
-    assert "if languages is not None or format is not None:" in sports
-    assert "sports_operation is None" in sports
+    path = "/fixture/event.mkv"
+    unowned = try_combine_for_video(path, "sports")
+    assert unowned.status == "failed" and "captured profile operation" in unowned.error
+
+    operation = SimpleNamespace(context=SimpleNamespace(mapped_path=path))
+    override = try_combine_for_video(path, "sports", languages=["en", "hu"], format="srt",
+                                     sports_operation=operation)
+    assert override.status == "failed" and "assigned profile rule" in override.error
 
 
 def test_a_published_combine_with_a_failed_follow_up_is_not_reported_clean():
@@ -131,3 +135,41 @@ def test_both_combine_routes_refuse_while_use_sportarr_is_off(monkeypatch):
     for resource, item_id in routes:
         assert post(resource, item_id)[1] == 404
     assert len(resolved) == 2 and queued == []
+
+
+def test_duplicate_league_combine_returns_existing_job_id(monkeypatch):
+    from types import SimpleNamespace
+    from flask import Flask
+
+    from api.sports import subtitles as api_mod
+    from app import jobs_queue as jq_module
+    from app.config import settings
+
+    private_queue = jq_module.JobsQueue()
+    monkeypatch.setattr(jq_module, 'event_stream', lambda **kwargs: None)
+    monkeypatch.setattr(jq_module, 'jobs_queue', private_queue)
+    monkeypatch.setattr(settings.general, 'use_sportarr', True)
+    monkeypatch.setattr(api_mod, '_league_owner', lambda league_id, owner: 1)
+
+    class _FakeResult:
+        def scalars(self):
+            return SimpleNamespace(all=lambda: [101, 102])
+
+        def first(self):
+            return SimpleNamespace(title='Premier League')
+
+    monkeypatch.setattr(api_mod, 'database', SimpleNamespace(execute=lambda _stmt: _FakeResult()))
+
+    resource = api_mod.SportsLeagueSubtitlesCombine()
+    app = Flask(__name__)
+    with app.test_request_context('/sports/leagues/51/subtitles/combine', method='POST',
+                                  json={'arr_instance_id': 1}):
+        first_body, first_status = resource.post.__wrapped__(resource, 51)
+    with app.test_request_context('/sports/leagues/51/subtitles/combine', method='POST',
+                                  json={'arr_instance_id': 1}):
+        second_body, second_status = resource.post.__wrapped__(resource, 51)
+
+    assert first_status == 202 and second_status == 202
+    assert first_body['job_id'] is not None
+    assert second_body['job_id'] == first_body['job_id']
+    assert len(private_queue.jobs_pending_queue) == 1

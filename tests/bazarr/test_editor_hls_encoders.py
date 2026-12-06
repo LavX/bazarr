@@ -599,6 +599,7 @@ def test_asking_again_after_a_failure_starts_the_encoder_again(hls, handler, mon
         started.append(cmd)
         return _failing_with(b'Invalid data found\n')(cmd)
 
+    monkeypatch.setattr(hls.editor, 'HLS_FIRST_SEGMENT_WAIT_SECONDS', 5.0)
     monkeypatch.setattr(hls.editor.subprocess, 'Popen', failing)
 
     for attempt in (1, 2, 3):

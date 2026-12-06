@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Provider Hub: install subtitle provider plugins - Bazarr+</title>
-  <meta name="description" content="Install subtitle providers as plugins from the Bazarr+ catalog, replace the shipped ones, auto-install your enabled built-ins at startup, and add local packages.">
+  <title>Plugin Hub &amp; Provider Hub: install plugins - Bazarr+</title>
+  <meta name="description" content="Install subtitle providers, translators and services from the Bazarr+ catalog with install consent, hot attach and rollback, offline catalog floor and local packages.">
   <link rel="canonical" href="https://lavx.github.io/bazarr/guides/provider-hub.html">
 
   <!-- Open Graph -->
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Provider Hub: install subtitle provider plugins - Bazarr+">
-  <meta property="og:description" content="Install subtitle providers as plugins from the Bazarr+ catalog, replace the shipped ones, auto-install your enabled built-ins at startup, and add local packages.">
+  <meta property="og:title" content="Plugin Hub &amp; Provider Hub: install plugins - Bazarr+">
+  <meta property="og:description" content="Install subtitle providers, translators and services from the Bazarr+ catalog with install consent, hot attach and rollback, offline catalog floor and local packages.">
   <meta property="og:url" content="https://lavx.github.io/bazarr/guides/provider-hub.html">
   <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -21,8 +21,8 @@
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Provider Hub: install subtitle provider plugins - Bazarr+">
-  <meta name="twitter:description" content="Install subtitle providers as plugins from the Bazarr+ catalog, replace the shipped ones, auto-install your enabled built-ins at startup, and add local packages.">
+  <meta name="twitter:title" content="Plugin Hub &amp; Provider Hub: install plugins - Bazarr+">
+  <meta name="twitter:description" content="Install subtitle providers, translators and services from the Bazarr+ catalog with install consent, hot attach and rollback, offline catalog floor and local packages.">
   <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
 
   <!-- Geist font: self-hosted preload -->
@@ -63,8 +63,8 @@
   {
     "@context": "https://schema.org",
     "@type": "TechArticle",
-    "headline": "Provider Hub",
-    "description": "Install and manage Provider Hub subtitle provider plugins in Bazarr+ v2.3.",
+    "headline": "Plugin Hub & Provider Hub",
+    "description": "Install and manage subtitle providers, translators and services in Bazarr+.",
     "url": "https://lavx.github.io/bazarr/guides/provider-hub.html",
     "author": {
       "@type": "Person",
@@ -107,15 +107,23 @@
     <nav class="breadcrumb" aria-label="Breadcrumb">
       <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>Provider Hub</span>
     </nav>
-    <h1>Provider Hub <span class="badge-new" aria-label="New in v2.4">v2.4</span></h1>
+    <h1>Plugin Hub &amp; Provider Hub <span class="badge-new" aria-label="Updated in v2.8">v2.8</span></h1>
 
     <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
 
     <article class="content">
 
-      <p class="lede">In Bazarr+ v2.4.0 (Prism) the catalog becomes the canonical source for subtitle providers. Catalog plugins now install under the same id as the shipped built-in and replace it, and on startup Bazarr+ auto-installs the official-catalog version of every provider you have enabled. You manage all of this from the <strong>Subtitle Hub</strong> page in the left navigation.</p>
+      <p class="lede">Bazarr+ turns subtitle providers, translator engines and auxiliary services into catalog-backed plugins. Subtitle providers live in <strong>Subtitle Hub</strong> (<code>/subtitle-hub</code>), while translator engines and services are managed in the top-level <strong>Plugin Hub</strong> (<code>/plugin-hub</code>).</p>
 
-      <h2 id="whats-new">What's new in 2.4.0</h2>
+      <h2 id="plugin-hub-v28">What's new in v2.8 (Plugin Hub)</h2>
+      <ul>
+        <li><strong>Unified Plugin Hub (<code>/plugin-hub</code>):</strong> install, update, remove and roll back translator and service plugins alongside subtitle providers in Subtitle Hub.</li>
+        <li><strong>Install and update consent dialog:</strong> every install, update or rollback shows declared permissions, network endpoints, required binaries, dependency closures and spending caps, and requires password confirmation when authentication is enabled.</li>
+        <li><strong>Hot attach and rollback without restart:</strong> translator and service plugins attach, update, deactivate and roll back live without restarting Bazarr+. Subtitle provider plugins still stage across a restart.</li>
+        <li><strong>Offline catalog release floor and mirror fallback:</strong> the container ships a pinned official catalog snapshot for offline seeding and falls back to the verified GitHub Pages mirror if raw GitHub requests fail; revoked releases are held back.</li>
+      </ul>
+
+      <h2 id="whats-new">Provider Hub foundations (v2.4.0)</h2>
       <ul>
         <li><strong>Built-in replacement.</strong> An official-catalog plugin (for example <code>subdl</code>, <code>opensubtitles</code>, <code>embeddedsubtitles</code>) installs under the same id as the shipped built-in and overwrites it in the registry, but only while the official source is trusted: trust is evaluated against the commit the source actually resolved to, and it holds only on <code>main</code>, <code>beta</code>, or a commit that is an ancestor of either. You get one card per provider, marked <strong>PLUGIN</strong>, not a duplicate.</li>
         <li><strong>Startup auto-install and shadow.</strong> On every startup Bazarr+ reconciles your enabled providers against the official catalog. For each enabled provider still served by a shipped built-in that the catalog offers, it installs the catalog version and shadows the built-in. This is the migration bridge toward an all-catalog provider set.</li>
@@ -221,8 +229,8 @@
         <strong>Operational gotcha.</strong> The official source can carry a <code>dev_ref</code> override for testing a specific branch, tag, or commit. With the override the source resolves to that commit, so testing anything outside <code>main</code> and <code>beta</code> yields an untrusted source: its entries are community code, they cannot replace built-ins, and dev mode warns about exactly that. The override pins the catalog to that commit, so while it is set the official source serves that commit's entries and installs bound to it see no updates from the stable branches. Those updates return once the override is cleared and the catalog refreshed, which restores the source to normal trusted operation. Installed trust is unaffected: it follows the commit each install came from.
       </div>
 
-      <h2 id="staged-lifecycle">Staged lifecycle and restart</h2>
-      <p>Provider Hub does not hot-reload Python provider modules, because live unload and reload of provider code is risky when third-party dependencies are involved. Installs, updates, and removals are staged and applied on restart. When a change is staged you see a banner: "a Provider Hub change is staged. Restart Bazarr+ to apply it."</p>
+      <h2 id="staged-lifecycle">Hot attach vs staged restart</h2>
+      <p>In v2.8, translator and service plugins managed from <strong>Plugin Hub</strong> (<code>/plugin-hub</code>) attach, update, stop and roll back live without restarting Bazarr+. Subtitle provider plugins in <strong>Subtitle Hub</strong> still stage installs, updates and removals across a restart so active provider imports are never unloaded mid-process; when a subtitle provider change is staged, a banner asks you to restart Bazarr+ to apply it.</p>
       <p>Before staging, provider code is hash-verified, dependency-installed into an isolated virtual environment, and smoke-tested in a worker. Bazarr+ keeps the currently active provider running until restart, then promotes or removes staged plugins during startup. A heavy provider with large dependencies installs within the 180 second budget during the <strong>Installing providers</strong> stage, and the built-in keeps serving until the plugin activates.</p>
 
       <h2 id="catalog-and-sdk">Catalog and SDK</h2>

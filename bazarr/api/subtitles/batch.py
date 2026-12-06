@@ -185,6 +185,7 @@ class BatchOperation(Resource):
                     'options': options,
                 },
                 is_progress=True,
+                return_existing=True,
             )
 
         return {'queued': len(items), 'skipped': skipped, 'errors': errors, **queued_job_response(job_id or None)}, 200

@@ -126,29 +126,30 @@ Two limits worth knowing before you set this up:
 |---------|-----------------|---------|
 | **Standalone subtitle aggregator** | Not available | Discover is the homepage and works against an empty library. Search any film or show by title or IMDb identity, browse trending titles, digital releases and recent episodes, then search, preview and download a subtitle, with no Sonarr, Radarr or Sportarr connected. TMDB metadata works out of the box through a built-in key; your own key is an optional override. |
 | **Sports as a media type** | Not available | Sportarr joins Sonarr and Radarr as a library instance kind, and Sports gets the same subtitle workflows and views as series and movies. |
-| **Media server refresh** | One Plex and one Jellyfin | Plex, Jellyfin, Emby and Silo on one multi-instance layer, with a per-server background worker, pending targets and retry. Emby and Silo are new; Plex is converged for refreshes only. |
+| **Media server refresh and Play on** | One Plex and one Jellyfin | Plex, Jellyfin, Emby and Silo on one multi-instance layer, with per-server background workers, retry, **Play on `<Server>`** links and optional Browser URL overrides. |
+| **Standalone Media Sources** | Not available | Add local folders or Jellyfin and Emby libraries directly as media sources for Movies, Series and Sports, sharing Wanted, Blacklist, History, Upgrades, Statistics and Subtitle Tools. |
 | **Request a title in Seerr** | Not available | A Discover title page can request a title in Seerr, Jellyseerr or Overseerr. Requests are made as the Seerr owner, which auto-approves and dispatches immediately. |
 | **Statistics** | A downloads chart under History | Its own page under System with five tabs, Activity, Providers, Quality, Distribution and Translator, driven by one shared row of timeframe, action, provider and language filters. |
 | **Multiple Sonarr/Radarr/Sportarr instances** | One Sonarr + one Radarr only | Register any number of Sonarr, Radarr and Sportarr servers and manage them as a single library. Every sync, search, manual search, download, upgrade, blacklist, history, wanted, scan-disk and mass-edit action stays scoped to the instance that owns each item, so colliding upstream IDs across servers never cross-contaminate. Webhooks, SignalR, the cover-image proxy, root folders, path mappings and Plex updates all resolve per instance. First-class PostgreSQL. |
 | **Per-instance subtitle settings** | Not available | Each instance can override how subtitles are produced (Subzero mods, custom post-processing, sync engines, keep-lyrics) and carry its own default language profile; settings resolve against the media's owning instance rather than a single global default. |
 | **Compressed-archive uploads** | Not available | Drop a `.zip`, `.rar` or `.7z` of subtitles into the upload modal. Archives are expanded in memory (zip-slip-safe, with entry and size caps) and fed into the normal upload flow, with reliable drag-and-drop across the whole show/movie page. |
 | **First-run setup wizard** | None (a fresh install lands on the settings page with no guidance) | A guided wizard that asks what you want first: run a library and have subtitles fetched automatically, or find subtitles for anything with no library. The answer filters the steps. Every library step is optional, Sonarr included; media servers, Seerr and the translator key are optional too; only languages and providers are not, and each says why in one line. It handles the restart that installing providers requires and resumes where you left off. Existing installs are never interrupted. |
-| **Provider Hub (catalog plugins)** | Not available | Marketplace for installable subtitle provider plugins. Catalog sources, trust labels, staged activation, worker validation, isolated environments, activity log. Catalog plugins can replace shipped built-ins, and enabled built-ins can opt in to auto-install from the official catalog on startup (off by default). Local `.zip` package installs supported. |
+| **Plugin Hub and Subtitle Hub** | Not available | Marketplace for installable subtitle providers, translators and services. Explicit install/update consent dialog, hot attach and rollback for translators and services, verified catalog floor, Pages mirror fallback and local `.zip` installs. |
 | **Distribution Hub (multi-tenant subtitle API)** | Not available | Multi-tenant control plane for the OpenSubtitles-compatible API. Named API keys, editable tiers, per-window metering and rate limits, per-key provider scoping. Two first-party clients: [Jellyfin plugin](https://github.com/LavX/jellyfin-plugin-bazarr-plus) and [VLSub Bazarr+](https://github.com/LavX/vlsub-bazarr-plus). |
 | **Combined subtitles (bilingual / trilingual)** | Not available | Composes existing on-disk subtitles into a single bilingual or trilingual SRT or ASS file, per language profile or on demand. Pure composition, never triggers translation. |
-| **Translate from embedded tracks** | Not available | Embedded (in-container) text tracks score at 100% source quality and can be translated directly. Bitmap tracks (PGS/VobSub) are rejected with a clear error. |
+| **Embedded tracks and OCR** | Not available | Embedded text tracks support Extract to file, cleanup tools, Sync, View, Edit, Download and Hide track. PGS and VobSub image tracks support manual local Tesseract OCR (`OCR to text...`, `OCR Image Subtitles` and `Translate from`). |
 | **Multi-engine subtitle sync** | Single engine | Multiple sync engines with a side-by-side output comparison before you keep a result. The configured maximum offset is an acceptance threshold for engines that report their offset (ffsubsync and autosubsync; alass reports only success or failure), and a keep-all sync job's outcome names the engines that failed instead of reporting an unqualified success. |
 | **Scoring controls** | Fixed scoring | Per-provider score modifiers weight any provider up or down, Provider Hub candidates are scored on their release information, movie edition is preserved in matching, and release-type mismatches trigger a notification. |
 | **Jellyfin Library Refresh** | Basic refresh (since upstream v1.6.0) | HTTPS with optional self-signed cert acceptance, per-library overrides, secret redaction, response cap, and a per-instance "Refresh libraries" action |
 | **Provider Priority** | [Rejected](https://bazarr.featureupvote.com/suggestions/112323/provider-prioritization) | Dual mode: priority order with early stop, or classic simultaneous |
 | **OpenSubtitles.org (native plugin)** | Not available | Provider Hub plugin that scrapes in-process via ai-cloudscraper with inline Anubis proof-of-work solving; FlareSolverr recommended for Cloudflare challenges |
-| **AI Subtitle Translator (OpenRouter)** | Not available | 300+ LLMs + any custom model ID |
-| **API Key Encryption** | Not available | AES-encrypted **at rest** (provider keys, Sonarr/Radarr, Plex token, OpenRouter key, Distribution Hub token) with auto-migration and key rotation; AES-256-GCM **in transit** to the AI translator |
-| **Translate from Missing Menu** | Not available | Action menu on missing subs with source language picker |
+| **In-process AI Translation** | Not available | Built-in OpenRouter, OpenAI-compatible (OpenAI API, LM Studio, Ollama), Gemini, seeded Google Translate plugin and legacy Lingarr support, with no sidecar container |
+| **API Key Encryption** | Not available | AES-encrypted **at rest** (provider keys, Sonarr/Radarr, media server tokens, AI translation keys, Distribution Hub token) with auto-migration and key rotation |
+| **Translate from Missing Menu** | Not available | Action menu on missing subs with source language picker (including PGS/VobSub OCR) |
 | **Batch Translation** | Not available | Translate entire series/libraries from Wanted pages |
 | **Mass Subtitle Sync** | [Rejected](https://bazarr.featureupvote.com/suggestions/172013/mass-sync-all-subtitles) | Bulk sync from Tasks page or Mass Edit, skips already-synced |
-| **Bulk Operations** | One-at-a-time only | 11 batch actions: sync, translate, OCR fixes, common fixes, remove HI, remove tags, fix uppercase, reverse RTL, scan disk, search missing, upgrade (up to 10k items) |
-| **Dedicated Translator Settings** | Not available | 4-zone page with pricing, cost estimates, status panel |
+| **Bulk Operations** | One-at-a-time only | 14 batch actions: sync, translate, combine, OCR fixes, common fixes, remove HI, remove tags, fix uppercase, reverse RTL, scan disk, extract embedded tracks, OCR image subtitles, search missing, upgrade (up to 10k items) |
+| **Translation Page** | Not available | Top-level Translation page with connections, live model pricing, spending caps, queue activity and token totals |
 | **No Tracking** | GA4 + legacy UA phone home to Google | All telemetry removed, nothing phones home |
 | **Security Hardening** | MD5, no CSRF/SSRF/rate limiting | PBKDF2 (600k iter), CSRF, SSRF, brute-force, 4 more |
 | **Subtitle Editor** | Not available | Full editor with video preview, waveform timeline, AI translation, ffsubsync, 8 format support, 40+ shortcuts |
@@ -185,9 +186,8 @@ docker compose up -d
 ### Option 2: Pull Pre-built Images
 
 ```bash
-# Pull all images
+# Pull the Bazarr+ image
 docker pull ghcr.io/lavx/bazarr:latest
-docker pull ghcr.io/lavx/ai-subtitle-translator:latest
 ```
 
 ### Option 3: Run without Docker
@@ -270,9 +270,9 @@ Earlier releases:
 |:---:|:---:|
 | ![Series Detail](screenshot/series-detail.png "Series detail page with fanart bleed and episode list") | ![Subtitle Viewer](screenshot/subtitle-viewer.png "Read-only subtitle viewer with cue table") |
 
-| AI Translator settings |
+| Legacy AI Translator settings (moved to top-level **Translation** in v2.8.0) |
 |:---:|
-| ![Translator Settings](screenshot/translator-settings-v2.png "AI Translator settings with connection, model tuning, and job queue") |
+| ![Legacy Translator Settings](screenshot/translator-settings-v2.png "Legacy v2.7 AI Translator settings view; v2.8.0 moves translation to the top-level Translation page") |
 
 ---
 
@@ -341,21 +341,20 @@ A fresh install used to drop you on the General settings page with no direction.
 - **Just the essentials**: the configure step shows only the credentials a provider needs to start working; the full set of advanced options stays in Subtitle Hub > My Providers.
 - **Out of your way**: it marks setup complete on finish or skip, so it never appears again, and the upgrade "What's New" dialog stays out of the wizard's way. A reader who chose the no-library path lands on Discover.
 
-### Provider Hub
-Bazarr+ turns subtitle providers into installable plugins. Provider Hub lives in the Subtitle Hub, with My Providers, Marketplace, Updates and Activity tabs, and catalog sources under **Manage sources** on the Marketplace.
+### Plugin Hub and Subtitle Hub
+Bazarr+ turns subtitle providers, translators and auxiliary services into installable plugins. Subtitle providers live in **Subtitle Hub** (`/subtitle-hub`, with My Providers, Marketplace, Updates and Activity tabs), while translator engines and services are managed in the top-level **Plugin Hub** (`/plugin-hub`).
 
-Provider Hub supports the official [LavX/bazarr-provider-catalog](https://github.com/LavX/bazarr-provider-catalog) source plus additional GitHub catalog sources for community providers. The catalog repository includes SDK tooling for provider authors.
+Plugin Hub supports the official [LavX/bazarr-provider-catalog](https://github.com/LavX/bazarr-provider-catalog) source plus additional GitHub catalog sources for community plugins. The catalog repository includes SDK tooling for plugin authors.
 
-- **Marketplace install flow**: browse provider cards, filter by source, see trust labels, install providers, test connections, uninstall plugins, and discover updates
+- **Marketplace install flow and consent**: browse cards, filter by source, see trust labels, and review declared permissions, network endpoints, binaries, dependency closures and cost caps in a shared consent dialog (with password confirmation) before installing, updating or rolling back
+- **Hot attach and rollback for translators and services**: translator and service plugins attach, update, remove and roll back live without restarting Bazarr+. Subtitle provider changes stage cleanly across restart
 - **Built-in replacement**: a trusted catalog entry can reuse a built-in provider id and replace the shipped version, collapsing the built-in and its catalog mirror into a single provider card. Untrusted catalogs can never shadow a built-in
-- **Startup auto-install** (opt-in, off by default): when enabled, Bazarr+ installs the official-catalog version of your enabled built-ins on startup, with an "Installing providers" stage shown during boot. Manual Marketplace installs always work
+- **Offline floor and mirror fallback**: the image carries a pinned official catalog floor for offline seeding, and falls back to the verified GitHub Pages mirror if raw GitHub fetches fail
 - **Local package installs**: upload a provider `.zip` from the Marketplace. It is extracted (zip-slip and zip-bomb guarded), manifest-validated, hash-verified, built into a venv, and smoke-tested. Local installs are always untrusted, never shadow a built-in, and are never overwritten by a catalog update
-- **Staged lifecycle**: installs, updates, and active removals are staged first, then promoted or removed during restart
-- **Safety boundary**: bundles are hash-checked, dependencies are exact and hash-pinned, provider files are fetched from pinned GitHub commits, and imports are worker-validated before activation
-- **Isolated dependencies**: plugin dependencies install into provider-specific virtual environments instead of the app-wide runtime
-- **Activity log**: catalog refreshes, installs, updates, tests, removals, durations, target identities, version changes, and errors are visible to operators
-- **Provider author SDK**: `python3 -B -m sdk validate`, `python3 -B -m sdk hash providers/<id>`, `python3 -B -m sdk build-catalog`, and `python3 -B -m sdk smoke-test` help authors validate manifests, bundle hashes, catalog output, and smoke behavior
-- **Plugin routes by kind**: the routes under `/api/plugins` serve every kind Bazarr+ supports. `GET /api/plugins/catalog` and `GET /api/plugins/installations` take an optional `kind` query filter, and an unknown kind returns 400. An installation of any kind Bazarr+ supports is addressed by its plugin ID. The provider-hub routes keep their paths as the Subtitle Hub's view of the subtitle provider kind
+- **Safety boundary**: bundles are hash-checked, dependencies are exact and hash-pinned, files are fetched from pinned GitHub commits, revoked releases are held back, and imports are worker-validated before activation
+- **Isolated dependencies**: plugin dependencies install into per-plugin virtual environments instead of the app-wide runtime
+- **Activity log**: catalog refreshes, installs, updates, rollbacks, tests, removals, durations, target identities, version changes, and errors are visible to operators
+- **Plugin author SDK**: `python3 -B -m sdk validate`, `python3 -B -m sdk hash providers/<id>`, `python3 -B -m sdk build-catalog`, and `python3 -B -m sdk smoke-test` help authors validate manifests, bundle hashes, catalog output, and smoke behavior
 
 ### Distribution Hub
 Bazarr+ exposes an OpenSubtitles-compatible REST API (`/api/v1`) so external clients can query your Bazarr+ instance as a federated subtitle service. The Distribution Hub is the top-level menu where you manage that API as a multi-tenant control plane. Two first-party clients pair with it: a [Jellyfin 10.11+ subtitle plugin](https://github.com/LavX/jellyfin-plugin-bazarr-plus) and a [VLC 3.0+ Lua extension (VLSub Bazarr+)](https://github.com/LavX/vlsub-bazarr-plus).
@@ -373,13 +372,11 @@ Bazarr+ exposes an OpenSubtitles-compatible REST API (`/api/v1`) so external cli
 The Distribution Hub replaces the old Settings > External Integration page. `/settings/external` now redirects to `/distribution-hub`, and your previous shared token is recoverable from the default key's "Reveal token" action.
 
 ### API Key Encryption at Rest
-Every sensitive credential Bazarr+ stores on disk is AES-encrypted under a per-instance master key. Protected fields include all provider API keys, Sonarr/Radarr keys, the Plex token (unified under the shared master key), the OpenRouter key for the AI translator, and the Distribution Hub admin token. The settings API masks `SYSTEM_SECRETS` in `/api/system/settings` responses so the frontend never sees raw secrets, only a sentinel. The auth password hash is never returned to the UI.
+Every sensitive credential Bazarr+ stores on disk is AES-encrypted under a per-instance master key. Protected fields include all provider API keys, Sonarr/Radarr/Sportarr keys, media server tokens (Plex, Jellyfin, Emby, Silo), AI translation connection keys, and the Distribution Hub admin token. The settings API masks `SYSTEM_SECRETS` in `/api/system/settings` responses so the frontend never sees raw secrets, only a sentinel. The auth password hash is never returned to the UI.
 
 A central `secret_store` module owns crypto: every sensitive field is registered up front (no field is encrypted by accident, no field is left in cleartext by accident). On first boot after upgrade, Bazarr+ auto-migrates existing cleartext values into the encrypted store. Key rotation is supported with end-to-end tests covering rotation, masking, migration, decrypt-on-read, encrypt-on-write, force-migrate, and the supervisor's index.html injection path.
 
 Logs and job text are scrubbed for credentials too. Bearer tokens, Google and OpenRouter API keys and ciphertext are masked by their shape. A configured secret of six characters or more is masked wherever its exact value appears. A shorter one is masked only where it stands as a whole token: in a key=value pair, a JSON or YAML value, a query parameter, an Authorization header, a quoted string or the user and password of a URL. Ordinary words that contain the same letters are left alone, so a very short secret can still show up in prose that does not name it. A short value is not masked when a `:` or `.` follows it and then a word character (`abc.example`, `10:30:45`), when a `-`, `*`, `~` or a backtick follows it, or when it is a key in a URL path segment (`/abc/path`). Longer passwords are safer for the proxy, PostgreSQL and provider logins.
-
-Encryption covers both the disk surface (the credentials above, at rest) and keys in transit between Bazarr+ and the AI translator (AES-256-GCM).
 
 ### OpenSubtitles.org (Native Provider Hub Plugin)
 OpenSubtitles.org shut down their XML-RPC API for all third-party apps, VIP included. Since v2.4, OpenSubtitles.org is a native Provider Hub plugin. Install "OpenSubtitles.org" from the Provider Hub Marketplace and it scrapes the site in-process using `ai-cloudscraper`, solving the Anubis proof-of-work challenge inline. There is no separate microservice or sidecar container anymore. No API key or VIP subscription needed.
@@ -391,13 +388,12 @@ Upstream Bazarr queries all subtitle providers simultaneously and picks the high
 
 Bazarr+ solves it with a **Provider Priority toggle** in Subtitle Hub > My Providers. When enabled, providers are queried sequentially in the order you've arranged them. If a provider returns subtitles meeting the minimum score, Bazarr+ stops searching and uses those results. Your preferred providers (curated community sites, specialized language sources) always get first shot. When disabled, the original behavior is preserved: all providers queried simultaneously, best score wins.
 
-### AI Subtitle Translation via OpenRouter
-Upstream has Google Translate, Gemini, and Lingarr. Bazarr+ adds **OpenRouter** as a fourth translator engine, giving access to 300+ LLMs (Claude, Gemini, GPT, LLaMA, Grok, and more) plus any custom model ID from openrouter.ai. It runs as a separate microservice with an async job queue supporting 1-5 concurrent jobs and 1-8 parallel batches. That is what ships today; next on the v2 line it moves in-process, as a library with a model catalog and a per-profile engine choice instead of a sidecar container ([Roadmap](#roadmap)). Features include:
-- **Translate from the subtitle action menu**: click (...) on a missing subtitle row, pick an existing source subtitle to translate from
-- **Batch translation** for entire series/movie libraries from the Wanted pages
-- **Dedicated settings page** with 4 zones: engine picker, connection config, model tuning (temperature, reasoning mode, provider routing, parallel batches), and a live status panel showing queue stats, job progress, token usage, cost, and speed
-- **Model details** fetched live from the OpenRouter API with per-million token pricing, per-episode/movie cost estimates, context length, and prompt caching indicators
-- **AES-256-GCM encryption** for API keys in transit between Bazarr and the translator service, with a Test Connection button that validates encryption and API key status before saving
+### In-Process AI Subtitle Translation
+Bazarr+ v2.8 runs subtitle translation directly in-process on the top-level **Translation** page (`/translation`), with no separate sidecar container needed (`translator.runtime_v2` defaults to `true`, with a `translator.runtime_v2: false` fallback in `config.yaml` kept through v2.8.0). Supported backends include **OpenRouter**, **OpenAI-compatible** endpoints (presets for OpenAI API, LM Studio, Ollama and custom URLs), **Gemini**, the seeded **Google Translate** plugin, and legacy **Lingarr** setups. Features include:
+- **Translate from the subtitle action menu**: click (...) on a missing subtitle row and pick an existing text or PGS/VobSub source track to translate from
+- **Batch translation** for entire series, movie and sports libraries from the Wanted pages
+- **Translation workspace**: configure engine connections, inspect the live model catalog or enter any manual model ID, tune temperature, reasoning and provider routing, set monthly and per-job spending caps, preserve SRT inline markup, and track job progress, token totals and costs
+- **Waiting window (`min_source_wait_minutes`)**: optionally delay automatic translation on Language Profile defaults so normal provider downloads get first shot
 - **Auto disk scan** triggers Sonarr/Radarr to rescan after translation completes
 
 ### Combined Subtitles (Bilingual / Trilingual)
@@ -409,12 +405,16 @@ Combine existing on-disk subtitles into a single bilingual or trilingual file. T
 - **Source priority**: plain over hearing-impaired over forced
 - **Per-row controls**: a combined-output badge plus Rebuild, View, and Delete actions; mass-combine actions on the Movies and Series list pages
 
-### Translate from Embedded Tracks
-Embedded (in-container) subtitle tracks are recorded as source quality in history (100% score) and can be translated directly, without first extracting them by hand.
+### Embedded Tracks and Local OCR
+Embedded (in-container) subtitle tracks are indexed with their codec and score at 100% source quality.
 
-- **Translate-only action**: an embedded track shows a 100% source score and a translate action in the subtitle table
-- **Text tracks only**: the backend extracts the text stream to `{config_dir}/extracted_subs/` via ffmpeg and runs your configured translator. Bitmap tracks (PGS/VobSub) are rejected with a clear error
+- **Extract and tools on text tracks**: extract tracks to SRT beside the video, run Sync, Change Frame Rate, Adjust Times, cleanup tools, Add Color, Edit, View, Download or Hide track directly from the embedded row
+- **Manual Tesseract OCR on PGS and VobSub**: convert image-based PGS and VobSub tracks to SRT via **OCR to text...**, the **OCR Image Subtitles** batch action, or **Translate from** on movies and episodes using local `tesserocr` (`ffmpeg >= 6.1` required, language packs fetched on first use from `tessdata_fast` 4.1.0 into `{config}/tessdata` with SHA-256 verification and manual offline placement supported)
 - **Clean source list**: sync and combined outputs are kept out of the translate-from source list
+
+### Standalone Media Sources and Play on Media Server
+- **Media Sources**: add local folders or Jellyfin and Emby libraries directly under **Settings > Connections** as standalone sources for Movies, Series and Sports, sharing Wanted, Blacklist, History, Upgrades, Statistics, Subtitle Tools and the Subtitle Editor without needing Sonarr, Radarr or Sportarr
+- **Play on a media server**: owned movies, series, episodes, sports events and History rows include a **Play on `<Server>`** action, with optional per-destination **Browser URL** overrides under **Settings > Connections**
 
 ### Multi-Engine Subtitle Sync
 Subtitle synchronization can run through more than one engine. Run a sync from the editor or the mass-sync form, pick an engine, and compare results before keeping one.
@@ -474,10 +474,13 @@ Select multiple movies or series from the library pages and apply operations in 
 - **Remove Style Tags**: remove `<i>`, `<b>`, `<font>` and other formatting tags
 - **Fix Uppercase**: convert ALL CAPS subtitles to proper case
 - **Reverse RTL**: fix right-to-left punctuation for Arabic, Hebrew, and similar languages
-- **Translate**: batch translate subtitles using any configured translator engine (Google, Gemini, Lingarr, or OpenRouter with 300+ LLMs)
+- **Translate**: batch translate subtitles using any configured translator engine (OpenRouter, OpenAI-compatible/LM Studio/Ollama, Gemini, seeded Google Translate, or legacy Lingarr)
+- **Combine**: build combined bilingual or trilingual subtitles across selected items
 
-**Media operations** (search and scan actions for selected items):
+**Media operations** (search, extraction and scan actions for selected items):
 - **Scan Disk**: rescan selected items for on-disk subtitle files
+- **Extract Embedded Tracks**: extract uncovered embedded text and image tracks beside the video or in the subtitle folder
+- **OCR Image Subtitles**: read PGS or VobSub tracks into SRT subtitles locally using Tesseract
 - **Search Missing**: search all configured providers for missing subtitles
 - **Upgrade**: replace low-scoring subtitles with better matches from providers
 
@@ -534,28 +537,11 @@ services:
     environment:
       - LOG_LEVEL=info
 
-  # AI Subtitle Translator Service (optional, for AI translation)
-  # Configure the API key in Bazarr+ Settings > AI Translator
-  ai-subtitle-translator:
-    image: ghcr.io/lavx/ai-subtitle-translator:latest
-    container_name: ai-subtitle-translator
-    restart: unless-stopped
-    ports:
-      - "8765:8765"
-    healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8765/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
   # Bazarr+
   bazarr:
     image: ghcr.io/lavx/bazarr:latest
     container_name: bazarr
     restart: unless-stopped
-    depends_on:
-      ai-subtitle-translator:
-        condition: service_healthy
     # The right-hand side is the Port under Settings > General (6767 unless
     # changed) and has to match it; the left-hand side is the port on this
     # host. A new port applies after a container restart.
@@ -626,51 +612,47 @@ The OpenSubtitles.org plugin no longer uses environment variables. Configure its
 
 ### Enabling the Provider
 
-1. Go to **Settings** > **Providers** and open the Provider Hub Marketplace
+1. Go to **Subtitle Hub** and open the **Marketplace** tab
 2. Install and enable **"OpenSubtitles.org"** (not OpenSubtitles.com, that's the API version)
 3. In the plugin settings, set the **FlareSolverr URL** to your FlareSolverr container (`http://flaresolverr:8191/v1` on a shared Docker network, or `http://localhost:8191/v1` with host networking)
 4. Save and test with a manual search
 
 ### Enabling AI Translation
 
-1. Go to **Settings** > **AI Translator**
-2. Select **"AI Subtitle Translator"** as the translator engine
-3. Enter your **OpenRouter API Key** (get one at [openrouter.ai/keys](https://openrouter.ai/keys))
-4. Choose your preferred **AI Model** (`google/gemini-2.5-flash-lite` recommended)
-5. Save and test with a manual translation
+1. Go to **Translation** in the left navigation (or install translator plugins in **Plugin Hub**)
+2. Add a connection for **OpenRouter** (get a key at [openrouter.ai/keys](https://openrouter.ai/keys)), **OpenAI-compatible** (OpenAI API, LM Studio, Ollama), **Gemini**, or enable **Google Translate**
+3. Choose your preferred model from the live catalog or enter a custom model ID
+4. Test the connection, set optional spending caps, and save
 
 </details>
 
 <details>
 <summary><strong>Architecture</strong></summary>
 
-**Container topology.** The three containers and how they reach each other. What Bazarr+ reaches outbound is a separate list below the picture, because none of it is a container you host.
+**Container topology.** The two containers and how they reach each other. What Bazarr+ reaches outbound is a separate list below the picture, because none of it is a container you host.
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                                Docker Network                                     │
-│                                                                                   │
-│  ┌────────────────────────┐      ┌───────────────────────┐      ┌─────────────┐  │
-│  │       Bazarr           │      │      FlareSolverr     │      │   AI Sub    │  │
-│  │    (Bazarr+)           │      │   (recommended,       │      │ Translator  │  │
-│  │                        │      │     Port 8191)        │      │ (Port 8765) │  │
-│  │  ┌──────────────────┐  │ HTTP │  ┌─────────────────┐  │      │             │  │
-│  │  │ OpenSubtitles.org│──┼──────┼──│ /v1 challenge   │  │      │ ┌─────────┐ │  │
-│  │  │ plugin           │  │ /v1  │  │ solver          │  │      │ │Translate│ │  │
-│  │  │ (ai-cloudscraper)│  │      │  └─────────────────┘  │      │ │  API    │ │  │
-│  │  └────────┬─────────┘  │      │          │            │      │ │Job Queue│ │  │
-│  │           │            │      │          ▼            │      │ └────┬────┘ │  │
-│  │           ▼            │      │  ┌─────────────────┐  │      │      │      │  │
-│  │   opensubtitles.org    │◀─────┼──│ Cloudflare      │  │      │      ▼      │  │
-│  │   (scraped in-process) │      │  │ challenge pass  │  │      │ ┌─────────┐ │  │
-│  │                        │      │  └─────────────────┘  │      │ │OpenRoute│ │  │
-│  │  ┌──────────────────┐  │ HTTP └───────────────────────┘      │ │   API   │ │  │
-│  │  │ AI Subtitle      │──┼──────────────────────────────────────┼─┘         │  │
-│  │  │ Translator       │  │  API                                 │           │  │
-│  │  └──────────────────┘  │                                      └───────────┘  │
-│  │  Port 6767 (WebUI)     │                                                      │
-│  └────────────────────────┘                                                      │
-└─────────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│                      Docker Network                      │
+│                                                          │
+│  ┌────────────────────────┐      ┌────────────────────┐  │
+│  │        Bazarr+         │      │    FlareSolverr    │  │
+│  │                        │      │  (recommended,     │  │
+│  │  ┌──────────────────┐  │ HTTP │     Port 8191)     │  │
+│  │  │ OpenSubtitles.org│──┼──────┼──│ /v1 challenge  │  │
+│  │  │ plugin           │  │ /v1  │  │ solver         │  │
+│  │  │ (ai-cloudscraper)│  │      │  └────────┬─────────┘  │
+│  │  └────────┬─────────┘  │      │           │           │
+│  │           │            │      │           ▼           │
+│  │           ▼            │      │  ┌─────────────────┐  │
+│  │   opensubtitles.org    │◀─────┼──│ Cloudflare      │  │
+│  │   (scraped in-process) │      │  │ challenge pass  │  │
+│  │                        │      │  └─────────────────┘  │
+│  │  In-process AI         │      └────────────────────┘  │
+│  │  Translation & OCR     │                              │
+│  │  Port 6767 (WebUI)     │                              │
+│  └────────────────────────┘                              │
+└──────────────────────────────────────────────────────────┘
 ```
 
 > **Note:** The OpenSubtitles.org Provider Hub plugin scrapes opensubtitles.org in-process via `ai-cloudscraper` with inline Anubis proof-of-work solving. [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) (port 8191) is strongly recommended as a fallback to solve Cloudflare browser challenges; set its `/v1` URL in the plugin's FlareSolverr URL setting. See the Docker Compose example above for the full setup.
@@ -678,10 +660,10 @@ The OpenSubtitles.org plugin no longer uses environment variables. Configure its
 **Data sources and destinations.** What Bazarr+ reaches outbound, none of it a container you host:
 
 - **TMDB**: the film and show metadata behind Discover. It runs on a key the application carries, so there is nothing to configure, and supplying your own is an optional override
-- **Subtitle providers**: the catalog plugins you install from the Provider Hub, and the sites the OpenSubtitles.org plugin reads in-process
+- **Subtitle providers**: the catalog plugins you install from the Plugin Hub or Subtitle Hub, and the sites the OpenSubtitles.org plugin reads in-process
 - **Plex, Jellyfin, Emby and Silo**: one multi-instance layer, each server with its own credentials, asked to rescan a file when a subtitle lands
 - **Seerr, Jellyseerr and Overseerr**: optional, for requesting a title you do not own from its page in Discover
-- **OpenRouter**: reached through the AI Subtitle Translator container, and only when you turn translation on
+- **AI translation endpoints**: OpenRouter, OpenAI-compatible servers (remote or local LM Studio/Ollama), or Gemini, reached directly from Bazarr+ only when you configure translation
 
 </details>
 
@@ -787,7 +769,7 @@ This fork is maintained by **LavX**. Explore more projects and services:
 ### Open Source Projects
 - **[Jellyfin Plugin: Bazarr+ Subtitles](https://github.com/LavX/jellyfin-plugin-bazarr-plus)**: Jellyfin 10.11+ subtitle provider plugin that fetches from your Bazarr+ Distribution Hub API.
 - **[VLSub Bazarr+](https://github.com/LavX/vlsub-bazarr-plus)**: VLC 3.0+ Lua extension that searches and downloads subtitles via your Bazarr+ instance.
-- **[AI Subtitle Translator](https://github.com/LavX/ai-subtitle-translator)**: LLM-powered subtitle translator using OpenRouter API.
+- **[AI Subtitle Translator](https://github.com/LavX/ai-subtitle-translator)**: LLM-powered subtitle translation library used in-process by Bazarr+.
 - **[JFrog to Nexus OSS](https://github.com/LavX/jfrogtonexusoss)**: Automated migration tool for repository managers.
 - **[WeatherFlow](https://github.com/LavX/weatherflow)**: Multi-platform weather data forwarding (WU to Windy/Idokep).
 - **[Like4Like Suite](https://github.com/LavX/Like4Like-Suite)**: Social media automation and engagement toolkit.
@@ -802,7 +784,8 @@ Where Bazarr+ is heading. Plans shift, but the direction is steady.
 
 - **v2.6.0 "Clockwork"**: correctness pass. Databases created by upstream Bazarr are adopted instead of crash-looping, sync results are checked against the offset you configured rather than merely bounded by it, Provider Hub candidates are scored on their release information, mass translate can work from an embedded subtitle track, and per-provider score modifiers let you weight a provider up or down.
 - **v2.7.0 "Atlas"**: the release that changed what Bazarr+ is for. Discover became the homepage and works against an empty library, so Bazarr+ runs as a standalone subtitle aggregator with no Sonarr, Radarr or Sportarr at all. Sports arrived as a third media type with Sportarr as an instance kind, Emby and Silo joined Jellyfin and Plex on one multi-instance media server layer, Statistics got a page of its own under System, and the first-run wizard was rebuilt to ask what you want rather than assume Sonarr.
-- **Next on the v2 line**: a rebuilt in-process translator with a model catalog and per-profile engine choice instead of a sidecar container, and search inside your subtitles, so a half-remembered line of dialogue finds the episode.
+- **v2.8.0 "Cortex"**: AI translation moved in-process onto the top-level Translation page with OpenRouter, OpenAI-compatible (OpenAI API, LM Studio, Ollama), Gemini and seeded Google Translate support, eliminating the sidecar container. Plugin Hub arrived with explicit install consent and live hot attach/rollback, embedded tracks gained Extract to file, tools, Hide track and manual local Tesseract OCR, local folders and Jellyfin/Emby libraries joined as standalone Media Sources for Movies, Series and Sports, and owned items gained Play on media server links with per-destination Browser URLs.
+- **Next on the v2 line**: search inside your subtitles, so a half-remembered line of dialogue finds the episode, plus native desktop installers.
 - **v3.0.0 "Galaxy"**: peer-to-peer subtitle sharing, a self-organizing mesh of Bazarr+ instances.
 
 ---
@@ -813,7 +796,7 @@ Where Bazarr+ is heading. Plans shift, but the direction is steady.
 - [Share Bazarr+](docs/share-bazarr-plus.md): concise project copy, proof points, canonical links and current visual assets
 - [Fork Maintenance Guide](docs/FORK_MAINTENANCE.md): how upstream sync works
 - [Provider Catalog](https://github.com/LavX/bazarr-provider-catalog): the OpenSubtitles.org plugin and other catalog providers
-- [AI Subtitle Translator](https://github.com/LavX/ai-subtitle-translator): AI translator service docs
+- [AI Subtitle Translator](https://github.com/LavX/ai-subtitle-translator): underlying translation library docs
 - [Bazarr Wiki](https://wiki.bazarr.media): general upstream Bazarr documentation
 
 ## Contributing

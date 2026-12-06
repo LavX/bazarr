@@ -415,8 +415,8 @@
 
 /* One line with separators where there is room, one fact per line on a phone. */
 .metaItem::before {
-  content: "\00b7";
-  margin: 0 6px;
+  content: ",";
+  margin: 0 6px 0 0;
 }
 
 @media (max-width: 47.99em) {

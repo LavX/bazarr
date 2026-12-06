@@ -64,7 +64,7 @@ test.describe("onboarding wizard", { tag: ["@stateful", "@wizard"] }, () => {
     const configured: string[] = [];
     for (const position of [2, 3, 4]) {
       await expect(progress(page)).toHaveText(
-        `Connect · Media servers ${position} of 4`,
+        `Connect: Media servers ${position} of 4`,
       );
       const heading = page.getByRole("heading", { level: 3 });
       await expect(heading).toHaveText(/Jellyfin|Emby/);

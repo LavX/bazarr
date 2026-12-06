@@ -122,7 +122,7 @@ export const ActivityRow: FunctionComponent<ActivityRowProps> = ({
           )}
         </div>
         <Tooltip label={absoluteTime || "Unknown time"}>
-          <span className={styles.activityRowTime}>{time || "—"}</span>
+          <span className={styles.activityRowTime}>{time || "-"}</span>
         </Tooltip>
         <FontAwesomeIcon
           icon={faChevronRight}

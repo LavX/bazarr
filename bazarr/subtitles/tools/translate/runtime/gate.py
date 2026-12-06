@@ -12,6 +12,7 @@ search. With the runtime on, the answer is about the selected engine and nothing
   worker is set up;
 * the engine is paused behind the old sidecar's drain (``GateHolds.pause_for_drain``). Only a paused selected
   engine closes the gate: a paused engine that is merely the fallback is skipped for the jobs routed to it.
+  A back end served by a paused plugin is skipped even if another plugin owns its engine.
 
 The two holds are state the migration and the drain driver set; this module only keeps and reads it. Both live
 in memory: the driver sets them again at boot, so nothing needs a table.
@@ -57,9 +58,14 @@ class GateHolds:
     """Engines held back by something outside their own configuration. Thread safe."""
 
     def __init__(self):
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._install: set[int] = set()
         self._drain: set[int] = set()
+        self._drain_plugins: set[str] = set()
+
+    def drain_admission(self):
+        """Serialize the drain hold with the act of admitting a job."""
+        return self._lock
 
     def hold_for_install(self, instance_id: int) -> None:
         with self._lock:
@@ -81,14 +87,28 @@ class GateHolds:
         with self._lock:
             return instance_id in self._install
 
-    def paused(self, instance_id: int) -> bool:
+    def pause_plugin_for_drain(self, plugin_id: str) -> None:
         with self._lock:
-            return instance_id in self._drain
+            self._drain_plugins.add(plugin_id)
+
+    def resume_plugin_after_drain(self, plugin_id: str) -> None:
+        with self._lock:
+            self._drain_plugins.discard(plugin_id)
+
+    def has_drain_pauses(self) -> bool:
+        with self._lock:
+            return bool(self._drain or self._drain_plugins)
+
+    def paused(self, instance_id: int, plugin_id: str | None = None, *, serving_plugin_id: str | None = None) -> bool:
+        with self._lock:
+            return (instance_id in self._drain or plugin_id in self._drain_plugins
+                    or serving_plugin_id in self._drain_plugins)
 
     def clear(self) -> None:
         with self._lock:
             self._install.clear()
             self._drain.clear()
+            self._drain_plugins.clear()
 
 
 HOLDS = GateHolds()
@@ -109,7 +129,18 @@ def why_not_configured(store, instance) -> str:
     return "None of the selected translator's back ends can be used right now"
 
 
-def engine_state(store, instance, holds: GateHolds | None = None, workers=None) -> GateResult:
+def _route_paused(store, instance, holds: GateHolds, connection=None) -> bool:
+    if holds.paused(instance.id, instance.plugin_id):
+        return True
+    if connection is not None:
+        return holds.paused(instance.id, connection.plugin_id)
+    if not holds.has_drain_pauses():
+        return False
+    usable = [item for item in store.list_connections(instance.id) if store.connection_usable(item)]
+    return bool(usable) and all(holds.paused(instance.id, item.plugin_id) for item in usable)
+
+
+def engine_state(store, instance, holds: GateHolds | None = None, workers=None, *, connection=None) -> GateResult:
     """Whether one engine instance can take a job right now, and why not.
 
     ``workers`` is the worker port the dispatcher will use; the default is the bound one. An engine that runs
@@ -122,13 +153,35 @@ def engine_state(store, instance, holds: GateHolds | None = None, workers=None) 
     holds = holds or HOLDS
     if holds.awaiting_install(instance.id):
         return GateResult(False, REASONS[AWAITING_INSTALL], AWAITING_INSTALL, instance.id)
-    if holds.paused(instance.id):
+    if _route_paused(store, instance, holds, connection):
         return GateResult(False, REASONS[SIDECAR_DRAIN], SIDECAR_DRAIN, instance.id)
     if legacy_engines.legacy_engine_for(instance.plugin_id) is None and not workers_module.is_bound(workers):
         return GateResult(False, REASONS[WORKERS_UNBOUND], WORKERS_UNBOUND, instance.id)
     if not store.instance_configured(instance):
         return GateResult(False, why_not_configured(store, instance), NOT_CONFIGURED, instance.id)
     return GateResult(True, "", "", instance.id)
+
+
+def drain_blocks(store, holds: GateHolds, pin: int | None = None) -> bool:
+    """Check only the drain for the route a caller is about to admit."""
+    from ..pick import split_pin
+
+    if not holds.has_drain_pauses():
+        return False
+    connection = None
+    if pin is None:
+        instance_id, _fallback = store.pointers()
+    else:
+        kind, instance_id = split_pin(pin)
+        if kind == "connection":
+            connection = store.get_connection(instance_id, fresh=True)
+            instance_id = connection.instance_id if connection is not None else None
+    instance = store.get_instance(instance_id, fresh=True) if instance_id is not None else None
+    if instance is None:
+        return False
+    if pin is not None and connection is None:
+        return holds.paused(instance.id, instance.plugin_id)
+    return _route_paused(store, instance, holds, connection)
 
 
 def evaluate(store=None, holds: GateHolds | None = None, workers=None) -> GateResult:
@@ -187,7 +240,7 @@ def pinned_gate(pin: int, store=None, holds: GateHolds | None = None, workers=No
         instance = store.get_instance(connection.instance_id, fresh=True) if connection is not None else None
         if connection is None or instance is None:
             return GateResult(False, PICK_MISSING, ENGINE_MISSING)
-        state = engine_state(store, instance, holds, workers)
+        state = engine_state(store, instance, holds, workers, connection=connection)
         if not state.available:
             return state
         if not store.connection_usable(connection):

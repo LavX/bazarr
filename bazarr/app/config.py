@@ -20,6 +20,7 @@ import platform
 
 from urllib.parse import quote_plus
 from provider_hub.endpoints import FLARESOLVERR_SETTING_PATH, normalize_endpoint_url
+from provider_hub.runtime.pool import DEFAULT_MAX_RESIDENT
 from utilities.binaries import BinaryNotFound, get_binary
 from literals import (EXIT_VALIDATION_ERROR, LOG_BACKUP_COUNT_DEFAULT, LOG_BACKUP_COUNT_MAX, LOG_BACKUP_COUNT_MIN,
                       LOG_MAX_FILE_SIZE_MB_DEFAULT, LOG_MAX_FILE_SIZE_MB_MAX, LOG_MAX_FILE_SIZE_MB_MIN)
@@ -377,6 +378,8 @@ validators = [
     Validator('general.provider_hub_sandbox', must_exist=True, default=True, is_type_of=bool),
     Validator('general.provider_hub_worker_timeout', must_exist=True, default=120, is_type_of=int,
               gte=30, lte=86400),
+    Validator('general.provider_hub_max_resident_workers', must_exist=True, default=DEFAULT_MAX_RESIDENT,
+              is_type_of=int, gte=1, condition=is_not_bool),
     Validator('general.chmod', must_exist=True, default='0640', is_type_of=str),
     Validator('general.subfolder', must_exist=True, default='current', is_type_of=str),
     Validator('general.subfolder_custom', must_exist=True, default='', is_type_of=str),
@@ -389,7 +392,7 @@ validators = [
     Validator('general.upgrade_manual', must_exist=True, default=False, is_type_of=bool),
     Validator('general.upgrade_translated', must_exist=True, default=False, is_type_of=bool),
     Validator('general.anti_captcha_provider', must_exist=True, default=None, is_type_of=(NoneType, str),
-              is_in=[None, 'anti-captcha', 'death-by-captcha', 'captchaai']),
+              is_in=[None, 'anti-captcha', 'death-by-captcha', 'captchaai', '2captcha']),
     Validator('general.wanted_search_frequency', must_exist=True, default=6, is_type_of=int, 
               is_in=[6, 12, 24, 168, ONE_HUNDRED_YEARS_IN_HOURS]),
     Validator('general.wanted_search_frequency_movie', must_exist=True, default=6, is_type_of=int,
@@ -466,8 +469,7 @@ validators = [
     Validator('backup.day', must_exist=True, default=6, is_type_of=int, gte=0, lte=6),
     Validator('backup.hour', must_exist=True, default=3, is_type_of=int, gte=0, lte=23),
 
-    # The folder source screens are opt-in while source pages are being added.
-    Validator('media_sources.visible', must_exist=True, default=False, is_type_of=bool),
+    Validator('media_sources.wanted_search_frequency', must_exist=True, default=6, is_type_of=int, gte=1),
 
     # translating section
     Validator('translator.min_source_score', must_exist=True, default=90, is_type_of=int, gte=0, lte=100),
@@ -507,11 +509,11 @@ validators = [
               cast=normalize_openrouter_provider_order),
     Validator('translator.openrouter_encryption_key', must_exist=True, default='', is_type_of=str, cast=str),
     Validator('translator.lingarr_token', must_exist=True, default='', is_type_of=str, cast=str),
-    # The v2 translation runtime. runtime_v2 is the one switch behind which all of it stays dark. engine
-    # and fallback_engine hold an engine instance id, or '' for none. All three are server-owned: the
-    # settings API neither shows nor writes them (SERVER_OWNED_SETTING_PATHS), because the pointers have
-    # rules a plain write would skip (the two never name the same instance).
-    Validator('translator.runtime_v2', must_exist=True, default=False, is_type_of=bool),
+    # The v2 translation runtime. runtime_v2 is the one switch behind which it stays on by default and can
+    # be turned off. engine and fallback_engine hold an engine instance id, or '' for none. All three are
+    # server-owned: the settings API neither shows nor writes them (SERVER_OWNED_SETTING_PATHS), because the
+    # pointers have rules a plain write would skip (the two never name the same instance).
+    Validator('translator.runtime_v2', must_exist=True, default=True, is_type_of=bool),
     Validator('translator.engine', must_exist=True, default='', is_type_of=str, cast=str),
     Validator('translator.fallback_engine', must_exist=True, default='', is_type_of=str, cast=str),
     # The translation cost caps, in whole micro-dollars (millionths of a dollar), None for no cap. They are
@@ -771,6 +773,9 @@ validators = [
 
     # captchaai section
     Validator('captchaai.captchaai_key', must_exist=True, default='', is_type_of=str, cast=str),
+
+    # twocaptcha section
+    Validator('twocaptcha.twocaptcha_key', must_exist=True, default='', is_type_of=str, cast=str),
 
     # napisy24 section
     Validator('napisy24.username', must_exist=True, default='', is_type_of=str, cast=str),
@@ -1353,8 +1358,11 @@ if hasattr(settings.translator, 'gemini_key'):
         settings.translator.gemini_keys = [legacy_key]
     del settings.translator.gemini_key
 
-migrate_retired_openrouter_model(settings)
-migrate_retired_gemini_model(settings)
+# G1 imports the mapped model into the new connection without rewriting the
+# fallback snapshot. The legacy runtime still needs its retired-model fixes.
+if settings.translator.runtime_v2 is not True:
+    migrate_retired_openrouter_model(settings)
+    migrate_retired_gemini_model(settings)
 
 # save updated settings to file. The boot write is what carries the
 # encryption migration to disk, so while a plaintext credential remains
@@ -1860,6 +1868,48 @@ def restore_persisted_settings():
 
 
 _native_settings_save_lock = threading.RLock()
+_subtitle_settings_condition = threading.Condition()
+_subtitle_settings_readers = 0
+_subtitle_settings_writer = None
+
+
+@contextlib.contextmanager
+def pin_subtitle_settings():
+    """Allow concurrent subtitle publications while keeping destination settings stable."""
+    global _subtitle_settings_readers
+    with _subtitle_settings_condition:
+        pinned = _subtitle_settings_writer is None
+        if pinned:
+            _subtitle_settings_readers += 1
+    try:
+        yield pinned
+    finally:
+        if pinned:
+            with _subtitle_settings_condition:
+                _subtitle_settings_readers -= 1
+                _subtitle_settings_condition.notify_all()
+
+
+@contextlib.contextmanager
+def _subtitle_settings_write_guard():
+    """Drain publication readers before taking the configuration write locks."""
+    global _subtitle_settings_writer
+    writer = threading.get_ident()
+    with _subtitle_settings_condition:
+        _subtitle_settings_condition.wait_for(
+            lambda: _subtitle_settings_writer is None or _subtitle_settings_writer == writer)
+        outermost = _subtitle_settings_writer is None
+        _subtitle_settings_writer = writer
+    try:
+        if outermost:
+            with _subtitle_settings_condition:
+                _subtitle_settings_condition.wait_for(lambda: not _subtitle_settings_readers)
+        yield
+    finally:
+        if outermost:
+            with _subtitle_settings_condition:
+                _subtitle_settings_writer = None
+                _subtitle_settings_condition.notify_all()
 
 # What a written save could not finish for the provider logins it changed: the
 # cached logins still to clear, and whether the credential throttles still need
@@ -2069,6 +2119,28 @@ def _usable_plugin_manifest(candidate):
     return isinstance(secrets, list) and all(isinstance(field, str) for field in secrets)
 
 
+def _plugin_destination_fields(manifest):
+    """The plugin's declared URI fields, secret names and effective field defaults."""
+    schema = manifest.get("config_schema")
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    uris = set()
+    secrets = {field.lower() for field in manifest.get("secret_fields", []) if isinstance(field, str)}
+    defaults = {}
+    if not isinstance(properties, dict):
+        return uris, secrets, defaults
+    for name, attribute in properties.items():
+        if not isinstance(name, str) or not isinstance(attribute, dict):
+            continue
+        field = name.lower()
+        if attribute.get("format") == "uri":
+            uris.add(field)
+        if attribute.get("secret") is True:
+            secrets.add(field)
+        if attribute.get("default") is not None:
+            defaults[field] = [attribute["default"]]
+    return uris, secrets, defaults
+
+
 def _installed_provider_hub_manifest_fields():
     """What each installed plugin's manifests declare about its config fields.
 
@@ -2152,35 +2224,13 @@ def _installed_provider_hub_manifest_fields():
             secrets = set()
             defaults = {}
             for manifest in manifests:
-                # The declarations are the union of the active and the staged
-                # manifest, because a pending update swaps the manifest in at
-                # activation and the token a save keeps now travels to the
-                # addresses the staged one declares from then on.
-                schema = manifest.get("config_schema")
-                properties = schema.get("properties") if isinstance(schema, dict) else None
-                secrets.update(field.lower() for field in manifest.get("secret_fields", [])
-                               if isinstance(field, str))
-                if isinstance(properties, dict):
-                    for field, attribute in properties.items():
-                        if not isinstance(field, str) or not isinstance(attribute, dict):
-                            continue
-                        if attribute.get("format") == "uri":
-                            uri_fields.add(field.lower())
-                        # A field may be declared a secret either way, in
-                        # secret_fields or with a secret attribute on its
-                        # property, a spelling the manifest validation
-                        # tolerates. Only an exact true counts, so no truthy
-                        # string stands in for it.
-                        if attribute.get("secret") is True:
-                            secrets.add(field.lower())
-                        if attribute.get("default") is not None:
-                            # The default destination a cleared or empty field
-                            # falls back to, the fallback the provider reader
-                            # applies; a pending update can still swap it, so
-                            # every manifest's default is kept.
-                            field_defaults = defaults.setdefault(field.lower(), [])
-                            if attribute["default"] not in field_defaults:
-                                field_defaults.append(attribute["default"])
+                # The pending update can swap the manifest, so keep the union of both declarations.
+                uris, fields, values = _plugin_destination_fields(manifest)
+                uri_fields |= uris
+                secrets |= fields
+                for field, choices in values.items():
+                    field_defaults = defaults.setdefault(field, [])
+                    field_defaults.extend(choice for choice in choices if choice not in field_defaults)
             hub_config = item.get("config") if isinstance(item.get("config"), dict) else {}
             declared[provider_id] = (uri_fields, secrets, defaults, hub_config)
         return declared, unreadable
@@ -2839,7 +2889,7 @@ def _save_settings_under_locks(settings_items, switched):
     if any(key in PLEX_ACCOUNT_KEYS for key, _value in items):
         from media_servers.plex_account import ACCOUNT_LOCK
         account_lock = ACCOUNT_LOCK
-    with account_lock, CONFIG_LOCK:
+    with _subtitle_settings_write_guard(), account_lock, CONFIG_LOCK:
         # The destination checks read the stored settings, so they run inside
         # the write boundary, where the checked settings and the written
         # settings are one state: a save that paused between its check and
@@ -3226,7 +3276,7 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
 
         if key in ['settings-general-anti_captcha_provider', 'settings-anticaptcha-anti_captcha_key',
                    'settings-deathbycaptcha-username', 'settings-deathbycaptcha-password',
-                   'settings-captchaai-captchaai_key']:
+                   'settings-captchaai-captchaai_key', 'settings-twocaptcha-twocaptcha_key']:
             configure_captcha = True
 
         if key in ['update_schedule', 'settings-general-use_sonarr', 'settings-general-use_radarr',
@@ -3239,7 +3289,7 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
                    'settings-sportarr-full_update', 'settings-sportarr-full_update_day',
                    'settings-sportarr-full_update_hour',
                    'settings-general-wanted_search_frequency', 'settings-general-wanted_search_frequency_movie',
-                   'settings-general-wanted_search_frequency_sports',
+                   'settings-general-wanted_search_frequency_sports', 'settings-media_sources-wanted_search_frequency',
                    'settings-general-upgrade_frequency', 'settings-backup-frequency', 'settings-backup-day',
                    'settings-backup-hour']:
             update_schedule = True
@@ -3783,6 +3833,9 @@ def configure_captcha_func():
     elif settings.general.anti_captcha_provider == 'captchaai' and settings.captchaai.captchaai_key != "":
         os.environ["ANTICAPTCHA_CLASS"] = 'CaptchaAIProxyLess'
         os.environ["ANTICAPTCHA_ACCOUNT_KEY"] = str(settings.captchaai.captchaai_key)
+    elif settings.general.anti_captcha_provider == '2captcha' and settings.twocaptcha.twocaptcha_key != "":
+        os.environ["ANTICAPTCHA_CLASS"] = 'TwoCaptchaProxyLess'
+        os.environ["ANTICAPTCHA_ACCOUNT_KEY"] = str(settings.twocaptcha.twocaptcha_key)
     else:
         os.environ["ANTICAPTCHA_CLASS"] = ''
         # Clear the key too, or disabling the vendor leaves the previous

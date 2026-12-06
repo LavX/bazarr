@@ -145,7 +145,7 @@ export default function DigitalReleases() {
             Recent digital releases
           </Title>
           <Text component="p" className={styles.sectionMeta}>
-            Digital · Last 30 days · {region}
+            Digital, Last 30 days, {region}
           </Text>
         </div>
         <div className={styles.sectionTools}>
@@ -223,7 +223,7 @@ export default function DigitalReleases() {
                 <span className={styles.episodeFacts}>
                   <strong>{item.title}</strong>
                   <span className={styles.episodeName}>
-                    {item.year ? `${item.year} · Film` : "Film"}
+                    {item.year ? `${item.year}, Film` : "Film"}
                   </span>
                   <time
                     className={styles.dateValue}

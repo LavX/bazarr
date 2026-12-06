@@ -21,9 +21,9 @@ export const RemotionRoot: React.FC = () => {
       height={HEIGHT}
       defaultProps={
         {
-          version: "2.7.0",
-          codename: "Atlas",
-          seed: 270,
+          version: "2.8.0",
+          codename: "Cortex",
+          seed: 280,
         } satisfies HeroProps
       }
     />
@@ -59,9 +59,9 @@ export const RemotionRoot: React.FC = () => {
       height={HEIGHT}
       defaultProps={
         {
-          version: "2.7.0",
-          codename: "Atlas",
-          seed: 270,
+          version: "2.8.0",
+          codename: "Cortex",
+          seed: 280,
           loopFrames: DURATION,
         } satisfies HeroProps
       }

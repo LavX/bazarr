@@ -113,31 +113,49 @@ class TranslatorKind(Kind):
         try:
             from subtitles.tools.translate.runtime import worker_binding
 
-            worker_binding.sweep_removed_plugins()
+            worker_binding.sweep_removed_plugins(plugin_id)
         except Exception:
             logger.warning("Could not clear the folders of translator %s", plugin_id, exc_info=True)
 
-    def after_removed(self, plugin_id: str, keep_data: bool = False) -> None:
+    def after_removed(self, plugin_id: str, keep_data: bool = False) -> bool:
         if keep_data:
             # The engine instances, their connections and secrets stay, and so do the plugin's folders, marked so
             # that no sweep takes them for leftovers. Installing the plugin again picks them up.
             try:
-                from subtitles.tools.translate.runtime import worker_binding
+                from subtitles.tools.translate.runtime import runtime_v2_flag, worker_binding
 
                 worker_binding.plugin_kept(plugin_id)
+                if runtime_v2_flag():
+                    from subtitles.tools.translate.runtime.legacy_migration import settle_legacy_selection
+
+                    settle_legacy_selection(_store(), removed_plugin=plugin_id)
             except Exception:
-                logger.warning("Could not mark the folders of translator %s as kept", plugin_id, exc_info=True)
-            return
+                logger.warning("Could not finish keeping the data of translator %s", plugin_id, exc_info=True)
+                return False
+            return True
+
+        cleaned = False
         try:
-            _store().delete_plugin_data(plugin_id)
+            store = _store()
+            store.delete_plugin_data(plugin_id)
         except Exception:
             logger.exception("Could not remove the engine instances of translator %s", plugin_id)
+        else:
+            try:
+                from subtitles.tools.translate.runtime.legacy_migration import retire_legacy_credentials
+
+                retire_legacy_credentials(store, plugin_id=plugin_id)
+                cleaned = True
+            except Exception:
+                logger.error("Could not retire the legacy translator credentials after removal")
         try:
             from subtitles.tools.translate.runtime import worker_binding
 
             worker_binding.plugin_removed(plugin_id)
         except Exception:
             logger.warning("Could not clear what translator %s left in its folders", plugin_id, exc_info=True)
+            return False
+        return cleaned
 
     def smoke_test(self, validated, bundle_path, python_path, timeout=None, *, data_dir=None) -> None:
         if data_dir is not None:
@@ -152,9 +170,10 @@ class TranslatorKind(Kind):
 
     def on_activated(self, plugin_id: str, previous_manifest, manifest) -> str | None:
         """Bring the plugin's saved engines and back ends in line with the release that just became active."""
+        from provider_hub.service import retained_settings_manifest
         from subtitles.tools.translate.runtime.plugin_update import bring_up_to_date
 
-        message = bring_up_to_date(_store(), plugin_id, manifest)
+        message = bring_up_to_date(_store(), plugin_id, manifest, retained_settings_manifest(plugin_id))
         # A worker that is running was started from the release this one replaces.
         _retire_worker(plugin_id)
         return message

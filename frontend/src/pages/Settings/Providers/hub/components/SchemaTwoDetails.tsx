@@ -235,7 +235,7 @@ export const SchemaTwoDetails: FunctionComponent<SchemaTwoDetailsProps> = ({
           <span className={styles.lead}>Declares</span>{" "}
           {phrases.map((phrase, index) => (
             <Fragment key={phrase}>
-              {index > 0 && " \u00b7 "}
+              {index > 0 && ", "}
               <span className={styles.phrase}>{phrase}</span>
             </Fragment>
           ))}

@@ -132,13 +132,7 @@ const Authentication: FunctionComponent = () => {
                 placeholder="Password"
                 {...form.getInputProps("password")}
               ></PasswordInput>
-              <Button
-                className={styles.submit}
-                fullWidth
-                mt="sm"
-                tt="uppercase"
-                type="submit"
-              >
+              <Button className={styles.submit} fullWidth mt="sm" type="submit">
                 Login
               </Button>
             </Stack>

@@ -36,7 +36,7 @@ export function copyRelease(copy: DiscoverCopy): string {
 export function copyFacts(copy: DiscoverCopy): string {
   return [copy.resolution, copy.source, copy.video_codec, copy.audio_codec]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 }
 
 /** The one line a copy is offered under, in the control and in its tests. */
@@ -48,7 +48,7 @@ export function describeCopy(copy: DiscoverCopy): string {
     copyFacts(copy),
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 }
 
 function fileSize(bytes: number): string {
@@ -196,7 +196,7 @@ export default function LocalCopyPicker() {
                 value: item.copy_id,
                 label: item.selectable
                   ? describeCopy(item)
-                  : `${describeCopy(item)} · Cannot be used: ${unavailable(item)}`,
+                  : `${describeCopy(item)}, Cannot be used: ${unavailable(item)}`,
                 disabled: !item.selectable,
               })),
               ...(unmatched
@@ -240,10 +240,10 @@ export default function LocalCopyPicker() {
               Chosen file: {chosen.filename ?? "File name unavailable"}
               {chosen.file_size === null
                 ? ""
-                : ` · ${fileSize(chosen.file_size)}`}
+                : `, ${fileSize(chosen.file_size)}`}
               {chosen.updated_at === null
                 ? ""
-                : ` · Library record updated ${new Date(chosen.updated_at).toLocaleDateString()}`}
+                : `, Library record updated ${new Date(chosen.updated_at).toLocaleDateString()}`}
             </Text>
             {route && (
               <Anchor

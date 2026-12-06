@@ -1,10 +1,12 @@
 import { FunctionComponent } from "react";
-import { Alert, Badge, Button } from "@mantine/core";
-import { faRotate } from "@fortawesome/free-solid-svg-icons";
+import { Alert, Badge, Button, SegmentedControl } from "@mantine/core";
+import { faRotate, faSliders } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useProviderHubPatchCatalogSource } from "@/apis/hooks";
 import { usePluginRefreshCatalog } from "@/apis/hooks/plugins";
 import type { PluginCatalogSource } from "@/apis/raw/plugins";
 import { formatRelativeTime } from "@/components/hub/utils";
+import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
 import styles from "./PluginHub.module.scss";
 
 /** Whether the signed catalog has passed the time it stops being installable from. */
@@ -26,13 +28,43 @@ export function catalogExpired(
  */
 export const SourceBand: FunctionComponent<{
   source: PluginCatalogSource | undefined;
-}> = ({ source }) => {
+  onOpenSources?: () => void;
+}> = ({ source, onOpenSources }) => {
   const refresh = usePluginRefreshCatalog();
+  const patch = useProviderHubPatchCatalogSource();
+  const runGated = useGatedAction();
   if (!source) {
     return null;
   }
   const expired = catalogExpired(source);
   const bundled = source.catalog_status === "bundled";
+  const rawRef = source.dev_ref?.trim() ?? "";
+  const channel =
+    rawRef === "beta"
+      ? "beta"
+      : rawRef === "" || rawRef === "main"
+        ? "stable"
+        : "custom";
+  const channelOptions = [
+    { label: "Stable", value: "stable" },
+    { label: "Beta", value: "beta" },
+    ...(channel === "custom" ? [{ label: rawRef, value: "custom" }] : []),
+  ];
+  const switchChannel = (next: string) => {
+    if (next === "custom") {
+      return;
+    }
+    const devRef = next === "beta" ? "beta" : null;
+    if ((source.dev_ref ?? null) === devRef) {
+      return;
+    }
+    void runGated(
+      () => patch.mutate({ name: source.id ?? source.name, dev_ref: devRef }),
+      next === "beta"
+        ? "switch the official catalog to the beta channel"
+        : "switch the official catalog to the stable channel",
+    );
+  };
   const signature =
     source.signature_verified === true
       ? "Signed catalog"
@@ -89,6 +121,26 @@ export const SourceBand: FunctionComponent<{
           {source.last_error && <span role="status">{source.last_error}</span>}
         </div>
         <div className={styles.bandActions}>
+          {source.official !== false && (
+            <SegmentedControl
+              aria-label="Catalog channel"
+              size="xs"
+              value={channel}
+              disabled={patch.isPending || refresh.isPending}
+              onChange={switchChannel}
+              data={channelOptions}
+            />
+          )}
+          {onOpenSources && (
+            <Button
+              size="xs"
+              variant="default"
+              leftSection={<FontAwesomeIcon icon={faSliders} />}
+              onClick={onOpenSources}
+            >
+              Sources
+            </Button>
+          )}
           <Button
             size="xs"
             variant="default"

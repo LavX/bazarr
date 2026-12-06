@@ -1,7 +1,17 @@
 import { isArray, isEmpty, isNumber } from "lodash";
+import { mediaSourcesKey } from "@/apis/hooks/mediaSources";
 import queryClient from "@/apis/queries";
 import { scheduleEpisodesHistoryRefresh } from "@/apis/queries/episodeHistory";
 import { QueryKeys } from "@/apis/queries/keys";
+import {
+  invalidateSourceSportsReleaseActivity,
+  invalidateSportsSource,
+} from "@/apis/queries/sourceDetails";
+import {
+  invalidateSourceHistory,
+  scheduleSourceHistoryRefresh,
+} from "@/apis/queries/sourceHistory";
+import { invalidateSourceSubtitleDocuments } from "@/apis/queries/sourceSubtitleDocument";
 import {
   scheduleSubtitleScoresRefresh,
   skipScoredRangeQueries,
@@ -19,6 +29,68 @@ function invalidateHiddenTracks(mediaType: HiddenTrackMediaType) {
   void queryClient.invalidateQueries({
     queryKey: [QueryKeys.Subtitles, QueryKeys.EmbeddedHidden, mediaType],
   });
+}
+
+function invalidateSourceWanted() {
+  for (const kind of [QueryKeys.Series, QueryKeys.Movies]) {
+    void queryClient.invalidateQueries({
+      queryKey: [kind, QueryKeys.Wanted],
+      predicate: ({ queryKey }) => {
+        const scope = queryKey[2];
+        return (
+          typeof scope === "object" &&
+          scope !== null &&
+          "includeSources" in scope &&
+          scope.includeSources === true
+        );
+      },
+    });
+  }
+  void queryClient.invalidateQueries({
+    queryKey: [QueryKeys.System, QueryKeys.Badges],
+  });
+  void queryClient.invalidateQueries({
+    queryKey: [QueryKeys.System, QueryKeys.Languages, "audio", true],
+  });
+}
+
+function invalidateSourceLibrary() {
+  for (const kind of [QueryKeys.Series, QueryKeys.Movies]) {
+    void queryClient.invalidateQueries({
+      queryKey: [kind, "library"],
+      predicate: ({ queryKey }) => {
+        const scope = queryKey[2];
+        return (
+          typeof scope === "object" &&
+          scope !== null &&
+          "includeSources" in scope &&
+          scope.includeSources === true
+        );
+      },
+    });
+  }
+  void queryClient.invalidateQueries({ queryKey: ["source-detail"] });
+}
+
+function invalidateSourceBlacklist() {
+  const prefixes = [
+    [QueryKeys.Movies, QueryKeys.Blacklist],
+    [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.Blacklist],
+  ] as const;
+  for (const prefix of prefixes) {
+    void queryClient.invalidateQueries({
+      queryKey: prefix,
+      predicate: ({ queryKey }) => {
+        const scope = queryKey[prefix.length];
+        return (
+          typeof scope === "object" &&
+          scope !== null &&
+          (("includeSources" in scope && scope.includeSources === true) ||
+            ("sourceFilters" in scope && scope.sourceFilters === true))
+        );
+      },
+    });
+  }
 }
 
 const JOBS_KEY = [QueryKeys.System, QueryKeys.Jobs];
@@ -70,8 +142,25 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
       key: "sports",
       any: () => {
         void queryClient.invalidateQueries({ queryKey: [QueryKeys.Sports] });
-        void queryClient.invalidateQueries({ queryKey: [QueryKeys.Badges] });
+        invalidateSourceWanted();
+        void queryClient.invalidateQueries({
+          queryKey: [QueryKeys.System, QueryKeys.Languages, "audio", false],
+        });
         invalidateHiddenTracks("sports");
+      },
+    },
+    {
+      key: "sports-blacklist",
+      any: () => {
+        void invalidateSourceSportsReleaseActivity(queryClient);
+      },
+    },
+    {
+      key: "source-sports",
+      update: (ids) => {
+        for (const sourceId of new Set(ids)) {
+          void invalidateSportsSource(queryClient, { owner: { sourceId } });
+        }
       },
     },
     {
@@ -334,6 +423,49 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
       },
     },
     {
+      key: "source-item",
+      update: (itemIds) => {
+        void invalidateSourceSubtitleDocuments(queryClient, itemIds);
+      },
+      delete: (itemIds) => {
+        void invalidateSourceSubtitleDocuments(queryClient, itemIds);
+      },
+      any: () => {
+        invalidateSourceWanted();
+        invalidateSourceLibrary();
+        void invalidateSportsSource(queryClient, {});
+        void queryClient.invalidateQueries({
+          queryKey: mediaSourcesKey,
+          exact: true,
+        });
+        scheduleSourceHistoryRefresh(queryClient);
+      },
+    },
+    {
+      key: "source-group",
+      any: () => {
+        invalidateSourceLibrary();
+        void invalidateSportsSource(queryClient, {});
+      },
+    },
+    {
+      key: "source-removed",
+      update: (items) => {
+        void queryClient.invalidateQueries({
+          queryKey: mediaSourcesKey,
+          exact: true,
+        });
+        invalidateSourceWanted();
+        invalidateSourceLibrary();
+        invalidateSourceBlacklist();
+        void invalidateSportsSource(queryClient, { includeRemoved: true });
+        void invalidateSourceHistory(
+          queryClient,
+          items.flatMap((item) => item.kinds),
+        );
+      },
+    },
+    {
       key: "reset-episode-wanted",
       any: () => {
         void queryClient.invalidateQueries({
@@ -361,6 +493,14 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
       key: "jobs",
       update: (items) => {
         const keys = [QueryKeys.System, QueryKeys.Jobs];
+
+        if (
+          items.some((payload) =>
+            ["completed", "failed", "cancelled"].includes(payload.status),
+          )
+        ) {
+          scheduleSourceHistoryRefresh(queryClient);
+        }
 
         items.forEach((payload) => {
           // A job event names the backend run it came from. One from a run the

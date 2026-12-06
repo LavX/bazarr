@@ -30,9 +30,10 @@ from subliminal import refiner_manager
 from concurrent.futures import as_completed
 
 from .extensions import provider_registry
-from .exceptions import APIThrottled, MustGetBlacklisted, SubtitleCandidateRejected
+from .exceptions import (APIThrottled, ForbiddenError, IPAddressBlocked, MustGetBlacklisted,
+                         SearchLimitReached, SubtitleCandidateRejected, TooManyRequests)
 from .score import compute_score, MAX_SCORES
-from subliminal.exceptions import GuessingError
+from subliminal.exceptions import DownloadLimitExceeded, GuessingError
 from subliminal.video import VIDEO_EXTENSIONS, Video, Episode, Movie
 from subliminal.core import ProviderPool, ThreadPoolExecutor, check_video
 
@@ -42,7 +43,7 @@ except ImportError:
     is_windows_special_path = False
 
 from subliminal_patch.hashes import hash_napiprojekt, hash_opensubtitles, hash_shooter, hash_thesubdb
-from subzero.language import Language, ENDSWITH_LANGUAGECODE_RE, FULL_LANGUAGE_LIST
+from subzero.language import Language, ENDSWITH_LANGUAGECODE_RE, FULL_LANGUAGE_LIST, REGIONAL_LANGUAGE_ALIASES
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ REMOVE_CRAP_FROM_FILENAME = re.compile(r"(?i)(?:([\s_-]+(?:obfuscated|scrambled|
                                        r"|asrequested)(?:\[.+\])?)|([\s_-]\w{2,})(\[.+\]))(?=\.\w+$|$)")
 
 SUBTITLE_EXTENSIONS = ('.srt', '.sub', '.smi', '.txt', '.ssa', '.ass', '.mpl', '.vtt')
+EXTERNAL_SUBTITLE_MODIFIERS = ('forced', 'normal', 'default', 'embedded', 'embedded-forced', 'custom', 'hi', 'cc', 'sdh')
 
 _POOL_LIFETIME = datetime.timedelta(hours=12)
 
@@ -78,8 +80,7 @@ class ProviderSearchResult:
 
 
 def provider_search_failure(provider, error):
-    from subliminal.exceptions import AuthenticationError, ConfigurationError, ServiceUnavailable, DownloadLimitExceeded
-    from .exceptions import TooManyRequests
+    from subliminal.exceptions import AuthenticationError, ConfigurationError, ServiceUnavailable
 
     # Worker envelopes retain provider exception names even when the legacy
     # transport deliberately leaves the exception as a generic WorkerError.
@@ -359,8 +360,16 @@ class _Banlist:
 
 
 class _Blacklist(list):
+    def __init__(self, entries=(), *, catalog_aliases=()):
+        super().__init__(entries)
+        self._catalog_aliases = frozenset(catalog_aliases)
+
     def is_valid(self, provider, subtitle):
-        blacklisted = (str(provider), str(subtitle.id)) in self
+        key = str(provider), str(subtitle.id)
+        blacklisted = key in self
+        if not blacklisted and key in self._catalog_aliases and getattr(subtitle, "source_provider", None) == key[0]:
+            allowed = getattr(subtitle, "_official_catalog_ids_allowed", None)
+            blacklisted = callable(allowed) and allowed()
         if blacklisted:
             logger.debug("Blacklisted subtitle: %s", subtitle)
 
@@ -513,6 +522,25 @@ def _provider_owner(name, instance=None):
 
 def _matches_provider_owner(name, owner):
     return owner is None or provider_registry.owner(name) == owner
+
+
+_UPSTREAM_LIMITS = (APIThrottled, TooManyRequests, DownloadLimitExceeded, SearchLimitReached,
+                    IPAddressBlocked, ForbiddenError)
+_UPSTREAM_LIMIT_NAMES = {cls.__name__ for cls in _UPSTREAM_LIMITS} | {"RateLimited", "CloudflareBlockedError"}
+
+
+def owns_provider_backoff(registry, name, owner, error):
+    if owner is None or registry.owner(name) == owner:
+        return True
+    # A catalog default and its built-in fallback still answer to the same upstream.
+    remote = getattr(error, "remote_class_name", None) if getattr(error, "code", None) == "provider" else None
+    retry_after = getattr(error, "retry_after", None)
+    limit = (isinstance(error, _UPSTREAM_LIMITS)
+             or (isinstance(error, requests.exceptions.HTTPError)
+                 and getattr(error.response, "status_code", None) == 429)
+             or (isinstance(remote, str) and remote in _UPSTREAM_LIMIT_NAMES)
+             or (isinstance(retry_after, (int, float)) and retry_after > 0))
+    return limit and registry.shares_backoff(name, owner)
 
 
 def _adapt_throttle_callback(callback):
@@ -707,7 +735,7 @@ class SZProviderPool(ProviderPool):
         #: Discarded providers
         self.discarded_providers = set()
 
-        self.blacklist = _Blacklist(blacklist or [])
+        self.blacklist = blacklist if isinstance(blacklist, _Blacklist) else _Blacklist(blacklist or [])
 
         #: Should be a dict of 2 lists of strings
         self.ban_list = _Banlist(**(ban_list or {'must_contain': [], 'must_not_contain': []}))
@@ -791,7 +819,7 @@ class SZProviderPool(ProviderPool):
         # self.provider_configs = provider_configs
         self.provider_configs.update(provider_configs)
 
-        self.blacklist = _Blacklist(blacklist or [])
+        self.blacklist = blacklist if isinstance(blacklist, _Blacklist) else _Blacklist(blacklist or [])
         self.ban_list = _Banlist(**ban_list or {'must_contain': [], 'must_not_contain': []})
         self.lang_equals = _LanguageEquals(language_equals or [])
 
@@ -998,7 +1026,7 @@ class SZProviderPool(ProviderPool):
         the provider, dropping a torn-down instance) would be skipped. The
         call is never retried; see _adapt_throttle_callback.
         """
-        if not _matches_provider_owner(name, provider_owner):
+        if not owns_provider_backoff(provider_registry, name, provider_owner, error):
             logger.info('Provider %r reported %s after changing ownership', name, type(error).__name__)
             return False
         if provider_owner is not None:
@@ -1036,19 +1064,20 @@ class SZProviderPool(ProviderPool):
             logger.error('Throttle announce failed for provider %r while naming the %s it recorded',
                          name, type(error).__name__)
 
-    def forget_provider_config(self, name, config=None):
+    def forget_provider_config(self, name, config=None, *, preserve_discard=False):
         """Replace what this pool holds as the configuration of a provider with ``config`` (nothing, by default).
 
         The configs are merged into, never replaced, so a provider whose id was taken over by another class (a
         plugin detached while Bazarr+ runs gives its id back to the built-in it replaced) would otherwise keep the
         keys of the class that left. With ``config`` the new class is built from its own settings at once, without
-        waiting for the next ``update``. A discard this pool recorded for the id is lifted: it was the old class's.
+        waiting for the next ``update``. A discard this pool recorded for the id is normally lifted.
         """
         with self._store_lock:
             self.provider_configs.pop(name, None)
             if config is not None:
                 self.provider_configs[name] = dict(config)
-            self.discarded_providers.discard(name)
+            if not preserve_discard:
+                self.discarded_providers.discard(name)
 
     def retire_provider(self, name, accept=None):
         """Terminate an initialized provider without throttling its name.
@@ -2256,7 +2285,22 @@ def scan_video(path, dont_use_actual_file=False, hints=None, providers=None, ski
     return video
 
 
-def _search_external_subtitles(path, languages=None, only_one=False, match_strictness="strict"):
+def external_subtitle_base(stem):
+    """Strip a recognized language tag from a subtitle filename stem."""
+    base, separator, suffix = stem.rpartition('.')
+    if separator and suffix.lower() in REGIONAL_LANGUAGE_ALIASES:
+        return base
+    return ENDSWITH_LANGUAGECODE_RE.sub(
+        lambda match: "" if match.group(1).lower() in FULL_LANGUAGE_LIST else match.group(0), stem)
+
+
+def is_vobsub_pair(filename, regular_names):
+    """A .sub with a companion .idx is a bitmap subtitle."""
+    stem, extension = os.path.splitext(filename.lower())
+    return extension == ".sub" and stem + ".idx" in regular_names
+
+
+def search_external_subtitles_in_directory(path, languages=None, only_one=False, match_strictness="strict"):
     dirpath, filename = os.path.split(path)
     dirpath = dirpath or '.'
     fn_no_ext, fileext = os.path.splitext(filename)
@@ -2281,7 +2325,7 @@ def _search_external_subtitles(path, languages=None, only_one=False, match_stric
         if not INCLUDE_EXOTIC_SUBS and p_ext not in (".srt", ".ass", ".ssa", ".vtt"):
             continue
 
-        if p_ext.lower() == ".sub" and f"{p_root}.idx".lower() in names:
+        if is_vobsub_pair(p, names):
             continue
 
         if p_root.lower() == fn_no_ext_lower:
@@ -2295,7 +2339,7 @@ def _search_external_subtitles(path, languages=None, only_one=False, match_stric
         adv_tag = None
         if len(split_tag) > 1:
             adv_tag = split_tag[1].lower()
-            if adv_tag in ['forced', 'normal', 'default', 'embedded', 'embedded-forced', 'custom', 'hi', 'cc', 'sdh']:
+            if adv_tag in EXTERNAL_SUBTITLE_MODIFIERS:
                 p_root = split_tag[0]
 
         forced = False
@@ -2315,8 +2359,7 @@ def _search_external_subtitles(path, languages=None, only_one=False, match_stric
         p_root = p_root.replace('zh-TW', 'zht')
 
         # remove possible language code for matching
-        p_root_bare = ENDSWITH_LANGUAGECODE_RE.sub(
-            lambda m: "" if str(m.group(1)).lower() in FULL_LANGUAGE_LIST else m.group(0), p_root)
+        p_root_bare = external_subtitle_base(p_root)
 
         p_root_lower = p_root_bare.lower()
         # comparing to both unicode normalization forms to prevent broking stuff and improve indexing on some platforms.
@@ -2381,8 +2424,8 @@ def search_external_subtitles(path, languages=None, only_one=False, match_strict
         logger.debug("external subs: scanning path %s", abspath)
 
         if os.path.isdir(os.path.dirname(abspath)):
-            subtitles.update(_search_external_subtitles(abspath, languages=languages, only_one=only_one,
-                                                        match_strictness=match_strictness))
+            subtitles.update(search_external_subtitles_in_directory(
+                abspath, languages=languages, only_one=only_one, match_strictness=match_strictness))
     logger.debug("external subs: found %s", subtitles)
     return subtitles
 
@@ -2548,7 +2591,7 @@ SUBTITLE_FORMAT_EXTENSIONS = {
 
 
 def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=None, formats=("srt",),
-                   tags=None, path_decoder=None, debug_mods=False, write_subtitle=None):
+                   tags=None, path_decoder=None, debug_mods=False, write_subtitle=None, *, write_selected_subtitle=None):
     """Save subtitles on filesystem.
 
     Subtitles are saved in the order of the list. If a subtitle with a language has already been saved, other subtitles
@@ -2563,7 +2606,9 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
     :type subtitles: list of :class:`~subliminal.subtitle.Subtitle`
     :param bool single: save a single subtitle, default is to save one subtitle per language.
     :param str directory: path to directory where to save the subtitles, default is next to the video.
-    :param write_subtitle: optional callback receiving each exact destination and encoded content
+    :param write_subtitle: optional callback receiving each exact destination and encoded content.
+        Returning False declines that file.
+    :param write_selected_subtitle: alternative writer that also receives the selected subtitle as a keyword.
     :return: the saved subtitles
     :rtype: list of :class:`~subliminal.subtitle.Subtitle`
 
@@ -2585,7 +2630,14 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
             continue
 
         # create subtitle path
-        if (subtitle.text and subtitle.format == 'srt' and (hasattr(subtitle.language, 'hi') and
+        # Explicit, verifiable non-HI metadata takes precedence over punctuation.
+        # Missing metadata must still use the heuristic; a default False on the
+        # legacy hearing_impaired flag is not an explicit provider declaration.
+        reports_verified_non_hi = (
+            getattr(subtitle, 'hearing_impaired_verifiable', False) is True
+            and getattr(subtitle, '_reported_hearing_impaired', None) is False
+        )
+        if (not reports_verified_non_hi and subtitle.text and subtitle.format == 'srt' and (hasattr(subtitle.language, 'hi') and
                                                             not subtitle.language.hi) and
                 parse_for_hi_regex(subtitle_text=subtitle.text, alpha3_language=subtitle.language.alpha3 if
                                    (hasattr(subtitle, 'language') and hasattr(subtitle.language, 'alpha3')) else None)):
@@ -2613,6 +2665,10 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
 
         subtitle.storage_path = subtitle_path
 
+        writer = (partial(write_selected_subtitle, selected_subtitle=subtitle)
+                  if write_selected_subtitle is not None else write_subtitle)
+        written_path = None
+        declined = False
         for format in formats:
             extension = SUBTITLE_FORMAT_EXTENSIONS.get(format, format)
             if extension != "srt":
@@ -2621,20 +2677,27 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
             logger.debug(u"Saving %r to %r", subtitle, subtitle_path)
             content = subtitle.get_modified_content(format=format, debug=debug_mods)
             if content:
-                if write_subtitle is not None:
-                    write_subtitle(subtitle_path, content)
+                if writer is not None:
+                    # A writer can reject a destination after the provider has returned.
+                    if writer(subtitle_path, content) is False:
+                        declined = True
+                        continue
                 else:
                     if os.path.exists(subtitle_path):
                         os.remove(subtitle_path)
                     with open(subtitle_path, 'wb') as f:
                         f.write(content)
-                subtitle.storage_path = subtitle_path
+                written_path = subtitle.storage_path = subtitle_path
             else:
                 logger.error(u"Something went wrong when getting modified subtitle for %s", subtitle)
 
+        if declined and written_path is None:
+            subtitle.storage_path = None
+            continue
+
         # change chmod if requested
-        if chmod:
-            os.chmod(subtitle_path, chmod)
+        if chmod and written_path is not None:
+            os.chmod(written_path, chmod)
 
         saved_subtitles.append(subtitle)
 

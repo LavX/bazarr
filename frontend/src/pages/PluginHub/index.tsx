@@ -49,6 +49,7 @@ import {
 } from "@/components/plugin-consent";
 import { needsPassword, reasonOf } from "@/components/plugin-consent/refusal";
 import { notification } from "@/modules/notification";
+import { SourcesDrawer } from "@/pages/Settings/Providers/hub/SourcesDrawer";
 import { explainFailure } from "./components/failure";
 import { LogDialog } from "./components/LogDialog";
 import { RemoveDialog } from "./components/RemoveDialog";
@@ -140,11 +141,18 @@ const PluginHubView: FunctionComponent = () => {
       entry.source === OFFICIAL_SOURCE_ID,
   );
   const costCaps = useCostCaps(hasAiEngine);
+  const consentTrigger = useRef<HTMLElement | null>(null);
   const flow = usePluginConsentFlow({
     costCaps,
     // A finished install replaces the button that opened the dialog, and focus would fall to the
     // page. It goes to the tab in use instead, so the next keypress starts from a known place.
     onClosed: () => {
+      const trigger = consentTrigger.current;
+      consentTrigger.current = null;
+      if (trigger && document.body.contains(trigger)) {
+        trigger.focus();
+        return;
+      }
       if (
         document.activeElement === document.body ||
         document.activeElement === null
@@ -167,6 +175,7 @@ const PluginHubView: FunctionComponent = () => {
   const [logOf, setLogOf] = useState<PluginRow | null>(null);
   const [removing, setRemoving] = useState<PluginRow | null>(null);
   const [removeProblem, setRemoveProblem] = useState("");
+  const [sourcesOpened, setSourcesOpened] = useState(false);
   // Focus goes back to the card's actions button when a dialog opened from its menu is closed. The menu
   // item that was used is gone by then, so the button that stays is the one remembered.
   const lastTrigger = useRef<HTMLElement | null>(null);
@@ -265,6 +274,15 @@ const PluginHubView: FunctionComponent = () => {
   const officialSource = catalog.data?.sources.find(
     (source) => source.id === OFFICIAL_SOURCE_ID,
   );
+  const installedSourceUsage = useMemo(() => {
+    const usage: Record<string, number> = {};
+    for (const item of installed) {
+      if (item.source_id) {
+        usage[item.source_id] = (usage[item.source_id] ?? 0) + 1;
+      }
+    }
+    return usage;
+  }, [installed]);
   const sandbox = status.data?.sandbox;
 
   const install = (row: PluginRow) => {
@@ -282,6 +300,21 @@ const PluginHubView: FunctionComponent = () => {
   };
   const update = (row: PluginRow) =>
     void flow.begin({ action: "update", pluginId: row.id, name: row.name });
+  const rollback = (row: PluginRow) => {
+    const version = row.installation?.rollback?.previous_version;
+    if (!version) {
+      return;
+    }
+    consentTrigger.current = document.querySelector<HTMLElement>(
+      `[data-plugin-actions="${CSS.escape(row.id)}"]`,
+    );
+    void flow.begin({
+      action: "rollback",
+      pluginId: row.id,
+      name: row.name,
+      version,
+    });
+  };
   /** One request that starts code, behind the password question, asked again once if the server still wanted it. */
   const gated = async (send: () => Promise<unknown>, label: string) => {
     try {
@@ -401,6 +434,7 @@ const PluginHubView: FunctionComponent = () => {
       : null,
     onToggle: toggle,
     onRepair: doRepair,
+    onRollback: rollback,
     onLog: showLog,
     onRemove: askRemove,
     onDismissReview: (row: PluginRow) => dismissReview.mutate(row.id),
@@ -460,7 +494,10 @@ const PluginHubView: FunctionComponent = () => {
         </Alert>
       )}
       <RestartBanner count={restartCount} />
-      <SourceBand source={officialSource} />
+      <SourceBand
+        source={officialSource}
+        onOpenSources={() => setSourcesOpened(true)}
+      />
       <Tabs
         value={tab}
         keepMounted={false}
@@ -595,6 +632,12 @@ const PluginHubView: FunctionComponent = () => {
         row={logOf}
         onClose={() => setLogOf(null)}
         onClosed={restoreFocus}
+      />
+      <SourcesDrawer
+        opened={sourcesOpened}
+        onClose={() => setSourcesOpened(false)}
+        sources={catalog.data?.sources ?? []}
+        installedSourceUsage={installedSourceUsage}
       />
     </Container>
   );

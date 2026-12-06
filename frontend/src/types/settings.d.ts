@@ -1,6 +1,5 @@
 interface Settings {
   general: Settings.General;
-  media_sources?: { visible: boolean };
   discover?: {
     tmdb_configured: boolean;
     /** Whether the reader saved a key of their own, never the key itself. */
@@ -27,6 +26,7 @@ interface Settings {
   anticaptcha: Settings.Anticaptcha;
   deathbycaptcha: Settings.DeathByCaptche;
   captchaai: Settings.CaptchaAI;
+  twocaptcha: Settings.TwoCaptcha;
   // Providers
   opensubtitlescom: Settings.OpenSubtitlesCom;
   addic7ed: Settings.Addic7ed;
@@ -296,6 +296,10 @@ declare namespace Settings {
 
   interface CaptchaAI {
     captchaai_key?: string;
+  }
+
+  interface TwoCaptcha {
+    twocaptcha_key?: string;
   }
 
   // Providers

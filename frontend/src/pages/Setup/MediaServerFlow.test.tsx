@@ -197,7 +197,7 @@ describe("media server selection", () => {
       await screen.findByRole("heading", { name: /^jellyfin$/i }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/connect \u00b7 media servers 2 of 3/i),
+      screen.getByText(/connect: media servers 2 of 3/i),
     ).toBeInTheDocument();
 
     await user.click(
@@ -207,7 +207,7 @@ describe("media server selection", () => {
       await screen.findByRole("heading", { name: /^emby$/i }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/connect \u00b7 media servers 3 of 3/i),
+      screen.getByText(/connect: media servers 3 of 3/i),
     ).toBeInTheDocument();
   });
 
@@ -751,7 +751,7 @@ describe("media server selection", () => {
     // Waiting on the segment counter rather than a timer: it reads 2 of 2 only
     // once the saved draft has been committed and the step list rebuilt.
     expect(
-      await screen.findByText(/connect \u00b7 media servers 2 of 2/i),
+      await screen.findByText(/connect: media servers 2 of 2/i),
     ).toBeVisible();
 
     expect(

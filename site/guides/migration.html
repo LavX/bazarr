@@ -164,7 +164,7 @@ image: ghcr.io/lavx/bazarr:latest</code></pre>
           </div>
         </li>
         <li>
-          <strong>Add the companion services.</strong> The only companion service recommended now is FlareSolverr, plus the optional AI translator. OpenSubtitles.org is a native <a href="provider-hub.html">Provider Hub</a> plugin in v2.4: install it from the Marketplace, then point its <strong>FlareSolverr URL</strong> setting at the flaresolverr service below (<code>http://flaresolverr:8191/v1</code> on a shared Docker network, or <code>http://localhost:8191/v1</code> with host networking, in which case also publish FlareSolverr's <code>8191:8191</code> port or run it on host networking too so 8191 is reachable on the host). There is no separate scraper container anymore.
+          <strong>Add the companion service.</strong> The only companion service recommended now is FlareSolverr. OpenSubtitles.org is a native <a href="provider-hub.html">Provider Hub</a> plugin: install it from the Marketplace, then point its <strong>FlareSolverr URL</strong> setting at the flaresolverr service below (<code>http://flaresolverr:8191/v1</code> on a shared Docker network, or <code>http://localhost:8191/v1</code> with host networking, in which case also publish FlareSolverr's <code>8191:8191</code> port or run it on host networking too so 8191 is reachable on the host). AI translation runs in-process inside Bazarr+, and there is no separate scraper or translator container needed.
           <div class="code" style="margin-top: 12px;">
             <div class="code-head">
               <span class="code-lang">docker-compose.yml additions</span>
@@ -186,22 +186,7 @@ image: ghcr.io/lavx/bazarr:latest</code></pre>
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 60s
-
-  # AI translation via OpenRouter (free tiers available)
-  # Configure the API key in Settings > AI Translator
-  ai-subtitle-translator:
-    image: ghcr.io/lavx/ai-subtitle-translator:latest
-    container_name: ai-subtitle-translator
-    restart: unless-stopped
-    ports:
-      - 8765:8765
-    healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8765/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s</code></pre>
+      start_period: 60s</code></pre>
           </div>
         </li>
         <li>
@@ -225,7 +210,7 @@ image: ghcr.io/lavx/bazarr:latest</code></pre>
         <li><strong>Provider priority.</strong> A toggle in Settings &gt; Subtitle Sources enables priority-ordered querying with early stop.</li>
         <li><strong>Bulk operations.</strong> Series and Movies pages gain checkboxes and a batch action toolbar.</li>
         <li><strong>Subtitle editor.</strong> A new "Edit" button appears next to each downloaded subtitle.</li>
-        <li><strong>AI translation.</strong> Translate subtitles into any language via OpenRouter models. Configure in Settings &gt; AI Translator.</li>
+        <li><strong>AI translation.</strong> Translate subtitles into any language in-process via OpenRouter, OpenAI-compatible endpoints, Gemini or Google Translate. Configure on the top-level <strong>Translation</strong> page.</li>
         <li><strong>Telemetry removed.</strong> All Google Analytics tracking code is gone. No data leaves your server.</li>
         <li><strong>UI improvements.</strong> Navigation changes, keyboard shortcuts, and various polish throughout.</li>
       </ul>

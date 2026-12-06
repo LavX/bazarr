@@ -193,7 +193,7 @@ it("shows what is missing with the count behind it", async () => {
   expect(await screen.findByText("Northern Light")).toBeInTheDocument();
   // Sonarr says "1x1" and the history strip says "S01E01"; one page should
   // not spell the same thing two ways.
-  expect(screen.getByText("S01E01 · Pilot")).toBeInTheDocument();
+  expect(screen.getByText("S01E01, Pilot")).toBeInTheDocument();
   expect(screen.getByText("Child of God")).toBeInTheDocument();
   // Both units named: an item can need several languages, so the larger figure
   // is subtitles and the smaller one is media items.
