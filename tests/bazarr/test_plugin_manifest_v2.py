@@ -99,12 +99,54 @@ def test_a_declared_runtime_pair_is_read_as_declared(fields):
 def test_an_archive_runtime_must_name_the_platforms_it_is_built_for(process):
     from provider_hub.manifest import ManifestValidationError
 
-    runtime = {"artifact": "archive", "process": process}
-    named = _parse(service_manifest(runtime=runtime, platforms=["linux-x86_64", "linux-aarch64"]))
+    if process == "daemon":
+        base = archive_runtime("daemon")
+        runtime = {
+            **base["runtime"],
+            "archives": {k: v for k, v in base["runtime"]["archives"].items() if k in ("linux-x86_64", "linux-aarch64")},
+        }
+        named = _parse(service_manifest(
+            runtime=runtime, platforms=["linux-x86_64", "linux-aarch64"], permissions=["binaries"]))
+    else:
+        runtime = {"artifact": "archive", "process": process}
+        named = _parse(service_manifest(runtime=runtime, platforms=["linux-x86_64", "linux-aarch64"]))
     assert named.platforms == ("linux-x86_64", "linux-aarch64")
     for platforms in ({}, {"platforms": ["any"]}):
         with pytest.raises(ManifestValidationError, match="ships a native build per platform, so platforms must name"):
             _parse(service_manifest(runtime=runtime, **platforms))
+
+
+def test_archive_daemon_validates_binaries_permission_and_archive_pins():
+    from provider_hub.manifest import ManifestValidationError
+
+    valid = archive_runtime("daemon")
+    parsed = _parse(service_manifest(**valid))
+    assert parsed.memory_request == 1073741824
+    assert parsed.archive_for("linux-x86_64").entrypoint == "daemon/daemon"
+    assert parsed.archive_for("windows-x86_64").format == "zip"
+    assert parsed.archive_for("unknown") is None
+
+    with pytest.raises(ManifestValidationError, match="permissions must include binaries"):
+        _parse(service_manifest(runtime=valid["runtime"], platforms=valid["platforms"]))
+
+    missing_plat = {**valid["runtime"], "archives": {"linux-x86_64": valid["runtime"]["archives"]["linux-x86_64"]}}
+    with pytest.raises(ManifestValidationError, match="one asset for each platform"):
+        _parse(service_manifest(runtime=missing_plat, platforms=["linux-x86_64", "windows-x86_64"],
+                                permissions=["binaries"]))
+
+    bad_url = {
+        "artifact": "archive", "process": "daemon",
+        "archives": {"linux-x86_64": {**valid["runtime"]["archives"]["linux-x86_64"], "url": "http://example.org/a.tgz"}},
+    }
+    with pytest.raises(ManifestValidationError, match="must use https"):
+        _parse(service_manifest(runtime=bad_url, platforms=["linux-x86_64"], permissions=["binaries"]))
+
+    bad_entry = {
+        "artifact": "archive", "process": "daemon",
+        "archives": {"linux-x86_64": {**valid["runtime"]["archives"]["linux-x86_64"], "entrypoint": "../evil"}},
+    }
+    with pytest.raises(ManifestValidationError, match="relative POSIX path"):
+        _parse(service_manifest(runtime=bad_entry, platforms=["linux-x86_64"], permissions=["binaries"]))
 
 
 def test_an_oci_runtime_must_declare_the_docker_permission():

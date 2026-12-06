@@ -1,6 +1,8 @@
 import { FunctionComponent, useEffect, useRef } from "react";
+import { Link } from "react-router";
 import {
   Alert,
+  Anchor,
   Button,
   Group,
   Stack,
@@ -88,7 +90,19 @@ const FlareSolverrIntegration: FunctionComponent = () => {
     <Stack gap="sm" maw={720}>
       <MantineText size="sm">
         One FlareSolverr address for every provider that can solve its
-        challenges through it.
+        challenges through it. You can also let Bazarr+ manage FlareSolverr from{" "}
+        <Anchor component={Link} to="/plugin-hub">
+          Plugin Hub
+        </Anchor>{" "}
+        (see the{" "}
+        <Anchor
+          href="https://lavx.github.io/bazarr/guides/managed-services.html"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Managed Services guide
+        </Anchor>
+        ).
       </MantineText>
       <Text
         label="FlareSolverr address"

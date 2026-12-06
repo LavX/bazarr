@@ -36,6 +36,26 @@ NATIVE_PLATFORMS = [
 
 def archive_runtime(process="worker"):
     """Manifest fields for an archive runtime that passes validation."""
+    if process == "daemon":
+        return {
+            "runtime": {
+                "artifact": "archive",
+                "process": "daemon",
+                "memory_request": 1073741824,
+                "archives": {
+                    plat: {
+                        "url": f"https://downloads.example.org/{plat}/daemon.tar.gz",
+                        "sha256": "a" * 64,
+                        "size": 123456,
+                        "format": "zip" if plat.startswith("windows-") else "tar.gz",
+                        "entrypoint": "daemon/daemon.exe" if plat.startswith("windows-") else "daemon/daemon",
+                    }
+                    for plat in NATIVE_PLATFORMS
+                },
+            },
+            "platforms": list(NATIVE_PLATFORMS),
+            "permissions": ["binaries"],
+        }
     return {"runtime": {"artifact": "archive", "process": process}, "platforms": list(NATIVE_PLATFORMS)}
 
 

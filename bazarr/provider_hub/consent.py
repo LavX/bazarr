@@ -21,6 +21,7 @@ import json
 from typing import Any, Callable, Mapping
 
 from .closure import Closure, Member, installed_plugins
+from .compatibility import host_platform
 from .kinds import SUBTITLE_PROVIDER
 from .plugin_manifest import ARCHIVE, OCI, PluginManifest
 
@@ -73,8 +74,9 @@ def _destination_fields(plugin: PluginManifest) -> set[str]:
     return keys
 
 
-def _member_facts(member: Member) -> dict[str, Any]:
+def _member_facts(member: Member, plat: str | None = None) -> dict[str, Any]:
     plugin = member.plugin
+    asset = plugin.archive_for(plat or host_platform())
     return {
         "id": plugin.plugin_id,
         "version": plugin.version,
@@ -84,6 +86,8 @@ def _member_facts(member: Member) -> dict[str, Any]:
         "destinations": list(plugin.all_endpoints),
         "destination_fields": sorted(_destination_fields(plugin)),
         "binaries": _binaries(plugin),
+        "archive_sha256": asset.sha256 if asset is not None else None,
+        "memory_request": plugin.memory_request,
     }
 
 
@@ -98,12 +102,21 @@ def install_summary(
     sandbox: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The consent summary of installing the plugin that is the last member of ``closure``."""
+    plat = host_platform()
     members = []
     permissions: dict[str, str] = {}
     destinations: set[str] = set()
     binaries: list[dict[str, str]] = []
+    download_sizes: list[int] = []
+    memory_requests: list[int] = []
     for member in closure.members:
         plugin = member.plugin
+        asset = plugin.archive_for(plat)
+        member_download_size = asset.size if asset is not None else None
+        if member_download_size is not None:
+            download_sizes.append(member_download_size)
+        if plugin.memory_request is not None:
+            memory_requests.append(plugin.memory_request)
         marked = [{"name": name, "mark": permission_mark(name, sandbox, kind=plugin.kind)}
                   for name in plugin.permissions]
         # A closure-wide mark is enforced only when every member asking for the permission is held to it.
@@ -126,16 +139,14 @@ def install_summary(
             "permissions": marked,
             "destinations": list(plugin.all_endpoints),
             "binaries": _binaries(plugin),
-            # The manifest carries a digest per file but no sizes, so no download size is known yet.
-            "download_size": None,
-            # No manifest field declares a memory request yet.
-            "memory_request": None,
+            "download_size": member_download_size,
+            "memory_request": plugin.memory_request,
         })
     if not closure.members:
         raise ValueError("a consent summary needs a plugin to describe")
     root = closure.members[-1]
     facts = {
-        "members": [_member_facts(member) for member in closure.members],
+        "members": [_member_facts(member, plat) for member in closure.members],
         "satisfied_by": sorted((item["id"], item["capability"]) for item in closure.satisfied_by),
         "external": list(closure.external),
     }
@@ -149,8 +160,8 @@ def install_summary(
         "destinations": sorted(destinations),
         "configurable_destinations": any(member["destination_fields"] for member in facts["members"]),
         "binaries": binaries,
-        "download_size": None,
-        "memory_request": None,
+        "download_size": sum(download_sizes) if download_sizes else None,
+        "memory_request": max(memory_requests) if memory_requests else None,
         "digest": digest_of(facts),
     }
 

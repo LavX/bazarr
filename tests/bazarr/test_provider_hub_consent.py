@@ -117,18 +117,32 @@ def test_without_an_enforcing_sandbox_every_permission_is_declared(world, monkey
     assert {item["mark"] for item in _summary()["permissions"]} == {"declared"}
 
 
-def test_a_binary_a_member_runs_is_listed():
+def test_a_binary_a_member_runs_is_listed(monkeypatch):
+    from provider_hub import consent
     from provider_hub.closure import Closure, Member
     from provider_hub.consent import install_summary
     from provider_hub.plugin_manifest import parse_plugin_manifest
     from plugin_platform_helpers import archive_runtime
 
+    monkeypatch.setattr(consent, "host_platform", lambda: "linux-x86_64")
     manifest = _plugin("native", **archive_runtime("daemon"))
     closure = Closure(members=[Member(_entry(manifest), parse_plugin_manifest(manifest), "root")])
 
     summary = install_summary(closure, lambda source_id: {"id": source_id})
 
     assert summary["binaries"] == [{"artifact": "archive", "process": "daemon"}]
+    assert summary["download_size"] == 123456
+    assert summary["memory_request"] == 1073741824
+    assert summary["members"][0]["download_size"] == 123456
+    assert summary["members"][0]["memory_request"] == 1073741824
+
+    changed = _plugin("native", **archive_runtime("daemon"))
+    changed["runtime"]["archives"]["linux-x86_64"]["sha256"] = "b" * 64
+    changed_summary = install_summary(
+        Closure(members=[Member(_entry(changed), parse_plugin_manifest(changed), "root")]),
+        lambda source_id: {"id": source_id},
+    )
+    assert changed_summary["digest"] != summary["digest"]
 
 
 # --- the digest ----------------------------------------------------------------------------------

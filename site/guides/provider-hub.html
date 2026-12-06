@@ -120,6 +120,7 @@
         <li><strong>Unified Plugin Hub (<code>/plugin-hub</code>):</strong> install, update, remove and roll back translator and service plugins alongside subtitle providers in Subtitle Hub.</li>
         <li><strong>Install and update consent dialog:</strong> every install, update or rollback shows declared permissions, network endpoints, required binaries, dependency closures and spending caps, and requires password confirmation when authentication is enabled.</li>
         <li><strong>Hot attach and rollback without restart:</strong> translator and service plugins attach, update, deactivate and roll back live without restarting Bazarr+. Subtitle provider plugins still stage across a restart.</li>
+        <li><strong>Managed service plugins:</strong> install FlareSolverr in <a href="managed-services.html">Managed Services</a> as a digest-pinned Docker container (with <code>BAZARR_MANAGED_CONTAINERS=true</code>) or as a bare-metal native service on Linux x64 and Windows x64.</li>
         <li><strong>Offline catalog release floor and mirror fallback:</strong> the container ships a pinned official catalog snapshot for offline seeding and falls back to the verified GitHub Pages mirror if raw GitHub requests fail; revoked releases are held back.</li>
       </ul>
 

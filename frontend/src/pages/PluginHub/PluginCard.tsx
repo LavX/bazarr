@@ -1,5 +1,5 @@
 import { FunctionComponent } from "react";
-import { Badge, Button, Tooltip, VisuallyHidden } from "@mantine/core";
+import { Anchor, Badge, Button, Tooltip, VisuallyHidden } from "@mantine/core";
 import {
   faArrowUp,
   faCheck,
@@ -290,6 +290,26 @@ export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
               {sandboxNote}
             </div>
           )}
+          {!installed &&
+            row.entry?.blocked_reason &&
+            /oci daemon runtime|managed container/i.test(
+              row.entry.blocked_reason,
+            ) && (
+              <div className={pageStyles.note} role="note">
+                <FontAwesomeIcon icon={faCircleInfo} aria-hidden="true" />
+                <span>
+                  Needs <code>BAZARR_MANAGED_CONTAINERS=true</code> and Docker
+                  access (bridge network).{" "}
+                  <Anchor
+                    href="https://lavx.github.io/bazarr/guides/managed-services.html"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Managed container setup guide
+                  </Anchor>
+                </span>
+              </div>
+            )}
         </>
       }
       chips={

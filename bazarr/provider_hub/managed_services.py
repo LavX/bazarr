@@ -1,18 +1,21 @@
 # coding=utf-8
-"""Managed OCI service plugins: boot cleanup, on-demand leases, idle stop, and uninstall cleanup."""
+"""Managed OCI and native archive service plugins: boot cleanup, on-demand leases, idle stop, and uninstall cleanup."""
 from __future__ import annotations
 
 import atexit
 import logging
 import math
 import os
+import shutil
 import threading
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from . import closure, leases
+from .compatibility import host_platform, running_in_container
 from .kinds import SERVICE, kind_of
-from .plugin_manifest import OCI, PluginManifest, parse_plugin_manifest
-from .runtime import oci
+from .plugin_manifest import ARCHIVE, OCI, PluginManifest, parse_plugin_manifest
+from .runtime import archive_daemon, archive_store, oci
 from .runtime.docker_api import DockerClient, endpoint_from_env
 from .runtime.front_runtime import FrontRuntime, FrontSpec
 from .runtime.pool import PoolClosed, PoolLimits, UnknownWorker, WorkerPool, WorkerState
@@ -27,9 +30,10 @@ _OWNER_ID_FILENAME = "oci_owner_id"
 def _owner_id_path() -> os.PathLike | str:
     return provider_hub_dir() / _OWNER_ID_FILENAME
 
+
 _LOCK = threading.RLock()
 _REG_LOCK = threading.Lock()
-_SERVICES: dict[str, "ManagedOciService"] = {}
+_SERVICES: dict[str, "_ManagedFrontService"] = {}
 _POOL: WorkerPool | None = None
 _ATEXIT_REGISTERED = False
 
@@ -67,12 +71,22 @@ def build_service_spec(plugin: PluginManifest) -> oci.ContainerSpec:
     raise ValueError(f"unsupported managed OCI service {plugin.plugin_id!r}")
 
 
+def build_archive_service_spec(plugin: PluginManifest, plat: str | None = None) -> archive_daemon.NativeDaemonSpec:
+    """Build the validated native daemon specification for an ``(archive, daemon)`` service plugin."""
+    if plugin.artifact != ARCHIVE or plugin.process != "daemon":
+        raise ValueError("the manifest does not declare an (archive, daemon) runtime")
+    resolved_plat = plat or host_platform()
+    if _FLARESOLVERR_CAPABILITY in plugin.provides or plugin.plugin_id == "flaresolverr_native":
+        return archive_daemon.flaresolverr_native_spec(plugin, resolved_plat)
+    raise ValueError(f"unsupported managed archive service {plugin.plugin_id!r}")
+
+
 class _TrackedFrontLease:
-    """Wrap a ``FrontLease`` so releasing the last lease schedules idle shutdown."""
+    """Wrap a front lease so releasing the last lease schedules idle shutdown."""
 
     __slots__ = ("_service", "_inner", "_closed", "_guard")
 
-    def __init__(self, service: "ManagedOciService", inner: Any) -> None:
+    def __init__(self, service: "_ManagedFrontService", inner: Any) -> None:
         self._service = service
         self._inner = inner
         self._closed = False
@@ -112,62 +126,29 @@ class _TrackedFrontLease:
         raise TypeError("a lease is not copied or pickled")
 
 
-class ManagedOciService:
-    """Coordinates an OCI daemon container (via ``WorkerPool``) and its authenticating front."""
+class _ManagedFrontService:
+    """Shared lifecycle coordinator for a pooled daemon worker and its authenticating front."""
 
     def __init__(
         self,
         plugin_id: str,
         capabilities: frozenset[str],
-        spec: oci.ContainerSpec,
         *,
-        owner_id: str,
-        client_factory: Callable[[], DockerClient],
         pool: WorkerPool,
-        idle_timeout: float | None = oci.DEFAULT_IDLE_TIMEOUT,
-        poll_interval: float = 5.0,
-        host_check: Callable[[DockerClient], oci.HostCheck] | None = None,
-        front_factory: Callable[[], FrontRuntime] | None = None,
+        idle_timeout: float | None,
     ) -> None:
         self.plugin_id = plugin_id
         self.capabilities = capabilities
-        self.spec = spec
-        self.owner_id = owner_id
-        self._client_factory = client_factory
         self._pool = pool
         self._pool_key = f"service:{plugin_id}"
         self._idle_timeout = idle_timeout
-        self._poll_interval = poll_interval
-        self._host_check = host_check
-        self._front_factory = front_factory or self._default_front_factory
         self._lock = threading.RLock()
         self._start_lock = threading.Lock()
-        self._front: FrontRuntime | None = None
+        self._front: Any = None
         self._idle_timer: threading.Timer | None = None
         self._active_leases = 0
         self._opening = 0
         self._stopped = False
-
-        self._pool.register(
-            oci.oci_worker_definition(
-                self._pool_key,
-                spec,
-                owner_id=owner_id,
-                client_factory=client_factory,
-                idle_timeout=math.inf,
-                poll_interval=poll_interval,
-                host_check=host_check,
-            )
-        )
-
-    def _default_front_factory(self) -> FrontRuntime:
-        return FrontRuntime(
-            FrontSpec.for_daemon(self.spec),
-            client=self._client_factory(),
-            owner_id=self.owner_id,
-            poll_interval=self._poll_interval,
-            host_check=self._host_check,
-        )
 
     def _cancel_idle_timer(self) -> None:
         timer = self._idle_timer
@@ -188,63 +169,31 @@ class ManagedOciService:
             timer.start()
 
     def _stop_if_idle(self) -> None:
-        with self._lock:
-            self._idle_timer = None
-            if self._stopped:
-                return
-            if self._opening > 0 or self._active_leases > 0 or leases.open_count(service_id=self.plugin_id) > 0:
-                return
-            front = self._front
-            self._front = None
-        if front is not None:
-            try:
-                front.close(grace=0)
-            except Exception as error:
-                logger.warning("Closing idle front for %s failed (%s)", self.plugin_id, type(error).__name__)
+        if not self._start_lock.acquire(blocking=False):
+            return
         try:
-            self._pool.stop(self._pool_key)
-        except Exception as error:
-            logger.warning("Stopping idle daemon for %s failed (%s)", self.plugin_id, type(error).__name__)
-
-    def _ensure_started(self) -> FrontRuntime:
-        with self._start_lock:
             with self._lock:
+                self._idle_timer = None
                 if self._stopped:
-                    raise RuntimeError(f"service {self.plugin_id} is stopped")
-                self._cancel_idle_timer()
-                stale_front = self._front if (self._front is not None and not self._front.alive) else None
-                if stale_front is not None:
-                    self._front = None
-            if stale_front is not None:
-                try:
-                    stale_front.close(grace=0)
-                except Exception:
-                    pass
-            # Ensure daemon is started and healthy via WorkerPool before starting/reusing front.
-            self._pool.run(self._pool_key, "endpoint", timeout=self.spec.start_timeout)
-            with self._lock:
-                if self._stopped:
-                    raise RuntimeError(f"service {self.plugin_id} is stopped")
-                if self._front is not None and self._front.alive:
-                    return self._front
-                front = self._front_factory()
-            try:
-                front.start()
-            except Exception:
+                    return
+                if self._opening > 0 or self._active_leases > 0 or leases.open_count(service_id=self.plugin_id) > 0:
+                    return
+                front = self._front
+                self._front = None
+            if front is not None:
                 try:
                     front.close(grace=0)
-                except Exception:
-                    pass
-                raise
-            with self._lock:
-                if self._stopped:
-                    try:
-                        front.close(grace=0)
-                    except Exception:
-                        pass
-                    raise RuntimeError(f"service {self.plugin_id} was stopped during startup")
-                self._front = front
-                return front
+                except Exception as error:
+                    logger.warning("Closing idle front for %s failed (%s)", self.plugin_id, type(error).__name__)
+            try:
+                self._pool.stop(self._pool_key)
+            except Exception as error:
+                logger.warning("Stopping idle daemon for %s failed (%s)", self.plugin_id, type(error).__name__)
+        finally:
+            self._start_lock.release()
+
+    def _ensure_started(self) -> Any:
+        raise NotImplementedError
 
     def ready(self) -> bool:
         with self._lock:
@@ -322,14 +271,213 @@ class ManagedOciService:
             logger.warning("Unregistering daemon worker for %s failed (%s)", self.plugin_id, type(error).__name__)
 
 
-def _parsed_oci_service(manifest: Mapping[str, Any]) -> tuple[PluginManifest, oci.ContainerSpec] | None:
+class ManagedOciService(_ManagedFrontService):
+    """Coordinates an OCI daemon container (via ``WorkerPool``) and its authenticating front."""
+
+    def __init__(
+        self,
+        plugin_id: str,
+        capabilities: frozenset[str],
+        spec: oci.ContainerSpec,
+        *,
+        owner_id: str,
+        client_factory: Callable[[], DockerClient],
+        pool: WorkerPool,
+        idle_timeout: float | None = oci.DEFAULT_IDLE_TIMEOUT,
+        poll_interval: float = 5.0,
+        host_check: Callable[[DockerClient], oci.HostCheck] | None = None,
+        front_factory: Callable[[], FrontRuntime] | None = None,
+    ) -> None:
+        super().__init__(plugin_id, capabilities, pool=pool, idle_timeout=idle_timeout)
+        self.spec = spec
+        self.owner_id = owner_id
+        self._client_factory = client_factory
+        self._poll_interval = poll_interval
+        self._host_check = host_check
+        self._front_factory = front_factory or self._default_front_factory
+
+        self._pool.register(
+            oci.oci_worker_definition(
+                self._pool_key,
+                spec,
+                owner_id=owner_id,
+                client_factory=client_factory,
+                idle_timeout=math.inf,
+                poll_interval=poll_interval,
+                host_check=host_check,
+            )
+        )
+
+    def _default_front_factory(self) -> FrontRuntime:
+        return FrontRuntime(
+            FrontSpec.for_daemon(self.spec),
+            client=self._client_factory(),
+            owner_id=self.owner_id,
+            poll_interval=self._poll_interval,
+            host_check=self._host_check,
+        )
+
+    def _ensure_started(self) -> FrontRuntime:
+        with self._start_lock:
+            with self._lock:
+                if self._stopped:
+                    raise RuntimeError(f"service {self.plugin_id} is stopped")
+                self._cancel_idle_timer()
+                stale_front = self._front if (self._front is not None and not self._front.alive) else None
+                if stale_front is not None:
+                    self._front = None
+            if stale_front is not None:
+                try:
+                    stale_front.close(grace=0)
+                except Exception:
+                    pass
+            # Ensure daemon is started and healthy via WorkerPool before starting/reusing front.
+            self._pool.run(self._pool_key, "endpoint", timeout=self.spec.start_timeout)
+            with self._lock:
+                if self._stopped:
+                    raise RuntimeError(f"service {self.plugin_id} is stopped")
+                if self._front is not None and self._front.alive:
+                    return self._front
+                front = self._front_factory()
+            try:
+                front.start()
+            except Exception:
+                try:
+                    front.close(grace=0)
+                except Exception:
+                    pass
+                raise
+            with self._lock:
+                if self._stopped:
+                    try:
+                        front.close(grace=0)
+                    except Exception:
+                        pass
+                    raise RuntimeError(f"service {self.plugin_id} was stopped during startup")
+                self._front = front
+                return front
+
+
+class ManagedArchiveService(_ManagedFrontService):
+    """Coordinates a native ``(archive, daemon)`` binary (via ``WorkerPool``) and a loopback front."""
+
+    def __init__(
+        self,
+        plugin_id: str,
+        capabilities: frozenset[str],
+        spec: archive_daemon.NativeDaemonSpec,
+        *,
+        root_dir: Path,
+        environ: Mapping[str, str] | None = None,
+        pool: WorkerPool,
+        idle_timeout: float | None = archive_daemon.DEFAULT_IDLE_TIMEOUT,
+        poll_interval: float = 5.0,
+        which: Callable[[str], str | None] = shutil.which,
+        platform_name: str | None = None,
+        front_factory: Callable[[str, int], archive_daemon.LocalFrontRuntime] | None = None,
+    ) -> None:
+        super().__init__(plugin_id, capabilities, pool=pool, idle_timeout=idle_timeout)
+        self.spec = spec
+        self._root_dir = Path(root_dir)
+        self._environ = os.environ if environ is None else environ
+        self._front_factory = front_factory or (
+            lambda host, port: archive_daemon.LocalFrontRuntime(host, port, route_suffix=self.spec.route_suffix)
+        )
+
+        self._pool.register(
+            archive_daemon.archive_worker_definition(
+                self._pool_key,
+                spec,
+                root_dir=self._root_dir,
+                environ=self._environ,
+                idle_timeout=math.inf,
+                poll_interval=poll_interval,
+                which=which,
+                platform_name=platform_name,
+            )
+        )
+
+    def _ensure_started(self) -> archive_daemon.LocalFrontRuntime:
+        with self._start_lock:
+            result = self._pool.run(self._pool_key, "endpoint", timeout=self.spec.start_timeout)
+            payload = result.result if hasattr(result, "result") else result
+            host = str((payload or {}).get("host") or "127.0.0.1")
+            port = int((payload or {})["port"])
+            with self._lock:
+                if self._stopped:
+                    raise RuntimeError(f"service {self.plugin_id} is stopped")
+                self._cancel_idle_timer()
+                existing = self._front
+                if existing is not None and existing.alive and existing.upstream == (host, port):
+                    return existing
+                self._front = None
+            if existing is not None:
+                try:
+                    existing.close(grace=0)
+                except Exception:
+                    pass
+            front = self._front_factory(host, port)
+            try:
+                front.start()
+            except Exception:
+                try:
+                    front.close(grace=0)
+                except Exception:
+                    pass
+                raise
+            with self._lock:
+                if self._stopped:
+                    try:
+                        front.close(grace=0)
+                    except Exception:
+                        pass
+                    raise RuntimeError(f"service {self.plugin_id} was stopped during startup")
+                self._front = front
+                return front
+
+
+def _parsed_service(manifest: Mapping[str, Any]) -> PluginManifest | None:
     try:
         plugin = parse_plugin_manifest(manifest)
     except Exception:
         return None
-    if plugin.kind != SERVICE or plugin.artifact != OCI or plugin.process != "daemon":
+    if plugin.kind != SERVICE or plugin.process != "daemon":
         return None
-    return plugin, build_service_spec(plugin)
+    if plugin.artifact not in (OCI, ARCHIVE):
+        return None
+    return plugin
+
+
+def _swap_registered_service(
+    plugin_id: str,
+    capabilities: frozenset[str],
+    pool: WorkerPool,
+    builder: Callable[[], _ManagedFrontService],
+) -> None:
+    with _REG_LOCK:
+        # Detach and stop any existing worker BEFORE registering the new WorkerDefinition key.
+        threads = leases.detach_service(plugin_id)
+        for thread in threads:
+            thread.join(timeout=15.0)
+        with _LOCK:
+            previous = _SERVICES.pop(plugin_id, None)
+        if previous is not None:
+            previous.stop()
+        try:
+            pool.unregister(f"service:{plugin_id}")
+        except (UnknownWorker, PoolClosed):
+            pass
+
+        svc = builder()
+        with _LOCK:
+            _SERVICES[plugin_id] = svc
+        leases.register_managed(
+            plugin_id,
+            capabilities,
+            svc.open_lease,
+            ready=svc.ready,
+            stop=svc.stop,
+        )
 
 
 def register_active_service(
@@ -341,10 +489,50 @@ def register_active_service(
     client_factory: Callable[[], DockerClient] | None = None,
     pool: WorkerPool | None = None,
     host_check: Callable[[DockerClient], oci.HostCheck] | None = None,
-    idle_timeout: float | None = oci.DEFAULT_IDLE_TIMEOUT,
+    idle_timeout: float | None = None,
+    in_container: bool | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+    platform_name: str | None = None,
+    archive_platform: str | None = None,
 ) -> bool:
-    """Register an active, trusted ``(oci, daemon)`` service into the lease registry."""
+    """Register an active, trusted ``(oci, daemon)`` or ``(archive, daemon)`` service into the lease registry."""
+    plugin = _parsed_service(manifest)
+    if plugin is None:
+        return False
+    if plugin.plugin_id != plugin_id:
+        raise ValueError(f"manifest plugin id {plugin.plugin_id!r} does not match {plugin_id!r}")
+
     env = os.environ if environ is None else environ
+    resolved_pool = pool or _ensure_pool()
+
+    if plugin.artifact == ARCHIVE:
+        inside_container = running_in_container() if in_container is None else bool(in_container)
+        if inside_container:
+            return False
+        plat = archive_platform or host_platform()
+        if plugin.archive_for(plat) is None:
+            return False
+        spec = build_archive_service_spec(plugin, plat=plat)
+        timeout = archive_daemon.DEFAULT_IDLE_TIMEOUT if idle_timeout is None else idle_timeout
+        hub_root = provider_hub_dir()
+        _swap_registered_service(
+            plugin_id,
+            frozenset(plugin.provides),
+            resolved_pool,
+            lambda: ManagedArchiveService(
+                plugin_id,
+                frozenset(plugin.provides),
+                spec,
+                root_dir=hub_root,
+                environ=env,
+                pool=resolved_pool,
+                idle_timeout=timeout,
+                which=which,
+                platform_name=platform_name,
+            ),
+        )
+        return True
+
     probe_factory = (lambda _ep: client_factory()) if client_factory is not None else None
     check = (
         oci.offer_status(environ=env, client_factory=probe_factory)
@@ -353,49 +541,25 @@ def register_active_service(
     )
     if not check.available or not check.container_id:
         return False
-    parsed = _parsed_oci_service(manifest)
-    if parsed is None:
-        return False
-    plugin, spec = parsed
-    if plugin.plugin_id != plugin_id:
-        raise ValueError(f"manifest plugin id {plugin.plugin_id!r} does not match {plugin_id!r}")
+    oci_spec = build_service_spec(plugin)
     resolved_owner = owner_id or oci.load_owner_id(_owner_id_path())
     resolved_factory = client_factory or _docker_client_factory(env)
-    resolved_pool = pool or _ensure_pool()
-
-    with _REG_LOCK:
-        # Detach and stop any existing worker BEFORE registering the new WorkerDefinition key.
-        threads = leases.detach_service(plugin_id)
-        for thread in threads:
-            thread.join(timeout=15.0)
-        with _LOCK:
-            previous = _SERVICES.pop(plugin_id, None)
-        if previous is not None:
-            previous.stop()
-        try:
-            resolved_pool.unregister(f"service:{plugin_id}")
-        except (UnknownWorker, PoolClosed):
-            pass
-
-        svc = ManagedOciService(
+    timeout = oci.DEFAULT_IDLE_TIMEOUT if idle_timeout is None else idle_timeout
+    _swap_registered_service(
+        plugin_id,
+        frozenset(plugin.provides),
+        resolved_pool,
+        lambda: ManagedOciService(
             plugin_id,
             frozenset(plugin.provides),
-            spec,
+            oci_spec,
             owner_id=resolved_owner,
             client_factory=resolved_factory,
             pool=resolved_pool,
-            idle_timeout=idle_timeout,
+            idle_timeout=timeout,
             host_check=host_check,
-        )
-        with _LOCK:
-            _SERVICES[plugin_id] = svc
-        leases.register_managed(
-            plugin_id,
-            plugin.provides,
-            svc.open_lease,
-            ready=svc.ready,
-            stop=svc.stop,
-        )
+        ),
+    )
     return True
 
 
@@ -405,27 +569,31 @@ def start_managed_services(
     client_factory: Callable[[], DockerClient] | None = None,
     pool: WorkerPool | None = None,
     host_check: Callable[[DockerClient], oci.HostCheck] | None = None,
+    in_container: bool | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+    platform_name: str | None = None,
+    archive_platform: str | None = None,
 ) -> list[str]:
-    """At boot: sweep leftover managed containers/networks and register active OCI services."""
+    """At boot: sweep orphan managed containers (when Docker is active) and register active managed services."""
     env = os.environ if environ is None else environ
     probe_factory = (lambda _ep: client_factory()) if client_factory is not None else None
-    check = oci.offer_status(environ=env, client_factory=probe_factory)
-    if not check.available or not check.container_id:
-        return []
+    check = oci.offer_status(environ=env, in_container=in_container, client_factory=probe_factory)
 
-    resolved_factory = client_factory or _docker_client_factory(env)
-    owner_id = oci.load_owner_id(_owner_id_path())
-
-    report = oci.cleanup_orphans(resolved_factory(), owner_id, self_id=check.container_id)
-    if report.containers or report.networks or report.errors:
-        logger.info(
-            "Managed OCI boot sweep: removed %d orphan container(s) and %d network(s) (errors=%d)",
-            report.containers,
-            report.networks,
-            len(report.errors),
-        )
-        for err in report.errors:
-            logger.warning("Managed OCI boot sweep warning: %s", err)
+    resolved_factory = None
+    owner_id = None
+    if check.available and check.container_id:
+        resolved_factory = client_factory or _docker_client_factory(env)
+        owner_id = oci.load_owner_id(_owner_id_path())
+        report = oci.cleanup_orphans(resolved_factory(), owner_id, self_id=check.container_id)
+        if report.containers or report.networks or report.errors:
+            logger.info(
+                "Managed OCI boot sweep: removed %d orphan container(s) and %d network(s) (errors=%d)",
+                report.containers,
+                report.networks,
+                len(report.errors),
+            )
+            for err in report.errors:
+                logger.warning("Managed OCI boot sweep warning: %s", err)
 
     state = load_state()
     started: list[str] = []
@@ -448,10 +616,14 @@ def start_managed_services(
                 client_factory=resolved_factory,
                 pool=pool,
                 host_check=host_check,
+                in_container=in_container,
+                which=which,
+                platform_name=platform_name,
+                archive_platform=archive_platform,
             ):
                 started.append(plugin_id)
         except Exception as error:
-            logger.warning("Could not register managed OCI service %s (%s)", plugin_id, type(error).__name__)
+            logger.warning("Could not register managed service %s (%s)", plugin_id, type(error).__name__)
     return started
 
 
@@ -461,7 +633,7 @@ def remove_managed_service(
     environ: Mapping[str, str] | None = None,
     client_factory: Callable[[], DockerClient] | None = None,
 ) -> oci.CleanupReport | None:
-    """Live uninstall cleanup: detach leases/worker and remove the plugin's containers and networks."""
+    """Live uninstall cleanup: detach leases/worker and remove managed containers and/or extracted archives."""
     with _REG_LOCK:
         threads = leases.detach_service(plugin_id)
         for thread in threads:
@@ -470,6 +642,11 @@ def remove_managed_service(
             svc = _SERVICES.pop(plugin_id, None)
         if svc is not None:
             svc.stop()
+
+    try:
+        archive_store.remove_plugin_archives(provider_hub_dir(), plugin_id)
+    except Exception as error:
+        logger.warning("Managed archive removal warning for %s: %s", plugin_id, error)
 
     env = os.environ if environ is None else environ
     probe_factory = (lambda _ep: client_factory()) if client_factory is not None else None
@@ -486,7 +663,7 @@ def remove_managed_service(
 
 
 def stop_all_managed_services() -> None:
-    """Stop every managed OCI service and close the shared service pool."""
+    """Stop every managed service and close the shared service pool."""
     global _POOL
     with _REG_LOCK:
         with _LOCK:

@@ -216,6 +216,26 @@ def test_a_catalog_entry_with_an_invalid_runtime_is_blocked_with_the_specific_re
         False, "runtime oci run as daemon starts a managed container, so permissions must include docker")
 
 
+def test_archive_daemon_is_offered_only_off_container_and_matches_platform(monkeypatch):
+    from provider_hub import compatibility
+    from provider_hub.compatibility import current_host, evaluate
+    from provider_hub.plugin_manifest import ARCHIVE, parse_plugin_manifest
+
+    plugin = parse_plugin_manifest(provider_manifest_v2(**archive_runtime("daemon")))
+    assert evaluate(plugin, _host(runtimes=frozenset({(ARCHIVE, "daemon")}), in_container=False)) == (True, None)
+    assert evaluate(plugin, _host(runtimes=frozenset({(ARCHIVE, "daemon")}), platform="freebsd-x86_64",
+                                  in_container=False)) == (False, "not available for freebsd-x86_64")
+
+    monkeypatch.setattr(compatibility, "running_in_container", lambda: False)
+    bare_metal = current_host()
+    assert (ARCHIVE, "daemon") in bare_metal.runtimes
+
+    monkeypatch.setattr(compatibility, "running_in_container", lambda: True)
+    monkeypatch.setattr("provider_hub.runtime.oci.offered_runtimes", lambda in_container=True: frozenset())
+    in_docker = current_host()
+    assert (ARCHIVE, "daemon") not in in_docker.runtimes
+
+
 def test_an_oci_runtime_needs_a_host_that_runs_in_a_container():
     from provider_hub.compatibility import evaluate
     from provider_hub.plugin_manifest import parse_plugin_manifest

@@ -323,7 +323,9 @@ def test_current_host_adds_the_runtime_only_inside_a_container(monkeypatch):
 
     monkeypatch.setattr(compatibility, "running_in_container", lambda: False)
     monkeypatch.setattr(oci_module, "offered_runtimes", lambda **kw: (_ for _ in ()).throw(AssertionError("probed")))
-    assert compatibility.current_host().runtimes == compatibility.AVAILABLE_RUNTIMES
+    assert compatibility.current_host().runtimes == (
+        compatibility.AVAILABLE_RUNTIMES | {(compatibility.ARCHIVE, "daemon")}
+    )
 
     monkeypatch.setattr(compatibility, "running_in_container", lambda: True)
     monkeypatch.setattr(oci_module, "offered_runtimes", lambda **kw: frozenset({("oci", "daemon")}))
