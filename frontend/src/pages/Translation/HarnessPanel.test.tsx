@@ -19,7 +19,7 @@ function makeStatus(
   overrides: Partial<TranslationHarnessStatus> = {},
 ): TranslationHarnessStatus {
   return {
-    external_url: "http://bazarr-cortex-ai-harness:8195",
+    external_url: "http://ai-harness:8195",
     external_source: "env",
     has_external_token: true,
     managed_containers_available: true,

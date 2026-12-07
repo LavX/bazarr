@@ -190,7 +190,9 @@ describe.each([
       expect(
         screen.getByRole("columnheader", { name: "Source" }),
       ).toBeInTheDocument();
-      expect(screen.getByText("Archive", { exact: true })).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).getByText("Archive", { exact: true }),
+      ).toBeInTheDocument();
       expect(list).toHaveBeenCalledWith("1", [], null);
       expect(queryClient.getQueryData([key, id])).toEqual(
         expect.objectContaining({ title: "Arr title" }),

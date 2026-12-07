@@ -6252,7 +6252,7 @@ def activate_release(
         _archive_active_manifest(provider_id, manifest.raw)
         if reconcile_after_commit:
             _finish_rollback_activation(load_state_strict(), provider_id, just_promoted=True)
-        if post_commit_service_hook:
+        if post_commit_service_hook and installation.get("enabled", True):
             service_attention = activation_attention(manifest)
             if service_attention:
                 attention_text = refusal_text(service_attention)
@@ -6448,7 +6448,11 @@ def _finish_rollback_activation(state, provider_id: str, *, just_promoted=False)
             settings_copy = release_settings.unseal(marker["settings_copy"], field="settings_copy")
             restore_release_settings(_store(), provider_id, marker.get("previous_manifest"), row["manifest"],
                                      settings_copy["owners"], settings_copy["revisions"])
-        attention = get_kind(kind_of(row)).on_activated(provider_id, marker.get("previous_manifest"), row["manifest"])
+        attention = (
+            None
+            if kind_of(row) == SERVICE and not row.get("enabled", True)
+            else get_kind(kind_of(row)).on_activated(provider_id, marker.get("previous_manifest"), row["manifest"])
+        )
     except Exception:
         logging.getLogger(__name__).exception("The kind's rollback activation step failed for %s", provider_id)
         attention = _ACTIVATION_HOOK_ERROR

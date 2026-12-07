@@ -137,8 +137,6 @@ def staging(hub, monkeypatch):
     monkeypatch.setattr("provider_hub.consent.sandbox_status", lambda: {})
     from provider_hub import kinds, service
 
-    tmp_path = hub.tmp_path
-
     class FakeEnvironment:
         def __init__(self, root):
             self.root = root

@@ -828,7 +828,7 @@ def translate_candidate_to_bytes(
         )
     if result is None:
         return None
-    translated_lines, engine_name, complete_cb = result
+    translated_lines, engine_name, complete_cb, failed_cb = (*result, None)[:4]
     try:
         for cue, orig, text in zip(subs, source_lines, translated_lines):
             if text.strip() and text != orig:
@@ -837,8 +837,13 @@ def translate_candidate_to_bytes(
         if complete_cb is not None:
             complete_cb()
         return raw_srt.encode("utf-8"), engine_name
-    except Exception:
+    except Exception as error:
         logger.warning("AutoTranslate failed serializing translated subtitle", exc_info=True)
+        if failed_cb is not None:
+            try:
+                failed_cb(error)
+            except Exception:
+                logger.warning("AutoTranslate could not record publication failure", exc_info=True)
         return None
 
 
@@ -851,7 +856,7 @@ def _translate_via_runtime(
     target_code: str,
     target_hi: bool,
     video: Any,
-) -> tuple[list[str], str, Any] | None:
+) -> tuple[list[str], str, Any, Any] | None:
     from app.config import settings
     from subtitles.tools.translate.runtime.dispatch import (
         Declined,
@@ -926,7 +931,7 @@ def _translate_via_runtime(
     if outcome.kind == "skipped" or not outcome.lines:
         return None
     engine_name = outcome.engine_name or getattr(settings.translator, "translator_type", None) or "AI Translator"
-    return list(outcome.lines), engine_name, outcome.complete
+    return list(outcome.lines), engine_name, outcome.complete, outcome.publication_failed
 
 
 def _translate_via_legacy(
@@ -936,7 +941,7 @@ def _translate_via_legacy(
     target_code: str,
     target_hi: bool,
     video: Any,
-) -> tuple[list[str], str, Any] | None:
+) -> tuple[list[str], str, Any, Any] | None:
     from app.config import settings
     from subliminal.video import Episode
     from subtitles.tools.translate.services.translator_factory import TranslatorFactory
@@ -972,7 +977,7 @@ def _translate_via_legacy(
             for item in answered
             if isinstance(item, dict) and isinstance(item.get("line"), str)
         }
-        return [by_position.get(idx, text) for idx, text in enumerate(source_lines)], translator_type, None
+        return [by_position.get(idx, text) for idx, text in enumerate(source_lines)], translator_type, None, None
     except Exception:
         logger.warning("AutoTranslate legacy translation failed", exc_info=True)
         return None

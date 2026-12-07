@@ -4,12 +4,12 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pysubs2
-from subliminal.subtitle import Subtitle as SubliminalSubtitle
 from subliminal_patch.core import Episode, Movie, SZAsyncProviderPool
 from subliminal_patch.core_persistent import download_best_subtitles
 from subliminal_patch.extensions import provider_registry
 from subliminal_patch.providers import Provider
 from subliminal_patch.providers.autotranslate import AutoTranslateSubtitle
+from subliminal_patch.subtitle import Subtitle as PatchSubtitle
 from subzero.language import Language
 
 from subtitles.processing import process_subtitle
@@ -182,11 +182,11 @@ def test_source_discovery_priority_preferences_and_exclusions(tmp_path, monkeypa
 # --------------------------------------------------------------------------- priority waterfall integration
 
 
-class _FakeFallbackSub(SubliminalSubtitle):
+class _FakeFallbackSub(PatchSubtitle):
     provider_name = "subtitlecat"
 
     def __init__(self, language, video):
-        super().__init__(language, page_link=video.original_path)
+        super().__init__(language, subtitle_id="1", page_link=video.original_path)
         self.release_info = "Show.S01E02"
         self.matches = {"series", "season", "episode"}
 
@@ -514,3 +514,56 @@ def test_process_subtitle_does_not_retrigger_auto_translation_for_autotranslate(
     assert result.provider == "autotranslate"
     assert result.ai_translated is True
     assert retriggered == []
+
+
+def test_serialization_failure_records_publication_failed_and_skips_complete(tmp_path, monkeypatch):
+    from subtitles.tools.translate import provider_support
+
+    sub_path = tmp_path / "Movie.2024.en.srt"
+    sub_path.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello world\n", encoding="utf-8")
+    video_path = tmp_path / "Movie.2024.mkv"
+    video_path.write_bytes(b"")
+    candidate = provider_support.LocalSourceCandidate(
+        kind="external",
+        video_path=str(video_path),
+        source_path=str(sub_path),
+        stream_index=None,
+        codec="srt",
+        declared_lang="en",
+        detected_lang="en",
+        effective_lang="en",
+        hi=False,
+        ext_or_codec="srt",
+        display_name="Movie.2024.en.srt",
+    )
+
+    events = []
+    monkeypatch.setattr("subtitles.tools.translate.availability.runtime_active", lambda: True)
+    monkeypatch.setattr(
+        provider_support,
+        "_translate_via_runtime",
+        lambda **_kw: (
+            ["Helló világ"],
+            "AI Translator",
+            lambda: events.append("complete"),
+            lambda err: events.append(("failed", type(err).__name__)),
+        ),
+    )
+
+    loaded = provider_support._load_pysubs2(str(sub_path))
+    assert loaded is not None
+
+    def fail_to_string(*_a, **_kw):
+        raise ValueError("broken srt")
+
+    monkeypatch.setattr(loaded, "to_string", fail_to_string)
+    monkeypatch.setattr(provider_support, "_load_pysubs2", lambda _path: loaded)
+
+    result = provider_support.translate_candidate_to_bytes(
+        candidate,
+        Movie(name=str(video_path), title="Movie", year=2024),
+        Language("hun"),
+        verify_source_language=False,
+    )
+    assert result is None
+    assert events == [("failed", "ValueError")]

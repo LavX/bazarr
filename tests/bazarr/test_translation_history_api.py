@@ -377,6 +377,21 @@ def test_retry_handoff_and_cancel_routes_preserve_checkpoints(client, monkeypatc
     assert handoff_resp.get_json()["connection_id"] == c2.id
     assert routing.take_handoff(running_job.id) == c2.id
 
+    # Running job cancellation calls jobs_queue.cancel_running_job
+    cancelled_qids = []
+    monkeypatch.setattr(jobs_queue, "cancel_running_job", lambda qid: cancelled_qids.append(qid) or True)
+    running_cancel_resp = client.post(
+        f"/translation/jobs/{running_job.id}/cancel",
+        headers=client.headers,
+    )
+    assert running_cancel_resp.status_code == 200
+    assert running_cancel_resp.get_json() == {
+        "action": "cancelling",
+        "job_id": str(running_job.id),
+        "queue_job_id": 88,
+    }
+    assert cancelled_qids == [88]
+
 
 def test_history_excludes_idle_retry_gap_from_active_duration_and_tok_s(client, monkeypatch):
     from datetime import timedelta

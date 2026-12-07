@@ -125,7 +125,7 @@ def _resolve_media(
     arr_instance_id: int | None,
 ) -> tuple[str, Any, int | None, int | None, int | None]:
     """Load movie or episode metadata row."""
-    from app.database import TableEpisodes, TableMovies, TableShows
+    from app.database import TableEpisodes, TableMovies
     from sqlalchemy import select
 
     if media_type in ("movie", "movies"):
@@ -134,23 +134,20 @@ def _resolve_media(
             TableMovies.arr_instance_id,
             arr_instance_id,
         )
-        row = session.execute(stmt).scalar_one_or_none()
+        row = session.execute(stmt).scalars().first()
         if row is None:
             raise JobActionError("The movie for this job could not be found.", 404)
         return "movie", row, None, None, media_id
 
     if media_type == "episode":
         stmt = _scoped_query(
-            select(TableEpisodes, TableShows.arr_instance_id.label("show_arr_instance_id"))
-            .join(TableShows)
-            .where(TableEpisodes.sonarrEpisodeId == media_id),
+            select(TableEpisodes).where(TableEpisodes.sonarrEpisodeId == media_id),
             TableEpisodes.arr_instance_id,
             arr_instance_id,
         )
-        found = session.execute(stmt).first()
-        if found is None:
+        row = session.execute(stmt).scalars().first()
+        if row is None:
             raise JobActionError("The episode for this job could not be found.", 404)
-        row = found[0]
         return "episode", row, row.sonarrSeriesId, media_id, None
 
     raise JobActionError("This job type cannot be retried from Activity.", 409)
@@ -229,7 +226,6 @@ def retry_or_handoff_job(
         session, media_type, media_id, arr_instance_id
     )
     emb_video_path, source_srt_file, embedded_source = parse_source_path(job.source_path)
-    from app.database import TableEpisodes, TableMovies  # noqa: F401
     from utilities.path_mappings import path_mappings
 
     if emb_video_path:
@@ -244,7 +240,6 @@ def retry_or_handoff_job(
         embedded_source.get("language") if embedded_source else None
     )
     if not from_lang and source_srt_file:
-        from subtitles.tools.translate.core.translator_utils import validate_translation_params  # noqa: F401
         from api.subtitles.utils import subtitles_lang_from_filename
 
         from_lang = subtitles_lang_from_filename(source_srt_file)
@@ -276,7 +271,16 @@ def retry_or_handoff_job(
             embedded_source=embedded_source,
         )
     except ValueError as error:
+        if target is not None:
+            routing.pop_start(job.source_path, job.target)
         raise JobActionError(str(error), 409) from None
+    except Exception:
+        if target is not None:
+            routing.pop_start(job.source_path, job.target)
+        raise
+
+    if not queue_job_id and target is not None:
+        routing.pop_start(job.source_path, job.target)
 
     return {
         "action": "queued",
@@ -302,15 +306,23 @@ def cancel_translation_job(job_id: int, *, session=None) -> dict[str, Any]:
     if job.queue_job_id:
         from app.jobs_queue import jobs_queue
 
-        status = JobsQueuePort().status(job.queue_job_id)
+        port = JobsQueuePort()
+        status = port.status(job.queue_job_id)
         if status == "running":
-            jobs_queue.cancel_job(job.queue_job_id)
+            jobs_queue.cancel_running_job(job.queue_job_id)
             return {
                 "action": "cancelling",
                 "job_id": str(job.id),
                 "queue_job_id": job.queue_job_id,
             }
-        jobs_queue.remove_job_from_pending_queue(job_id=job.queue_job_id)
+        removed = jobs_queue.remove_job_from_pending_queue(job_id=job.queue_job_id)
+        if not removed and port.status(job.queue_job_id) == "running":
+            jobs_queue.cancel_running_job(job.queue_job_id)
+            return {
+                "action": "cancelling",
+                "job_id": str(job.id),
+                "queue_job_id": job.queue_job_id,
+            }
 
     if jobs.cancel(job.id, error_class="cancelled", message="Cancelled from Activity."):
         history = HistoryStore(session)

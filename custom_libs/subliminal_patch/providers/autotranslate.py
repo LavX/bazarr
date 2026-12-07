@@ -142,7 +142,6 @@ class AutoTranslateProvider(Provider):
             timeout=self.timeout,
         )
         if outcome is None:
-            subtitle.content = None
             return
         srt_bytes, engine_name = outcome
         subtitle.content = srt_bytes

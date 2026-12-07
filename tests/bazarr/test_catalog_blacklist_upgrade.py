@@ -364,9 +364,11 @@ def test_running_worker_rechecks_official_trust_at_match(
 def test_dropped_signed_update_keeps_the_running_releases_own_alias_trust(
     monkeypatch, register_proxy, active_loses_trust,
 ):
-    from provider_hub import registry, sandbox, service, state, state_store
+    from provider_hub import kinds, registry, sandbox, service, state, state_store
     from provider_hub.legacy_subs_id import blacklist_from_rows
     from subliminal_patch.core import SZProviderPool
+
+    monkeypatch.setattr(kinds.get_kind("subtitle_provider"), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     # This synthetic worker uses no network and needs no platform sandbox probe.
     monkeypatch.setattr(sandbox, "provider_profile_enabled", lambda: False)
