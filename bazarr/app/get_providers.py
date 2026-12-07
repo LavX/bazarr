@@ -542,6 +542,17 @@ def get_providers_auth():
             'unknown_as_fallback': settings.embeddedsubtitles.unknown_as_fallback,
             'fallback_lang': settings.embeddedsubtitles.fallback_lang,
         },
+        'autotranslate': {
+            'source_priority': settings.autotranslate.source_priority,
+            'preferred_source_languages': settings.autotranslate.preferred_source_languages,
+            'allow_any_source_language': settings.autotranslate.allow_any_source_language,
+            'verify_source_language': settings.autotranslate.verify_source_language,
+            'hi_fallback': settings.autotranslate.hi_fallback,
+            'included_codecs': settings.autotranslate.included_codecs,
+            'timeout': settings.autotranslate.timeout,
+            'ffprobe_path': _FFPROBE_BINARY,
+            'ffmpeg_path': _FFMPEG_BINARY,
+        },
         'karagarga': {
             'username': settings.karagarga.username,
             'password': settings.karagarga.password,

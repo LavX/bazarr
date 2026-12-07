@@ -21,6 +21,8 @@ PINNED_BUILT_IN_PROVIDER_IDS = frozenset({
     "animesubinfo",
     "animetosho",
     "assrt",
+    # Host-native special provider coupled to Bazarr+'s translation runtime.
+    "autotranslate",
     "avistaz",
     "betaseries",
     "bsplayer",

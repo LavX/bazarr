@@ -812,6 +812,16 @@ validators = [
     Validator('embeddedsubtitles.unknown_as_fallback', must_exist=True, default=False, is_type_of=bool),
     Validator('embeddedsubtitles.fallback_lang', must_exist=True, default='en', is_type_of=str, cast=str),
 
+    # autotranslate section
+    Validator('autotranslate.source_priority', must_exist=True, default='external_first',
+              is_in=['external_first', 'embedded_first', 'external_only', 'embedded_only']),
+    Validator('autotranslate.preferred_source_languages', must_exist=True, default=['en'], is_type_of=list),
+    Validator('autotranslate.allow_any_source_language', must_exist=True, default=True, is_type_of=bool),
+    Validator('autotranslate.verify_source_language', must_exist=True, default=True, is_type_of=bool),
+    Validator('autotranslate.hi_fallback', must_exist=True, default=True, is_type_of=bool),
+    Validator('autotranslate.included_codecs', must_exist=True, default=[], is_type_of=list),
+    Validator('autotranslate.timeout', must_exist=True, default=600, is_type_of=int, gte=1),
+
     # karagarga section
     Validator('karagarga.username', must_exist=True, default='', is_type_of=str, cast=str),
     Validator('karagarga.password', must_exist=True, default='', is_type_of=str, cast=str),
@@ -1305,6 +1315,7 @@ array_keys = ['excluded_tags',
               'exclude',
               'allowed_hosts',
               'included_codecs',
+              'preferred_source_languages',
               'subzero_mods',
               'excluded_series_types',
               'enabled_providers',

@@ -103,6 +103,64 @@ export const ProviderList: Readonly<ProviderInfo[]> = [
     description: "Polish Anime Subtitles Provider",
   },
   {
+    key: "autotranslate",
+    name: "Auto Translate",
+    description:
+      "Translates an available local subtitle file or embedded subtitle track using your active Translation engine. Place above lower-priority providers to translate local tracks before falling back to them.",
+    inputs: [
+      {
+        type: "select",
+        key: "source_priority",
+        name: "Source preference",
+        defaultValue: "external_first",
+        options: [
+          { label: "External subtitles first", value: "external_first" },
+          { label: "Embedded tracks first", value: "embedded_first" },
+          { label: "External subtitles only", value: "external_only" },
+          { label: "Embedded tracks only", value: "embedded_only" },
+        ],
+      },
+      {
+        type: "chips",
+        key: "preferred_source_languages",
+        name: "Preferred source languages (ISO 639-1 codes in priority order, e.g. en, es, de)",
+        defaultValue: ["en"],
+      },
+      {
+        type: "switch",
+        key: "allow_any_source_language",
+        name: "Fall back to any other detected source language",
+        defaultValue: true,
+      },
+      {
+        type: "switch",
+        key: "verify_source_language",
+        name: "Detect and verify source language from subtitle text",
+        defaultValue: true,
+      },
+      {
+        type: "switch",
+        key: "hi_fallback",
+        name: "Use hearing-impaired source as fallback",
+        defaultValue: true,
+      },
+      {
+        type: "chips",
+        key: "included_codecs",
+        name: "Allowed embedded codecs (subrip, ass, webvtt, mov_text). Leave empty to allow all.",
+        defaultValue: [],
+      },
+      {
+        type: "text",
+        key: "timeout",
+        defaultValue: 600,
+        name: "Embedded extraction timeout in seconds",
+      },
+    ],
+    message:
+      "Uses the active engine, back-end failover order, and cost limits from the Translation page. Results are marked as AI-translated.",
+  },
+  {
     key: "avistaz",
     name: "AvistaZ",
     description:

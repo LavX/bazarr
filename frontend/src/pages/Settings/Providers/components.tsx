@@ -28,6 +28,7 @@ import {
   DndContext,
   DragEndEvent,
   KeyboardSensor,
+  Modifier,
   PointerSensor,
   useSensor,
   useSensors,
@@ -331,6 +332,22 @@ function authChipClass(auth: AuthKind): string | undefined {
   }
 }
 
+const restrictHorizontalToContainer: Modifier = ({
+  transform,
+  draggingNodeRect,
+  containerNodeRect,
+}) => {
+  if (!draggingNodeRect || !containerNodeRect) {
+    return transform;
+  }
+  const minX = containerNodeRect.left - draggingNodeRect.left;
+  const maxX = containerNodeRect.right - draggingNodeRect.right;
+  return {
+    ...transform,
+    x: Math.min(Math.max(transform.x, minX), maxX),
+  };
+};
+
 const SortableProviderTile: FunctionComponent<SortableProviderTileProps> = ({
   provider,
   disabled,
@@ -359,8 +376,9 @@ const SortableProviderTile: FunctionComponent<SortableProviderTileProps> = ({
     .join(", ");
 
   const tileStyle = {
-    transform: CSS.Transform.toString(transform),
+    transform: CSS.Translate.toString(transform),
     transition,
+    position: isDragging ? "relative" : undefined,
     zIndex: isDragging ? 10 : undefined,
     opacity: isDragging ? 0.85 : undefined,
     boxShadow: isDragging ? "var(--bz-shadow-float)" : undefined,
@@ -567,6 +585,8 @@ export const ProviderView: FunctionComponent<ProviderViewProps> = ({
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
+        modifiers={[restrictHorizontalToContainer]}
+        autoScroll={{ threshold: { x: 0, y: 0.2 } }}
         onDragEnd={handleDragEnd}
       >
         <SortableContext items={itemIds} strategy={rectSortingStrategy}>
