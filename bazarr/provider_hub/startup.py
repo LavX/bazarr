@@ -45,6 +45,13 @@ def start_after_migrations() -> bool:
     except Exception:  # pragma: no cover - hub failures must not prevent startup
         logger.exception("Unable to reconcile Provider Hub environments on startup")
     try:
+        from provider_hub.service import clear_resolved_compatibility_failures
+        cleared_compat = clear_resolved_compatibility_failures()
+        if cleared_compat:
+            logger.info("Cleared resolved compatibility failures on startup: %s", cleared_compat)
+    except Exception:  # pragma: no cover - hub failures must not prevent startup
+        logger.exception("Unable to clear resolved compatibility failures on startup")
+    try:
         # A package uploaded for an install that never ran: its job did not
         # survive the restart, so nothing will install or remove it now.
         from provider_hub.service import discard_local_package_uploads

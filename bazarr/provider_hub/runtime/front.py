@@ -117,10 +117,12 @@ _AI_HARNESS_PATH_RE = re.compile(r"\A/l/([^/?#]+)(/.*)\Z")
 _AI_HARNESS_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = (
     ("GET", re.compile(r"\A/health\Z")),
     ("GET", re.compile(r"\A/v1/models\Z")),
+    ("GET", re.compile(r"\A/models/opencode\Z")),
     ("POST", re.compile(r"\A/v1/chat/completions\Z")),
     ("GET", re.compile(r"\A/auth/status\Z")),
     ("POST", re.compile(r"\A/auth/(?:claude|codex|opencode)/(?:start|token|sync)\Z")),
-    ("GET", re.compile(r"\A/auth/codex/status/[A-Za-z0-9_-]{8,64}\Z")),
+    ("GET", re.compile(r"\A/auth/(?:claude|codex|opencode)/status/[A-Za-z0-9_-]{8,64}\Z")),
+    ("POST", re.compile(r"\A/auth/claude/code/[A-Za-z0-9_-]{8,64}\Z")),
     ("DELETE", re.compile(r"\A/auth/(?:claude|codex|opencode)\Z")),
 )
 _UPSTREAM_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9.-]{0,252}):([0-9]{1,5})\Z")

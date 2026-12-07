@@ -33,11 +33,11 @@ def test_kind_registry_refuses_conflicts():
         unregister_kind(SUBTITLE_PROVIDER)
 
 
-def test_the_subtitle_provider_kind_attaches_on_restart():
-    from provider_hub.kinds import ATTACH_ON_RESTART, SUBTITLE_PROVIDER, get_kind, kind_for_api, kind_of
+def test_the_subtitle_provider_kind_attaches_live():
+    from provider_hub.kinds import ATTACH_LIVE, SUBTITLE_PROVIDER, get_kind, kind_for_api, kind_of
 
     kind = get_kind(SUBTITLE_PROVIDER)
-    assert kind.attach_policy == ATTACH_ON_RESTART
+    assert kind.attach_policy == ATTACH_LIVE
     assert kind_for_api("bazarr.subtitle_provider.v1") is kind
     assert kind_of({"provider_id": "legacyhub"}) == SUBTITLE_PROVIDER
 

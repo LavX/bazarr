@@ -181,14 +181,14 @@ def test_a_translator_manifest_is_unsupported_while_the_switch_is_off(forget_tra
 
 def test_with_the_switch_on_the_kind_registers_once(monkeypatch, forget_translator_kind):
     from provider_hub.compatibility import HostFacts, evaluate
-    from provider_hub.kinds import ATTACH_ON_RESTART, get_kind, kind_for_api
+    from provider_hub.kinds import ATTACH_LIVE, get_kind, kind_for_api
     from provider_hub.kinds.translator import TranslatorKind, register_when_enabled
     from provider_hub.plugin_manifest import parse_plugin_manifest
 
     monkeypatch.setattr("app.config.settings", SimpleNamespace(translator=SimpleNamespace(runtime_v2=True)))
     assert register_when_enabled() is True
     first = get_kind("translator")
-    assert isinstance(first, TranslatorKind) and first.attach_policy == ATTACH_ON_RESTART
+    assert isinstance(first, TranslatorKind) and first.attach_policy == ATTACH_LIVE
     assert register_when_enabled() is True and get_kind("translator") is first
     assert kind_for_api(TRANSLATOR_MANIFEST_API) is first
     host = HostFacts(version="2.8.0", platform="linux-x86_64", python_tag="cp314",

@@ -99,7 +99,7 @@ class TestServiceKind:
         assert SERVICE in known_kinds()
         assert kind_for_api(SERVICE_KIND_API) is kind
         assert kind.detach_policy == "live"
-        assert kind.attach_policy == "restart"
+        assert kind.attach_policy == "live"
         assert kind.noun == "service"
 
     def _manifest(self, **overrides):

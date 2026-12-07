@@ -382,12 +382,14 @@ def test_a_nested_mutate_on_the_same_path_still_coalesces(monkeypatch, tmp_path)
     assert [job["id"] for job in load_state(target)["jobs"]] == ["outer", "inner"]
 
 
-def test_a_restart_is_reported_from_the_kind_alone(hub_store, hub_engine, service_kind):
+def test_a_restart_is_reported_from_the_kind_alone(hub_store, hub_engine, service_kind, monkeypatch):
     """The one field every restart prompt reads: set while a change waits on a kind that attaches on restart, never
     for a kind that attaches live, and read back the same through a second connection."""
     from plugin_platform_helpers import SERVICE_KIND
-    from provider_hub import service
+    from provider_hub import kinds, service
     from provider_hub.state import mutate_state
+
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     def store(state):
         state["installations"].update(

@@ -2,10 +2,11 @@
 """Can this Bazarr+ run a catalog entry, and which entry is the one to use.
 
 An entry is compatible when this host defines its ``kind_api``, meets its
-``min_host_version`` (full semantic-version order, so 2.8.0-rc.1 is below
-2.8.0), runs on one of its ``platforms`` and offers its runtime. Selection
-picks the highest compatible version among the entries a caller is allowed
-to use.
+``min_host_version`` (a release floor such as 2.8.0 accepts 2.8.0 pre-releases
+like 2.8.0-rc1 and 2.8.0-beta.1 as well as any higher version, while an explicit
+pre-release floor compares pre-release order), runs on one of its ``platforms``
+and offers its runtime. Selection picks the highest compatible version among the
+entries a caller is allowed to use.
 
 The catalog listing, the install paths and the update and autoinstall selection
 call this module. An entry it refuses is listed as blocked, cannot be installed
@@ -142,7 +143,12 @@ def host_meets(host_version: str | None, min_host_version: str | None) -> bool:
             _REPORTED_UNVERSIONED_HOST = True
             logger.info("Bazarr+ has no version, so plugin minimum versions are not checked")
         return True
-    return host_key >= version_key(min_host_version)
+    min_key = version_key(min_host_version)
+    if min_key is None:
+        return True
+    if host_key[0] == 1 and min_key[0] == 1 and min_key[2] == (1,):
+        return host_key[1] >= min_key[1]
+    return host_key >= min_key
 
 
 def evaluate(plugin: PluginManifest, host: HostFacts) -> tuple[bool, str | None]:

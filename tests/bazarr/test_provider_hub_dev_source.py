@@ -1,5 +1,6 @@
 # coding=utf-8
 """The development install path: one named community source may carry plugins of a new kind, untrusted."""
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -134,7 +135,7 @@ def _digest():
 @pytest.fixture
 def staging(hub, monkeypatch):
     monkeypatch.setattr("provider_hub.consent.sandbox_status", lambda: {})
-    from provider_hub import service
+    from provider_hub import kinds, service
 
     tmp_path = hub.tmp_path
 
@@ -143,13 +144,21 @@ def staging(hub, monkeypatch):
             self.root = root
 
         def install(self, validated, timeout=None):
-            (tmp_path / "env" / "bin").mkdir(parents=True, exist_ok=True)
-            (tmp_path / "env" / "bin" / "python").write_text("", encoding="utf-8")
-            return tmp_path / "env"
+            env_dir = self.root / "envs" / validated.provider_id / validated.version
+            (env_dir / "bin").mkdir(parents=True, exist_ok=True)
+            (env_dir / "bin" / "python").write_text("", encoding="utf-8")
+            return env_dir
 
-    monkeypatch.setattr(service, "_fetch_bundle", lambda manifest, deadline=None: tmp_path / "bundle")
+    def fake_fetch(manifest, deadline=None):
+        bundle_dir = service.provider_hub_dir() / "bundles" / manifest.provider_id / manifest.version / ("b" * 40)
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        (bundle_dir / "service.py").write_bytes(b"class Service: pass\n")
+        return bundle_dir
+
+    monkeypatch.setattr(service, "_fetch_bundle", fake_fetch)
     monkeypatch.setattr(service, "PluginEnvironment", FakeEnvironment)
-    monkeypatch.setattr(service, "python_executable", lambda env_path: tmp_path / "python")
+    monkeypatch.setattr(service, "python_executable", lambda env_path: Path(env_path) / "bin" / "python")
+    monkeypatch.setattr(kinds.get_kind("test_service"), "attach_policy", kinds.ATTACH_ON_RESTART)
 
 
 def test_an_install_from_the_development_source_is_untrusted_and_badged(staging, monkeypatch):

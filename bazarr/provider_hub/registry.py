@@ -831,13 +831,22 @@ def register_active_provider_classes(installations=None) -> list[str]:
             _REGISTERED_PROVIDER_HUB_IDS.add(manifest.provider_id)
             _WITHDRAWN_PROVIDER_IDS.discard(manifest.provider_id)
         _note_registration(provider_id, True)
-        if signed_seed and replaced is not None and not issubclass(replaced, HubProxyProvider):
+        if replaced is not None and not issubclass(replaced, HubProxyProvider):
             from subliminal_patch.core import live_provider_pools
 
             _retire_built_in_instances(provider_id, live_provider_pools)
         registered.append(manifest.provider_id)
 
     return registered
+
+
+def register_provider_class(provider_id: str) -> bool:
+    """Register (or replace) the active HubProxyProvider class for a single provider id."""
+    matches = [item for item in active_installations() if item.provider_id == provider_id]
+    if not matches:
+        return False
+    registered = register_active_provider_classes(installations=matches[:1])
+    return provider_id in registered
 
 
 def _suspend_signed_seed(provider_id: str) -> None:
@@ -1049,17 +1058,29 @@ class RetirementIncomplete(RuntimeError):
     """A cached instance could not be retired, so its environment may still be in use."""
 
 
-def retire_provider_instances(provider_id: str, grace: float | None = None) -> list[threading.Thread]:
+def _cached_release_key(cached) -> str | None:
+    cls = type(cached)
+    key = getattr(cached, "release_key", None) or getattr(cls, "release_key", None)
+    if key:
+        return key
+    manifest = getattr(cached, "manifest", None) or getattr(cls, "manifest", None)
+    if isinstance(manifest, dict):
+        return manifest.get("bundle_sha256")
+    return getattr(manifest, "bundle_sha256", None)
+
+
+def retire_provider_instances(
+    provider_id: str, grace: float | None = None, release_key: str | None = None,
+) -> list[threading.Thread]:
     """Replace the instances every pool has cached for ``provider_id``.
 
     Used after the environment a provider runs from changed, and when a plugin is detached. Each pool drops its
     cached instance at once, so the next request builds one from the registered
-    class (or finds none, for a plugin that left the registry) and runs in the new environment. The dropped
-    instance is drained in the
-    background: it finishes the request it is serving, then its worker stops. With ``grace`` the
-    calls it still has after that many seconds are cut. Its
-    environment is held against cleanup until that worker has exited. Returns the
-    drain threads.
+    class (or finds none, for a plugin that left the registry) and runs in the new environment. When ``release_key``
+    is set, only cached proxy instances carrying that release key are detached so a freshly registered replacement
+    staying in the pool is untouched. The dropped instance is drained in the background: it finishes the request it
+    is serving, then its worker stops. With ``grace`` the calls it still has after that many seconds are cut. Its
+    environment is held against cleanup until that worker has exited. Returns the drain threads.
     """
     try:
         from subliminal_patch.core import bump_provider_generation, live_provider_pools
@@ -1071,12 +1092,17 @@ def retire_provider_instances(provider_id: str, grace: float | None = None) -> l
     bump_provider_generation(provider_id)
     failures: list[Exception] = []
     drains: list[threading.Thread] = []
+    predicate = (
+        (lambda cached: isinstance(cached, HubProxyProvider) and _cached_release_key(cached) == release_key)
+        if release_key is not None
+        else (lambda cached: isinstance(cached, HubProxyProvider))
+    )
     for pool in live_provider_pools():
         try:
             # The look at the cache and the detach are one step under the pool's
             # store lock: a constructor that is storing an instance right now is
             # either finished (and found here) or sees the new generation.
-            instance = pool.detach_provider(provider_id, lambda cached: isinstance(cached, HubProxyProvider))
+            instance = pool.detach_provider(provider_id, predicate)
             if instance is None:
                 continue
             env_dir = _instance_environment(instance)

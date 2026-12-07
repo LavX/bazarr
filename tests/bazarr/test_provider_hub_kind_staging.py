@@ -70,6 +70,9 @@ def staged_world(tmp_path, monkeypatch):
 
     monkeypatch.setattr(TranslatorKind, "smoke_test", translator_smoke)
     monkeypatch.setattr(TranslatorKind, "on_installed", translator_installed)
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind("translator"), "attach_policy", kinds.ATTACH_ON_RESTART)
+    monkeypatch.setattr(kinds.get_kind("subtitle_provider"), "attach_policy", kinds.ATTACH_ON_RESTART)
     state_file = write_state(
         tmp_path / "state.json",
         catalog_sources={"official": verified_official_source()},

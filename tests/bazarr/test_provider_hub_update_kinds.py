@@ -77,7 +77,7 @@ def test_a_translator_release_is_offered_to_a_translator_installation_and_staged
     provider = apply_update(PLUGIN)
 
     assert provider["staged_version"] == "2.0.0"
-    assert staged == [("2.0.0", {"checkpoint": None, "source_id": "official"})]
+    assert staged == [("2.0.0", {"checkpoint": None, "source_id": "official", "activate_live": True})]
 
 
 def test_a_candidate_of_another_kind_is_not_offered_to_a_subtitle_installation(tmp_path, monkeypatch):
@@ -94,8 +94,11 @@ def test_a_candidate_of_another_kind_is_not_offered_to_a_subtitle_installation(t
 
 
 def test_a_subtitle_update_is_still_selected_and_staged(tmp_path, monkeypatch):
+    from provider_hub import kinds
     from provider_hub.service import _latest_catalog_manifest, apply_update
     from provider_hub.state import load_state
+
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     update = _manifest(provider_id=PLUGIN, version="1.1.0")
     _write_state(tmp_path, monkeypatch, _manifest(provider_id=PLUGIN, version="1.0.0"), None,

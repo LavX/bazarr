@@ -18,7 +18,7 @@ import logging
 
 from typing import Any, Sequence
 
-from . import ATTACH_ON_RESTART, DETACH_LIVE, TRANSLATOR, Kind, register_kind
+from . import ATTACH_LIVE, DETACH_LIVE, TRANSLATOR, Kind, register_kind
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +44,20 @@ def _retire_worker(plugin_id: str) -> None:
         logger.warning("Could not retire the worker of translator %s", plugin_id, exc_info=True)
 
 
+def _activate_worker(plugin_id: str) -> None:
+    """Clear any prior withdrawal/removal mark and retire any old worker after promotion."""
+    try:
+        from subtitles.tools.translate.runtime import worker_binding
+
+        worker_binding.plugin_activated(plugin_id)
+    except Exception:
+        logger.warning("Could not activate the worker of translator %s", plugin_id, exc_info=True)
+
+
 class TranslatorKind(Kind):
     name = TRANSLATOR
     kind_apis = frozenset({TRANSLATOR_KIND_API})
-    attach_policy = ATTACH_ON_RESTART
+    attach_policy = ATTACH_LIVE
     # A removed or revoked translator stops taking jobs now and its worker goes once its jobs are done.
     detach_policy = DETACH_LIVE
     noun = "translator"
@@ -175,7 +185,7 @@ class TranslatorKind(Kind):
 
         message = bring_up_to_date(_store(), plugin_id, manifest, retained_settings_manifest(plugin_id))
         # A worker that is running was started from the release this one replaces.
-        _retire_worker(plugin_id)
+        _activate_worker(plugin_id)
         return message
 
     def set_enabled(self, installation: dict[str, Any], enabled: bool) -> bool:

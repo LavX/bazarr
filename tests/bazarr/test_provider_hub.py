@@ -156,7 +156,7 @@ def _patch_local_install_env(monkeypatch, tmp_path):
             return self.root / "envs" / validated.provider_id / validated.version / "test"
 
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", FakeEnvironment)
-    monkeypatch.setattr("provider_hub.service.python_executable", lambda env_path: tmp_path / "python")
+    monkeypatch.setattr("provider_hub.service.python_executable", lambda env_path: Path(env_path) / "bin" / "python")
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
     monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
                         lambda provider_id, enabled: True)
@@ -1654,6 +1654,8 @@ def test_apply_update_uses_latest_catalog_manifest(tmp_path, monkeypatch):
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", FakeEnvironment)
     monkeypatch.setattr("provider_hub.service.python_executable", lambda env_path: tmp_path / "python")
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     provider = apply_update(provider_id)
 
@@ -3409,7 +3411,7 @@ def test_install_leaves_a_provider_with_empty_required_settings_disabled(tmp_pat
         tmp_path, monkeypatch, required=["api_key", "username"])
 
     assert enabled_calls == []
-    assert installation["state"] == "staged"
+    assert installation["state"] == "active"
     assert installation["enabled"] is False
     assert "required settings" in job["message"]
 
@@ -4920,6 +4922,8 @@ def test_stage_install_fetches_bundle_builds_env_and_records_staged_paths(tmp_pa
     monkeypatch.setattr("provider_hub.service.requests.get", fake_get)
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", FakeEnvironment)
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     installation = stage_install(manifest)
 
@@ -5211,10 +5215,12 @@ def test_stage_install_accepts_trusted_migrated_built_in_shadow(tmp_path, monkey
             return self.root / "envs" / validated.provider_id / validated.version / "test"
 
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", FakeEnvironment)
-    monkeypatch.setattr("provider_hub.service.python_executable", lambda env_path: tmp_path / "python")
+    monkeypatch.setattr("provider_hub.service.python_executable", lambda env_path: Path(env_path) / "bin" / "python")
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
     monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
                         lambda provider_id, enabled: True)
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     installation = stage_install(install_manifest)
 
@@ -5283,10 +5289,12 @@ def test_stage_install_accepts_trusted_schema_2_built_in_shadow(tmp_path, monkey
             return self.root / "envs" / validated.provider_id / validated.version / "test"
 
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", FakeEnvironment)
-    monkeypatch.setattr("provider_hub.service.python_executable", lambda env_path: tmp_path / "python")
+    monkeypatch.setattr("provider_hub.service.python_executable", lambda env_path: Path(env_path) / "bin" / "python")
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
     monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
                         lambda provider_id, enabled: True)
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     installation = stage_install(install_manifest)
 
@@ -6233,7 +6241,7 @@ def test_stage_install_records_install_job_on_success(tmp_path, monkeypatch):
     assert job["target_id"] == "examplehub"
     assert job["to_version"] == "1.0.0"
     assert job["from_version"] is None
-    assert "Staged install" in job["message"]
+    assert "Installed and activated" in job["message"]
 
 
 def test_stage_install_records_failed_job_on_smoke_error(tmp_path, monkeypatch):
@@ -6487,7 +6495,7 @@ def test_stage_install_local_records_origin_local_and_untrusted(tmp_path, monkey
     assert installation["origin"] == "local"
     assert installation["source_id"] is None
     assert installation["trusted"] is False
-    assert installation["state"] == "staged"
+    assert installation["state"] == "active"
 
     stored = load_state()["installations"]["locallyinstalled"]
     assert stored["origin"] == "local"
@@ -8307,10 +8315,11 @@ def test_an_unanswered_ancestry_check_never_grants_trust_and_never_removes_it(tm
 
 
 def test_an_install_from_a_community_source_is_bound_to_it_whatever_its_manifest_says(tmp_path, monkeypatch):
-    from provider_hub import service
+    from provider_hub import kinds, service
 
     _patch_local_install_env(monkeypatch, tmp_path)
     monkeypatch.setattr(service, "_fetch_bundle", lambda manifest, deadline=None: tmp_path / "bundle")
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
     # A copy of an official manifest, still naming the official catalog.
     copied = _official_manifest(commit="c" * 40)
     _hub_state(tmp_path, monkeypatch, sources=_community_source("community"),
@@ -8530,6 +8539,8 @@ def test_an_install_records_the_catalog_list_of_the_entry_it_installed(tmp_path,
 
     monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
     monkeypatch.setattr(service, "_fetch_bundle", lambda manifest, deadline=None: tmp_path / "bundle")
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
     _patch_local_install_env(monkeypatch, tmp_path)
     _legacy, _plugin, legacy_key, plugin_key = _two_copies_of_one_version(tmp_path, monkeypatch)
 
@@ -8575,11 +8586,15 @@ def test_an_install_of_an_entry_stored_without_a_list_is_recorded_as_a_providers
 
 
 def test_staging_an_update_keeps_the_list_the_active_version_came_from(tmp_path, monkeypatch):
-    from provider_hub import service
+    from provider_hub import kinds, service
     from provider_hub.state import load_state, save_state
+
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
     monkeypatch.setattr(service, "_fetch_bundle", lambda manifest, deadline=None: tmp_path / "bundle")
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
     _patch_local_install_env(monkeypatch, tmp_path)
     legacy, _plugin, _legacy_key, _plugin_key = _two_copies_of_one_version(tmp_path, monkeypatch)
     update = provider_manifest_v2("movedhub", name="Plugin update", version="1.1.0")
@@ -8658,6 +8673,8 @@ def test_a_failed_restage_puts_back_the_list_of_the_active_version(tmp_path, mon
 
     monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
     monkeypatch.setattr(service, "_fetch_bundle", lambda manifest, deadline=None: tmp_path / "bundle")
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
     _patch_local_install_env(monkeypatch, tmp_path)
     _hub_state(tmp_path, monkeypatch, sources=_community_source("community"),
                installations=_staged_cross_list_update(tmp_path, **previous))

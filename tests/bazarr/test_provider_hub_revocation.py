@@ -1154,8 +1154,10 @@ def staging(tmp_path, monkeypatch, service_kind):
 
 def test_an_update_staged_over_a_revoked_release_keeps_it_revoked_and_is_not_told_to_update_again(
         tmp_path, monkeypatch, staging):
-    from provider_hub import closure, service
+    from provider_hub import closure, kinds, service
     from provider_hub.state import mutate_state
+
+    monkeypatch.setattr(kinds.get_kind(_plugin()["kind"]), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     installed = _plugin(version="1.0.0")
     _stored_world(tmp_path, monkeypatch, [installed, _plugin(version="1.1.0")], installations=_row(installed),

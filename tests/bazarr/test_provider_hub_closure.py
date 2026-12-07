@@ -853,8 +853,10 @@ def test_a_supplier_whose_staged_release_fails_to_activate_blocks_the_plugin_ins
 
 
 def test_a_release_records_which_installed_plugin_supplies_each_need(tmp_path, monkeypatch, service_kind):
-    from provider_hub import service
+    from provider_hub import kinds, service
     from provider_hub.state import load_state
+
+    monkeypatch.setattr(service_kind, "attach_policy", kinds.ATTACH_ON_RESTART)
 
     class FakeEnvironment:
         def __init__(self, root):
@@ -1302,6 +1304,9 @@ def test_an_alternative_of_a_kind_this_bazarr_does_not_define_is_not_counted(tmp
 @pytest.fixture
 def keeping_kind(service_kind):
     """The test kind with something to keep, recording what is discarded, reclaimed and kept."""
+    from provider_hub import kinds
+
+    service_kind.attach_policy = kinds.ATTACH_ON_RESTART
     service_kind.keeps_data = True
     service_kind.discarded, service_kind.reclaimed = [], []
     service_kind.discard_kept_data = service_kind.discarded.append

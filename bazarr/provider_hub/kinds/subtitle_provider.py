@@ -14,7 +14,7 @@ import logging
 from types import MappingProxyType
 from typing import Any, Sequence
 
-from . import ATTACH_ON_RESTART, DETACH_LIVE, SUBTITLE_PROVIDER, Kind, kind_of, register_kind
+from . import ATTACH_LIVE, DETACH_LIVE, SUBTITLE_PROVIDER, Kind, kind_of, register_kind
 
 logger = logging.getLogger(__name__)
 
@@ -309,9 +309,7 @@ class SubtitleProviderKind(Kind):
     kind_apis = frozenset({SUBTITLE_PROVIDER_KIND_API})
     # FlareSolverr's address arrives in the provider's own ``flaresolverr_url`` field.
     capability_delivery = MappingProxyType({"flaresolverr.v1": ("flaresolverr_url", "url")})
-    attach_policy = ATTACH_ON_RESTART
-    # A new release waits for the restart, but a provider that is switched off, removed or revoked is taken out
-    # of every pool and its worker stopped at once.
+    attach_policy = ATTACH_LIVE
     detach_policy = DETACH_LIVE
     noun = "provider"
     keeps_data = True
@@ -340,8 +338,27 @@ class SubtitleProviderKind(Kind):
         if withdraw:
             # The release is gone for good: a worker still finishing its calls asks the host for nothing more.
             registry.revoke_host_calls_of(plugin_id)
-        drains = registry.retire_provider_instances(plugin_id, grace)
+        drains = (
+            registry.retire_provider_instances(plugin_id, grace, release_key=release_key)
+            if release_key is not None
+            else registry.retire_provider_instances(plugin_id, grace)
+        )
         return drains
+
+    def on_attached_live(self, plugin_id: str, previous_manifest: dict[str, Any] | None,
+                         manifest: dict[str, Any], *, draining: bool = False) -> None:
+        from provider_hub import registry
+
+        registry.register_provider_class(plugin_id)
+        try:
+            from compat.service import reset_compat_pool
+
+            reset_compat_pool()
+        except Exception:
+            logger.exception("Failed to replace the compat pool after attaching %s", plugin_id)
+        if previous_manifest is not None and not draining:
+            release_key = previous_manifest.get("bundle_sha256") if isinstance(previous_manifest, dict) else None
+            registry.retire_provider_instances(plugin_id, release_key=release_key)
 
     def after_removed(self, plugin_id: str, keep_data: bool = False) -> None:
         # A provider keeps nothing but its settings: its own section of the configuration, and the settings on its

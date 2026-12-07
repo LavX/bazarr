@@ -176,9 +176,11 @@ class TranslatorWorkers:
                 schema = schema_for_backend(manifest, connection.backend_type)
                 conn_dests = effective_destinations(schema, store.settings_of(connection))
                 found |= ports_of(conn_dests)
-                if any(_is_harness_url(dest) for dest in conn_dests):
-                    from . import ai_harness
+                from . import ai_harness
 
+                if connection.backend_type in ai_harness.HARNESS_BACKEND_TYPES or any(
+                    _is_harness_url(dest) for dest in conn_dests
+                ):
                     found |= ai_harness.harness_ports()
         return frozenset(found - set(self._reserved_ports()))
 
@@ -201,9 +203,11 @@ class TranslatorWorkers:
                 schema = schema_for_backend(manifest, connection["type"])
                 draft_dests = effective_destinations(schema, values if isinstance(values, Mapping) else {})
                 found |= ports_of(draft_dests)
-                if any(_is_harness_url(dest) for dest in draft_dests):
-                    from . import ai_harness
+                from . import ai_harness
 
+                if connection["type"] in ai_harness.HARNESS_BACKEND_TYPES or any(
+                    _is_harness_url(dest) for dest in draft_dests
+                ):
                     found |= ai_harness.harness_ports()
         return frozenset(found - set(self._reserved_ports()))
 
@@ -552,6 +556,22 @@ def plugin_installed(plugin_id: str) -> None:
     """The plugin was installed, which ends whatever an earlier removal said about its folders: they are in use
     again, and a removal made later decides afresh."""
     _set_kept(plugin_id, False)
+    with _lock:
+        port = _port
+        _pending_removal.discard(plugin_id)
+    if port is not None and hasattr(port, "reattach"):
+        port.reattach(plugin_id)
+
+
+def plugin_activated(plugin_id: str) -> None:
+    """A newly promoted release became active: allow admissions if previously withdrawn and retire any prior worker."""
+    _set_kept(plugin_id, False)
+    with _lock:
+        port = _port
+        _pending_removal.discard(plugin_id)
+    if port is not None and hasattr(port, "reattach"):
+        port.reattach(plugin_id)
+    plugin_changed(plugin_id)
 
 
 def plugin_removed(plugin_id: str) -> None:

@@ -484,6 +484,9 @@ def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world, sideca
 
 @pytest.mark.parametrize("interruption", ["resume", "decline", "revision", "manifest", "ordinary"])
 def test_staged_recovery_requires_live_consent_and_ownership(world, monkeypatch, interruption):
+    from provider_hub import kinds
+
+    monkeypatch.setattr(kinds.get_kind(kinds.TRANSLATOR), "attach_policy", kinds.ATTACH_ON_RESTART)
     offer, payloads = world.publish(omit_batch=True)
     world.cache(offer, payloads)
     world.boot("google_translate")

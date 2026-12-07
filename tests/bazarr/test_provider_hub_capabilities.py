@@ -122,9 +122,10 @@ class TestBindings:
         assert with_need["capabilities"][0]["capability"] == "flaresolverr.v1"
         assert "capabilities" not in service._redact_installation({"provider_id": "demo", "manifest": {}})
 
-    def test_the_installations_payload_carries_both_the_capabilities_and_the_restart_field(self):
-        from provider_hub import service
+    def test_the_installations_payload_carries_both_the_capabilities_and_the_restart_field(self, monkeypatch):
+        from provider_hub import kinds, service
 
+        monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
         row = {"provider_id": "demo", "manifest": {"flaresolverr": True}, "pending_restart": True}
         served = service._redact_installation(row)
         assert served["capabilities"][0]["capability"] == "flaresolverr.v1"
