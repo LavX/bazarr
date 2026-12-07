@@ -131,6 +131,7 @@ beforeEach(() => {
 });
 
 async function showPage() {
+  window.history.replaceState({}, "", "/?tab=engine");
   customRender(<TranslationView />);
   return screen.findByRole("radiogroup", { name: "Engine" });
 }
@@ -392,6 +393,7 @@ describe("Translation page, first run that fails half way", () => {
       ]),
     );
     // Now that it went through, the page is the configured one.
+    await user.click(await screen.findByRole("tab", { name: "Engine" }));
     const group = await screen.findByRole("radiogroup", { name: "Engine" });
     expect(
       within(group).getByRole("radio", { name: /AI Subtitle Translator/ }),
@@ -2078,6 +2080,7 @@ describe("Translation page, moving on from a start that stopped half way", () =>
       screen.getByRole("button", { name: "Use Google Translate" }),
     );
     // Picked: the panel is not held up by the start any more.
+    await user.click(await screen.findByRole("tab", { name: "Engine" }));
     const group = await screen.findByRole("radiogroup", { name: "Engine" });
     expect(
       within(group).getByRole("radio", { name: "Google Translate" }),
@@ -3601,6 +3604,7 @@ describe("Translation page, a quick start with the official engine switched off"
     await user.click(screen.getByRole("button", { name: "Start translating" }));
 
     // The full page, with the engine picked, on, and ready.
+    await user.click(await screen.findByRole("tab", { name: "Engine" }));
     const group = await screen.findByRole("radiogroup", { name: "Engine" });
     expect(calls.map((call) => call.path)).toEqual([
       "connection",
@@ -3749,6 +3753,7 @@ describe("Translation page, a quick start with the official engine switched off"
     await user.click(
       screen.getByRole("button", { name: "Switch the engine on" }),
     );
+    await user.click(await screen.findByRole("tab", { name: "Engine" }));
     await screen.findByRole("radiogroup", { name: "Engine" });
     expect(calls.map((call) => call.path)).toEqual([
       "connection",

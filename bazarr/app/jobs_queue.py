@@ -222,6 +222,7 @@ class Job:
         self.job_returned_value = job_returned_value
         self.error = None
         self.action = None
+        self.link = None
         self.result = None
         self.retryable = retryable
         self.retry_of = retry_of
@@ -596,6 +597,38 @@ class JobsQueue:
                     job.action = scrubbed
                     return True
         return False
+
+    def set_job_link(self, job_id: int, link: dict | None) -> bool:
+        """Attach an in-app navigation link ``{"path", "label"}`` to a pending or running job."""
+        normalized = None
+        if isinstance(link, dict):
+            path = link.get('path')
+            label = link.get('label')
+            if isinstance(path, str) and path.startswith('/') and isinstance(label, str) and label.strip():
+                normalized = {"path": path, "label": scrub_text(label.strip())}
+        with self._queue_lock:
+            for job in list(self.jobs_running_queue) + list(self.jobs_pending_queue):
+                if job.job_id == job_id:
+                    job.link = normalized
+                    break
+            else:
+                return False
+        _job_event('update', {"job_id": job_id})
+        return True
+
+    def get_job_progress(self, job_id: int) -> dict | None:
+        """Snapshot the live queue progress of a pending or running job."""
+        with self._queue_lock:
+            for job in list(self.jobs_running_queue) + list(self.jobs_pending_queue):
+                if job.job_id == job_id:
+                    return {
+                        "queue_job_id": job.job_id,
+                        "status": job.status,
+                        "progress_value": job.progress_value,
+                        "progress_max": job.progress_max,
+                        "progress_message": job.progress_message,
+                    }
+        return None
 
     def publish_job_result(self, job_id: int, result) -> bool:
         """Offer ``result`` to whoever follows this running job.

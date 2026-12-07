@@ -11,13 +11,14 @@ rest: who asked, which engine, the status, the failovers and the batches.
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 from typing import Any, Callable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect as sa_inspect, select
 
-from app.database import (TableTranslationHistory, TableTranslationHistoryConnection,
-                          TableTranslationUsage)
+from app.database import (TableEpisodes, TableMovies, TableTranslationHistory,
+                          TableTranslationHistoryConnection, TableTranslationUsage, TableTranslatorJob)
 
 from .transaction import ledger_transaction
 
@@ -62,6 +63,71 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
+def _connection_elapsed_seconds(
+    item,
+    *,
+    is_first: bool,
+    is_active: bool,
+    row_started_at: datetime | None,
+    now: datetime,
+) -> float | None:
+    """Elapsed active seconds for a single connection row."""
+    start = item.created_at
+    if is_first and row_started_at is not None and (start is None or row_started_at < start):
+        start = row_started_at
+    end = now if is_active else item.updated_at
+    if start is None or end is None:
+        return None
+    elapsed = (end - start).total_seconds()
+    return elapsed if elapsed >= 0 else None
+
+
+def _fallback_row_elapsed(row, now: datetime) -> float | None:
+    if row.started_at is None:
+        return None
+    if row.finished_at is not None:
+        end = row.finished_at
+    elif row.status == RUNNING:
+        end = now
+    else:
+        end = row.updated_at
+    if end is None:
+        return None
+    elapsed = (end - row.started_at).total_seconds()
+    return elapsed if elapsed >= 0 else None
+
+
+def _compute_tokens_per_second(
+    total_tokens: int,
+    elapsed: float | None,
+    *,
+    min_seconds: float = 0.05,
+) -> float | None:
+    if total_tokens <= 0 or elapsed is None or elapsed < min_seconds:
+        return None
+    return round(total_tokens / elapsed, 1)
+
+
+def _format_source_label(source_path: str | None) -> str | None:
+    """Short human label for a subtitle source path without directory prefixes."""
+    if not source_path or not isinstance(source_path, str):
+        return None
+    if "#embedded:" in source_path:
+        path_part, _, track = source_path.partition("#embedded:")
+        base = os.path.basename(path_part) or path_part
+        parts = track.split(":")
+        tags = []
+        if parts and parts[0]:
+            tags.append(parts[0])
+        if len(parts) > 1 and parts[1].lower() in ("1", "true", "hi"):
+            tags.append("HI")
+        if len(parts) > 2 and parts[2].lower() in ("1", "true", "forced"):
+            tags.append("forced")
+        suffix = f"embedded {', '.join(tags)}" if tags else "embedded"
+        return _scrubbed(f"{base} ({suffix})", 200)
+    return _scrubbed(os.path.basename(source_path) or source_path, 200)
+
+
 class HistoryStore:
     def __init__(self, session, *, clock: Callable[[], datetime] = datetime.now):
         self._session = session
@@ -96,6 +162,20 @@ class HistoryStore:
             row.updated_at = now
             self._session.flush()
             return row.id
+
+    def start_attempt(self, job_id: str, *, connection_id: int, backend_type: str = "",
+                      model: str = "") -> None:
+        """Record the active connection and model as soon as an attempt begins."""
+        with ledger_transaction(self._session):
+            now = self._clock()
+            history = self._require(job_id)
+            row = self._connection_row(history, connection_id, backend_type)
+            if row.batches == 0 and row.input_tokens == 0 and row.output_tokens == 0:
+                row.created_at = now
+            if model:
+                self._add_model(row, model)
+            row.updated_at = history.updated_at = now
+            self._session.flush()
 
     def note_attempt(self, job_id: str, *, connection_id: int, backend_type: str = "", model: str = "",
                      outcome: str = "ok", error_class: str | None = None) -> None:
@@ -187,15 +267,64 @@ class HistoryStore:
         for item in usage:
             if item.connection_id is not None:
                 by_connection.setdefault(item.connection_id, []).append(item)
+        now = self._clock()
         for connection_id, items in by_connection.items():
             row = self._connection_row(history, connection_id, next((i.backend_type for i in items if i.backend_type), ""))
-            row.input_tokens = sum(i.input_tokens for i in items)
-            row.output_tokens = sum(i.output_tokens for i in items)
-            row.cost_micros = int(sum(i.micros for i in items))
+            new_in = sum(i.input_tokens for i in items)
+            new_out = sum(i.output_tokens for i in items)
+            new_cost = int(sum(i.micros for i in items))
+            if row.input_tokens != new_in or row.output_tokens != new_out or row.cost_micros != new_cost:
+                row.updated_at = now
+            row.input_tokens = new_in
+            row.output_tokens = new_out
+            row.cost_micros = new_cost
             for model in sorted({i.model for i in items if i.model}):
                 self._add_model(row, model)
-        history.updated_at = self._clock()
+        history.updated_at = now
         self._session.flush()
+
+    def reconcile_orphaned_running(self) -> int:
+        """Close history rows left ``running`` after a restart when their job has already moved on."""
+        rows = list(
+            self._session.execute(
+                select(TableTranslationHistory)
+                .where(TableTranslationHistory.status == RUNNING)
+                .order_by(TableTranslationHistory.id)
+                .execution_options(populate_existing=True)
+            )
+            .scalars()
+            .all()
+        )
+        reconciled = 0
+        for row in rows:
+            job = (
+                self._session.get(TableTranslatorJob, int(row.job_id))
+                if row.job_id and str(row.job_id).isdigit()
+                else None
+            )
+            if job is not None and job.state == RUNNING:
+                continue
+            if job is not None and job.state == "awaiting_retry":
+                error_class = job.error_class or "interrupted"
+                detail = job.error_message or (
+                    "The translation was interrupted by a restart and will resume from its last checkpoint."
+                    if error_class == "interrupted"
+                    else None
+                )
+                self.finish_job(row.job_id, "awaiting_retry", error_class=error_class, error_detail=detail)
+                reconciled += 1
+            elif job is not None and job.state in FINAL_STATUSES:
+                self.finish_job(row.job_id, job.state, error_class=job.error_class, error_detail=job.error_message)
+                reconciled += 1
+            elif job is None:
+                self.finish_job(
+                    row.job_id,
+                    "failed",
+                    error_class="interrupted",
+                    error_detail="The translation did not finish before a restart.",
+                )
+                reconciled += 1
+        return reconciled
 
     # ------------------------------------------------------------------- reads
     def get(self, history_id: int) -> dict[str, Any] | None:
@@ -263,8 +392,70 @@ class HistoryStore:
             models.append(model)
             row.models_json = json.dumps(models)
 
+    def _resolve_media_routes(self, rows) -> dict[int, str | None]:
+        routes: dict[int, str | None] = {row.id: None for row in rows}
+        movie_rows = [row for row in rows if row.media_type in ("movie", "movies") and row.media_id is not None]
+        episode_rows = [row for row in rows if row.media_type == "episode" and row.media_id is not None]
+        if not movie_rows and not episode_rows:
+            return routes
+
+        bind = self._session.get_bind()
+        inspector = sa_inspect(bind) if bind is not None else None
+        if inspector is None:
+            return routes
+
+        if movie_rows and inspector.has_table(TableMovies.__tablename__):
+            movie_ids = sorted({int(row.media_id) for row in movie_rows})
+            movie_exact: dict[tuple[int, int | None], int] = {}
+            movie_by_upstream: dict[int, list[int]] = {}
+            for local_id, radarr_id, arr_id in self._session.execute(
+                select(TableMovies.id, TableMovies.radarrId, TableMovies.arr_instance_id)
+                .where(TableMovies.radarrId.in_(movie_ids))
+            ).all():
+                if radarr_id is None:
+                    continue
+                movie_exact[(int(radarr_id), arr_id)] = int(local_id)
+                movie_by_upstream.setdefault(int(radarr_id), []).append(int(local_id))
+            for row in movie_rows:
+                uid = int(row.media_id)
+                local_id = movie_exact.get((uid, row.arr_instance_id))
+                if local_id is None and row.arr_instance_id is None:
+                    matches = movie_by_upstream.get(uid) or []
+                    if len(matches) == 1:
+                        local_id = matches[0]
+                if local_id is not None:
+                    routes[row.id] = f"/movies/{local_id}"
+
+        if episode_rows and inspector.has_table(TableEpisodes.__tablename__):
+            episode_ids = sorted({int(row.media_id) for row in episode_rows})
+            ep_exact: dict[tuple[int, int | None], int] = {}
+            ep_by_upstream: dict[int, set[int]] = {}
+            for series_id, episode_id, arr_id in self._session.execute(
+                select(TableEpisodes.series_id, TableEpisodes.sonarrEpisodeId, TableEpisodes.arr_instance_id)
+                .where(TableEpisodes.sonarrEpisodeId.in_(episode_ids))
+            ).all():
+                if episode_id is None or series_id is None:
+                    continue
+                ep_exact[(int(episode_id), arr_id)] = int(series_id)
+                ep_by_upstream.setdefault(int(episode_id), set()).add(int(series_id))
+            for row in episode_rows:
+                uid = int(row.media_id)
+                series_id = ep_exact.get((uid, row.arr_instance_id))
+                if series_id is None and row.arr_instance_id is None:
+                    matches = ep_by_upstream.get(uid) or set()
+                    if len(matches) == 1:
+                        series_id = next(iter(matches))
+                if series_id is not None:
+                    routes[row.id] = f"/series/{series_id}"
+
+        return routes
+
     def _serialize(self, rows) -> list[dict[str, Any]]:
+        from app.jobs_queue import jobs_queue
+        from .job_actions import can_retry_job
+
         ids = [row.id for row in rows]
+        media_routes = self._resolve_media_routes(rows)
         by_history: dict[int, list] = {}
         if ids:
             connections = self._session.execute(
@@ -273,42 +464,100 @@ class HistoryStore:
                 .order_by(TableTranslationHistoryConnection.id)).scalars().all()
             for connection in connections:
                 by_history.setdefault(connection.history_id, []).append(connection)
-        return [{
-            "id": row.id,
-            "job_id": row.job_id,
-            "media_type": row.media_type,
-            "media_id": row.media_id,
-            "media_title": row.media_title,
-            "arr_instance_id": row.arr_instance_id,
-            "source_language": row.source_language,
-            "target_language": row.target_language,
-            "plugin_id": row.plugin_id,
-            "plugin_version": row.plugin_version,
-            "engine_instance_id": row.engine_instance_id,
-            "status": row.status,
-            "input_tokens": row.input_tokens,
-            "output_tokens": row.output_tokens,
-            "cost_micros": row.cost_micros,
-            "cost": row.cost_micros / MICROS_PER_DOLLAR,
-            "error_class": row.error_class,
-            "error_detail": row.error_detail,
-            "failovers": row.failovers,
-            "declined_by_instance_id": row.declined_by_instance_id,
-            "declined_reason": row.declined_reason,
-            "taken_over_by_instance_id": row.taken_over_by_instance_id,
-            "started_at": _iso(row.started_at),
-            "finished_at": _iso(row.finished_at),
-            "connections": [{
-                "connection_id": item.connection_id,
-                "backend_type": item.backend_type,
-                "models": _loads_list(item.models_json),
-                "attempts": item.attempts,
-                "batches": item.batches,
-                "input_tokens": item.input_tokens,
-                "output_tokens": item.output_tokens,
-                "cost_micros": item.cost_micros,
-                "cost": item.cost_micros / MICROS_PER_DOLLAR,
-                "failed_over": bool(item.failed_over),
-                "last_error_class": item.last_error_class,
-            } for item in by_history.get(row.id, [])],
-        } for row in rows]
+        numeric_ids = [int(row.job_id) for row in rows if row.job_id and str(row.job_id).isdigit()]
+        jobs_by_id: dict[str, tuple[int | None, str | None]] = {}
+        if numeric_ids:
+            for job_row in self._session.execute(
+                select(TableTranslatorJob.id, TableTranslatorJob.queue_job_id, TableTranslatorJob.source_path)
+                .where(TableTranslatorJob.id.in_(numeric_ids))
+            ).all():
+                jobs_by_id[str(job_row.id)] = (job_row.queue_job_id, job_row.source_path)
+        now = self._clock()
+        result = []
+        for row in rows:
+            queue_job_id, source_path = jobs_by_id.get(str(row.job_id), (None, None))
+            live = None
+            if row.status == RUNNING and queue_job_id is not None:
+                live = jobs_queue.get_job_progress(queue_job_id)
+            conns = by_history.get(row.id, [])
+            total_tokens = (row.input_tokens or 0) + (row.output_tokens or 0)
+            row_elapsed = _fallback_row_elapsed(row, now)
+            conn_elapseds: list[float | None] = []
+            serialized_conns = []
+            for idx, item in enumerate(conns):
+                is_first = idx == 0
+                is_active = row.status == RUNNING and idx == len(conns) - 1
+                conn_elapsed = _connection_elapsed_seconds(
+                    item,
+                    is_first=is_first,
+                    is_active=is_active,
+                    row_started_at=row.started_at,
+                    now=now,
+                )
+                if len(conns) == 1 and (conn_elapsed is None or conn_elapsed < 0.05) and row_elapsed is not None:
+                    conn_elapsed = row_elapsed
+                conn_elapseds.append(conn_elapsed)
+                conn_tokens = (item.input_tokens or 0) + (item.output_tokens or 0)
+                conn_tps = _compute_tokens_per_second(conn_tokens, conn_elapsed)
+                serialized_conns.append({
+                    "connection_id": item.connection_id,
+                    "backend_type": item.backend_type,
+                    "models": _loads_list(item.models_json),
+                    "attempts": item.attempts,
+                    "batches": item.batches,
+                    "input_tokens": item.input_tokens,
+                    "output_tokens": item.output_tokens,
+                    "cost_micros": item.cost_micros,
+                    "cost": item.cost_micros / MICROS_PER_DOLLAR,
+                    "tokens_per_second": conn_tps,
+                    "failed_over": bool(item.failed_over),
+                    "last_error_class": item.last_error_class,
+                })
+            if row.status == RUNNING and conns:
+                active_elapsed = conn_elapseds[-1]
+                active_tokens = (conns[-1].input_tokens or 0) + (conns[-1].output_tokens or 0)
+                duration_seconds = round(active_elapsed, 1) if active_elapsed is not None else None
+                tokens_per_second = _compute_tokens_per_second(active_tokens, active_elapsed)
+            else:
+                positive = [val for val in conn_elapseds if val is not None and val > 0]
+                if positive:
+                    active_total = sum(positive)
+                    duration_seconds = round(active_total, 1)
+                    tokens_per_second = _compute_tokens_per_second(total_tokens, active_total)
+                else:
+                    duration_seconds = round(row_elapsed, 1) if row_elapsed is not None else None
+                    tokens_per_second = _compute_tokens_per_second(total_tokens, row_elapsed)
+            result.append({
+                "id": row.id,
+                "job_id": row.job_id,
+                "media_type": row.media_type,
+                "media_id": row.media_id,
+                "media_route": media_routes.get(row.id),
+                "media_title": row.media_title,
+                "arr_instance_id": row.arr_instance_id,
+                "source_language": row.source_language,
+                "target_language": row.target_language,
+                "source_label": _format_source_label(source_path),
+                "can_retry": can_retry_job(row.job_id, row.media_type, row.media_id, source_path),
+                "live": live,
+                "plugin_id": row.plugin_id,
+                "plugin_version": row.plugin_version,
+                "engine_instance_id": row.engine_instance_id,
+                "status": row.status,
+                "input_tokens": row.input_tokens,
+                "output_tokens": row.output_tokens,
+                "cost_micros": row.cost_micros,
+                "cost": row.cost_micros / MICROS_PER_DOLLAR,
+                "duration_seconds": duration_seconds,
+                "tokens_per_second": tokens_per_second,
+                "error_class": row.error_class,
+                "error_detail": row.error_detail,
+                "failovers": row.failovers,
+                "declined_by_instance_id": row.declined_by_instance_id,
+                "declined_reason": row.declined_reason,
+                "taken_over_by_instance_id": row.taken_over_by_instance_id,
+                "started_at": _iso(row.started_at),
+                "finished_at": _iso(row.finished_at),
+                "connections": serialized_conns,
+            })
+        return result

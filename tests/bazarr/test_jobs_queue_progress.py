@@ -517,3 +517,41 @@ def test_the_jobs_api_offers_the_cancelled_status():
     from flask_restx import marshal
     sent = marshal([vars(job)], SystemJobs.get_response_model)[0]
     assert sent["status"] == "cancelled" and sent["stopped"] is True
+
+
+def test_job_link_and_live_progress_helpers(scrub_registry):
+    from flask_restx import marshal
+    from pytest import MonkeyPatch
+    from api.system.jobs import SystemJobs
+    import app.jobs_queue as module
+    from test_sportarr_workflows import private_queue
+
+    scrub_registry(["secret-token-value"])
+    with MonkeyPatch.context() as monkeypatch:
+        queue = private_queue(monkeypatch)
+        events = []
+        monkeypatch.setattr(module, "event_stream", lambda **kwargs: events.append(kwargs["payload"]))
+
+        job_id = queue.feed_jobs_pending_queue("Translating Movie (HU to EN)", __name__, "finished_quietly", kwargs={})
+        job = queue.jobs_pending_queue.popleft()
+        queue.jobs_running_queue.append(job)
+        job.status = "running"
+
+        assert queue.set_job_link(job_id, {"path": "/translation?tab=activity&job=4", "label": "View secret-token-value"}) is True
+        assert job.link == {"path": "/translation?tab=activity&job=4", "label": "View ***"}
+        assert events[-1]["job_id"] == job_id
+
+        assert queue.set_job_link(job_id, {"path": "https://evil.example", "label": "External"}) is True
+        assert job.link is None
+
+        assert queue.set_job_link(job_id, {"path": "/translation?tab=activity&job=4", "label": "View translation"}) is True
+        queue.update_job_progress(job_id=job_id, progress_value=42, progress_max=100, progress_message="OpenCode (m): 42 of 100 lines")
+        assert queue.get_job_progress(job_id) == {
+            "queue_job_id": job_id,
+            "status": "running",
+            "progress_value": 42,
+            "progress_max": 100,
+            "progress_message": "OpenCode (m): 42 of 100 lines",
+        }
+        sent = marshal([vars(job)], SystemJobs.get_response_model)[0]
+        assert sent["link"] == {"path": "/translation?tab=activity&job=4", "label": "View translation"}

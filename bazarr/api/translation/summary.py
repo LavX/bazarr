@@ -91,3 +91,20 @@ class TranslationQueueRoute(Resource):
     def get(self):
         """Translations that have not started, in the order they will run, at most 50"""
         return get_summary().queue()
+
+
+@api_ns_translation_summary.route('translation/stats')
+class TranslationStatsRoute(Resource):
+    @runtime_v2_only
+    @authenticate
+    @api_ns_translation_summary.response(200, 'Success')
+    @api_ns_translation_summary.response(400, 'Unsupported timeFrame')
+    @api_ns_translation_summary.response(401, 'Not Authenticated')
+    @api_ns_translation_summary.response(404, 'The translation runtime is not enabled')
+    def get(self):
+        """Aggregated v2 translation statistics for the System Statistics page"""
+        time_frame = request.args.get('timeFrame') or 'month'
+        try:
+            return get_summary().stats(time_frame=time_frame)
+        except ValueError as error:
+            return {"error": "invalid", "message": str(error)}, 400

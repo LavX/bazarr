@@ -25,8 +25,8 @@ import StatusBand from "./StatusBand";
 import { useRestartAware } from "./useEngineInstall";
 import styles from "./Translation.module.scss";
 
-type TabKey = "engine" | "defaults" | "activity";
-const TABS: TabKey[] = ["engine", "defaults", "activity"];
+type TabKey = "activity" | "engine" | "defaults";
+const TABS: TabKey[] = ["activity", "engine", "defaults"];
 
 /** The page while its first answer is on the way, in the shape it will take. */
 const LoadingPage: FunctionComponent = () => (
@@ -102,7 +102,7 @@ const TranslationView: FunctionComponent = () => {
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab") as TabKey | null;
   const tab: TabKey =
-    requested && TABS.includes(requested) ? requested : "engine";
+    requested && TABS.includes(requested) ? requested : "activity";
   // Once the full page has been shown it stays: by choice ("Set it up by hand"), or because there was
   // something to show. Picking None there does not swap the page for the first-run panel.
   const [full, setFull] = useState(false);
@@ -113,6 +113,18 @@ const TranslationView: FunctionComponent = () => {
   // Activity is loaded when it is first opened. After that every panel stays mounted, so a draft typed
   // on one tab is still there after a look at another.
   const [activitySeen, setActivitySeen] = useState(tab === "activity");
+
+  const selectTab = (next: TabKey) => {
+    const updated = new URLSearchParams(params);
+    if (next === "activity") {
+      updated.delete("tab");
+      setActivitySeen(true);
+    } else {
+      updated.set("tab", next);
+      updated.delete("job");
+    }
+    setParams(updated, { replace: true });
+  };
 
   if (isLoading && !data) {
     return (
@@ -161,6 +173,7 @@ const TranslationView: FunctionComponent = () => {
           onByHand={(engineId) => {
             setStartOn(engineId ?? null);
             setFull(true);
+            selectTab("engine");
           }}
           onPin={setStarting}
         />
@@ -181,22 +194,19 @@ const TranslationView: FunctionComponent = () => {
       <Tabs
         value={tab}
         onChange={(next) => {
-          if (!next) {
+          if (!next || !TABS.includes(next as TabKey)) {
             return;
           }
-          const updated = new URLSearchParams(params);
-          if (next === "engine") {
-            updated.delete("tab");
-          } else {
-            updated.set("tab", next);
-          }
-          if (next === "activity") {
-            setActivitySeen(true);
-          }
-          setParams(updated, { replace: true });
+          selectTab(next as TabKey);
         }}
       >
         <Tabs.List>
+          <Tabs.Tab
+            value="activity"
+            leftSection={<FontAwesomeIcon icon={faClockRotateLeft} />}
+          >
+            Activity
+          </Tabs.Tab>
           <Tabs.Tab
             value="engine"
             leftSection={<FontAwesomeIcon icon={faLanguage} />}
@@ -209,27 +219,23 @@ const TranslationView: FunctionComponent = () => {
           >
             Defaults
           </Tabs.Tab>
-          <Tabs.Tab
-            value="activity"
-            leftSection={<FontAwesomeIcon icon={faClockRotateLeft} />}
-          >
-            Activity
-          </Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel value="engine" pt="lg">
-          <EngineTab state={data} canTest={can("test")} startOn={startOn} />
-        </Tabs.Panel>
-        <Tabs.Panel value="defaults" pt="lg">
-          <DefaultsPanel summary={can("limits") ? summary.data : undefined} />
-        </Tabs.Panel>
         <Tabs.Panel value="activity" pt="lg">
           {showActivity && (
             <ActivityPanel
               state={data}
               active={tab === "activity"}
               canQueue={can("queue")}
+              selectedJobId={params.get("job")}
+              onOpenEngine={() => selectTab("engine")}
             />
           )}
+        </Tabs.Panel>
+        <Tabs.Panel value="engine" pt="lg">
+          <EngineTab state={data} canTest={can("test")} startOn={startOn} />
+        </Tabs.Panel>
+        <Tabs.Panel value="defaults" pt="lg">
+          <DefaultsPanel summary={can("limits") ? summary.data : undefined} />
         </Tabs.Panel>
       </Tabs>
     </Container>

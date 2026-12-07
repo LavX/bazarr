@@ -7,12 +7,15 @@ import type {
   TranslationEngine,
   TranslationHarnessStatus,
   TranslationHistoryPage,
+  TranslationJobActionResult,
   TranslationLimitsBody,
   TranslationNotice,
   TranslationOptionsAnswer,
   TranslationQueuePage,
   TranslationSaveBody,
   TranslationState,
+  TranslationStats,
+  TranslationStatsTimeFrame,
   TranslationSummary,
   TranslationTestResult,
 } from "@/types/translation";
@@ -112,9 +115,33 @@ class TranslationApi extends BaseApi {
     return this.get<TranslationQueuePage>("/queue");
   }
 
+  async retryJob(
+    jobId: string | number,
+    body: { mode?: "same" | "next"; connection_id?: number | null } = {},
+  ) {
+    const response = await this.postRaw<TranslationJobActionResult>(
+      `/jobs/${encodeURIComponent(String(jobId))}/retry`,
+      body,
+    );
+    return response.data;
+  }
+
+  async cancelJob(jobId: string | number) {
+    const response = await this.postRaw<TranslationJobActionResult>(
+      `/jobs/${encodeURIComponent(String(jobId))}/cancel`,
+      {},
+    );
+    return response.data;
+  }
+
   /** Spend this month, the caps and the queue. */
   async summary() {
     return this.get<TranslationSummary>("/summary");
+  }
+
+  /** Aggregated translation statistics for the System Statistics page. */
+  async stats(timeFrame: TranslationStatsTimeFrame = "month") {
+    return this.get<TranslationStats>("/stats", { timeFrame });
   }
 
   async saveLimits(body: TranslationLimitsBody) {
@@ -170,16 +197,20 @@ class TranslationApi extends BaseApi {
     );
   }
 
-  async clearHarnessAuth(harness: HarnessName) {
-    return this.delete(`/harness/${harness}/auth`);
-  }
-
-  async connectHarnessBackend(harness: HarnessName, model?: string) {
-    const response = await this.postRaw<{ connection: TranslationConnection }>(
-      `/harness/${harness}/connect`,
-      model ? { model } : {},
+  async submitHarnessAuthCode(
+    harness: HarnessName,
+    sessionId: string,
+    code: string,
+  ) {
+    const response = await this.postRaw<CodexDeviceAuthResponse>(
+      `/harness/${harness}/auth/code/${encodeURIComponent(sessionId)}`,
+      { code },
     );
     return response.data;
+  }
+
+  async clearHarnessAuth(harness: HarnessName) {
+    return this.delete(`/harness/${harness}/auth`);
   }
 }
 

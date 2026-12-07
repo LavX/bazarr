@@ -30,6 +30,7 @@ worker of the tests and a real plugin.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -59,6 +60,8 @@ logger = logging.getLogger(__name__)
 # How long a job whose month's money is all held by running jobs waits for one to settle before it gives up
 # and is retried later.
 BUDGET_WAIT_SECONDS = 30 * 60
+# How long a job waits for a busy single-slot translator worker to finish its current request before failing over.
+WORKER_WAIT_SECONDS = 30 * 60
 # When the plugin gave no retry time, a job that failed over everywhere is tried again after this.
 DEFAULT_RETRY_SECONDS = 15 * 60
 POLL_SECONDS = 0.5
@@ -246,10 +249,59 @@ class RetryWindows:
     def clear(self) -> None:
         self._until.clear()
 
+    def clear_connection(self, connection_id: int) -> None:
+        self._until.pop(connection_id, None)
+
 
 # One store for the whole process: a dispatcher is made for each request, and a connection that asked to be left
 # alone has to be left alone by all of them.
 RETRY_WINDOWS = RetryWindows()
+
+
+class JobRoutingOverrides:
+    """In-memory per-job back-end start and mid-run handoff overrides for Activity actions."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._starts: dict[tuple[str, str], tuple[int, int | None]] = {}
+        self._handoffs: dict[int, int] = {}
+
+    def set_start(self, source_path: str, target: str, connection_id: int,
+                  *, skip_connection_id: int | None = None) -> None:
+        with self._lock:
+            self._starts[(str(source_path), str(target))] = (int(connection_id), skip_connection_id)
+
+    def pop_start(self, source_path: str, target: str) -> tuple[int, int | None] | None:
+        with self._lock:
+            return self._starts.pop((str(source_path), str(target)), None)
+
+    def request_handoff(self, job_id: int, target_connection_id: int) -> None:
+        with self._lock:
+            self._handoffs[int(job_id)] = int(target_connection_id)
+
+    def take_handoff(self, job_id: int) -> int | None:
+        with self._lock:
+            return self._handoffs.pop(int(job_id), None)
+
+    def clear_handoff(self, job_id: int) -> None:
+        with self._lock:
+            self._handoffs.pop(int(job_id), None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._starts.clear()
+            self._handoffs.clear()
+
+
+JOB_ROUTING = JobRoutingOverrides()
+
+
+class _HandoffRequested(Exception):
+    """Internal signal that a live job should stop its current attempt and switch back ends."""
+
+    def __init__(self, target_connection_id: int):
+        super().__init__(f"handoff to {target_connection_id}")
+        self.target_connection_id = int(target_connection_id)
 
 
 # ---------------------------------------------------------------------------------------------- the engine
@@ -288,8 +340,10 @@ class Dispatcher:
                  limits: Callable[[], CostLimits] = configured_cost_limits,
                  clock: Callable[[], datetime] = datetime.now, monotonic: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep, holds: gate_module.GateHolds | None = None,
-                 windows: RetryWindows | None = None, poll: float = POLL_SECONDS,
-                 budget_wait: float = BUDGET_WAIT_SECONDS, deadlines: dict | None = None):
+                 windows: RetryWindows | None = None, routing: JobRoutingOverrides | None = None,
+                 poll: float = POLL_SECONDS,
+                 budget_wait: float = BUDGET_WAIT_SECONDS,
+                 worker_wait: float = WORKER_WAIT_SECONDS, deadlines: dict | None = None):
         if session is None:
             from app.database import database
 
@@ -304,8 +358,10 @@ class Dispatcher:
         self.sleep = sleep
         self.holds = holds or gate_module.HOLDS
         self.windows = windows if windows is not None else RETRY_WINDOWS
+        self.routing = routing if routing is not None else JOB_ROUTING
         self.poll = poll
         self.budget_wait = budget_wait
+        self.worker_wait = worker_wait
         self.deadlines = dict(deadlines or {})
 
     @property
@@ -366,6 +422,7 @@ class Dispatcher:
                 raise DispatchFailed(fail.INTERNAL, "The translation failed unexpectedly.", retry_later=True) from error
             raise
         finally:
+            self.routing.clear_handoff(state.job_id)
             if state.budget_reserved:
                 try:
                     ledger.release_job(state.ledger_id)
@@ -494,6 +551,13 @@ class Dispatcher:
                 state.ledger_id, **{key: value for key, value in spec.history_media.items() if value is not None},
                 source_language=spec.source_language, target_language=spec.target_language, plugin_id=plugin_id,
                 plugin_version=None if info is None else info.version, engine_instance_id=instance.id)
+            if spec.queue_job_id:
+                from app.jobs_queue import jobs_queue
+
+                jobs_queue.set_job_link(
+                    spec.queue_job_id,
+                    {"path": f"/translation?tab=activity&job={state.ledger_id}", "label": "View translation"},
+                )
             try:
                 if legacy is not None:
                     output = self._run_legacy(spec, legacy, instance, state)
@@ -647,9 +711,12 @@ class Dispatcher:
         if info is None:
             raise AttemptFailure(fail.DEPENDENCY_UNAVAILABLE, "The translator plugin is not installed or is turned off.")
         source, target = self._languages(spec)
-        candidates = self._candidates(choice, instance)
+        override = self.routing.pop_start(spec.source_key, spec.target_key)
+        start_id, skip_id = override if override is not None else (None, None)
+        candidates = self._candidates(choice, instance, start_connection_id=start_id, skip_connection_id=skip_id)
         budget = self._job_budget(spec, state, ledger)
-        if budget.status in (MONTH_SPENT, JOB_CAP_SPENT):
+        budget_tight = budget.status in (MONTH_SPENT, JOB_CAP_SPENT)
+        if budget_tight:
             # Nothing can be reserved. A call whose worst-case charge is 0 still fits, so a free connection runs
             # and a priced one is skipped.
             free = [item for item in candidates if _is_free(item)]
@@ -658,14 +725,75 @@ class Dispatcher:
                                      fail.MESSAGES[fail.MONTH_CAP if budget.status == MONTH_SPENT else fail.JOB_CAP])
             candidates = free
         last: AttemptFailure | None = None
-        for index, connection in enumerate(candidates):
+        remaining = list(candidates)
+        while remaining:
+            connection = remaining.pop(0)
+            more = bool(remaining)
+            serving_info = (
+                info
+                if connection is None or not connection.plugin_id or connection.plugin_id == info.plugin_id
+                else self.plugins(connection.plugin_id)
+            )
+            conn_label = _connection_label(serving_info, connection, info)
+            if connection is not None:
+                history.start_attempt(
+                    state.ledger_id,
+                    connection_id=connection.id,
+                    backend_type=connection.backend_type,
+                    model=connection.model,
+                )
             try:
                 result = self._attempt(spec, state, jobs, ledger, instance, info, connection, source, target)
                 lines, partial_error = self._compose(spec, result, target)
+            except _HandoffRequested as handoff:
+                if connection is not None:
+                    history.note_attempt(
+                        state.ledger_id,
+                        connection_id=connection.id,
+                        backend_type=connection.backend_type,
+                        model=connection.model,
+                        outcome="failed_over",
+                        error_class="switched_backend",
+                    )
+                next_candidates = self._candidates(
+                    choice,
+                    instance,
+                    start_connection_id=handoff.target_connection_id,
+                    skip_connection_id=None if connection is None else connection.id,
+                )
+                if budget_tight:
+                    free = [item for item in next_candidates if _is_free(item)]
+                    if not free:
+                        raise AttemptFailure(
+                            fail.MONTH_CAP if budget.status == MONTH_SPENT else fail.JOB_CAP,
+                            fail.MESSAGES[fail.MONTH_CAP if budget.status == MONTH_SPENT else fail.JOB_CAP],
+                        ) from None
+                    next_candidates = free
+                state.stop_reason = None
+                state.watch = DeadlineWatch(clock=self.monotonic, **self.deadlines)
+                next_conn = next_candidates[0] if next_candidates else None
+                next_serving = (
+                    info
+                    if next_conn is None or not next_conn.plugin_id or next_conn.plugin_id == info.plugin_id
+                    else self.plugins(next_conn.plugin_id)
+                )
+                next_label = _connection_label(next_serving, next_conn, info) if next_conn is not None else "next back end"
+                if spec.progress is not None:
+                    try:
+                        spec.progress(
+                            0,
+                            len(spec.lines),
+                            f"{conn_label} handed over, switching to {next_label}",
+                        )
+                    except Exception:
+                        logger.debug("A translation progress callback failed", exc_info=True)
+                logger.info("A live translation job handed over from connection %s to %s",
+                            None if connection is None else connection.id, handoff.target_connection_id)
+                remaining = list(next_candidates)
+                continue
             except AttemptFailure as failure:
                 last = failure
-                more = index < len(candidates) - 1
-                failing_over = failure.fails_over and choice.pinned is None and more
+                failing_over = failure.fails_over and (choice.pinned is None or start_id is not None) and more
                 if connection is not None:
                     history.note_attempt(state.ledger_id, connection_id=connection.id,
                                          backend_type=connection.backend_type, model=connection.model,
@@ -678,6 +806,15 @@ class Dispatcher:
                     # does not start on the one that asked to be left alone.
                     self.windows.note(connection.id, failure)
                 if failing_over:
+                    if spec.progress is not None:
+                        try:
+                            spec.progress(
+                                0,
+                                len(spec.lines),
+                                f"{conn_label} failed ({failure.error_class}), switching to next back end",
+                            )
+                        except Exception:
+                            logger.debug("A translation progress callback failed", exc_info=True)
                     logger.info("A translation attempt failed over to the next connection (%s)", failure.error_class)
                     continue
                 raise
@@ -690,10 +827,17 @@ class Dispatcher:
         raise last if last is not None else AttemptFailure(fail.NO_USABLE_CONNECTION,
                                                             fail.MESSAGES[fail.NO_USABLE_CONNECTION])
 
-    def _candidates(self, choice: _Choice, instance) -> list:
+    def _candidates(
+        self,
+        choice: _Choice,
+        instance,
+        *,
+        start_connection_id: int | None = None,
+        skip_connection_id: int | None = None,
+    ) -> list:
         """The connections to try, in order. A connectionless engine is one attempt with ``None``."""
         store = self.store
-        if choice.pinned is not None:
+        if choice.pinned is not None and start_connection_id is None:
             # A pick still respects the retry time the back end reported: it is answered with that reason, and the
             # job waits for it like any other that hit the window.
             waiting = self.windows.waiting(choice.pinned.id)
@@ -705,6 +849,8 @@ class Dispatcher:
         connections = store.list_connections(instance.id)
         if not connections:
             return [None]
+        if start_connection_id is not None:
+            self.windows.clear_connection(start_connection_id)
         usable = [item for item in connections if store.connection_usable(item)]
         if not usable:
             raise AttemptFailure(fail.NO_USABLE_CONNECTION, fail.MESSAGES[fail.NO_USABLE_CONNECTION])
@@ -714,7 +860,7 @@ class Dispatcher:
         open_ones, soonest = [], None
         for item in usable:
             waiting = self.windows.waiting(item.id)
-            if waiting is None:
+            if waiting is None or item.id == start_connection_id:
                 open_ones.append(item)
             elif soonest is None or waiting[0] < soonest[0]:
                 soonest = waiting
@@ -722,6 +868,21 @@ class Dispatcher:
             remaining, error_class = soonest
             raise AttemptFailure(error_class, "Every back end of this engine asked to be left alone for now.",
                                  retry_after=remaining)
+        if start_connection_id is not None:
+            idx = next((i for i, item in enumerate(open_ones) if item.id == start_connection_id), None)
+            if idx is None:
+                raise AttemptFailure(
+                    fail.NO_USABLE_CONNECTION,
+                    "The selected back end is not enabled or usable right now.",
+                )
+            rotated = open_ones[idx:] + open_ones[:idx]
+            if skip_connection_id is not None:
+                rotated = [
+                    item
+                    for item in rotated
+                    if item.id == start_connection_id or item.id != skip_connection_id
+                ]
+            return rotated
         return open_ones
 
     # ------------------------------------------------------------------------------------------- budget
@@ -805,9 +966,19 @@ class Dispatcher:
             checkpoints=stored_checkpoints(stored),
             budget=self._remaining_budget(ledger, state))
         secrets = self._secrets(instance, connection, info, serving)
+        conn_label = _connection_label(serving, connection, info)
+        total_lines = len(spec.lines)
+        attempt_started = [self.monotonic()]
+        progress_seen = [False]
+        if spec.progress is not None:
+            try:
+                spec.progress(0, total_lines, _format_progress(conn_label, 0, total_lines, len(stored)))
+            except Exception:
+                logger.debug("A translation progress callback failed", exc_info=True)
         state.watch.activity()
 
         def on_progress(message: dict) -> None:
+            progress_seen[0] = True
             state.watch.activity()
             if spec.progress is None:
                 return
@@ -815,7 +986,21 @@ class Dispatcher:
             done, total = data.get("done"), data.get("total")
             if isinstance(done, int) and isinstance(total, int) and not isinstance(done, bool):
                 try:
-                    spec.progress(done, total, str(message.get("message") or ""))
+                    detail = str(message.get("message") or "").strip()
+                    elapsed = self.monotonic() - attempt_started[0]
+                    tok_s = (context.tokens / elapsed) if context.tokens > 0 and elapsed >= 0.05 else None
+                    spec.progress(
+                        done,
+                        total,
+                        _format_progress(
+                            conn_label,
+                            done,
+                            total,
+                            context.batches,
+                            detail,
+                            tokens_per_second=tok_s,
+                        ),
+                    )
                 except Exception:
                     logger.debug("A translation progress callback failed", exc_info=True)
 
@@ -825,18 +1010,25 @@ class Dispatcher:
         conn_cfg = request.get("config", {}).get("connection")
         try:
             with ai_harness.leased_connection(conn_cfg, secrets):
-                try:
-                    with self.holds.drain_admission():
-                        self._check_drain(instance, serving_id)
-                        handle = self.workers.submit(
-                            serving_id, request, secrets, context=context, on_progress=on_progress,
-                            **({"before_send": spec.before_send} if spec.before_send is not None else {}))
-                except GateClosed:
-                    raise
-                except JobCancelled:
-                    raise
-                except BaseException as error:
-                    raise fail.classify(error) from None
+                handle, waited_for_slot = self._submit_worker(
+                    spec,
+                    state,
+                    instance,
+                    serving_id,
+                    conn_label,
+                    request,
+                    secrets,
+                    context,
+                    on_progress,
+                )
+                if waited_for_slot:
+                    state.watch = DeadlineWatch(clock=self.monotonic, **self.deadlines)
+                    attempt_started[0] = self.monotonic()
+                    if spec.progress is not None and not progress_seen[0]:
+                        try:
+                            spec.progress(0, total_lines, _format_progress(conn_label, 0, total_lines, len(stored)))
+                        except Exception:
+                            logger.debug("A translation progress callback failed", exc_info=True)
                 def stop(reason: str) -> None:
                     # A stop of the host's own (the budget ran out): the grace period starts now, and the answer of an
                     # attempt that was told to stop is not taken.
@@ -851,6 +1043,8 @@ class Dispatcher:
                     outcome = self._await(handle, spec, state, serving_id)
                 except JobCancelled:
                     raise
+                except _HandoffRequested:
+                    raise
                 except AttemptFailure:
                     raise
                 except _CheckFailed as failed:
@@ -864,6 +1058,60 @@ class Dispatcher:
             raise AttemptFailure(fail.DEPENDENCY_UNAVAILABLE, str(error)) from None
         return wire.read_result(outcome.result, getattr(outcome, "data", b""), len(spec.lines))
 
+    def _submit_worker(
+        self,
+        spec: JobSpec,
+        state: _Run,
+        instance,
+        serving_id: str,
+        conn_label: str,
+        request: dict,
+        secrets: dict[str, str],
+        context: AttemptContext,
+        on_progress: Callable[[dict], None],
+    ):
+        """Submit to a translator worker, waiting outside drain admission when all slots are busy."""
+        from app.jobs_queue import JobCancelled
+        from provider_hub.runtime.errors import SessionBusy
+
+        submit_kwargs = {"before_send": spec.before_send} if spec.before_send is not None else {}
+        waited = False
+        waited_time = 0.0
+        while True:
+            try:
+                with self.holds.drain_admission():
+                    self._check_drain(instance, serving_id)
+                    handle = self.workers.submit(
+                        serving_id,
+                        request,
+                        secrets,
+                        context=context,
+                        on_progress=on_progress,
+                        **submit_kwargs,
+                    )
+                return handle, waited
+            except SessionBusy as busy:
+                if waited_time >= self.worker_wait:
+                    raise fail.classify(busy) from None
+                if not waited:
+                    waited = True
+                    if spec.progress is not None:
+                        try:
+                            spec.progress(0, len(spec.lines), f"{conn_label}: waiting for translator slot")
+                        except Exception:
+                            logger.debug("A translation progress callback failed", exc_info=True)
+                spec.check_cancel()
+                requested = self.routing.take_handoff(state.job_id)
+                if requested is not None:
+                    raise _HandoffRequested(requested) from None
+                state.watch.activity()
+                self.sleep(self.poll)
+                waited_time += self.poll
+            except (GateClosed, JobCancelled):
+                raise
+            except BaseException as error:
+                raise fail.classify(error) from None
+
     def _stopped(self, reason: str) -> AttemptFailure:
         if reason == "budget_exhausted":
             return AttemptFailure(fail.BUDGET_EXHAUSTED, fail.MESSAGES[fail.BUDGET_EXHAUSTED])
@@ -872,20 +1120,25 @@ class Dispatcher:
         return AttemptFailure(INACTIVITY_TIMEOUT, "The translator stopped reporting progress.")
 
     def _await(self, handle, spec: JobSpec, state: _Run, plugin_id: str):
-        """Wait for the request, watching the person's Stop and the job's deadlines."""
+        """Wait for the request, watching the person's Stop, live handoffs, and the job's deadlines."""
         from app.jobs_queue import JobCancelled
 
         by_person = False
+        handoff_target: int | None = None
         while True:
             try:
                 outcome = handle.wait(self.poll)
             except TimeoutError:
                 pass
             except BaseException:
+                if handoff_target is not None:
+                    raise _HandoffRequested(handoff_target) from None
                 if by_person:
                     raise JobCancelled("The translation was stopped") from None
                 raise
             else:
+                if handoff_target is not None:
+                    raise _HandoffRequested(handoff_target)
                 if by_person:
                     raise JobCancelled("The translation was stopped")
                 if state.stop_reason or state.watch.deadline_passed():
@@ -893,7 +1146,7 @@ class Dispatcher:
                     # is not taken.
                     raise self._stopped(state.stop_reason or DEADLINE_EXCEEDED)
                 return outcome
-            if not by_person:
+            if not by_person and handoff_target is None:
                 try:
                     spec.check_cancel()
                 except JobCancelled:
@@ -906,6 +1159,12 @@ class Dispatcher:
                     # must not be left running and spending.
                     handle.cancel("cancelled")
                     raise _CheckFailed(error) from None
+                requested = self.routing.take_handoff(state.job_id)
+                if requested is not None:
+                    handoff_target = requested
+                    state.watch.cancel_requested("handoff")
+                    handle.cancel("handoff")
+                    continue
             verdict = state.watch.check()
             if verdict.action == DeadlineAction.CANCEL:
                 state.stop_reason = verdict.reason
@@ -914,6 +1173,8 @@ class Dispatcher:
                 # The worker ignored the cancel for the whole grace period: its answer is discarded and its
                 # worker takes no new jobs.
                 self.workers.abandon(plugin_id)
+                if handoff_target is not None:
+                    raise _HandoffRequested(handoff_target)
                 if by_person:
                     raise JobCancelled("The translation was stopped")
                 raise self._stopped(state.stop_reason or INACTIVITY_TIMEOUT)
@@ -952,6 +1213,52 @@ class Dispatcher:
             partial_error = (f"No translated text was returned for {max(untranslated, len(result.missing))} "
                              f"of {len(source)} cues.")
         return output, partial_error
+
+
+def _connection_label(serving, connection, info) -> str:
+    """Readable back-end and model label for progress updates."""
+    if connection is None:
+        return (info.name if info is not None else "") or "Translation engine"
+    manifest = getattr(serving, "manifest", None) or getattr(info, "manifest", None)
+    raw_types = ((manifest.get("settings") or {}).get("backend_types") or {}) if hasattr(manifest, "get") else {}
+    entry = raw_types.get(connection.backend_type) if hasattr(raw_types, "get") else None
+    type_label = (
+        str(entry.get("label") or "").strip()
+        if hasattr(entry, "get")
+        else ""
+    ) or connection.backend_type.replace("_", " ").title()
+    return f"{type_label} ({connection.model})" if connection.model else type_label
+
+
+def _format_token_rate(tokens_per_second: float | None) -> str:
+    if tokens_per_second is None or tokens_per_second <= 0:
+        return ""
+    if tokens_per_second >= 1000:
+        return f", {tokens_per_second / 1000:.1f}k tok/s"
+    if tokens_per_second >= 10:
+        return f", {round(tokens_per_second):,} tok/s"
+    return f", {tokens_per_second:.1f} tok/s"
+
+
+def _format_progress(
+    label: str,
+    done: int,
+    total: int,
+    batches: int,
+    detail: str = "",
+    *,
+    tokens_per_second: float | None = None,
+) -> str:
+    """Build a descriptive, non-empty progress message for Jobs Manager and Activity."""
+    prefix = f"{label}: " if label else ""
+    batch_part = f", {batches} {'batch' if batches == 1 else 'batches'} done" if batches > 0 else ""
+    rate_part = _format_token_rate(tokens_per_second)
+    detail_part = f", {detail}" if detail else ""
+    if total > 0 and (done > 0 or batches > 0):
+        return f"{prefix}{done:,} of {total:,} lines{batch_part}{rate_part}{detail_part}"
+    if total > 0:
+        return f"{prefix}starting {total:,} lines{rate_part}{detail_part}"
+    return f"{prefix}{detail}" if detail else (label or "Translating")
 
 
 def _is_free(connection) -> bool:
@@ -1009,4 +1316,5 @@ def recover_after_restart(session=None, *, clock: Callable[[], datetime] = datet
 
         session = database
     recovered = TranslationJobs(session, clock=clock).recover_interrupted()
-    return {"recovered": len(recovered), **maintain(session, clock=clock)}
+    reconciled = HistoryStore(session, clock=clock).reconcile_orphaned_running()
+    return {"recovered": len(recovered), "reconciled": reconciled, **maintain(session, clock=clock)}

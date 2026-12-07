@@ -48,6 +48,7 @@ class SystemJobs(Resource):
         # are the only parts of its outcome that are sent. Null until then.
         'error': NullableRaw(),
         'action': NullableRaw(),
+        'link': NullableRaw(),
         # Stop leaves a job cancelled, so its status already says it did not
         # finish; the flag is kept for consumers that key on it.
         'stopped': fields.Boolean(),

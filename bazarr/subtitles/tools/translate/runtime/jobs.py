@@ -450,6 +450,17 @@ class TranslationJobs:
                                 _only_if_due=only_if_due, _retry_snapshot=retry_snapshot,
                                 _with=self.checkpoints._expiry_stmt(job.source_path, job.target, None))
 
+    def make_retry_due(self, job_id: int) -> bool:
+        """Make a job awaiting a retry runnable immediately while keeping its checkpoints intact."""
+        return self._transition(
+            job_id,
+            (AWAITING_RETRY,),
+            None,
+            retry_at=self._clock(),
+            manual=0,
+            pinned_connection_id=None,
+        )
+
     def start(self, job_id: int, *, source_digest: str, engine_instance_id: int, settings_revision: int,
               release_digest: str = "", owner: tuple[str, int | None] | None = None) -> bool:
         """The job runs now, with the engine the dispatcher chose.

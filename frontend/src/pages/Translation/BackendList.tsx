@@ -12,6 +12,7 @@ import {
   afterStateDelivered,
   readRefusal,
   useFreshState,
+  useHarnessStatus,
   useReorderConnections,
   useTestConnection,
   useUpdateConnection,
@@ -29,6 +30,8 @@ import {
   backendLabel,
   backendName,
   backendTypes,
+  harnessAuthLabel,
+  harnessOfConnection,
   hasStaleKey,
   keyState,
   pricePair,
@@ -209,6 +212,9 @@ const BackendList: FunctionComponent<{
     }
   };
 
+  const { data: harnessStatus } = useHarnessStatus(
+    engine.plugin_id === "ai_translator",
+  );
   const items = pendingOrder
     ? [...engine.connections].sort(
         (a, b) =>
@@ -376,13 +382,30 @@ const BackendList: FunctionComponent<{
                     <span className={styles.model}>
                       {item.model || "No model picked"}
                     </span>
+                    {!harnessOfConnection(item) && (
+                      <span className={styles.metaItem}>
+                        {pricePair(
+                          item.values.price_input_per_million,
+                          item.values.price_output_per_million,
+                        )}
+                      </span>
+                    )}
                     <span className={styles.metaItem}>
-                      {pricePair(
-                        item.values.price_input_per_million,
-                        item.values.price_output_per_million,
-                      )}
+                      {(() => {
+                        const h = harnessOfConnection(item);
+                        if (!h) {
+                          return keyState(item);
+                        }
+                        const hState = harnessStatus?.harnesses[h];
+                        if (!hState) {
+                          return "CLI harness";
+                        }
+                        if (hState.authenticated) {
+                          return harnessAuthLabel(h, hState.method);
+                        }
+                        return "Sign in needed";
+                      })()}
                     </span>
-                    <span className={styles.metaItem}>{keyState(item)}</span>
                   </p>
                 </div>
               </div>

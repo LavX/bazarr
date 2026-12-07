@@ -11,6 +11,7 @@ import {
   DndContext,
   DragEndEvent,
   KeyboardSensor,
+  Modifier,
   PointerSensor,
   useSensor,
   useSensors,
@@ -22,7 +23,7 @@ import {
   useSortable,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
+import { CSS, Transform } from "@dnd-kit/utilities";
 import {
   faArrowDown,
   faArrowUp,
@@ -43,6 +44,28 @@ export interface SortableListProps<T> {
   rowClassName?: string;
   /** Content shown under a row at the row's full width, below its handle and buttons. */
   renderDetail?: (item: T, index: number) => ReactNode;
+}
+
+/** Keep vertical list drags locked to the vertical axis so rows cannot slide horizontally. */
+export const restrictToVerticalAxis: Modifier = ({ transform }) => ({
+  ...transform,
+  x: 0,
+});
+
+/** Translate-only sortable row style so height mismatches never stretch cards with scaleY. */
+export function sortableRowStyle(
+  transform: Transform | null,
+  transition: string | undefined,
+  isDragging: boolean,
+): CSSProperties {
+  return {
+    transform: CSS.Translate.toString(transform),
+    transition,
+    position: isDragging ? "relative" : undefined,
+    opacity: isDragging ? 0.95 : undefined,
+    zIndex: isDragging ? 10 : undefined,
+    boxShadow: isDragging ? "var(--bz-shadow-float)" : undefined,
+  };
 }
 
 interface RowProps {
@@ -71,6 +94,7 @@ function SortableRow({
   const {
     attributes,
     listeners,
+    setActivatorNodeRef,
     setNodeRef,
     transform,
     transition,
@@ -102,21 +126,20 @@ function SortableRow({
       pressed.current = null;
     }, 0);
   };
-  const style: CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.85 : undefined,
-    zIndex: isDragging ? 10 : undefined,
-  };
+  const style = sortableRowStyle(transform, transition, isDragging);
   return (
     <div ref={setNodeRef} style={style} className={className} role="listitem">
       <Group gap="xs" wrap="nowrap" data-sortable-row="">
         <ActionIcon
+          ref={setActivatorNodeRef}
           variant="subtle"
           color="gray"
           aria-label={`Drag ${name}`}
           disabled={disabled}
-          style={{ cursor: disabled ? "default" : "grab", touchAction: "none" }}
+          style={{
+            cursor: disabled ? "default" : isDragging ? "grabbing" : "grab",
+            touchAction: "none",
+          }}
           {...attributes}
           {...listeners}
         >
@@ -191,6 +214,8 @@ export function SortableList<T>({
     <DndContext
       sensors={sensors}
       collisionDetection={closestCenter}
+      modifiers={[restrictToVerticalAxis]}
+      autoScroll={{ threshold: { x: 0, y: 0.2 } }}
       onDragEnd={handleDragEnd}
     >
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>

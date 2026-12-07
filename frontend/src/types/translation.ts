@@ -134,12 +134,28 @@ export interface TranslationQueuedJob {
   job_id: string;
   media_type: string | null;
   media_id: number | null;
+  media_route?: string | null;
   media_title: string | null;
   source_language: string | null;
   target_language: string | null;
   engine_instance_id: number | null;
+  last_connection_id?: number | null;
+  can_retry?: boolean;
   status: "queued" | "awaiting_retry";
   queued_at: string | null;
+}
+
+export interface TranslationJobActionResult {
+  action:
+    | "queued"
+    | "handoff"
+    | "rerouted"
+    | "already_queued"
+    | "cancelled"
+    | "cancelling";
+  job_id: string;
+  queue_job_id: number | null;
+  connection_id?: number | null;
 }
 
 export interface TranslationQueuePage {
@@ -154,6 +170,74 @@ export interface TranslationSummary {
   queue: { running: number; pending: number; limit: number | null };
 }
 
+export type TranslationStatsTimeFrame =
+  | "week"
+  | "month"
+  | "trimester"
+  | "year"
+  | "all";
+
+export interface TranslationStatsTotals {
+  jobs: number;
+  completed: number;
+  partial: number;
+  failed: number;
+  cancelled: number;
+  running: number;
+  awaiting_retry: number;
+  failovers: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  batches: number;
+  cost: number;
+  avg_duration_seconds: number | null;
+}
+
+export interface TranslationStatsDailyPoint {
+  date: string;
+  jobs: number;
+  completed: number;
+  partial: number;
+  failed: number;
+  batches: number;
+  tokens: number;
+  cost: number;
+}
+
+export interface TranslationStatsModelRow {
+  backend_type: string;
+  model: string;
+  jobs: number;
+  batches: number;
+  failovers: number;
+  input_tokens: number;
+  output_tokens: number;
+  tokens: number;
+  cost: number;
+}
+
+export interface TranslationStatsLanguagePairRow {
+  source_language: string | null;
+  target_language: string;
+  jobs: number;
+  completed: number;
+  failed: number;
+  tokens: number;
+  cost: number;
+}
+
+export interface TranslationStats {
+  time_frame: TranslationStatsTimeFrame;
+  month: { key: string; spent: number; cap: number | null };
+  job_cap: number | null;
+  queue: { running: number; pending: number; limit: number | null };
+  totals: TranslationStatsTotals;
+  daily: TranslationStatsDailyPoint[];
+  by_model: TranslationStatsModelRow[];
+  by_language_pair: TranslationStatsLanguagePairRow[];
+}
+
 export interface TranslationLimitsBody {
   month_cap: number | null;
   job_cap: number | null;
@@ -161,20 +245,9 @@ export interface TranslationLimitsBody {
 
 export type HarnessName = "claude" | "codex" | "opencode";
 
-export interface HarnessModelChoice {
-  id: string;
-  label: string;
-}
-
 export interface HarnessEntryStatus {
   authenticated: boolean;
   method: string | null;
-  models: HarnessModelChoice[];
-  connection: {
-    id: number;
-    model: string;
-    enabled: boolean;
-  } | null;
 }
 
 export interface TranslationHarnessStatus {
@@ -192,9 +265,11 @@ export interface TranslationHarnessStatus {
 
 export interface CodexDeviceAuthResponse {
   session_id: string;
-  status: "pending" | "complete" | "failed" | "expired";
+  harness?: HarnessName;
+  status: "pending" | "awaiting_code" | "complete" | "failed" | "expired";
   verification_url: string | null;
   user_code: string | null;
+  needs_code?: boolean;
   error?: string;
 }
 
@@ -238,8 +313,16 @@ export interface TranslationHistoryConnection {
   input_tokens: number;
   output_tokens: number;
   cost: number;
+  tokens_per_second?: number | null;
   failed_over: boolean;
   last_error_class: string | null;
+}
+
+export interface TranslationJobLive {
+  queue_job_id: number | null;
+  progress_value: number;
+  progress_max: number;
+  progress_message: string;
 }
 
 export interface TranslationHistoryJob {
@@ -247,9 +330,13 @@ export interface TranslationHistoryJob {
   job_id: string;
   media_type: string | null;
   media_id: number | null;
+  media_route?: string | null;
   media_title: string | null;
   source_language: string | null;
   target_language: string | null;
+  source_label?: string | null;
+  can_retry?: boolean;
+  live?: TranslationJobLive | null;
   plugin_id: string | null;
   plugin_version: string | null;
   engine_instance_id: number | null;
@@ -257,6 +344,8 @@ export interface TranslationHistoryJob {
   input_tokens: number;
   output_tokens: number;
   cost: number;
+  duration_seconds?: number | null;
+  tokens_per_second?: number | null;
   error_class: string | null;
   error_detail: string | null;
   failovers: number;

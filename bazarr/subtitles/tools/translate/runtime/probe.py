@@ -19,9 +19,10 @@ that needs a key for its list answers nothing, and the page offers a text field 
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Mapping
 
-from provider_hub.runtime.errors import RequestError
+from provider_hub.runtime.errors import RequestError, RequestTimeout
 
 from . import wire, workers
 from .failure import AttemptFailure
@@ -59,7 +60,7 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
     meter = ProbeUsage(worst_case_micros(request.input_token_limit, request.output_token_limit,
                                        request.price_input_per_million, request.price_output_per_million))
     config_values = dict(request.values)
-    if request.backend_type == "openai_compatible":
+    if request.backend_type in ("openai_compatible", "anthropic"):
         configured_limit = config_values.get("max_tokens")
         config_values["max_tokens"] = (min(request.output_token_limit, configured_limit)
                                        if type(configured_limit) is int and configured_limit > 0
@@ -74,10 +75,13 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
     }
     from . import ai_harness
 
+    params: dict[str, Any] = {"config": config}
+    if meter.maximum_micros > 0:
+        params["budget"] = meter.maximum_micros / 1_000_000
     probe_secrets = dict(request.secrets)
     try:
         with ai_harness.leased_connection(config.get("connection"), probe_secrets):
-            outcome = port.call(request.plugin_id, workers.TEST_OP, {"config": config}, probe_secrets,
+            outcome = port.call(request.plugin_id, workers.TEST_OP, params, probe_secrets,
                                 timeout=request.timeout_seconds, context=meter)
         value = None if meter.refused_before_send else wire.unwrap(outcome.result, outcome.data)
     except ai_harness.HarnessNotReadyError as error:
@@ -87,6 +91,15 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
             minutes = max(1, round(refused.retry_after / 60))
             return {"ok": False, "sent": False, "message": PAUSED_TEST.format(minutes=minutes)}
         return {"ok": False, "sent": False, "message": BUSY_TEST if refused.busy else UNSTARTED_TEST}
+    except RequestTimeout:
+        if meter.refused_before_send:
+            value = {"ok": False, "message": UNFINISHED_TEST}
+        elif meter.reported and meter.hold is None:
+            logger.debug("The connection test ended after reporting usage: RequestTimeout")
+            value = {"ok": False, "message": UNFINISHED_TEST}
+        else:
+            return {"ok": False,
+                    "message": f"The back end did not answer within {round(request.timeout_seconds)} seconds."}
     except (RequestError, AttemptFailure) as error:
         if not meter.refused_before_send:
             if not meter.reported or meter.hold is not None:
@@ -106,6 +119,37 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
     if meter.reported and meter.hold is None:
         answer.update(tokens=meter.tokens, actual_micros=meter.actual_micros)
     return answer
+
+
+def _clean_price(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return round(float(value), 6)
+
+
+def _normalize_option_item(item: Any) -> Any:
+    """Translate plugin model-option pricing aliases to the host form's price fields."""
+    if not isinstance(item, Mapping):
+        return item
+    out = dict(item)
+    inp = _clean_price(out.get("price_input_per_million"))
+    if inp is None:
+        inp = _clean_price(out.get("prompt_price"))
+    outp = _clean_price(out.get("price_output_per_million"))
+    if outp is None:
+        outp = _clean_price(out.get("completion_price"))
+    sets = dict(out["sets"]) if isinstance(out.get("sets"), Mapping) else {}
+    if inp is not None:
+        out["price_input_per_million"] = inp
+        sets.setdefault("price_input_per_million", inp)
+    if outp is not None:
+        out["price_output_per_million"] = outp
+        sets.setdefault("price_output_per_million", outp)
+    if sets:
+        out["sets"] = sets
+    return out
 
 
 def worker_options(instance_id: int, backend_type: str, field_key: str, values: Mapping[str, Any]):
@@ -135,9 +179,11 @@ def worker_options(instance_id: int, backend_type: str, field_key: str, values: 
         config = {"settings": {**engine_settings, **dict(values)}}
     from . import ai_harness
 
+    options_secrets: dict[str, str] = {}
     try:
-        with ai_harness.leased_connection(config.get("connection"), {}):
-            outcome = port.call(plugin_id, workers.OPTIONS_OP, {"field": field_key, "config": config}, {}, timeout=15.0)
+        with ai_harness.leased_connection(config.get("connection"), options_secrets):
+            outcome = port.call(plugin_id, workers.OPTIONS_OP, {"field": field_key, "config": config},
+                                options_secrets, timeout=35.0)
     except ai_harness.HarnessNotReadyError:
         return None
     except workers.NotSent:
@@ -146,4 +192,4 @@ def worker_options(instance_id: int, backend_type: str, field_key: str, values: 
         logger.debug("A model list could not be fetched: %s", type(error).__name__)
         return None
     items = wire.unwrap(outcome.result, outcome.data)
-    return {"items": items} if isinstance(items, list) else None
+    return {"items": [_normalize_option_item(item) for item in items]} if isinstance(items, list) else None

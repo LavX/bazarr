@@ -1,8 +1,9 @@
 /* eslint-disable camelcase -- API fixtures retain transport field names. */
+import { MemoryRouter, Route, Routes } from "react-router";
 import { cleanNotifications } from "@mantine/notifications";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import queryClient from "@/apis/queries";
 import { QueryKeys } from "@/apis/queries/keys";
 import NotificationDrawer from "@/App/NotificationDrawer";
@@ -239,5 +240,44 @@ describe("NotificationDrawer job cards", () => {
       await screen.findByRole("menuitem", { name: "Clear this queue" }),
     );
     await waitFor(() => expect(cleared?.get("queueName")).toBe("completed"));
+  });
+
+  it("renders a job link and navigates to Translation Activity when clicked", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const jobs = [
+      job({
+        job_id: 71,
+        status: "running",
+        job_name: "Translating Film (HU to EN)",
+        progress_message: "OpenCode (m): 16 of 100 lines",
+        link: {
+          path: "/translation?tab=activity&job=7",
+          label: "View translation",
+        },
+      }),
+    ];
+    server.use(
+      http.get("/api/system/jobs", () => HttpResponse.json({ data: jobs })),
+    );
+    queryClient.setQueryData([QueryKeys.System, QueryKeys.Jobs], jobs);
+    rawRender(
+      <AllProviders>
+        <MemoryRouter initialEntries={["/movies"]}>
+          <Routes>
+            <Route path="/movies" element={<div>Movies view</div>} />
+            <Route path="/translation" element={<div>Translation view</div>} />
+          </Routes>
+          <NotificationDrawer opened onClose={onClose} />
+        </MemoryRouter>
+      </AllProviders>,
+    );
+    const drawer = await screen.findByRole("dialog");
+    const linkButton = within(drawer).getByRole("button", {
+      name: "View translation",
+    });
+    await user.click(linkButton);
+    expect(await screen.findByText("Translation view")).toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

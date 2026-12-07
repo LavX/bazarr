@@ -3,144 +3,254 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import queryClient from "@/apis/queries";
-import { customRender, screen, waitFor } from "@/tests";
+import { customRender, screen, waitFor, within } from "@/tests";
 import server from "@/tests/mocks/node";
-import type { TranslationHarnessStatus } from "@/types/translation";
-import HarnessPanel from "./HarnessPanel";
+import type {
+  HarnessName,
+  TranslationBackendType,
+  TranslationEngine,
+  TranslationHarnessStatus,
+} from "@/types/translation";
+import BackendList from "./BackendList";
+import { engine as makeEngine } from "./fixtures";
+import { MANAGED_HARNESS_URL } from "./model";
 
 function makeStatus(
   overrides: Partial<TranslationHarnessStatus> = {},
 ): TranslationHarnessStatus {
   return {
-    external_url: "",
-    external_source: "",
-    has_external_token: false,
+    external_url: "http://bazarr-cortex-ai-harness:8195",
+    external_source: "env",
+    has_external_token: true,
     managed_containers_available: true,
     managed_containers_reason: "",
-    managed_service_installed: true,
-    managed_service_ready: true,
+    managed_service_installed: false,
+    managed_service_ready: false,
     ready: true,
-    sentinel_url: "http://ai-harness.bazarr.internal:8080/v1",
+    sentinel_url: MANAGED_HARNESS_URL,
     harnesses: {
-      claude: {
-        authenticated: false,
-        method: null,
-        models: [
-          { id: "claude/sonnet", label: "Claude Sonnet (claude -p)" },
-          { id: "claude/haiku", label: "Claude Haiku (claude -p)" },
-        ],
-        connection: null,
-      },
-      codex: {
-        authenticated: false,
-        method: null,
-        models: [{ id: "codex/gpt-5.4", label: "GPT-5.4 (Codex CLI)" }],
-        connection: null,
-      },
-      opencode: {
-        authenticated: false,
-        method: null,
-        models: [
-          { id: "opencode/big-pickle", label: "Big Pickle (OpenCode Free)" },
-        ],
-        connection: null,
-      },
+      claude: { authenticated: false, method: null },
+      codex: { authenticated: false, method: null },
+      opencode: { authenticated: false, method: null },
     },
     ...overrides,
   };
 }
 
-let state: TranslationHarnessStatus;
-let calls: Array<{ method: string; path: string; body: unknown }>;
+function harnessSchema(
+  label: string,
+  defaultModel: string,
+  description: string,
+): TranslationBackendType {
+  return {
+    label,
+    description,
+    endpoints: ["https://models.dev:443"],
+    fields: [
+      {
+        key: "model",
+        type: "options",
+        label: "Model",
+        default: defaultModel,
+        required: true,
+      },
+      {
+        key: "base_url",
+        type: "text",
+        label: "AI Harness address",
+        default: MANAGED_HARNESS_URL,
+        destination: true,
+        required: true,
+        group: "Harness server",
+      },
+      {
+        key: "api_key",
+        type: "secret",
+        label: "Harness bearer token",
+        group: "Harness server",
+      },
+      {
+        key: "temperature",
+        type: "number",
+        label: "Temperature",
+        default: 0.3,
+        min: 0,
+        max: 2,
+        group: "Tuning",
+      },
+      {
+        key: "batch_size",
+        type: "integer",
+        label: "Lines per request",
+        default: 80,
+        min: 10,
+        max: 300,
+        group: "Tuning",
+      },
+      {
+        key: "parallel_batches",
+        type: "integer",
+        label: "Requests in parallel",
+        default: 1,
+        min: 1,
+        max: 4,
+        group: "Tuning",
+      },
+    ],
+  };
+}
+
+const OPTIONS_BY_TYPE: Record<
+  string,
+  Array<{ id: string; name: string; context_length?: number }>
+> = {
+  claude_code: [
+    { id: "claude/sonnet", name: "Claude Sonnet (alias)" },
+    {
+      id: "claude/claude-sonnet-5",
+      name: "Claude Sonnet 5 (claude-sonnet-5)",
+      context_length: 200000,
+    },
+  ],
+  codex_cli: [
+    { id: "codex/gpt-5.4", name: "GPT-5.4 (gpt-5.4)", context_length: 400000 },
+    {
+      id: "codex/gpt-5.3-codex",
+      name: "GPT-5.3 Codex (gpt-5.3-codex)",
+      context_length: 400000,
+    },
+  ],
+  opencode: [
+    {
+      id: "opencode/big-pickle",
+      name: "Big Pickle [Free] (big-pickle)",
+      context_length: 200000,
+    },
+    {
+      id: "opencode/opencode-go/minimax-m2.7",
+      name: "MiniMax M2.7 [OpenCode Go] (minimax-m2.7)",
+      context_length: 204800,
+    },
+  ],
+};
+
+let statusState: TranslationHarnessStatus;
+let createdPayloads: unknown[];
+let optionRequests: Array<{ backend_type: string; values: unknown }>;
+let engineFixture: TranslationEngine;
 
 beforeEach(() => {
   queryClient.clear();
-  calls = [];
-  state = makeStatus();
+  createdPayloads = [];
+  optionRequests = [];
+  statusState = makeStatus();
+  const baseEngine = makeEngine({
+    id: 1,
+    plugin_id: "ai_translator",
+    connections: [],
+  });
+  engineFixture = {
+    ...baseEngine,
+    schema: {
+      ...baseEngine.schema!,
+      backend_types: {
+        ...baseEngine.schema!.backend_types,
+        claude_code: harnessSchema(
+          "Claude Code",
+          "claude/sonnet",
+          "Runs Claude Code (claude -p) inside the isolated AI Harness container.",
+        ),
+        codex_cli: harnessSchema(
+          "Codex CLI",
+          "codex/gpt-5.4",
+          "Runs OpenAI Codex CLI (codex exec) inside the isolated AI Harness container.",
+        ),
+        opencode: harnessSchema(
+          "OpenCode",
+          "opencode/big-pickle",
+          "Runs OpenCode (opencode run) inside the isolated AI Harness container.",
+        ),
+      },
+    },
+  };
 
   server.use(
-    http.get("/api/translation/harness/status", () => HttpResponse.json(state)),
-    http.put("/api/translation/harness/config", async ({ request }) => {
+    http.get("/api/translation/harness/status", () =>
+      HttpResponse.json(statusState),
+    ),
+    http.post("/api/translation/engines/:id/options", async ({ request }) => {
       const body = (await request.json()) as {
-        external_url: string;
-        external_token?: string;
+        backend_type: string;
+        field: string;
+        values: unknown;
       };
-      calls.push({ method: "PUT", path: "/config", body });
-      state = {
-        ...state,
-        external_url: body.external_url,
-        external_source: body.external_url ? "settings" : "",
-        has_external_token: Boolean(body.external_token),
-        ready: Boolean(body.external_url) || state.managed_service_ready,
-      };
+      optionRequests.push({
+        backend_type: body.backend_type,
+        values: body.values,
+      });
+      const items = OPTIONS_BY_TYPE[body.backend_type] ?? [];
       return HttpResponse.json({
-        external_url: state.external_url,
-        has_token: state.has_external_token,
+        available: true,
+        items,
+        reason: "",
       });
     }),
     http.post(
+      "/api/translation/engines/:id/connections",
+      async ({ request }) => {
+        const body = (await request.json()) as {
+          backend_type: string;
+          values: Record<string, unknown>;
+        };
+        createdPayloads.push(body);
+        return HttpResponse.json({
+          connection: {
+            id: 99,
+            instance_id: 1,
+            position: 0,
+            backend_type: body.backend_type,
+            plugin_id: "",
+            enabled: true,
+            usable: true,
+            awaiting_secrets: false,
+            revision: 1,
+            settings_version: 2,
+            model: String(body.values.model ?? "codex/gpt-5.4"),
+            values: {
+              base_url: MANAGED_HARNESS_URL,
+              ...body.values,
+            },
+            secrets: {},
+          },
+        });
+      },
+    ),
+    http.post(
       "/api/translation/harness/:harness/auth/token",
       async ({ params, request }) => {
-        const harness = params.harness as "claude" | "codex" | "opencode";
+        const harness = params.harness as HarnessName;
         const body = (await request.json()) as Record<string, string>;
-        calls.push({ method: "POST", path: `/${harness}/auth/token`, body });
-        const method = harness === "opencode" ? body.mode || "zen" : "oauth";
-        state = {
-          ...state,
+        const method = body.mode || "oauth";
+        statusState = {
+          ...statusState,
           harnesses: {
-            ...state.harnesses,
+            ...statusState.harnesses,
             [harness]: {
-              ...state.harnesses[harness],
               authenticated: true,
               method,
             },
           },
         };
-        return HttpResponse.json({
-          harness,
-          authenticated: true,
-          method,
-        });
-      },
-    ),
-    http.post(
-      "/api/translation/harness/:harness/connect",
-      async ({ params, request }) => {
-        const harness = params.harness as "claude" | "codex" | "opencode";
-        const body = (await request.json()) as { model: string };
-        calls.push({ method: "POST", path: `/${harness}/connect`, body });
-        state = {
-          ...state,
-          harnesses: {
-            ...state.harnesses,
-            [harness]: {
-              ...state.harnesses[harness],
-              connection: {
-                id: 1,
-                model: body.model,
-                enabled: true,
-              },
-            },
-          },
-        };
-        return HttpResponse.json({
-          connection: {
-            id: 1,
-            model: body.model,
-            enabled: true,
-          },
-        });
+        return HttpResponse.json({ harness, authenticated: true, method });
       },
     ),
     http.delete("/api/translation/harness/:harness/auth", ({ params }) => {
-      const harness = params.harness as "claude" | "codex" | "opencode";
-      calls.push({ method: "DELETE", path: `/${harness}/auth`, body: null });
-      state = {
-        ...state,
+      const harness = params.harness as HarnessName;
+      statusState = {
+        ...statusState,
         harnesses: {
-          ...state.harnesses,
+          ...statusState.harnesses,
           [harness]: {
-            ...state.harnesses[harness],
             authenticated: false,
             method: null,
           },
@@ -151,162 +261,97 @@ beforeEach(() => {
   );
 });
 
-describe("HarnessPanel", () => {
-  it("shows managed-ready state, saves Claude token, connects back end, and clears auth", async () => {
-    const user = userEvent.setup();
-    customRender(<HarnessPanel />);
-
-    expect(
-      await screen.findByText("Managed AI Harness ready"),
-    ).toBeInTheDocument();
-
-    const claudeInput = screen.getByLabelText(
-      "Claude setup-token or Anthropic API key",
-    );
-    await user.type(claudeInput, "sk-ant-oat01-frontend-test-token");
-    await user.click(screen.getAllByRole("button", { name: "Save key" })[0]);
-
-    expect(
-      await screen.findByText(
-        "Saved encrypted Claude Code (claude -p) credentials.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Signed in (oauth)")).toBeInTheDocument();
-
-    const addButtons = screen.getAllByRole("button", {
-      name: "Add to back ends",
-    });
-    expect(addButtons[0]).toBeEnabled();
-    await user.click(addButtons[0]);
-
-    expect(
-      await screen.findByText(
-        "Added claude/sonnet to AI Subtitle Translator back ends.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Connected: claude/sonnet")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Clear" }));
-    expect(
-      await screen.findByText(
-        "Cleared saved Claude Code (claude -p) credentials.",
-      ),
-    ).toBeInTheDocument();
-    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
-      "POST /claude/auth/token",
-      "POST /claude/connect",
-      "DELETE /claude/auth",
-    ]);
-  });
-
-  it("shows install prompt and lets user save an External AI Harness URL", async () => {
-    state = makeStatus({
-      managed_containers_available: true,
-      managed_service_installed: false,
-      managed_service_ready: false,
-      ready: false,
-    });
-    const user = userEvent.setup();
-    customRender(<HarnessPanel />);
-
-    expect(
-      await screen.findByText("Managed service not installed"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Open Plugin Hub" }),
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "External URL" }));
-    await user.type(
-      screen.getByLabelText("External AI Harness URL"),
-      "http://ai-harness.lan:8195",
-    );
-    await user.click(screen.getByRole("button", { name: "Save URL" }));
-
-    expect(
-      await screen.findByText("External harness configured"),
-    ).toBeInTheDocument();
-
-    state = { ...state, has_external_token: true };
-    await user.type(
-      screen.getByLabelText("Bearer token (optional)"),
-      "tok-secret-1234",
-    );
-    await user.click(screen.getByRole("button", { name: "Save URL" }));
-    expect(
-      await screen.findByRole("button", { name: "Clear token" }),
-    ).toBeInTheDocument();
-  });
-
-  it("explains when managed containers are unavailable", async () => {
-    state = makeStatus({
-      managed_containers_available: false,
-      managed_containers_reason: "Docker socket disabled",
-      managed_service_installed: false,
-      managed_service_ready: false,
-      ready: false,
-    });
-    customRender(<HarnessPanel />);
-
-    expect(
-      await screen.findByText("Managed containers unavailable"),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Docker socket disabled/)).toBeInTheDocument();
-  });
-
-  it("supports OpenCode key save and Codex device-code sign-in polling", async () => {
-    let pollCount = 0;
+describe("CLI AI harness back ends in BackendList", () => {
+  it("lists schema-driven Claude Code, Codex CLI, and OpenCode, omits unknown prices, and saves Codex CLI with device login", async () => {
     server.use(
       http.post("/api/translation/harness/codex/auth/start", () =>
         HttpResponse.json({
-          session_id: "sess-12345678",
+          session_id: "codex-sess-1234",
+          harness: "codex",
           status: "pending",
           verification_url: "https://auth.openai.com/codex/device",
-          user_code: "WXYZ-5678",
+          user_code: "ABCD-5678",
+          needs_code: false,
         }),
       ),
-      http.get("/api/translation/harness/codex/auth/poll/sess-12345678", () => {
-        pollCount += 1;
-        state = {
-          ...state,
-          harnesses: {
-            ...state.harnesses,
-            codex: {
-              ...state.harnesses.codex,
-              authenticated: true,
-              method: "device_auth",
+      http.get(
+        "/api/translation/harness/codex/auth/poll/codex-sess-1234",
+        () => {
+          statusState = {
+            ...statusState,
+            harnesses: {
+              ...statusState.harnesses,
+              codex: {
+                authenticated: true,
+                method: "device_auth",
+              },
             },
-          },
-        };
-        return HttpResponse.json({
-          session_id: "sess-12345678",
-          status: "complete",
-          verification_url: "https://auth.openai.com/codex/device",
-          user_code: "WXYZ-5678",
-        });
-      }),
+          };
+          return HttpResponse.json({
+            session_id: "codex-sess-1234",
+            harness: "codex",
+            status: "complete",
+            verification_url: "https://auth.openai.com/codex/device",
+            user_code: "ABCD-5678",
+            needs_code: false,
+          });
+        },
+      ),
     );
 
     const user = userEvent.setup();
-    customRender(<HarnessPanel />);
+    customRender(<BackendList engine={engineFixture} canTest />);
 
-    await screen.findByText("OpenCode (opencode run)");
-    await user.type(screen.getByLabelText("API key"), "oc-zen-test");
-    await user.click(screen.getAllByRole("button", { name: "Save key" })[1]);
+    await user.click(screen.getByRole("button", { name: "Add a back end" }));
     expect(
-      await screen.findByText(
-        "Saved encrypted OpenCode (opencode run) credentials.",
-      ),
+      await screen.findByRole("menuitem", {
+        name: "Claude Code",
+        hidden: true,
+      }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: "Codex CLI", hidden: true }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: "OpenCode", hidden: true }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("menuitem", { name: "Codex CLI", hidden: true }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "New back end: Codex CLI" }),
+    ).toBeInTheDocument();
+
+    // Managed harness editor hides redundant Harness server address/bearer token fields while keeping Tuning fields.
+    expect(
+      screen.queryByLabelText(/AI Harness address/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/Harness bearer token/i),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Lines per request")).toBeInTheDocument();
+
+    // Wait for schema-driven ModelPicker options and confirm unpriced harness models never render "price unknown".
+    const modelInput = await screen.findByPlaceholderText("Pick a model");
+    await user.click(modelInput);
+    const listbox = await screen.findByRole("listbox");
+    expect(within(listbox).getAllByText("400k context").length).toBeGreaterThan(
+      0,
+    );
+    expect(
+      within(listbox).queryByText(/price unknown/i),
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(listbox).getByText("GPT-5.3 Codex (gpt-5.3-codex)"),
+    );
 
     await user.click(
       screen.getByRole("button", { name: "Sign in with ChatGPT" }),
     );
-    expect(await screen.findByText("WXYZ-5678")).toBeInTheDocument();
-
+    expect(await screen.findByText("ABCD-5678")).toBeInTheDocument();
     await waitFor(
       () => {
-        expect(pollCount).toBeGreaterThanOrEqual(1);
         expect(
           screen.getByText(
             "Codex CLI sign-in completed and saved encrypted on Bazarr+.",
@@ -315,11 +360,109 @@ describe("HarnessPanel", () => {
       },
       { timeout: 5000 },
     );
-    expect(screen.getByText("Signed in (device_auth)")).toBeInTheDocument();
 
-    await user.click(
-      screen.getByRole("button", { name: "Paste auth.json / API key instead" }),
+    await user.click(screen.getByRole("button", { name: "Add back end" }));
+    await waitFor(() => expect(createdPayloads).toHaveLength(1));
+    expect(createdPayloads[0]).toMatchObject({
+      backend_type: "codex_cli",
+      accept_destinations: [MANAGED_HARNESS_URL],
+      values: {
+        model: "codex/gpt-5.3-codex",
+      },
+    });
+  });
+
+  it("supports Claude Code browser OAuth code paste and refetches OpenCode options on Use free models", async () => {
+    server.use(
+      http.post("/api/translation/harness/claude/auth/start", () =>
+        HttpResponse.json({
+          session_id: "claude-sess-1234",
+          harness: "claude",
+          status: "awaiting_code",
+          verification_url: "https://claude.ai/oauth/authorize?state=abc",
+          user_code: null,
+          needs_code: true,
+        }),
+      ),
+      http.post(
+        "/api/translation/harness/claude/auth/code/claude-sess-1234",
+        () => {
+          statusState = {
+            ...statusState,
+            harnesses: {
+              ...statusState.harnesses,
+              claude: {
+                authenticated: true,
+                method: "claude_oauth",
+              },
+            },
+          };
+          return HttpResponse.json({
+            session_id: "claude-sess-1234",
+            harness: "claude",
+            status: "complete",
+            verification_url: "https://claude.ai/oauth/authorize?state=abc",
+            user_code: null,
+            needs_code: true,
+          });
+        },
+      ),
     );
-    expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(2);
+
+    const user = userEvent.setup();
+    customRender(<BackendList engine={engineFixture} canTest />);
+
+    await user.click(screen.getByRole("button", { name: "Add a back end" }));
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "Claude Code",
+        hidden: true,
+      }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Sign in with Claude" }),
+    );
+    expect(
+      await screen.findByRole("link", { name: "Claude sign-in page" }),
+    ).toBeInTheDocument();
+
+    await user.type(
+      screen.getByLabelText("2. Paste the authorization code from Claude"),
+      "oauth-code#state123",
+    );
+    await user.click(screen.getByRole("button", { name: "Complete sign-in" }));
+    expect(
+      await screen.findByText(
+        "Claude Code sign-in completed and saved encrypted on Bazarr+.",
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Add a back end" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "OpenCode", hidden: true }),
+    );
+
+    await waitFor(() =>
+      expect(
+        optionRequests.filter((req) => req.backend_type === "opencode").length,
+      ).toBeGreaterThanOrEqual(1),
+    );
+    const beforeFreeCount = optionRequests.filter(
+      (req) => req.backend_type === "opencode",
+    ).length;
+
+    await user.click(screen.getByRole("button", { name: "Use free models" }));
+    expect(
+      await screen.findByText(
+        "OpenCode free models enabled (no sign-in required).",
+      ),
+    ).toBeInTheDocument();
+
+    await waitFor(() =>
+      expect(
+        optionRequests.filter((req) => req.backend_type === "opencode").length,
+      ).toBeGreaterThan(beforeFreeCount),
+    );
   });
 });

@@ -5,11 +5,17 @@ Dark: while the ``translator.runtime_v2`` switch is off, or its tables are missi
 every route here answers 404 before it touches the database. The old
 ``/api/translator/*`` routes are not related to these and do not change.
 """
+from flask import request
 from flask_restx import Resource, Namespace, reqparse
 from werkzeug.exceptions import NotFound
 
 from app.database import database
 from subtitles.tools.translate.runtime.history import HistoryStore
+from subtitles.tools.translate.runtime.job_actions import (
+    JobActionError,
+    cancel_translation_job,
+    retry_or_handoff_job,
+)
 
 from ..utils import authenticate
 from .guard import runtime_v2_only
@@ -57,3 +63,46 @@ class TranslationHistoryItem(Resource):
         if row is None:
             raise NotFound()
         return row
+
+
+@api_ns_translation_history.route('translation/jobs/<int:job_id>/retry')
+class TranslationJobRetry(Resource):
+    @runtime_v2_only
+    @authenticate
+    @api_ns_translation_history.response(200, 'Handoff or reroute recorded')
+    @api_ns_translation_history.response(202, 'Retry queued')
+    @api_ns_translation_history.response(401, 'Not Authenticated')
+    @api_ns_translation_history.response(404, 'Not found, or the translation runtime is off')
+    @api_ns_translation_history.response(409, 'Job action refused')
+    def post(self, job_id):
+        """Retry a job immediately or pass it to another back end while keeping checkpoints"""
+        body = request.get_json(silent=True) or {}
+        mode = body.get('mode') or 'same'
+        connection_id = body.get('connection_id')
+        try:
+            result = retry_or_handoff_job(
+                job_id,
+                mode=mode,
+                connection_id=connection_id,
+                session=database,
+            )
+        except JobActionError as error:
+            return {'error': 'job_action_refused', 'message': str(error)}, error.status
+        return result, 202 if result.get('action') == 'queued' else 200
+
+
+@api_ns_translation_history.route('translation/jobs/<int:job_id>/cancel')
+class TranslationJobCancel(Resource):
+    @runtime_v2_only
+    @authenticate
+    @api_ns_translation_history.response(200, 'Cancelled')
+    @api_ns_translation_history.response(401, 'Not Authenticated')
+    @api_ns_translation_history.response(404, 'Not found, or the translation runtime is off')
+    @api_ns_translation_history.response(409, 'Job action refused')
+    def post(self, job_id):
+        """Cancel a queued, waiting-to-retry, or running translation job"""
+        try:
+            result = cancel_translation_job(job_id, session=database)
+        except JobActionError as error:
+            return {'error': 'job_action_refused', 'message': str(error)}, error.status
+        return result, 200

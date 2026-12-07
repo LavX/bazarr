@@ -2,6 +2,10 @@ import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { SortableList } from "@/components/plugin-settings";
+import {
+  restrictToVerticalAxis,
+  sortableRowStyle,
+} from "@/components/plugin-settings/SortableList";
 import { customRender, screen } from "@/tests";
 
 /**
@@ -63,5 +67,37 @@ describe("SortableList", () => {
     expect(
       screen.getByRole("button", { name: "Move B down" }),
     ).not.toHaveFocus();
+  });
+
+  it("locks vertical list drags horizontally and ignores scaleY stretching", () => {
+    const locked = restrictToVerticalAxis({
+      transform: { x: 84, y: 120, scaleX: 1, scaleY: 11 },
+      activatorEvent: null,
+      active: null,
+      activeNodeRect: null,
+      draggingNodeRect: null,
+      containerNodeRect: null,
+      over: null,
+      overlayNodeRect: null,
+      scrollableAncestors: [],
+      scrollableAncestorRects: [],
+      windowRect: null,
+    });
+    expect(locked).toEqual({ x: 0, y: 120, scaleX: 1, scaleY: 11 });
+
+    expect(
+      sortableRowStyle(
+        { x: 0, y: 120, scaleX: 1, scaleY: 11 },
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      transform: "translate3d(0px, 120px, 0)",
+      transition: undefined,
+      position: "relative",
+      opacity: 0.95,
+      zIndex: 10,
+      boxShadow: "var(--bz-shadow-float)",
+    });
   });
 });

@@ -4,7 +4,7 @@
 Stores per-harness credentials encrypted at rest in `<config_dir>/config/ai_harness_auth.json`,
 resolves either a user-configured external harness URL or a managed `ai_harness.v1` container
 lease behind `front.py`, syncs the encrypted credentials to the container when a lease opens,
-and wires harness connections into `AI Subtitle Translator` via its `openai_compatible` back end.
+and wires managed harness back ends (`claude_code`, `codex_cli`, `opencode`) into `AI Subtitle Translator`.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import urllib.parse
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 from provider_hub import capabilities, endpoints, leases
 from provider_hub.runtime import oci
@@ -29,29 +29,27 @@ from secret_store.scrub import add_runtime_secret_values, scrub_text
 logger = logging.getLogger(__name__)
 
 HARNESSES = ("claude", "codex", "opencode")
+HARNESS_BACKEND_TYPES: dict[str, str] = {
+    "claude_code": "claude",
+    "codex_cli": "codex",
+    "opencode": "opencode",
+}
+HARNESS_TO_BACKEND_TYPE: dict[str, str] = {v: k for k, v in HARNESS_BACKEND_TYPES.items()}
 MANAGED_HARNESS_URL = "http://ai-harness.bazarr.internal:8080/v1"
 HARNESS_AUTH_FILENAME = "ai_harness_auth.json"
 
-DEFAULT_MODELS: dict[str, tuple[dict[str, str], ...]] = {
-    "claude": (
-        {"id": "claude/sonnet", "label": "Claude Sonnet (claude -p)"},
-        {"id": "claude/haiku", "label": "Claude Haiku (claude -p)"},
-        {"id": "claude/opus", "label": "Claude Opus (claude -p)"},
-    ),
-    "codex": (
-        {"id": "codex/gpt-5.4", "label": "GPT-5.4 (Codex CLI)"},
-        {"id": "codex/gpt-5.3-codex", "label": "GPT-5.3 Codex (Codex CLI)"},
-        {"id": "codex/o4-mini", "label": "o4-mini (Codex CLI)"},
-    ),
-    "opencode": (
-        {"id": "opencode/big-pickle", "label": "Big Pickle (OpenCode Free)"},
-        {"id": "opencode/minimax-m2.5-free", "label": "MiniMax M2.5 Free (OpenCode)"},
-        {"id": "opencode/kimi-k2.5-free", "label": "Kimi K2.5 Free (OpenCode)"},
-        {"id": "opencode/glm-4.7-free", "label": "GLM 4.7 Free (OpenCode)"},
-    ),
-}
-
-_SENSITIVE_CRED_KEYS = ("token", "api_key", "openai_api_key", "access_token", "refresh_token", "id_token")
+_SENSITIVE_CRED_KEYS = (
+    "token",
+    "api_key",
+    "openai_api_key",
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "accesstoken",
+    "refreshtoken",
+    "key",
+    "secret",
+)
 _STORE_LOCK = threading.RLock()
 
 
@@ -316,22 +314,73 @@ def leased_connection(
     connection_cfg: dict[str, Any] | None,
     secrets: dict[str, str],
 ) -> Iterator[None]:
-    """Rewrite a sentinel AI Harness connection URL to a live lease URL for the duration of one call."""
-    if not isinstance(connection_cfg, dict) or connection_cfg.get("type") != "openai_compatible":
+    """Rewrite a managed AI Harness connection URL to a live lease URL for the duration of one call."""
+    if not isinstance(connection_cfg, dict):
         yield
         return
+    conn_type = connection_cfg.get("type")
     conn_settings = connection_cfg.get("settings")
-    if not isinstance(conn_settings, dict) or not is_managed_harness_url(conn_settings.get("base_url")):
+    if not isinstance(conn_settings, dict):
         yield
         return
-    model = conn_settings.get("model")
-    with open_translation_lease(model) as target:
+
+    harness_target: str | None = None
+    if conn_type in HARNESS_BACKEND_TYPES:
+        raw_url = conn_settings.get("base_url")
+        if not raw_url or is_managed_harness_url(raw_url):
+            harness_target = HARNESS_BACKEND_TYPES[conn_type]
+    elif conn_type == "openai_compatible" and is_managed_harness_url(conn_settings.get("base_url")):
+        harness_target = conn_settings.get("model")
+
+    if harness_target is None:
+        yield
+        return
+
+    with open_translation_lease(harness_target) as target:
         conn_settings["base_url"] = target.v1_url
         if target.api_key:
             secrets["api_key"] = target.api_key
         elif not secrets.get("api_key"):
             secrets["api_key"] = "managed-lease"
         yield
+
+
+_LEGACY_HARNESS_STRIP_KEYS = ("preset", "max_tokens", "price_input_per_million", "price_output_per_million")
+
+
+def migrate_legacy_harness_connections(
+    store,
+    instance_id: int,
+    declared_backend_types: Iterable[str],
+) -> int:
+    """Upgrade legacy `openai_compatible` managed-harness rows to first-class harness types."""
+    declared = set(declared_backend_types)
+    if not declared:
+        return 0
+    migrated = 0
+    for row in store.list_connections(instance_id):
+        if row.backend_type != "openai_compatible":
+            continue
+        settings = store.settings_of(row)
+        if not is_managed_harness_url(settings.get("base_url")):
+            continue
+        harness = harness_for_model(row.model or settings.get("model"))
+        target = HARNESS_TO_BACKEND_TYPE.get(harness) if harness else None
+        if not target or target not in declared:
+            continue
+        cleaned = dict(settings)
+        for obsolete in _LEGACY_HARNESS_STRIP_KEYS:
+            cleaned.pop(obsolete, None)
+        row.backend_type = target
+        row.settings_json = json.dumps(cleaned, sort_keys=True)
+        row.price_input_per_million = 0.0
+        row.price_output_per_million = 0.0
+        row.revision = (row.revision or 0) + 1
+        migrated += 1
+    if migrated:
+        store.session.commit()
+        logger.info("Migrated %d legacy AI harness connection(s) for instance %s", migrated, instance_id)
+    return migrated
 
 
 def harness_ports(settings=None) -> frozenset[int]:
@@ -429,28 +478,31 @@ def save_harness_token(
                 raise ValueError("Codex API key or auth.json is required")
             cred = {"method": "api_key", "token": api_key}
     else:
-        api_key = str(payload.get("api_key") or payload.get("token") or "").strip()
         mode = str(payload.get("mode") or "zen").strip().lower()
-        if mode not in ("zen", "go", "api_key"):
-            raise ValueError("OpenCode mode must be zen, go, or api_key")
-        if not api_key:
-            raise ValueError("API key is required")
-        cred = {"method": mode, "mode": mode, "token": api_key}
+        if mode == "free":
+            cred = {"method": "free", "mode": "free"}
+        else:
+            api_key = str(payload.get("api_key") or payload.get("token") or "").strip()
+            if mode not in ("zen", "go", "api_key"):
+                raise ValueError("OpenCode mode must be free, zen, go, or api_key")
+            if not api_key:
+                raise ValueError("API key is required")
+            cred = {"method": mode, "mode": mode, "token": api_key}
 
     save_harness_credentials(harness, cred, config_dir=config_dir)
     return {"harness": harness, "authenticated": True, "method": cred["method"]}
 
 
 def start_device_auth(harness: str, *, config_dir: Path | str | None = None) -> dict[str, Any]:
-    if harness != "codex":
-        raise ValueError("Device code sign-in is currently supported for Codex CLI.")
-    with open_translation_lease("codex", config_dir=config_dir) as target:
+    if harness not in HARNESSES:
+        raise ValueError(f"unknown harness: {harness}")
+    with open_translation_lease(harness, config_dir=config_dir) as target:
         status, payload = _http_json(
             "POST",
-            f"{target.root_url}/auth/codex/start",
+            f"{target.root_url}/auth/{harness}/start",
             body={},
             bearer=target.api_key if target.external else "",
-            timeout=20.0,
+            timeout=25.0,
         )
     if status >= 400:
         msg = str(((payload.get("error") or {}).get("message")) or f"HTTP {status}")
@@ -459,12 +511,12 @@ def start_device_auth(harness: str, *, config_dir: Path | str | None = None) -> 
 
 
 def poll_device_auth(harness: str, session_id: str, *, config_dir: Path | str | None = None) -> dict[str, Any]:
-    if harness != "codex":
-        raise ValueError("Device code sign-in is currently supported for Codex CLI.")
-    with open_translation_lease("codex", config_dir=config_dir) as target:
+    if harness not in HARNESSES:
+        raise ValueError(f"unknown harness: {harness}")
+    with open_translation_lease(harness, config_dir=config_dir) as target:
         status, payload = _http_json(
             "GET",
-            f"{target.root_url}/auth/codex/status/{urllib.parse.quote(session_id, safe='')}",
+            f"{target.root_url}/auth/{harness}/status/{urllib.parse.quote(session_id, safe='')}",
             bearer=target.api_key if target.external else "",
             timeout=15.0,
         )
@@ -473,7 +525,29 @@ def poll_device_auth(harness: str, session_id: str, *, config_dir: Path | str | 
         raise HarnessNotReadyError(scrub_text(msg))
     bundle = payload.pop("auth_bundle", None)
     if payload.get("status") == "complete" and isinstance(bundle, Mapping):
-        save_harness_credentials("codex", bundle, config_dir=config_dir)
+        save_harness_credentials(harness, bundle, config_dir=config_dir)
+    return payload
+
+
+def submit_auth_code(harness: str, session_id: str, code: Any, *, config_dir: Path | str | None = None) -> dict[str, Any]:
+    if harness != "claude":
+        raise ValueError("Authorization code submission is used for Claude Code sign-in.")
+    if not isinstance(code, str) or not code.strip():
+        raise ValueError("Authorization code is required.")
+    with open_translation_lease("claude", config_dir=config_dir) as target:
+        status, payload = _http_json(
+            "POST",
+            f"{target.root_url}/auth/claude/code/{urllib.parse.quote(session_id, safe='')}",
+            body={"code": code.strip()},
+            bearer=target.api_key if target.external else "",
+            timeout=25.0,
+        )
+    if status >= 400:
+        msg = str(((payload.get("error") or {}).get("message")) or f"HTTP {status}")
+        raise HarnessNotReadyError(scrub_text(msg))
+    bundle = payload.pop("auth_bundle", None)
+    if payload.get("status") == "complete" and isinstance(bundle, Mapping):
+        save_harness_credentials("claude", bundle, config_dir=config_dir)
     return payload
 
 
@@ -492,68 +566,7 @@ def clear_harness_auth(harness: str, *, config_dir: Path | str | None = None) ->
     return {"cleared": harness}
 
 
-def connect_harness_backend(
-    harness: str,
-    model: str | None = None,
-    *,
-    service=None,
-) -> dict[str, Any]:
-    """Create or update an enabled `openai_compatible` connection targeting the AI Harness."""
-    if harness not in HARNESSES:
-        raise ValueError(f"unknown harness: {harness}")
-    if model is not None and not isinstance(model, str):
-        raise ValueError("Model must be a string")
-    chosen_model = (model or DEFAULT_MODELS[harness][0]["id"]).strip()
-    if harness_for_model(chosen_model) != harness:
-        raise ValueError(f"Model must start with {harness}/")
-
-    if service is None:
-        from api.translation.translation import get_service
-
-        service = get_service()
-
-    snap = service.snapshot()
-    ai_instance = next((item for item in (snap.get("instances") or []) if item.get("plugin_id") == "ai_translator"), None)
-    if ai_instance is None:
-        raise HarnessNotReadyError("Install AI Subtitle Translator in Plugin Hub before connecting a harness.")
-
-    existing = None
-    for conn in ai_instance.get("connections") or []:
-        vals = conn.get("values") or {}
-        if conn.get("backend_type") == "openai_compatible" and is_managed_harness_url(vals.get("base_url")):
-            if harness_for_model(conn.get("model") or vals.get("model")) == harness:
-                existing = conn
-                break
-
-    if existing is not None:
-        return service.update_connection(
-            existing["id"],
-            {
-                "expected_revision": existing["revision"],
-                "enabled": True,
-                "values": {"model": chosen_model, "parallel_batches": 1},
-                "accept_destinations": [MANAGED_HARNESS_URL],
-            },
-        )
-    return service.create_connection(
-        ai_instance["id"],
-        {
-            "backend_type": "openai_compatible",
-            "enabled": True,
-            "values": {
-                "preset": "custom",
-                "base_url": MANAGED_HARNESS_URL,
-                "model": chosen_model,
-                "parallel_batches": 1,
-                "price_input_per_million": 0.0,
-                "price_output_per_million": 0.0,
-            },
-            "accept_destinations": [MANAGED_HARNESS_URL],
-        },
-    )
-
-
-def get_harness_status(*, settings=None, config_dir: Path | str | None = None, service=None) -> dict[str, Any]:
+def get_harness_status(*, settings=None, config_dir: Path | str | None = None) -> dict[str, Any]:
     from provider_hub.state import load_state
 
     ext_url, ext_source = endpoints.ai_harness_url_source(settings)
@@ -575,36 +588,12 @@ def get_harness_status(*, settings=None, config_dir: Path | str | None = None, s
     managed_installed = harness_row is not None and harness_row.get("state") == "active"
     managed_ready = managed_svc is not None and managed_svc.ready()
 
-    connections_by_harness: dict[str, dict[str, Any] | None] = {h: None for h in HARNESSES}
-    try:
-        if service is None:
-            from api.translation.translation import get_service
-
-            service = get_service()
-        snap = service.snapshot()
-        ai_inst = next((item for item in (snap.get("instances") or []) if item.get("plugin_id") == "ai_translator"), None)
-        if ai_inst is not None:
-            for conn in ai_inst.get("connections") or []:
-                vals = conn.get("values") or {}
-                if conn.get("backend_type") == "openai_compatible" and is_managed_harness_url(vals.get("base_url")):
-                    h = harness_for_model(conn.get("model") or vals.get("model"))
-                    if h and connections_by_harness[h] is None:
-                        connections_by_harness[h] = {
-                            "id": conn.get("id"),
-                            "model": conn.get("model") or vals.get("model"),
-                            "enabled": bool(conn.get("enabled")),
-                        }
-    except Exception:
-        logger.debug("Could not read translator connections for harness status", exc_info=True)
-
     harnesses_out: dict[str, Any] = {}
     for h in HARNESSES:
         cred = load_harness_credentials(h, config_dir=config_dir)
         harnesses_out[h] = {
             "authenticated": bool(cred and cred.get("method")),
             "method": str(cred.get("method")) if cred and cred.get("method") else None,
-            "models": list(DEFAULT_MODELS[h]),
-            "connection": connections_by_harness[h],
         }
 
     return {

@@ -828,6 +828,33 @@ def test_recovery_after_a_restart_makes_cut_off_jobs_await_a_retry_and_gives_bac
     assert env.job(job_id).state == "awaiting_retry" and env.job(job_id).error_class == "interrupted"
 
 
+def test_recovery_after_a_restart_reconciles_running_and_already_orphaned_history_rows(env):
+    from subtitles.tools.translate.runtime.dispatch import recover_after_restart
+    from subtitles.tools.translate.runtime.history import HistoryStore
+
+    jobs = TranslationJobs(env.session, clock=env.clock)
+    history = HistoryStore(env.session, clock=env.clock)
+
+    running_id = jobs.request(SOURCE, TARGET).job_id
+    jobs.start(running_id, source_digest="d1", engine_instance_id=1, settings_revision=1)
+    history.open_job(str(running_id), media_title="Running Interrupted")
+
+    orphan_id = jobs.request("/media/other.en.srt", TARGET).job_id
+    jobs.start(orphan_id, source_digest="d2", engine_instance_id=1, settings_revision=1)
+    history.open_job(str(orphan_id), media_title="Orphaned History")
+    jobs.await_retry(orphan_id, "interrupted")
+
+    counts = recover_after_restart(env.session, clock=env.clock)
+    assert counts["recovered"] == 1
+    assert counts["reconciled"] == 2
+
+    h_running = history.get_by_job(str(running_id))
+    h_orphan = history.get_by_job(str(orphan_id))
+    assert h_running["status"] == "awaiting_retry" and h_running["error_class"] == "interrupted"
+    assert h_orphan["status"] == "awaiting_retry" and h_orphan["error_class"] == "interrupted"
+    assert "interrupted by a restart" in (h_orphan["error_detail"] or "")
+
+
 def test_the_upkeep_runs_from_the_first_job_and_then_once_an_hour(env, monkeypatch):
     from subtitles.tools.translate.runtime import dispatch
 
@@ -1496,3 +1523,249 @@ def test_a_usage_report_that_lists_a_hold_twice_settles_it_once_at_the_reading(e
                                                              "reservations": [hold, hold]}})()
     hc.usage(settle)
     assert ledger.job_cost(str(job_id)) == usd(0.3), "the paid usage was not overwritten with zero"
+
+
+def test_dispatcher_reports_verbose_connection_progress_failover_and_sets_job_link(env, monkeypatch):
+    from app.jobs_queue import jobs_queue
+
+    instance, first, second = two_connections(env)
+    links = []
+    progress_updates = []
+    monkeypatch.setattr(jobs_queue, "set_job_link", lambda qid, link: links.append((qid, link)) or True)
+    env.scripts[PLUGIN] = {
+        str(first.id): [{"fail": {"code": "rate_limited", "message": "slow down"}}],
+        str(second.id): [{"batch": 1}],
+    }
+
+    spec = make_spec(queue_job_id=91, progress=lambda done, total, msg: progress_updates.append((done, total, msg)))
+    outcome = env.dispatcher().run(spec)
+    outcome.complete()
+
+    assert any(qid == 91 and link["path"].startswith("/translation?tab=activity&job=") for qid, link in links)
+    messages = [msg for _, _, msg in progress_updates]
+    assert any(first.model in msg and "starting 5 lines" in msg for msg in messages)
+    assert any("rate_limited" in msg and "switching to next back end" in msg for msg in messages)
+    assert any(second.model in msg and "of 5 lines" in msg and "translated" in msg for msg in messages)
+
+
+def test_format_progress_includes_token_rate_and_usage_accumulates_context_tokens(env):
+    from subtitles.tools.translate.runtime.dispatch import _format_progress
+    from subtitles.tools.translate.runtime import host_calls as hc
+
+    msg = _format_progress("OpenCode (m)", 160, 1000, 2, tokens_per_second=125.4)
+    assert msg == "OpenCode (m): 160 of 1,000 lines, 2 batches done, 125 tok/s"
+    assert _format_progress("OpenCode (m)", 10, 100, 1, tokens_per_second=4.26) == "OpenCode (m): 10 of 100 lines, 1 batch done, 4.3 tok/s"
+    assert _format_progress("OpenCode (m)", 10, 100, 1, tokens_per_second=1460.0) == "OpenCode (m): 10 of 100 lines, 1 batch done, 1.5k tok/s"
+
+    job_id = _running_job(env)
+    limits = CostLimits(job_cap=usd(1), translation_limit=1)
+    ledger = UsageLedger(env.session, clock=env.clock)
+    ledger.reserve_job_budget(str(job_id), limits)
+    context, _ = _host_call(env, job_id, {"amount": 0.1, "model": "m"}, limits=limits)
+    hc.usage(type("Call", (), {"context": context, "params": {"tokens": 420, "cost": 0.0}})())
+    hc.usage(type("Call", (), {"context": context, "params": {"tokens": 180, "cost": 0.0}})())
+    assert context.tokens == 600
+
+
+def test_job_routing_override_starts_on_target_and_keeps_checkpoints(env):
+    from subtitles.tools.translate.runtime.dispatch import JobRoutingOverrides
+    from subtitles.tools.translate.runtime.history import HistoryStore
+
+    instance, first, second = two_connections(env)
+    routing = JobRoutingOverrides()
+    # First run: batch 1 checkpoints on `first`, then rate_limited fails on both -> awaiting_retry
+    env.scripts[PLUGIN] = {
+        str(first.id): [
+            {"fail_at_batch": 1, "fail": {"code": "rate_limited", "message": "slow"}},
+            {"fail": {"code": "internal", "message": "should not run on skipped first"}},
+        ],
+        str(second.id): [
+            {"fail": {"code": "rate_limited", "message": "also busy"}},
+            {},
+        ],
+    }
+    with pytest.raises(DispatchFailed):
+        env.dispatcher(routing=routing).run(make_spec())
+
+    jobs = TranslationJobs(env.session, clock=env.clock)
+    job = jobs.active_for(SOURCE, TARGET)
+    assert job is not None and job.state == "awaiting_retry"
+    jobs.make_retry_due(job.id)
+    routing.set_start(SOURCE, TARGET, second.id, skip_connection_id=first.id)
+
+    # Clear retry windows to verify routing picks `second` first and resumes checkpoints from batch 1
+    env.windows.clear()
+    outcome = env.dispatcher(routing=routing).run(make_spec())
+    outcome.complete()
+    assert outcome.lines == ["ck:[fr] One", "ck:[fr] Two", "[fr] Three", "[fr] Four", "[fr] Five"]
+    hist = HistoryStore(env.session, clock=env.clock).get_by_job(str(job.id))
+    assert hist["status"] == "completed"
+    assert [c["connection_id"] for c in hist["connections"]] == [first.id, second.id]
+
+
+def test_live_handoff_cancels_current_attempt_and_resumes_on_target_backend(env):
+    from subtitles.tools.translate.runtime.dispatch import JobRoutingOverrides
+    from subtitles.tools.translate.runtime.history import HistoryStore
+
+    instance, first, second = two_connections(env)
+    routing = JobRoutingOverrides()
+    dispatcher = env.dispatcher(routing=routing)
+
+    # Wait on first attempt until a handoff is triggered
+    handed_off = [False]
+
+    def trigger_handoff(done, total, msg):
+        if not handed_off[0] and "starting" in msg:
+            active = TranslationJobs(env.session, clock=env.clock).active_for(SOURCE, TARGET)
+            if active is not None:
+                handed_off[0] = True
+                routing.request_handoff(active.id, second.id)
+
+    env.scripts[PLUGIN] = {
+        str(first.id): [{"wait_cancel": True}],
+        str(second.id): [{}],
+    }
+    outcome = dispatcher.run(make_spec(progress=trigger_handoff))
+    outcome.complete()
+    assert outcome.lines == ["[fr] One", "[fr] Two", "[fr] Three", "[fr] Four", "[fr] Five"]
+    hist = HistoryStore(env.session, clock=env.clock).get_by_job(str(outcome.job_id))
+    assert hist["status"] == "completed"
+    first_conn, second_conn = hist["connections"]
+    assert first_conn["connection_id"] == first.id
+    assert first_conn["failed_over"] is True
+    assert first_conn["last_error_class"] == "switched_backend"
+    assert second_conn["connection_id"] == second.id
+
+
+def test_concurrent_jobs_wait_for_a_single_slot_worker_instead_of_failing(env):
+    env.session_overrides = {"max_in_flight": 1}
+    env.ai_engine()
+    # Batch 1 finishes quickly and signals the worker slot is held; batches 2 and 3 keep it busy.
+    env.scripts[PLUGIN] = {"*": [{"delay": 0.12}]}
+
+    slot_held = threading.Event()
+    second_progress = []
+    outcomes = {}
+    errors = []
+
+    def first_progress(done, _total, _msg):
+        if done > 0:
+            slot_held.set()
+
+    def run_first():
+        try:
+            outcome = env.dispatcher(poll=0.02, sleep=time.sleep).run(
+                make_spec(source_key="/media/film/a.en.srt", progress=first_progress)
+            )
+            outcome.complete()
+            outcomes["first"] = outcome
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            slot_held.set()
+            env.session.remove()
+
+    def run_second():
+        try:
+            assert slot_held.wait(timeout=5.0)
+            outcome = env.dispatcher(poll=0.02, sleep=time.sleep).run(
+                make_spec(
+                    source_key="/media/film/b.en.srt",
+                    progress=lambda _done, _total, msg: second_progress.append(msg),
+                )
+            )
+            outcome.complete()
+            outcomes["second"] = outcome
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            env.session.remove()
+
+    t1 = threading.Thread(target=run_first)
+    t2 = threading.Thread(target=run_second)
+    t1.start()
+    t2.start()
+    t1.join(timeout=15.0)
+    t2.join(timeout=15.0)
+
+    assert not t1.is_alive() and not t2.is_alive()
+    assert errors == []
+    assert outcomes["first"].kind == "lines" and outcomes["second"].kind == "lines"
+    assert any("waiting for translator slot" in msg for msg in second_progress)
+    jobs = TranslationJobs(env.session, clock=env.clock)
+    assert jobs.get(outcomes["first"].job_id).state == "completed"
+    assert jobs.get(outcomes["second"].job_id).state == "completed"
+
+
+def test_waiting_for_a_busy_worker_honours_cancel_and_times_out_cleanly(env):
+    from app.jobs_queue import JobCancelled
+    from provider_hub.runtime.errors import SessionBusy
+    from subtitles.tools.translate.runtime.dispatch import JobRoutingOverrides
+    from subtitles.tools.translate.runtime.history import HistoryStore
+
+    class _BusyFirstConnectionWorkers:
+        def __init__(self, inner, busy_connection_id: int):
+            self._inner = inner
+            self._busy_connection_id = busy_connection_id
+
+        def submit(self, plugin_id, request, secrets, *, context, on_progress, before_send=None):
+            conn_id = (((request.get("config") or {}).get("connection") or {}).get("id"))
+            if conn_id == str(self._busy_connection_id):
+                raise SessionBusy("worker has 1 requests in flight")
+            return self._inner.submit(
+                plugin_id, request, secrets, context=context, on_progress=on_progress, before_send=before_send
+            )
+
+        def abandon(self, plugin_id):
+            return self._inner.abandon(plugin_id)
+
+    instance, first, second = two_connections(env)
+    busy_workers = _BusyFirstConnectionWorkers(env.workers, first.id)
+
+    # 1. Cancellation while waiting stops immediately without waiting for timeout.
+    cancel_calls = [0]
+
+    def cancel_on_second_check():
+        cancel_calls[0] += 1
+        if cancel_calls[0] >= 2:
+            raise JobCancelled("stopped")
+
+    with pytest.raises(JobCancelled):
+        env.dispatcher(workers=busy_workers, worker_wait=60.0, poll=0.01).run(
+            make_spec(source_key="/media/film/cancel.en.srt", check_cancel=cancel_on_second_check)
+        )
+    cancelled_job = env.last_job()
+    assert cancelled_job.state == "cancelled"
+
+    # 2. Exceeding worker_wait fails with WORKER_UNAVAILABLE and retry_later=True.
+    with pytest.raises(DispatchFailed) as caught:
+        env.dispatcher(
+            workers=busy_workers,
+            worker_wait=0.02,
+            poll=0.01,
+            sleep=lambda _s: None,
+        ).run(make_spec(source_key="/media/film/timeout.en.srt", pinned_connection_id=first.id))
+    assert caught.value.error_class == fail.WORKER_UNAVAILABLE
+    assert caught.value.retry_later is True
+    assert "busy" in caught.value.message.lower()
+
+    # 3. Live handoff while waiting switches immediately to the target connection.
+    routing = JobRoutingOverrides()
+    progress_msgs = []
+
+    def handoff_while_waiting(_done, _total, msg):
+        progress_msgs.append(msg)
+        if "waiting for translator slot" in msg:
+            active = TranslationJobs(env.session, clock=env.clock).active_for("/media/film/handoff.en.srt", TARGET)
+            if active is not None:
+                routing.request_handoff(active.id, second.id)
+
+    outcome = env.dispatcher(workers=busy_workers, routing=routing, worker_wait=60.0, poll=0.01).run(
+        make_spec(source_key="/media/film/handoff.en.srt", progress=handoff_while_waiting)
+    )
+    outcome.complete()
+    assert outcome.kind == "lines"
+    assert any("waiting for translator slot" in msg for msg in progress_msgs)
+    hist = HistoryStore(env.session, clock=env.clock).get_by_job(str(outcome.job_id))
+    assert [c["connection_id"] for c in hist["connections"]] == [first.id, second.id]
+    assert hist["connections"][0]["last_error_class"] == "switched_backend"

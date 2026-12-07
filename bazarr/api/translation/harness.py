@@ -96,6 +96,21 @@ class HarnessDeviceAuthPoll(Resource):
             raise _HarnessUnavailableError(str(error)) from None
 
 
+@api_ns_translation_harness.route("translation/harness/<string:harness>/auth/code/<string:session_id>")
+class HarnessAuthCodeSubmit(Resource):
+    @runtime_v2_only
+    @authenticate
+    @refusal
+    def post(self, harness: str, session_id: str):
+        body = _json_body()
+        try:
+            return ai_harness.submit_auth_code(harness, session_id, body.get("code"))
+        except ValueError as error:
+            raise ServiceError(str(error)) from None
+        except ai_harness.HarnessNotReadyError as error:
+            raise _HarnessUnavailableError(str(error)) from None
+
+
 @api_ns_translation_harness.route("translation/harness/<string:harness>/auth")
 class HarnessAuthClear(Resource):
     @runtime_v2_only
@@ -106,18 +121,3 @@ class HarnessAuthClear(Resource):
             return ai_harness.clear_harness_auth(harness)
         except ValueError as error:
             raise ServiceError(str(error)) from None
-
-
-@api_ns_translation_harness.route("translation/harness/<string:harness>/connect")
-class HarnessConnect(Resource):
-    @runtime_v2_only
-    @authenticate
-    @refusal
-    def post(self, harness: str):
-        body = _json_body() if request.data and request.data.strip() else {}
-        try:
-            return ai_harness.connect_harness_backend(harness, body.get("model"))
-        except ValueError as error:
-            raise ServiceError(str(error)) from None
-        except ai_harness.HarnessNotReadyError as error:
-            raise _HarnessUnavailableError(str(error)) from None
