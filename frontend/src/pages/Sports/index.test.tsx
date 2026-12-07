@@ -244,7 +244,9 @@ describe("sports library", () => {
     // the sports events table is a playable file), so the only real divergence
     // is a multipart event, which the dedicated test below covers.
     expect(screen.getByText("4")).toBeInTheDocument();
-    expect(screen.getByText("Main Sportarr")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("table")).getByText("Main Sportarr"),
+    ).toBeInTheDocument();
 
     // Row selection drives the batch profile toolbar, as on the other two pages.
     await user.click(

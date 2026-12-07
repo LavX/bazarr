@@ -68,7 +68,6 @@ const OfficialMark: FunctionComponent = () => (
       className={`${styles.pill} ${styles["tone-success"]}`}
       role="status"
       aria-label="Official"
-      style={{ marginLeft: 8, verticalAlign: "middle" }}
     >
       <FontAwesomeIcon icon={faCircleCheck} className={styles.pillIcon} />
       <span>Official</span>

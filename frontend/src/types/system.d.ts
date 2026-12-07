@@ -34,6 +34,8 @@ declare namespace System {
     error?: JobError | null;
     /** What the user can do with a finished job, set by the job. */
     action?: JobAction | null;
+    /** Optional in-app route linking this job to a detailed view. */
+    link?: JobLink | null;
     /** The job ended at Stop instead of finishing, which its "cancelled" status also says. Kept for consumers that keyed on the flag while a stopped job still read as completed. */
     stopped?: boolean;
     /** Who started the job: "user" for one an authenticated request enqueued, "scheduled" for the scheduler's own work. Null when nothing knows. */
@@ -57,6 +59,11 @@ declare namespace System {
   interface JobError {
     reason: string;
     message: string;
+  }
+
+  interface JobLink {
+    path: string;
+    label: string;
   }
 
   /**

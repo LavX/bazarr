@@ -46,18 +46,20 @@ import {
   useEmbeddedTrackExtract,
   useEmbeddedTrackOcr,
   useSubtitleAction,
-  useTranslationAvailability,
-  useTranslationRefusal,
 } from "@/apis/hooks";
 import { ColorToolModal } from "@/components/forms/ColorToolForm";
 import { FrameRateModal } from "@/components/forms/FrameRateForm";
+import {
+  MissingTranslationModal,
+  OCR_TRANSLATE_NOTE,
+} from "@/components/forms/MissingTranslationForm";
 import { ScoreOverrideModal } from "@/components/forms/ScoreOverrideForm";
 import { TimeOffsetModal } from "@/components/forms/TimeOffsetForm";
 import { TranslationModal } from "@/components/forms/TranslationForm";
 import { useModals } from "@/modules/modals";
 import { ModalComponent } from "@/modules/modals/WithModal";
-import { toPython } from "@/utilities";
 import {
+  embeddedTrackLabel,
   isBitmapCodec,
   isOcrCodec,
   subtitleCodecLabel,
@@ -106,14 +108,7 @@ export function bitmapTrackNote(codec: string | null | undefined): string {
   return `Image-based track (${label}): the tools, Translate, View, Edit and Download need text, and OCR cannot read ${label} tracks. Extract to file copies it out as it is, for players.`;
 }
 
-/**
- * What the translate-from-image-track item says about the file OCR writes. The
- * name takes the HI Extension setting, the language's own file code and
- * forced over HI, and the folder is the configured subtitle folder (next to
- * the video by default), so the note promises none of those.
- */
-export const OCR_TRANSLATE_NOTE =
-  "Reads the track with OCR first and saves the result as a subtitle file in your subtitle folder, named like downloaded subtitles, then translates it.";
+export { OCR_TRANSLATE_NOTE };
 
 export const OCR_TOOLTIP =
   "Reads the image subtitles with Tesseract and writes an SRT next to the video. Italics are not preserved.";
@@ -298,7 +293,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   trackLabel,
   coveredTracks,
 }) => {
-  const { mutate, mutateAsync } = useSubtitleAction();
+  const { mutate } = useSubtitleAction();
   const extract = useEmbeddedTrackExtract();
   const ocr = useEmbeddedTrackOcr();
   // An embedded row's codec travels with every action on it: two text tracks
@@ -313,14 +308,6 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
         : selections,
     [rowCodec, selections],
   );
-  // The translate-from items call the mutation directly, so a closed gate has
-  // to disable them with its reason: the 409 is reported nowhere else, and a
-  // click that fails invisibly is worse than the failed job it replaced.
-  const translation = useTranslationAvailability();
-  // The disabled state above reads a cached status, which can still say the
-  // gate is open when the server answers otherwise: the 409 itself has to
-  // show the reason and refetch that status.
-  const showTranslationRefusal = useTranslationRefusal();
 
   const process = useCallback(
     (action: string) => {
@@ -468,103 +455,31 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             Extract to file
           </Menu.Item>
         )}
-        {/* Translate from source, for missing subtitles */}
-        {isMissing && hasSources && (
-          <>
-            {translationSources!.map((source, index) => {
-              const sourceIsEmbedded = !source.path;
-              // An image-based track is translated by reading it with OCR into
-              // an SRT next to the video first. DVB cannot be read, and a
-              // sports event translates only from a file that exists when the
-              // request is made, so both are disabled with their reason.
-              const sourceIsImage =
-                sourceIsEmbedded && isBitmapCodec(source.codec);
-              const sourceIsOcr = sourceIsEmbedded && isOcrCodec(source.codec);
-              const sourceIsUnreadable = sourceIsImage && !sourceIsOcr;
-              const ocrUnavailableHere = sourceIsOcr && mediaType === "sports";
-              // Use language code as key for embedded tracks (no path). The
-              // index keeps two tracks of one language apart: an SRT and a
-              // PGS English track share the code.
-              const itemKey = `translate-${sourceIsEmbedded ? `embedded:${source.code2}:${index}` : source.path}`;
-              const label = sourceIsUnreadable
-                ? `Translate from ${source.name || source.code2} (embedded ${subtitleCodecLabel(source.codec)}, no text)`
-                : sourceIsOcr
-                  ? `Translate from ${source.name || source.code2} (embedded ${subtitleCodecLabel(source.codec)}, read with OCR)`
-                  : sourceIsEmbedded
-                    ? `Translate from ${source.name || source.code2} (embedded)`
-                    : `Translate from ${source.name || source.code2}${source.hi ? " (HI)" : ""}`;
-              const ocrNote = ocrUnavailableHere
-                ? "Not available for sports events. Run OCR to text on this track first, then translate the file it writes."
-                : sourceIsOcr
-                  ? OCR_TRANSLATE_NOTE
-                  : null;
-              return (
-                <Menu.Item
-                  key={itemKey}
-                  disabled={
-                    sourceIsUnreadable ||
-                    ocrUnavailableHere ||
-                    !translation.available
-                  }
-                  leftSection={<FontAwesomeIcon icon={faLanguage} />}
-                  onClick={async () => {
-                    try {
-                      await mutateAsync({
-                        action: "translate",
-                        form: {
-                          id: mediaId!,
-                          type: mediaType!,
-                          language: missingLanguage!.code2,
-                          // Empty string tells backend to extract the embedded track
-                          path: source.path ?? "",
-                          forced: toPython(missingLanguage!.forced),
-                          hi: toPython(missingLanguage!.hi),
-                          from_language: sourceIsEmbedded
-                            ? source.code2
-                            : undefined,
-                          // Identify which embedded source track to extract by its
-                          // own hi/forced variant (the source may differ from the
-                          // output subtitle's variant).
-                          from_hi: sourceIsEmbedded
-                            ? toPython(source.hi)
-                            : undefined,
-                          from_forced: sourceIsEmbedded
-                            ? toPython(source.forced)
-                            : undefined,
-                          // The source row's codec: it is what tells an image
-                          // track that needs OCR from a text one, and a row
-                          // without one never starts an OCR run.
-                          codec: sourceIsEmbedded
-                            ? (source.codec ?? undefined)
-                            : undefined,
-                          // eslint-disable-next-line camelcase
-                          arr_instance_id: arrInstanceId,
-                        },
-                      });
-                    } catch (error) {
-                      // A stale status can leave the item clickable while the
-                      // gate is closed: a 409 says so here. Every other
-                      // failure keeps its own toast from the shared client.
-                      showTranslationRefusal(error);
-                    }
-                  }}
-                >
-                  {/* A disabled item cannot carry a tooltip, so the reason
-                      travels as a label suffix instead. */}
-                  {translation.available
-                    ? label
-                    : `${label} (${translation.reason})`}
-                  {ocrNote && (
-                    <Text size="xs" c="dimmed" maw={260}>
-                      {ocrNote}
-                    </Text>
-                  )}
-                </Menu.Item>
+        {/* Open source + engine + back-end modal for missing subtitles */}
+        {isMissing && canTranslate && hasSources && (
+          <Menu.Item
+            leftSection={<FontAwesomeIcon icon={faLanguage} />}
+            onClick={() => {
+              const targetLabel = embeddedTrackLabel(missingLanguage!);
+              modals.openContextModal(
+                MissingTranslationModal,
+                {
+                  missingLanguage: missingLanguage!,
+                  translationSources: translationSources!,
+                  mediaId: mediaId!,
+                  mediaType: mediaType!,
+                  arrInstanceId,
+                },
+                {
+                  title: `Translate to ${targetLabel}`,
+                },
               );
-            })}
-          </>
+            }}
+          >
+            Translate...
+          </Menu.Item>
         )}
-        {isMissing && !hasSources && (
+        {isMissing && canTranslate && !hasSources && (
           <Menu.Item
             disabled
             leftSection={<FontAwesomeIcon icon={faLanguage} />}

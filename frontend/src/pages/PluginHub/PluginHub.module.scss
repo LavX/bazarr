@@ -71,11 +71,16 @@
 /* What the host's sandbox is, said plainly and never as protection that was not earned. */
 .note {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   font-size: 12px;
   line-height: 1.4;
   color: var(--bz-text-tertiary);
+}
+
+.note svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
 }
 
 .permission {

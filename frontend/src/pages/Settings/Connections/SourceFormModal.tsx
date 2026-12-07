@@ -29,8 +29,12 @@ import type {
 import { CONTENT_KIND_LABELS } from "./LibraryRows";
 
 export type SourceEditor =
-  | { mode: "create-source" }
-  | { mode: "edit-source" | "add-library"; source: MediaSource }
+  | { mode: "create-source"; defaultContentKind?: SourceContentKind }
+  | {
+      mode: "edit-source" | "add-library";
+      source: MediaSource;
+      defaultContentKind?: SourceContentKind;
+    }
   | { mode: "edit-library"; source: MediaSource; library: SourceLibrary };
 
 const EDITOR_TITLES = {
@@ -64,8 +68,10 @@ export default function SourceFormModal({
     source?.scan_frequency_hours ?? 12,
   );
   const [path, setPath] = useState(library?.locator ?? "");
+  const defaultKind =
+    "defaultContentKind" in editor ? editor.defaultContentKind : undefined;
   const [kind, setKind] = useState<SourceContentKind>(
-    library?.content_kind ?? "movie",
+    library?.content_kind ?? defaultKind ?? "movie",
   );
   const [profile, setProfile] = useState<string | null>(
     library?.profile_id != null ? String(library.profile_id) : NO_PROFILE,

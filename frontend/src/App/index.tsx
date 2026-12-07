@@ -256,6 +256,7 @@ const App: FunctionComponent = () => {
                   icon={<FontAwesomeIcon icon={faExclamationTriangle} />}
                   mx="md"
                   mt="md"
+                  mb="md"
                   radius="md"
                 >
                   <Text size="sm">

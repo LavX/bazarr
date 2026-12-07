@@ -61,6 +61,7 @@ import {
 import { SUBTITLE_TOOL_ACTIONS } from "@/constants/batch";
 import { useModals } from "@/modules/modals";
 import ItemView from "@/pages/views/ItemView";
+import MediaSourcesBar from "@/pages/views/MediaSourcesBar";
 import { LIBRARY_ROUTES } from "@/Router/mediaRoutes";
 
 // Sports renders through the same ItemView table as Series and Movies. It used
@@ -632,6 +633,7 @@ const SportarrLeagues: FunctionComponent<{ instances: ArrInstance[] }> = ({
 
   return (
     <Container px={0} fluid>
+      <MediaSourcesBar mediaKind="sports" />
       {instances.length > 0 && (
         <Toolbox>
           <Toolbox.MutateButton icon={faSync} promise={syncLeagues}>
@@ -685,6 +687,7 @@ const Sports: FunctionComponent = () => {
   if (enabled) return <SportarrLeagues instances={instances} />;
   return (
     <Container px={0} fluid>
+      <MediaSourcesBar mediaKind="sports" />
       <Text p="md">
         Enable a Sportarr instance in Connections to view sports.
       </Text>
