@@ -79,4 +79,69 @@ describe("WhatsNewView wizard", () => {
       expect(onNavigate).toHaveBeenCalledWith("/settings/general"),
     );
   });
+
+  it("opens a dark cinema video overlay with sound when a video slide is clicked and closes cleanly", async () => {
+    const user = userEvent.setup();
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined);
+    const pauseSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "pause")
+      .mockImplementation(() => undefined);
+
+    const videoSlides: WhatsNewSlide[] = [
+      {
+        title: "Watch the Bazarr+ 2.8.0 Cortex preview",
+        body: "Play the release video or step through the slides.",
+        image: "/poster.webp",
+        video: {
+          src: "/release.mp4",
+          poster: "/poster.webp",
+          playLabel: "Play release film",
+        },
+      },
+      ...SLIDES,
+    ];
+
+    customRender(<WhatsNewView version="2.8.0" slides={videoSlides} />);
+
+    expect(
+      screen.queryByTestId("whats-new-video-theater"),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Play release film" }));
+
+    expect(screen.getByTestId("whats-new-video-theater")).toBeInTheDocument();
+
+    const video = screen.getByTestId(
+      "whats-new-video-player",
+    ) as HTMLVideoElement;
+    expect(video).toHaveAttribute("src", "/release.mp4");
+    expect(video.muted).toBe(false);
+    expect(playSpy).toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    expect(
+      screen.queryByTestId("whats-new-video-theater"),
+    ).not.toBeInTheDocument();
+    expect(pauseSpy).toHaveBeenCalled();
+
+    // Reopen and close via the close button
+    await user.click(screen.getByRole("button", { name: "Play release film" }));
+    expect(screen.getByTestId("whats-new-video-theater")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close video" }));
+    expect(
+      screen.queryByTestId("whats-new-video-theater"),
+    ).not.toBeInTheDocument();
+
+    // Reopen and close via backdrop click
+    await user.click(screen.getByRole("button", { name: "Play release film" }));
+    await user.click(screen.getByTestId("whats-new-video-theater"));
+    expect(
+      screen.queryByTestId("whats-new-video-theater"),
+    ).not.toBeInTheDocument();
+
+    playSpy.mockRestore();
+    pauseSpy.mockRestore();
+  });
 });

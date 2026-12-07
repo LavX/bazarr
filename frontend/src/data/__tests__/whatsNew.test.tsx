@@ -107,6 +107,12 @@ describe("v2.8.0 Cortex slides", () => {
     });
   });
 
+  it("leads with the release video preview slide ahead of the feature highlights", () => {
+    expect(slides[0].video).toBeDefined();
+    expect(slides[0].video!.src).toBeTruthy();
+    expect(slides[0].video!.poster).toBeTruthy();
+  });
+
   it("highlights embedded tracks with OCR, in-process Translation and Plugin Hub", () => {
     const embedded = slides.find((slide) => slide.cta?.to === "/movies");
     expect(embedded).toBeDefined();
