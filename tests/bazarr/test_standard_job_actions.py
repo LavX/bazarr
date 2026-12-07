@@ -840,11 +840,11 @@ def test_stopping_an_install_records_no_provider_and_removes_what_it_staged(queu
 
 def test_stopping_an_update_keeps_the_active_version_untouched(queue, hub_install):
     from provider_hub import jobs as hub_jobs
-    from provider_hub.service import activate_staged_installations, load_state, stage_install
+    from provider_hub.service import load_state, stage_install
 
     stage_install(hub_install.manifest("1.0.0"))
-    assert activate_staged_installations() == ["examplehub"]
     active = load_state()["installations"]["examplehub"]
+    assert active["state"] == "active"
     assert active["active_version"] == "1.0.0"
     hub_install.stop_at = "smoke"
     hub_jobs.queue_install(*hub_install.offer("1.1.0"))
@@ -1109,7 +1109,7 @@ def test_a_real_package_installs_from_its_spooled_file(queue, package_uploads, t
     assert job["status"] == "completed"
     assert job["job_name"] == "Installing provider Spooled Hub"
     installation = load_state()["installations"]["spooledhub"]
-    assert (installation["state"], installation["origin"], installation["trusted"]) == ("staged", "local", False)
+    assert (installation["state"], installation["origin"], installation["trusted"]) == ("active", "local", False)
     assert spooled(package_uploads) == []
 
 
