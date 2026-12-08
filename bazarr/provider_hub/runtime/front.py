@@ -46,6 +46,7 @@ import ipaddress
 import json
 import os
 import re
+import select
 import signal
 import socket
 import socketserver
@@ -241,6 +242,52 @@ class _Deadline:
         self._timer.cancel()
 
 
+class _ClientDisconnectWatcher:
+    """Poll a downstream socket while waiting on upstream, closing upstream if the client hangs up."""
+
+    def __init__(self, client_sock: socket.socket, *upstream_getters) -> None:
+        self._client_sock = client_sock
+        self._upstream_getters = upstream_getters
+        self._stop = threading.Event()
+        self.disconnected = False
+        self._thread = threading.Thread(target=self._watch, daemon=True)
+        self._thread.start()
+
+    def _shutdown_upstream(self) -> None:
+        for getter in self._upstream_getters:
+            try:
+                sock = getter()
+                if sock is not None:
+                    sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def _watch(self) -> None:
+        while not self._stop.is_set():
+            try:
+                readable, _, errored = select.select([self._client_sock], [], [self._client_sock], 0.1)
+            except (OSError, ValueError):
+                if not self._stop.is_set():
+                    self.disconnected = True
+                    self._shutdown_upstream()
+                return
+            if self._stop.is_set():
+                return
+            if readable or errored:
+                try:
+                    peek = self._client_sock.recv(1, socket.MSG_PEEK)
+                except OSError:
+                    peek = b""
+                if peek == b"":
+                    self.disconnected = True
+                    self._shutdown_upstream()
+                    return
+                self._stop.wait(0.1)
+
+    def cancel(self) -> None:
+        self._stop.set()
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
     timeout = SOCKET_TIMEOUT
@@ -394,6 +441,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         connection.set_debuglevel(0)
         # The whole exchange, reply included, is bounded: a daemon or a client that dribbles cannot hold the slot.
         deadline = _Deadline(config.upstream_timeout, lambda: self.request, lambda: connection.sock)
+        watcher: _ClientDisconnectWatcher | None = None
         try:
             try:
                 headers = {
@@ -406,8 +454,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     connection.request(method, upstream_path, body=body, headers=headers)
                 else:
                     connection.request(method, upstream_path, headers=headers)
-                response = connection.getresponse()
+                watcher = _ClientDisconnectWatcher(self.request, lambda: connection.sock)
+                try:
+                    response = connection.getresponse()
+                finally:
+                    watcher.cancel()
             except (OSError, http.client.HTTPException):
+                if watcher is not None and watcher.disconnected:
+                    self.close_connection = True
+                    return
                 return self._reply(502, b'{"error": "upstream unavailable"}')
             length = response.getheader("Content-Length")
             if not 200 <= response.status <= 599:
@@ -436,6 +491,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             # A short body ends the connection, and the client sees the length it was promised go unmet.
             self.close_connection = True
         finally:
+            if watcher is not None:
+                watcher.cancel()
             deadline.cancel()
             connection.close()
 

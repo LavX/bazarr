@@ -744,3 +744,72 @@ def test_a_content_length_that_is_not_plain_ascii_digits_is_refused(running, ups
         sock.sendall(b"POST /l/" + TOKEN.encode() + b"/v1 HTTP/1.0\r\nContent-Length: " + length + b"\r\n\r\n")
         assert sock.recv(64).startswith(b"HTTP/1.0 411")
     assert upstream.requests == []
+
+
+def test_ai_harness_client_disconnect_closes_upstream_connection():
+    arrived = threading.Event()
+    upstream_eof = threading.Event()
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(2)
+    upstream_port = listener.getsockname()[1]
+
+    def accept_once():
+        conn, _addr = listener.accept()
+        with conn:
+            conn.settimeout(5)
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+            arrived.set()
+            while True:
+                try:
+                    data = conn.recv(1024)
+                except OSError:
+                    upstream_eof.set()
+                    break
+                if data == b"":
+                    upstream_eof.set()
+                    break
+
+    acceptor = threading.Thread(target=accept_once, daemon=True)
+    acceptor.start()
+
+    config = front.FrontConfig(
+        admin_sha256=digest(ADMIN_SECRET),
+        upstream_host="127.0.0.1",
+        upstream_port=upstream_port,
+        port=0,
+        admin_port=0,
+        upstream_timeout=30,
+        route_profile=front.ROUTE_PROFILE_AI_HARNESS,
+    )
+    server = front.FrontServer(("127.0.0.1", 0), config, role=front.ROLE_PROXY)
+    server.leases.replace([bytes.fromhex(digest(TOKEN))])
+    proxy_port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+
+    try:
+        body = b'{"hello": "world"}'
+        client = socket.create_connection(("127.0.0.1", proxy_port), timeout=5)
+        client.sendall(
+            (
+                f"POST /l/{TOKEN}/v1/chat/completions HTTP/1.0\r\n"
+                f"Content-Type: application/json\r\n"
+                f"Content-Length: {len(body)}\r\n\r\n"
+            ).encode()
+            + body
+        )
+        assert arrived.wait(3)
+        started = time.monotonic()
+        client.close()
+        assert upstream_eof.wait(2)
+        assert time.monotonic() - started < 2
+    finally:
+        server.shutdown()
+        server.server_close()
+        listener.close()

@@ -80,6 +80,7 @@ const HarnessAuthSection: FunctionComponent<HarnessAuthSectionProps> = ({
     url: string | null;
     code: string | null;
     needsCode: boolean;
+    codeSubmitted?: boolean;
     state: "pending" | "awaiting_code" | "complete" | "failed" | "expired";
   } | null>(null);
   const [claudeOAuthCode, setClaudeOAuthCode] = useState("");
@@ -103,7 +104,7 @@ const HarnessAuthSection: FunctionComponent<HarnessAuthSectionProps> = ({
     if (
       !authSession ||
       authSession.state !== "pending" ||
-      authSession.needsCode
+      (authSession.needsCode && !authSession.codeSubmitted)
     ) {
       return;
     }
@@ -117,6 +118,7 @@ const HarnessAuthSection: FunctionComponent<HarnessAuthSectionProps> = ({
               url: res.verification_url,
               code: res.user_code,
               needsCode: Boolean(res.needs_code),
+              codeSubmitted: false,
               state: "complete",
             });
             setNotice({
@@ -136,13 +138,14 @@ const HarnessAuthSection: FunctionComponent<HarnessAuthSectionProps> = ({
                 `${HARNESS_LABELS[harness]} sign-in did not complete.`,
             });
           } else if (res.verification_url || res.user_code) {
-            setAuthSession({
+            setAuthSession((prev) => ({
               sessionId: res.session_id,
               url: res.verification_url,
               code: res.user_code,
               needsCode: Boolean(res.needs_code),
+              codeSubmitted: prev?.codeSubmitted ?? false,
               state: res.status,
-            });
+            }));
           }
         })
         .catch(() => {
@@ -164,6 +167,7 @@ const HarnessAuthSection: FunctionComponent<HarnessAuthSectionProps> = ({
         url: res.verification_url,
         code: res.user_code,
         needsCode: Boolean(res.needs_code),
+        codeSubmitted: false,
         state: res.status,
       });
     } catch (err) {
@@ -205,7 +209,14 @@ const HarnessAuthSection: FunctionComponent<HarnessAuthSectionProps> = ({
         });
       } else {
         setAuthSession((prev) =>
-          prev ? { ...prev, state: res.status } : null,
+          prev
+            ? {
+                ...prev,
+                state: res.status,
+                needsCode: Boolean(res.needs_code),
+                codeSubmitted: true,
+              }
+            : null,
         );
       }
     } catch (err) {
@@ -512,6 +523,12 @@ const HarnessAuthSection: FunctionComponent<HarnessAuthSectionProps> = ({
                     Complete sign-in
                   </Button>
                 </Group>
+                {authSession.codeSubmitted && (
+                  <Text size="xs" c="dimmed">
+                    Authorization code submitted. Waiting for Claude Code to
+                    finish signing in...
+                  </Text>
+                )}
               </Stack>
             ) : (
               <Text size="sm">

@@ -508,3 +508,54 @@ def test_history_resolves_canonical_media_route_for_multi_instance_movies_and_ep
     assert rows["job-movies"]["media_route"] == "/movies/1890"
     assert rows["job-ep"]["media_route"] == "/series/42"
     assert rows["job-missing"]["media_route"] is None
+
+
+def test_autotranslate_jobs_are_not_retryable_from_activity(client, monkeypatch):
+    from app.database import TableTranslatorConnection, TableTranslatorEngineInstance, TableTranslatorJob
+    from subtitles.tools.translate.runtime.history import HistoryStore
+    from subtitles.tools.translate.runtime.job_actions import JobActionError, can_retry_job, retry_or_handoff_job
+
+    _runtime(monkeypatch, True)
+    engine = client.session.get_bind()
+    TableTranslatorEngineInstance.__table__.create(engine, checkfirst=True)
+    TableTranslatorConnection.__table__.create(engine, checkfirst=True)
+    inst = TableTranslatorEngineInstance(plugin_id="ai_translator", name="AI", enabled=1)
+    client.session.add(inst)
+    client.session.flush()
+    client.session.add(TableTranslatorConnection(instance_id=inst.id, position=0, backend_type="opencode", model="m1", enabled=1))
+    client.session.flush()
+    source_key = "autotranslate:/movies/Movie.mkv:/movies/Movie.en.srt"
+
+    assert can_retry_job("123", "movie", 1, source_key) is False
+
+    job = TableTranslatorJob(
+        source_path=source_key,
+        target="hu",
+        state="failed",
+        queue_job_id=None,
+        engine_instance_id=inst.id,
+    )
+    client.session.add(job)
+    client.session.flush()
+    client.session.commit()
+    HistoryStore(client.session).open_job(
+        str(job.id),
+        media_type="movie",
+        media_id=1890,
+        media_title="Movie",
+        arr_instance_id=1,
+        source_language="en",
+        target_language="hu",
+        engine_instance_id=inst.id,
+    )
+
+    with pytest.raises(JobActionError) as exc_info:
+        retry_or_handoff_job(job.id, session=client.session)
+    assert exc_info.value.status == 409
+
+    resp = client.post(
+        f"/translation/jobs/{job.id}/retry",
+        headers=client.headers,
+        json={"mode": "same"},
+    )
+    assert resp.status_code == 409

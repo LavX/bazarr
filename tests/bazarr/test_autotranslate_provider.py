@@ -567,3 +567,166 @@ def test_serialization_failure_records_publication_failed_and_skips_complete(tmp
     )
     assert result is None
     assert events == [("failed", "ValueError")]
+
+
+def test_scan_external_candidates_includes_configured_subfolder(tmp_path, monkeypatch):
+    from app.config import settings
+    from subtitles.tools.translate import provider_support
+
+    video_dir = tmp_path / "media"
+    video_dir.mkdir()
+    video_path = video_dir / "Movie.2024.mkv"
+    video_path.write_bytes(b"")
+
+    rel_dir = video_dir / "custom_subs"
+    rel_dir.mkdir()
+    rel_sub = rel_dir / "Movie.2024.en.srt"
+    rel_sub.write_text("1\n00:00:01,000 --> 00:00:02,000\nRelative subtitle line.\n", encoding="utf-8")
+
+    monkeypatch.setattr(settings.general, "subfolder", "relative")
+    monkeypatch.setattr(settings.general, "subfolder_custom", "custom_subs")
+    rel_candidates = provider_support._scan_external_candidates(
+        str(video_path),
+        "hu",
+        verify_source_language=False,
+    )
+    assert [c.source_path for c in rel_candidates] == [str(rel_sub)]
+
+    abs_dir = tmp_path / "central_subs"
+    abs_dir.mkdir()
+    abs_sub = abs_dir / "Movie.2024.fr.srt"
+    abs_sub.write_text("1\n00:00:01,000 --> 00:00:02,000\nSous-titre francais.\n", encoding="utf-8")
+
+    monkeypatch.setattr(settings.general, "subfolder", "absolute")
+    monkeypatch.setattr(settings.general, "subfolder_custom", str(abs_dir))
+    abs_candidates = provider_support._scan_external_candidates(
+        str(video_path),
+        "hu",
+        verify_source_language=False,
+    )
+    assert [c.source_path for c in abs_candidates] == [str(abs_sub)]
+
+
+def test_legacy_translation_adapters_dispatch_to_actual_service_methods(tmp_path, monkeypatch):
+    from app.config import settings
+    from subtitles.tools.translate import provider_support
+
+    sub_path = tmp_path / "Movie.2024.en.srt"
+    sub_path.write_text(
+        "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n2\n00:00:03,000 --> 00:00:04,000\nWorld\n",
+        encoding="utf-8",
+    )
+    video_path = tmp_path / "Movie.2024.mkv"
+    video_path.write_bytes(b"")
+    video = Movie(name=str(video_path), title="Movie", year=2024)
+    lines = ["Hello", "World"]
+    calls = []
+
+    class FakeLingarr:
+        def _translate_content(self, lines_list, job_id):
+            calls.append(("lingarr", list(lines_list), job_id))
+            return [{"position": 0, "line": "Szia"}, {"position": 1, "line": "Világ"}]
+
+    class FakeOpenRouter:
+        def _submit_and_poll(self, lines_list, bazarr_job_id=None):
+            calls.append(("openrouter", list(lines_list), bazarr_job_id))
+            return [{"position": 0, "line": "Szia OR"}, {"position": 1, "line": "Világ OR"}]
+
+    class FakeGoogle:
+        def _translate_text(self, text, job_id):
+            calls.append(("google_translate", text, job_id))
+            return f"HU:{text}"
+
+    class FakeGemini:
+        def _get_configured_api_keys(self):
+            return ["k1"]
+
+        def _select_next_api_key(self):
+            return "k1"
+
+        def _get_batch_size(self):
+            return 25
+
+        def _translate_with_gemini(self, source_text=None):
+            calls.append(("gemini", bool(source_text), self.input_file, self.output_file))
+            with open(self.output_file, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "1\n00:00:01,000 --> 00:00:02,000\nSzia Gemini\n\n"
+                    "2\n00:00:03,000 --> 00:00:04,000\nVilág Gemini\n"
+                )
+
+    services = {
+        "lingarr": FakeLingarr(),
+        "openrouter": FakeOpenRouter(),
+        "google_translate": FakeGoogle(),
+        "gemini": FakeGemini(),
+    }
+    monkeypatch.setattr(
+        "subtitles.tools.translate.services.translator_factory.TranslatorFactory.create_translator",
+        lambda translator_type, **_kw: services[translator_type],
+    )
+
+    for backend, expected in (
+        ("lingarr", ["Szia", "Világ"]),
+        ("openrouter", ["Szia OR", "Világ OR"]),
+        ("google_translate", ["HU:Hello", "HU:World"]),
+        ("gemini", ["Szia Gemini", "Világ Gemini"]),
+    ):
+        monkeypatch.setattr(settings.translator, "translator_type", backend)
+        monkeypatch.setattr(settings.translator, "gemini_model", "gemini-2.5-flash")
+        out = provider_support._translate_via_legacy(
+            source_lines=lines,
+            source_lang="en",
+            target_code="hu",
+            target_hi=False,
+            video=video,
+            source_path=str(sub_path),
+        )
+        assert out == (expected, backend, None, None)
+
+    assert ("lingarr", lines, None) in calls
+    assert ("openrouter", lines, None) in calls
+    assert ("google_translate", "Hello", None) in calls
+    assert ("google_translate", "World", None) in calls
+    assert any(item[0] == "gemini" and item[1] is True for item in calls)
+
+    # Runtime legacy callback must invoke the exact same Lingarr signature (job_id=None).
+    runtime_captured = {}
+
+    class FakeDispatcher:
+        def run(self, spec):
+            res = spec.legacy(SimpleNamespace(translator_type="lingarr", name="Lingarr"), SimpleNamespace())
+            runtime_captured["lines"] = res.lines
+            return SimpleNamespace(
+                kind="translated",
+                lines=res.lines,
+                engine_name="Lingarr",
+                complete=None,
+                publication_failed=None,
+            )
+
+    monkeypatch.setattr("subtitles.tools.translate.runtime.dispatch.Dispatcher", FakeDispatcher)
+    candidate = provider_support.LocalSourceCandidate(
+        kind="external",
+        video_path=str(video_path),
+        source_path=str(sub_path),
+        stream_index=None,
+        codec="srt",
+        declared_lang="en",
+        detected_lang="en",
+        effective_lang="en",
+        hi=False,
+        ext_or_codec="srt",
+        display_name="Movie.2024.en.srt",
+    )
+    rt_out = provider_support._translate_via_runtime(
+        candidate=candidate,
+        source_path=str(sub_path),
+        source_lines=lines,
+        source_lang="en",
+        target_code="hu",
+        target_hi=False,
+        video=video,
+    )
+    assert rt_out == (["Szia", "Világ"], "Lingarr", None, None)
+    assert runtime_captured["lines"] == ["Szia", "Világ"]

@@ -465,4 +465,96 @@ describe("CLI AI harness back ends in BackendList", () => {
       ).toBeGreaterThan(beforeFreeCount),
     );
   });
+
+  it("continues polling Claude authentication after code submission returns pending with needs_code", async () => {
+    let pollCalls = 0;
+    server.use(
+      http.post("/api/translation/harness/claude/auth/start", () =>
+        HttpResponse.json({
+          session_id: "claude-sess-delayed",
+          harness: "claude",
+          status: "awaiting_code",
+          verification_url: "https://claude.ai/oauth/authorize?state=delayed",
+          user_code: null,
+          needs_code: true,
+        }),
+      ),
+      http.post(
+        "/api/translation/harness/claude/auth/code/claude-sess-delayed",
+        () =>
+          HttpResponse.json({
+            session_id: "claude-sess-delayed",
+            harness: "claude",
+            status: "pending",
+            verification_url: "https://claude.ai/oauth/authorize?state=delayed",
+            user_code: null,
+            needs_code: true,
+          }),
+      ),
+      http.get(
+        "/api/translation/harness/claude/auth/poll/claude-sess-delayed",
+        () => {
+          pollCalls += 1;
+          statusState = {
+            ...statusState,
+            harnesses: {
+              ...statusState.harnesses,
+              claude: {
+                authenticated: true,
+                method: "claude_oauth",
+              },
+            },
+          };
+          return HttpResponse.json({
+            session_id: "claude-sess-delayed",
+            harness: "claude",
+            status: "complete",
+            verification_url: null,
+            user_code: null,
+            needs_code: true,
+          });
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<BackendList engine={engineFixture} canTest />);
+
+    await user.click(screen.getByRole("button", { name: "Add a back end" }));
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "Claude Code",
+        hidden: true,
+      }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Sign in with Claude" }),
+    );
+    expect(
+      await screen.findByRole("link", { name: "Claude sign-in page" }),
+    ).toBeInTheDocument();
+
+    await user.type(
+      screen.getByLabelText("2. Paste the authorization code from Claude"),
+      "delayed-code#state",
+    );
+    await user.click(screen.getByRole("button", { name: "Complete sign-in" }));
+    expect(
+      await screen.findByText(
+        "Authorization code submitted. Waiting for Claude Code to finish signing in...",
+      ),
+    ).toBeInTheDocument();
+
+    await waitFor(
+      () => {
+        expect(pollCalls).toBeGreaterThanOrEqual(1);
+        expect(
+          screen.getByText(
+            "Claude Code sign-in completed and saved encrypted on Bazarr+.",
+          ),
+        ).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
+  });
 });

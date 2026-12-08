@@ -12,7 +12,7 @@ from .store import TranslatorStore
 
 logger = logging.getLogger(__name__)
 
-_NON_RETRYABLE_PREFIXES = ("editor:", "source:", "source-wanted:", "source-editor:")
+_NON_RETRYABLE_PREFIXES = ("autotranslate:", "editor:", "source:", "source-wanted:", "source-editor:")
 
 
 class JobActionError(ValueError):
