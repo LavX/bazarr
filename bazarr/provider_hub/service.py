@@ -51,6 +51,7 @@ from .migration import (
 )
 from .plugin_manifest import parse_plugin_manifest
 from .state import (
+    OFFICIAL_CATALOG_IS_FORK,
     OFFICIAL_CATALOG_REPO,
     OFFICIAL_CATALOG_SOURCE_ID,
     OFFICIAL_CATALOG_URL,
@@ -726,6 +727,15 @@ def _fetch_official_catalog(
     exactly as raw's bytes are, against the counters this host stored for the channel. ``served`` is told
     where the catalog came from.
     """
+    if OFFICIAL_CATALOG_IS_FORK:
+        # A fork cannot sign with the upstream key, and the signed files it inherited would hide its own
+        # catalog, so the fork's catalog.json is read as it is. Pointing the official source at it is the
+        # operator's choice, made in the host's environment, so it vouches for the plugins list too.
+        payload, head = _fetch_github_catalog(
+            source["url"], override_ref=source.get("dev_ref"), unchanged_commit=unchanged_commit,
+            advertisement_sink=advertisement_sink,
+        )
+        return payload, head, None
     channel = catalog_feed.feed_channel(source.get("dev_ref"))
     host_latched = any(catalog_feed.stored_record(state, name).latched
                        for name in (catalog_feed.CHANNEL_MAIN, catalog_feed.CHANNEL_BETA))
@@ -1670,6 +1680,12 @@ def _normalize_catalog_manifest(manifest: dict[str, Any], source: dict[str, Any]
     manifest_source.setdefault("catalog_url", source.get("url"))
     manifest_source["commit"] = commit
     manifest_source["trusted"] = bool(source.get("trusted", False))
+    if source.get("id") == OFFICIAL_CATALOG_SOURCE_ID:
+        # A fork of the catalog keeps the upstream repository in its manifests (the
+        # catalog SDK requires it), but its commits live in the fork. Bundles are
+        # fetched from, and installed trust is checked against, the repository the
+        # official source reads. With the upstream catalog this changes nothing.
+        manifest_source["repo"] = OFFICIAL_CATALOG_REPO
     normalized["source"] = manifest_source
     return normalized
 
@@ -1693,6 +1709,8 @@ def _hold_unsigned_ref_to_the_latch(state: dict[str, Any], source: dict[str, Any
     where that commit sits, yet it reads the unsigned legacy catalog. On a host that has accepted a signed
     catalog, that would be a way around the signature, so such a ref stays untrusted.
     """
+    if OFFICIAL_CATALOG_IS_FORK:
+        return
     if catalog_feed.feed_channel(source.get("dev_ref")) is not None:
         return
     if any(catalog_feed.stored_record(state, channel).latched
@@ -1768,6 +1786,18 @@ def _persist_transport() -> None:
             "The Provider Hub could not store what it learnt about its catalog origins", exc_info=True)
 
 
+def _entry_matches_official_repo(entry: dict[str, Any]) -> bool:
+    """True unless a stored entry already names a different source repository than ``OFFICIAL_CATALOG_REPO``."""
+    manifest = entry.get("manifest")
+    if not isinstance(manifest, dict):
+        return True
+    manifest_source = manifest.get("source")
+    if not isinstance(manifest_source, dict):
+        return True
+    repo = manifest_source.get("repo")
+    return not isinstance(repo, str) or repo == OFFICIAL_CATALOG_REPO
+
+
 def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict[str, Any]:
     """Refresh catalog sources. When ``source_ids`` is given, only those source ids
     are fetched (e.g. the startup migration refreshes only the official source so an
@@ -1833,7 +1863,8 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                         if not dev_source.is_dev_source(source_key, source):
                             skip_commit = previous_commit
                     elif (not source.get("dev_ref") and source.get("trusted") is True
-                          and (not catalog_feed.signed_feed_enabled() or (
+                          and all(_entry_matches_official_repo(entry) for entry in stored_entries)
+                          and (OFFICIAL_CATALOG_IS_FORK or not catalog_feed.signed_feed_enabled() or (
                               source.get("catalog_signature")
                               and not source.get("signed_feed_retry")
                               and not _revocations_stale(state, (catalog_feed.CHANNEL_MAIN,))
@@ -1887,7 +1918,7 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                     # An official source that has never refreshed falls back to
                     # the catalog bundled in the image; any other failure keeps
                     # what is stored.
-                    seeded = floor.seed_candidate(source, entries) if is_official else None
+                    seeded = floor.seed_candidate(source, entries) if (is_official and not OFFICIAL_CATALOG_IS_FORK) else None
                     if seeded is None:
                         continue
                     catalog, commit = seeded

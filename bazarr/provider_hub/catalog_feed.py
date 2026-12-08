@@ -498,6 +498,10 @@ def supply_refusal(state: Mapping[str, Any], source: Mapping[str, Any], now: dat
     refresh replaces it. A catalog read before any signed one existed, on a channel that has never latched,
     installs as it always did.
     """
+    from . import state as hub_state
+
+    if hub_state.OFFICIAL_CATALOG_IS_FORK:
+        return None
     channel = supply_channel(source)
     if channel is None:
         # A ref that reads no signed channel has no signature, expiry or counter to check, so once any
