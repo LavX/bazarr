@@ -23,6 +23,11 @@ import {
   faTrophy,
   faWandMagicSparkles,
 } from "@fortawesome/free-solid-svg-icons";
+import cortexVideoUrl from "@/assets/media/whats-new-cortex-2.8.0.mp4";
+import cortexPosterUrl from "@/assets/media/whats-new-cortex-2.8.0-poster.webp";
+import { latestWhatsNewVersion } from "@/data/whatsNewVersion";
+
+export { latestWhatsNewVersion };
 
 export interface WhatsNewSlide {
   /** Short headline for the change. */
@@ -36,16 +41,15 @@ export interface WhatsNewSlide {
   image?: string;
   /** Optional FontAwesome icon shown when there is no image. */
   icon?: IconDefinition;
+  /** Optional release video launched inside a full-screen dark cinema overlay. */
+  video?: {
+    src: string;
+    poster: string;
+    playLabel?: string;
+  };
   /** Optional deep-link to the relevant page ("Take me there"). */
   cta?: { label: string; to: string };
 }
-
-/**
- * The release being announced. The maintainer bumps this (and adds an entry below) when
- * cutting a release. Kept as an explicit token so the wizard never has to parse the
- * fork's `version + YYMMDD` runtime string.
- */
-export const latestWhatsNewVersion = "2.8.0";
 
 // v2.6.0 feature slides; v2.6.1 (a patch on the same line) leads with its
 // fix and keeps the whole Clockwork tour behind it.
@@ -101,6 +105,16 @@ const clockworkSlides: WhatsNewSlide[] = [
 
 export const whatsNew: Record<string, WhatsNewSlide[]> = {
   "2.8.0": [
+    {
+      title: "Watch the Bazarr+ 2.8.0 Cortex preview",
+      body: "Take a 44-second tour of embedded subtitle OCR, in-process AI translation, live Plugin Hub updates, standalone libraries and direct playback, or step through the highlights below.",
+      image: cortexPosterUrl,
+      video: {
+        src: cortexVideoUrl,
+        poster: cortexPosterUrl,
+        playLabel: "Play Bazarr+ 2.8.0 Cortex video",
+      },
+    },
     {
       title: "Your video's own subtitles get the full toolbox",
       body: "Extract embedded tracks to SRT, run Sync and cleanup tools, View, Edit, Download or Hide them. PGS and VobSub image tracks can also be converted to SRT locally with manual Tesseract OCR.",
