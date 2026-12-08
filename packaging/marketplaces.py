@@ -150,6 +150,15 @@ def readme(lock, tag, repository, ref, urls, provenance):
     if provenance["packaging_git"]["dirty"]:
         status += (" The package sources had uncommitted changes, so this tree is not publication evidence "
                    "until it is regenerated from a clean commit.")
+    ordered_companions = [name for name in ("translator", "flaresolverr") if name in companions]
+    ordered_companions.extend(sorted(name for name in companions if name not in ordered_companions))
+    pinned_images = "\n".join(
+        [f"- `{lock['app']['image']}:{lock['version']}@{lock['app']['digest']}`"]
+        + [
+            f"- `{companions[name]['image']}:{companions[name]['tag']}@{companions[name]['digest']}`"
+            for name in ordered_companions
+        ]
+    )
     return f"""# Bazarr+ packages
 
 Store files for Bazarr+ {lock['version']} ({tag}), prepared for {urls['repository']} on branch `{ref}`.
@@ -170,9 +179,7 @@ until that store accepts it.
 
 ## Pinned images
 
-- `{lock['app']['image']}:{lock['version']}@{lock['app']['digest']}`
-- `{companions['translator']['image']}:{companions['translator']['tag']}@{companions['translator']['digest']}`
-- `{companions['flaresolverr']['image']}:{companions['flaresolverr']['tag']}@{companions['flaresolverr']['digest']}`
+{pinned_images}
 
 Runtime profile: {lock['runtime_profile']}. Source commit `{provenance['packaging_git']['commit']}` of
 https://github.com/LavX/bazarr. [EXPORT.json](EXPORT.json) records the lock hash and the SHA-256 of every
