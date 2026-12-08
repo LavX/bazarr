@@ -52,6 +52,19 @@ def lock_data(version="2.7.0", digest=BASE_DIGEST):
     }
 
 
+def cortex_lock_data(version="2.8.0", digest=NEXT_DIGEST):
+    return {
+        "schema": 1,
+        "version": version,
+        "app": {"image": "ghcr.io/lavx/bazarr", "digest": digest},
+        "companions": {
+            "flaresolverr": {"image": "ghcr.io/flaresolverr/flaresolverr", "tag": "v3.5.2", "digest": "sha256:" + "f" * 64},
+        },
+        "runtime_profile": "cortex-inprocess",
+        "platform_revisions": {"stack": "2.0.0", "casaos": "2.0.0", "runtipi": 4, "truenas": "1.1.0", "unraid": "1.0.0"},
+    }
+
+
 def checked_in_lock_versions():
     """The lock versions checked into the real packaging tree, sorted ascending.
 
@@ -189,11 +202,54 @@ class ReleaseCommandTests(unittest.TestCase):
         self.assertIn("v2.1.1@sha256:" + "e" * 64, (self.output / "rendered/stack/compose.yaml").read_text())
         self.assertTrue((self.output / "rendered/truenas/ix-dev/community/bazarr-plus/templates/library/base_v2_3_14/validations.py").is_file())
 
-    def test_refuses_unsupported_tags_and_path_traversal(self):
-        for tag in ("v2.8.0", "v2.7.1-rc1", "v2.7.00"):
+    def test_renders_cortex_inprocess_without_translator_sidecar(self):
+        self.data = cortex_lock_data("2.8.0", NEXT_DIGEST)
+        result = self.run_command(tag="v2.8.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pinned = "ghcr.io/lavx/bazarr:2.8.0@" + NEXT_DIGEST
+        flaresolverr = "ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:" + "f" * 64
+        for relative in ("stack/compose.yaml", "casaos/Apps/BazarrPlusStack/docker-compose.yml"):
+            text = (self.output / "rendered" / relative).read_text()
+            parsed = yaml.safe_load(text)
+            self.assertEqual(set(parsed["services"]), {"bazarr", "flaresolverr"}, relative)
+            self.assertEqual(parsed["services"]["bazarr"]["image"], pinned, relative)
+            self.assertEqual(parsed["services"]["bazarr"]["environment"]["FLARESOLVERR_URL"],
+                             "http://flaresolverr:8191/v1", relative)
+            self.assertEqual(parsed["services"]["flaresolverr"]["image"], flaresolverr, relative)
+            self.assertEqual(set(parsed["volumes"]), {"bazarr-config"}, relative)
+            self.assertEqual(parsed["x-casaos"]["version"], "2.8.0", relative)
+            self.assertNotIn("subtitle-translator", text, relative)
+            self.assertNotIn("translator-data", text, relative)
+        self.assertIn(pinned, (self.output / "rendered/casaos/Apps/BazarrPlus/docker-compose.yml").read_text())
+        self.assertIn(pinned, (self.output / "rendered/runtipi/bazarr-plus/docker-compose.yml").read_text())
+        runtipi_cfg = json.loads((self.output / "rendered/runtipi/bazarr-plus/config.json").read_text())
+        self.assertEqual((runtipi_cfg["version"], runtipi_cfg["tipi_version"]), ("2.8.0", 4))
+        self.assertIn("app_version: 2.8.0",
+                      (self.output / "rendered/truenas/ix-dev/community/bazarr-plus/app.yaml").read_text())
+        self.assertIn("tag: 2.8.0@" + NEXT_DIGEST,
+                      (self.output / "rendered/truenas/ix-dev/community/bazarr-plus/ix_values.yaml").read_text())
+        self.assertIn(f"<Repository>{pinned}</Repository>",
+                      (self.output / "rendered/unraid/templates/bazarr-plus.xml").read_text())
+        self.assertIn("Translation runs in-process inside Bazarr+",
+                      (self.output / "rendered/stack/RELEASE.md").read_text())
+
+    def test_refuses_mismatched_profiles_and_unsupported_tags_and_path_traversal(self):
+        for tag in ("v2.9.0", "v2.7.1-rc1", "v2.7.00"):
             result = self.run_command(tag=tag)
             self.assertNotEqual(result.returncode, 0, tag)
             self.assertFalse(self.output.exists())
+        # v2.8.0 refuses atlas-sidecar, and v2.8.0 cortex-inprocess refuses a translator companion.
+        self.data = lock_data("2.8.0", NEXT_DIGEST)
+        self.assertNotEqual(self.run_command(tag="v2.8.0").returncode, 0)
+        self.assertFalse(self.output.exists())
+        self.data = cortex_lock_data("2.8.0", NEXT_DIGEST)
+        self.data["companions"]["translator"] = lock_data()["companions"]["translator"]
+        self.assertNotEqual(self.run_command(tag="v2.8.0").returncode, 0)
+        self.assertFalse(self.output.exists())
+        self.data = cortex_lock_data("2.7.0", BASE_DIGEST)
+        self.assertNotEqual(self.run_command(tag="v2.7.0").returncode, 0)
+        self.assertFalse(self.output.exists())
+        self.data = lock_data()
         self.output = self.root / "middle" / ".." / "output"
         result = self.run_command()
         self.assertNotEqual(result.returncode, 0)
@@ -315,7 +371,8 @@ class LockSelectionTests(unittest.TestCase):
         cases = {
             "invalid digest": ("2.7.1.json", broken),
             "version differs from file name": ("2.7.2.json", lock_data("2.7.1", NEXT_DIGEST)),
-            "unsupported release line": ("2.8.0.json", lock_data("2.8.0", NEXT_DIGEST)),
+            "mismatched profile for 2.8": ("2.8.0.json", lock_data("2.8.0", NEXT_DIGEST)),
+            "unsupported release line": ("2.9.0.json", lock_data("2.9.0", NEXT_DIGEST)),
             "unrecognized lock name": ("next.json", lock_data("2.7.1", NEXT_DIGEST)),
             "stray file": ("2.7.1.yaml", lock_data("2.7.1", NEXT_DIGEST)),
         }
@@ -449,7 +506,8 @@ class LockResolutionTests(unittest.TestCase):
     def test_a_first_release_of_a_line_needs_a_hand_reviewed_lock(self):
         cases = {
             "no base in the line": ([], "v2.7.1", "2.7"),
-            "new major.minor line": (["2.7.0.json"], "v2.8.0", "2.8"),
+            "missing 2.8.0 base for patch": (["2.7.0.json"], "v2.8.1", "2.8"),
+            "unsupported major.minor line": (["2.7.0.json"], "v2.9.0", "2.9"),
         }
         for case, (kept, tag, line) in cases.items():
             with self.subTest(case):
@@ -462,6 +520,31 @@ class LockResolutionTests(unittest.TestCase):
                     with self.assertRaisesRegex(release.ReleaseError, f"in the {line} line.*hand-reviewed lock"):
                         release.resolve_lock(tag)
                 self.assertEqual(sorted(path.name for path in self.releases.iterdir()), kept)
+
+    def test_resolves_v280_from_reviewed_cortex_baseline_and_v281_from_v280(self):
+        shutil.copyfile(PACKAGE_ROOT / "releases" / "2.7.2.json", self.releases / "2.7.2.json")
+        self.stub_resolution(self.registry_responses())
+        resolved_280 = release.resolve_lock("v2.8.0")
+        self.assertEqual(resolved_280, self.releases / "2.8.0.json")
+        lock_280 = json.loads(resolved_280.read_text())
+        self.assertEqual(lock_280["version"], "2.8.0")
+        self.assertEqual(lock_280["runtime_profile"], "cortex-inprocess")
+        self.assertEqual(list(lock_280["companions"]), ["flaresolverr"])
+        self.assertEqual(lock_280["app"]["digest"], NEXT_DIGEST)
+        self.assertEqual(lock_280["platform_revisions"], {
+            "casaos": "2.0.0", "runtipi": 4, "stack": "2.0.0", "truenas": "1.1.0", "unraid": "1.0.0",
+        })
+        # v2.8.1 resolves against 2.8.0.json and bumps only runtipi and truenas.
+        patch_digest = "sha256:" + "b" * 64
+        self.stub_resolution(self.registry_responses(digest=patch_digest))
+        resolved_281 = release.resolve_lock("v2.8.1")
+        lock_281 = json.loads(resolved_281.read_text())
+        self.assertEqual(lock_281["version"], "2.8.1")
+        self.assertEqual(lock_281["runtime_profile"], "cortex-inprocess")
+        self.assertEqual(lock_281["companions"], lock_280["companions"])
+        self.assertEqual(lock_281["platform_revisions"], {
+            "casaos": "2.0.0", "runtipi": 5, "stack": "2.0.0", "truenas": "1.1.1", "unraid": "1.0.0",
+        })
 
     def test_resolution_uses_the_closest_previous_lock_in_the_line(self):
         closer = lock_data("2.7.1", NEXT_DIGEST)
@@ -1051,13 +1134,15 @@ class WorkflowRunLaneTests(unittest.TestCase):
         self.assertIn("truenas: 1.0.0", body)
 
     def test_an_open_lower_patch_proposal_refuses_before_the_push(self):
+        major, minor, patch = (int(part) for part in self.NEXT_RELEASE.split("."))
+        lower = f"{major}.{minor}.{patch - 1}"
         downloaded = json.dumps(lock_data(self.NEXT_RELEASE, NEXT_DIGEST)).encode()
         gh_log, environment = self.proposal_environment(self.NEXT_RELEASE, downloaded,
-                                                        open_heads=["packaging/lock-v2.7.1"])
+                                                        open_heads=[f"packaging/lock-v{lower}"])
         head = git(self.repository, "rev-parse", "HEAD")
         result = self.run_step(self.proposal, **environment)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Merge the v2.7.1 release lock first, then Re-run all jobs",
+        self.assertIn(f"Merge the v{lower} release lock first, then Re-run all jobs",
                       result.stdout + result.stderr)
         self.assertEqual(git(self.repository, "rev-parse", "HEAD"), head)
         self.assertEqual(git(self.repository, "branch", "--list", "packaging/lock-v*"), "")
@@ -1067,13 +1152,15 @@ class WorkflowRunLaneTests(unittest.TestCase):
                          ["pr list --state open --base development --limit 200 --json headRefName --jq .[].headRefName"])
 
     def test_an_open_lower_patch_proposal_beyond_the_first_page_still_refuses(self):
-        heads = [f"unrelated/pr-{index}" for index in range(30)] + ["packaging/lock-v2.7.1"]
+        major, minor, patch = (int(part) for part in self.NEXT_RELEASE.split("."))
+        lower = f"{major}.{minor}.{patch - 1}"
+        heads = [f"unrelated/pr-{index}" for index in range(30)] + [f"packaging/lock-v{lower}"]
         downloaded = json.dumps(lock_data(self.NEXT_RELEASE, NEXT_DIGEST)).encode()
         gh_log, environment = self.proposal_environment(self.NEXT_RELEASE, downloaded, open_heads=heads)
         head = git(self.repository, "rev-parse", "HEAD")
         result = self.run_step(self.proposal, **environment)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Merge the v2.7.1 release lock first, then Re-run all jobs",
+        self.assertIn(f"Merge the v{lower} release lock first, then Re-run all jobs",
                       result.stdout + result.stderr)
         self.assertEqual(git(self.repository, "rev-parse", "HEAD"), head)
         self.assertEqual(git(self.repository, "branch", "--list", "packaging/lock-v*"), "")
@@ -1097,14 +1184,16 @@ class WorkflowRunLaneTests(unittest.TestCase):
                          ["pr list --state open --base development --limit 200 --json headRefName --jq .[].headRefName"])
 
     def test_a_malformed_head_with_a_wildcard_separator_does_not_refuse(self):
+        major, minor, patch = (int(part) for part in self.NEXT_RELEASE.split("."))
+        lower = f"{major}.{minor}.{patch - 1}"
         downloaded = json.dumps(lock_data(self.NEXT_RELEASE, NEXT_DIGEST)).encode()
         gh_log, environment = self.proposal_environment(self.NEXT_RELEASE, downloaded,
-                                                        open_heads=["packaging/lock-v2x7.1"])
+                                                        open_heads=[f"packaging/lock-v{major}x{minor}.{patch - 1}"])
         result = self.run_step(self.proposal, **environment)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"refs/heads/packaging/lock-v{self.NEXT_RELEASE}", git(self.repository, "ls-remote", "--heads", "origin"))
         self.assertTrue(any("pr create --base development" in call for call in gh_log.read_text().splitlines()))
-        self.assertNotIn("v2.7.1", result.stdout + result.stderr)
+        self.assertNotIn(f"v{lower}", result.stdout + result.stderr)
 
     def test_a_merged_lower_lock_after_resolution_refuses_before_the_push(self):
         merged, recorded = self.lower_lock_versions()[:2]
@@ -1214,10 +1303,11 @@ class WorkflowRunLaneTests(unittest.TestCase):
     def test_open_proposals_outside_the_lower_patches_still_push(self):
         major, minor, patch = (int(part) for part in self.NEXT_RELEASE.split("."))
         higher = f"packaging/lock-v{major}.{minor}.{patch + 1}"
+        other_line = f"packaging/lock-v{major}.{minor + 1}.0"
         stub = ('#!/bin/sh\n'
                 'printf "%s\\n" "$*" >> "$GH_LOG"\n'
                 'case " $* " in\n'
-                f'  *" headRefName "*) printf "%s\\n" "packaging/lock-v2.8.0" "{higher}" '
+                f'  *" headRefName "*) printf "%s\\n" "{other_line}" "{higher}" '
                 f'"packaging/lock-v{self.NEXT_RELEASE}" ;;\n'
                 'esac\n'
                 'exit 0\n')
@@ -1227,6 +1317,58 @@ class WorkflowRunLaneTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"refs/heads/packaging/lock-v{self.NEXT_RELEASE}", git(self.repository, "ls-remote", "--heads", "origin"))
         self.assertTrue(any("pr create --base development" in call for call in gh_log.read_text().splitlines()))
+
+    def test_v280_resolution_and_proposal_with_absent_base_and_single_companion(self):
+        # Ensure the fixture represents a repository before any 2.8.x lock is checked in.
+        removed = list((self.repository / "packaging/releases").glob("2.8.*.json"))
+        if removed:
+            for path in removed:
+                path.unlink()
+            git(self.repository, "add", "-A")
+            git(self.repository, "commit", "-q", "-m", "drop 2.8 locks for initial-line test")
+        self.development_origin()
+        lock_bytes = release.canonical_json(cortex_lock_data("2.8.0", NEXT_DIGEST))
+        tools = self.root / "resolve-v280-bin"
+        tools.mkdir()
+        python3 = tools / "python3"
+        python3.write_text(
+            '#!/bin/sh\n'
+            'case " $* " in\n'
+            '  *" --resolve-lock "*)\n'
+            f'    cp {shlex.quote(str(self.root / "stub-2.8.0.json"))} "packaging/releases/2.8.0.json"\n'
+            '    ;;\n'
+            '  *)\n'
+            f'    exec {shlex.quote(sys.executable)} "$@"\n'
+            '    ;;\n'
+            'esac\n')
+        python3.chmod(0o755)
+        (self.root / "stub-2.8.0.json").write_bytes(lock_bytes)
+        runner = self.root / "runner-v280"
+        runner.mkdir()
+        result = self.run_step(self.steps["Resolve release lock"]["run"],
+                               PATH=f"{tools}{os.pathsep}{os.environ['PATH']}",
+                               RUNNER_TEMP=str(runner), RELEASE_TAG="v2.8.0", GITHUB_OUTPUT=str(self.outputs))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        recorded = dict(line.split("=", 1) for line in self.outputs.read_text().splitlines())
+        self.assertEqual(recorded, {
+            "resolved": "true",
+            "base": "none",
+            "base_sha256": "",
+            "version": "2.8.0",
+            "sha256": hashlib.sha256(lock_bytes).hexdigest(),
+        })
+        (self.repository / "packaging/releases/2.8.0.json").unlink()
+        gh_log, environment = self.proposal_environment(
+            "2.8.0", lock_bytes, resolved="true",
+            lock_base=recorded["base"], lock_base_sha256=recorded["base_sha256"])
+        result = self.run_step(self.proposal, **environment)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("refs/heads/packaging/lock-v2.8.0", git(self.repository, "ls-remote", "--heads", "origin"))
+        self.assertTrue(any("pr create --base development" in call for call in gh_log.read_text().splitlines()))
+        body = (self.repository / "proposal-body.md").read_text()
+        self.assertIn(NEXT_DIGEST, body)
+        self.assertIn("ghcr.io/flaresolverr/flaresolverr:v3.5.2@", body)
+        self.assertNotIn("ai-subtitle-translator", body)
 
     def test_matching_development_lock_bytes_leave_nothing_to_propose(self):
         reviewed = (json.dumps(lock_data("2.7.1", NEXT_DIGEST), indent=2) + "\n").encode()

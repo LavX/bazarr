@@ -29,6 +29,31 @@ IMAGE_REPOSITORIES = {
     "translator": "ghcr.io/lavx/ai-subtitle-translator",
     "flaresolverr": "ghcr.io/flaresolverr/flaresolverr",
 }
+DEFAULT_FLARESOLVERR_COMPANION = {
+    "image": IMAGE_REPOSITORIES["flaresolverr"],
+    "tag": "v3.5.2",
+    "digest": "sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767",
+}
+LINE_PROFILES = {
+    (2, 7): {
+        "runtime_profile": "atlas-sidecar",
+        "companions": ("translator", "flaresolverr"),
+    },
+    (2, 8): {
+        "runtime_profile": "cortex-inprocess",
+        "companions": ("flaresolverr",),
+        "initial_companions": {
+            "flaresolverr": DEFAULT_FLARESOLVERR_COMPANION,
+        },
+        "initial_revisions": {
+            "casaos": "2.0.0",
+            "runtipi": 4,
+            "stack": "2.0.0",
+            "truenas": "1.1.0",
+            "unraid": "1.0.0",
+        },
+    },
+}
 PLATFORMS = ("stack", "casaos", "runtipi", "truenas", "unraid")
 SHARED_ASSETS = ("LICENSE", "NOTICES.md")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -73,21 +98,25 @@ def require_keys(obj, keys, context):
 
 def validate_lock(lock, tag):
     match = VERSION.fullmatch(tag)
-    if not match or match.group(1) != "2" or match.group(2) != "7":
-        raise ReleaseError("Only stable v2.7.x tags are supported by the Atlas sidecar packages")
+    if not match:
+        raise ReleaseError("Only stable v2.7.x and v2.8.x tags are supported by the platform packages")
+    line = (int(match.group(1)), int(match.group(2)))
+    profile = LINE_PROFILES.get(line)
+    if profile is None:
+        raise ReleaseError("Only stable v2.7.x and v2.8.x tags are supported by the platform packages")
     require_keys(lock, ("schema", "version", "app", "companions", "runtime_profile", "platform_revisions"), "lock")
     if type(lock["schema"]) is not int or lock["schema"] != 1 or lock["version"] != tag[1:]:
         raise ReleaseError("Lock schema or app version does not match the tag")
-    if lock["runtime_profile"] != "atlas-sidecar":
-        raise ReleaseError("Only the atlas-sidecar runtime profile is supported for v2.7.x")
+    expected_profile = profile["runtime_profile"]
+    if lock["runtime_profile"] != expected_profile:
+        raise ReleaseError(f"Only the {expected_profile} runtime profile is supported for v{line[0]}.{line[1]}.x")
     require_keys(lock["app"], ("image", "digest"), "app")
-    require_keys(lock["companions"], ("translator", "flaresolverr"), "companions")
+    require_keys(lock["companions"], profile["companions"], "companions")
     require_keys(lock["platform_revisions"], PLATFORMS, "platform revisions")
     if lock["app"]["image"] != IMAGE_REPOSITORIES["app"] or not isinstance(lock["app"]["digest"], str) or not DIGEST.fullmatch(lock["app"]["digest"]):
         raise ReleaseError("Invalid app image or digest")
-    for name, image in IMAGE_REPOSITORIES.items():
-        if name == "app":
-            continue
+    for name in profile["companions"]:
+        image = IMAGE_REPOSITORIES[name]
         entry = lock["companions"][name]
         require_keys(entry, ("image", "tag", "digest"), name)
         if entry["image"] != image or not isinstance(entry["tag"], str) or not re.fullmatch(r"v\d+\.\d+\.\d+", entry["tag"]):
@@ -152,7 +181,103 @@ def source_path(platform, relative):
     return PACKAGING / platform / relative
 
 
+def render_cortex_stack(variant, app_image, flaresolverr_image, version):
+    """Render the combined Compose stack for Cortex (in-process translation + FlareSolverr)."""
+    if variant == "stack":
+        port = '"${BAZARR_BIND_IP:-0.0.0.0}:${BAZARR_PORT:-6767}:6767"'
+        puid = "${PUID:-1000}"
+        pgid = "${PGID:-1000}"
+        tz = "${TZ:-UTC}"
+    elif variant == "casaos":
+        port = '"0.0.0.0:6767:6767"'
+        puid = '"1000"'
+        pgid = '"1000"'
+        tz = "UTC"
+    else:
+        raise ReleaseError(f"Unknown Cortex stack variant: {variant}")
+    return f"""name: bazarr-plus-stack
+
+services:
+  bazarr:
+    image: {app_image}
+    restart: unless-stopped
+    depends_on:
+      flaresolverr:
+        condition: service_healthy
+    ports:
+      - {port}
+    environment:
+      PUID: {puid}
+      PGID: {pgid}
+      TZ: {tz}
+      FLARESOLVERR_URL: http://flaresolverr:8191/v1
+    volumes:
+      - bazarr-config:/config
+      # Add movie, TV and sports bind mounts here when connecting your library.
+    read_only: true
+    tmpfs: [/tmp:size=512m]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+
+  flaresolverr:
+    image: {flaresolverr_image}
+    restart: unless-stopped
+    environment:
+      LOG_LEVEL: info
+      LOG_HTML: "false"
+      TZ: {tz}
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:8191/health]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+volumes:
+  bazarr-config:
+
+x-casaos:
+  id: com.lavx.bazarr-plus-stack
+  main: bazarr
+  index: /
+  port_map: "6767"
+  scheme: http
+  icon: https://lavx.github.io/bazarr/screenshots/logo128.png
+  title:
+    en_US: Bazarr+ Stack
+  tagline:
+    en_US: Bazarr+ with built-in AI translation and FlareSolverr in one install.
+  description:
+    en_US: >-
+      A prewired subtitle stack for movies, TV and sports. AI translation runs
+      in-process inside Bazarr+ with no separate translator sidecar, and
+      FlareSolverr is wired automatically via FLARESOLVERR_URL. Finish setup in
+      Bazarr+ and configure your preferred translation engine under Translation.
+  author: LavX
+  developer: Bazarr+
+  category: Media
+  architectures: [amd64, arm64]
+  version: "{version}"
+  website: https://lavx.github.io/bazarr/
+  repo: https://github.com/LavX/bazarr
+  support: https://github.com/LavX/bazarr/issues
+"""
+
+
 def render(out, files, lock):
+    profile = lock["runtime_profile"]
+    if profile == "atlas-sidecar":
+        profile_summary = "The translator and FlareSolverr pins are recorded in the reviewed release lock."
+    elif profile == "cortex-inprocess":
+        profile_summary = (
+            "Translation runs in-process inside Bazarr+; the FlareSolverr companion pin "
+            "is recorded in the reviewed release lock."
+        )
+    else:
+        raise ReleaseError(f"Unsupported runtime profile: {profile}")
     for platform, paths in files.items():
         for relative in paths:
             source = PACKAGING / platform / relative
@@ -165,8 +290,7 @@ def render(out, files, lock):
         (out / "rendered" / platform / "RELEASE.md").write_text(
             f"# Bazarr+ {lock['version']} package for {platform}\n\n"
             f"Platform package revision: {lock['platform_revisions'][platform]}\n\n"
-            f"Runtime profile: {lock['runtime_profile']}. The translator and FlareSolverr pins "
-            "are recorded in the reviewed release lock. Historical validation notes remain "
+            f"Runtime profile: {profile}. {profile_summary} Historical validation notes remain "
             "with the source packages and do not certify this rendered release.\n"
         )
     version = lock["version"]
@@ -174,16 +298,26 @@ def render(out, files, lock):
     old_app = f"{IMAGE_REPOSITORIES['app']}:{SOURCE_VERSION}"
     old_pinned = f"{old_app}@{SOURCE_APP_DIGEST}"
     new_pinned = f"{app}@{lock['app']['digest']}"
-    translator = lock["companions"]["translator"]
     flaresolverr = lock["companions"]["flaresolverr"]
-    old_translator = "ghcr.io/lavx/ai-subtitle-translator:v2.1.1@sha256:e22abba9625b96df6727354f10933da312a084ffeae68f0eb1f9a82492f5e48d"
-    old_flaresolverr = "ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767"
-    for relative in ("stack/compose.yaml", "casaos/Apps/BazarrPlusStack/docker-compose.yml"):
-        path = out / "rendered" / relative
-        exact_replace(path, old_pinned, new_pinned, 2)
-        exact_replace(path, old_translator, f"{translator['image']}:{translator['tag']}@{translator['digest']}")
-        exact_replace(path, old_flaresolverr, f"{flaresolverr['image']}:{flaresolverr['tag']}@{flaresolverr['digest']}")
-        exact_replace(path, f'version: "{SOURCE_VERSION}"', f'version: "{version}"')
+    flaresolverr_pinned = f"{flaresolverr['image']}:{flaresolverr['tag']}@{flaresolverr['digest']}"
+    if profile == "atlas-sidecar":
+        translator = lock["companions"]["translator"]
+        old_translator = "ghcr.io/lavx/ai-subtitle-translator:v2.1.1@sha256:e22abba9625b96df6727354f10933da312a084ffeae68f0eb1f9a82492f5e48d"
+        old_flaresolverr = "ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767"
+        for relative in ("stack/compose.yaml", "casaos/Apps/BazarrPlusStack/docker-compose.yml"):
+            path = out / "rendered" / relative
+            exact_replace(path, old_pinned, new_pinned, 2)
+            exact_replace(path, old_translator, f"{translator['image']}:{translator['tag']}@{translator['digest']}")
+            exact_replace(path, old_flaresolverr, flaresolverr_pinned)
+            exact_replace(path, f'version: "{SOURCE_VERSION}"', f'version: "{version}"')
+    elif profile == "cortex-inprocess":
+        for variant, relative in (("stack", "stack/compose.yaml"),
+                                  ("casaos", "casaos/Apps/BazarrPlusStack/docker-compose.yml")):
+            (out / "rendered" / relative).write_text(
+                render_cortex_stack(variant, new_pinned, flaresolverr_pinned, version)
+            )
+    else:
+        raise ReleaseError(f"Unsupported runtime profile: {profile}")
     for relative in ("casaos/Apps/BazarrPlus/docker-compose.yml", "runtipi/bazarr-plus/docker-compose.yml"):
         exact_replace(out / "rendered" / relative, old_app, new_pinned)
     exact_replace(out / "rendered/casaos/Apps/BazarrPlus/docker-compose.yml", f'version: "{SOURCE_VERSION}"', f'version: "{version}"')
@@ -416,6 +550,21 @@ def bumped_revisions(base):
     return revisions
 
 
+def highest_runtipi_revision(releases, below_version):
+    """Return the highest Runtipi revision among valid locks below below_version, or 0."""
+    highest = 0
+    for path in releases.iterdir():
+        match = LOCK_NAME.fullmatch(path.name)
+        if not match:
+            continue
+        candidate = tuple(int(match.group(index)) for index in (1, 2, 3))
+        if candidate >= below_version:
+            continue
+        existing = read_lock(path, "v" + path.name.removesuffix(".json"))
+        highest = max(highest, existing["platform_revisions"]["runtipi"])
+    return highest
+
+
 def resolve_lock(tag, releases_dir=None):
     """Resolve the release lock for a tag after its image build published the app image.
 
@@ -424,9 +573,11 @@ def resolve_lock(tag, releases_dir=None):
     A newly resolved lock is always written into the local checkout, whose bytes the lane
     then prepares and proposes; a lock already present there refuses before any registry work.
     """
-    if not VERSION.fullmatch(tag):
+    match = VERSION.fullmatch(tag)
+    if not match:
         raise ReleaseError(f"Expected a final stable tag such as v2.7.0, got {tag}")
     version = tag[1:]
+    parsed = tuple(int(match.group(index)) for index in (1, 2, 3))
     releases = releases_dir if releases_dir is not None else PACKAGING / "releases"
     lock_path = releases / f"{version}.json"
     if lock_path.is_symlink() or lock_path.exists():
@@ -434,15 +585,27 @@ def resolve_lock(tag, releases_dir=None):
     written = PACKAGING / "releases" / f"{version}.json"
     if written.is_symlink() or written.exists():
         raise ReleaseError(f"Release lock already exists in the local checkout: {written}")
-    base_path = previous_lock_path(tag, releases)
-    base = read_lock(base_path, "v" + base_path.name.removesuffix(".json"))
+    base_path = lock_base_path(tag, releases)
+    if base_path is not None:
+        base = read_lock(base_path, "v" + base_path.name.removesuffix(".json"))
+        companions = base["companions"]
+        runtime_profile = base["runtime_profile"]
+        revisions = bumped_revisions(base)
+    else:
+        profile = LINE_PROFILES.get(parsed[:2])
+        if profile is None or "initial_companions" not in profile or parsed[2] != 0:
+            previous_lock_path(tag, releases)
+        companions = {name: dict(entry) for name, entry in profile["initial_companions"].items()}
+        runtime_profile = profile["runtime_profile"]
+        revisions = dict(profile["initial_revisions"])
+        revisions["runtipi"] = max(revisions["runtipi"], highest_runtipi_revision(releases, parsed) + 1)
     lock = {
         "schema": 1,
         "version": version,
         "app": {"image": IMAGE_REPOSITORIES["app"], "digest": resolve_app_digest(tag)},
-        "companions": base["companions"],
-        "runtime_profile": base["runtime_profile"],
-        "platform_revisions": bumped_revisions(base),
+        "companions": companions,
+        "runtime_profile": runtime_profile,
+        "platform_revisions": revisions,
     }
     validate_lock(lock, tag)
     data = canonical_json(lock)

@@ -19,7 +19,7 @@ import yaml
 
 import marketplaces
 import release
-from test_release import BASE_DIGEST, lock_data, package_repository
+from test_release import BASE_DIGEST, NEXT_DIGEST, cortex_lock_data, lock_data, package_repository
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
@@ -56,10 +56,10 @@ class ExportCase(unittest.TestCase):
         self.lock = self.root / "lock.json"
         self.data = lock_data()
 
-    def export(self, output, repository="LavX/bazarr-packages", ref="main", command=COMMAND, data=None):
+    def export(self, output, repository="LavX/bazarr-packages", ref="main", command=COMMAND, data=None, tag="v2.7.0"):
         self.lock.write_text(json.dumps(data or self.data))
         return subprocess.run(
-            [sys.executable, str(command), "--tag", "v2.7.0", "--lock", str(self.lock), f"--repository={repository}",
+            [sys.executable, str(command), "--tag", tag, "--lock", str(self.lock), f"--repository={repository}",
              f"--ref={ref}", "--output", str(output)],
             capture_output=True, text=True, check=False,
         )
@@ -222,6 +222,25 @@ class StoreLayoutTests(ExportCase):
         self.assertEqual(calls, ["v2.7.0"])
         self.assertIs(json.loads((self.root / "live/EXPORT.json").read_text())["live_verified"], True)
         self.assertNotIn("offline", (self.root / "live/README.md").read_text().lower())
+
+    def test_cortex_inprocess_export_omits_translator_sidecar_and_verifies_cleanly(self):
+        data = cortex_lock_data("2.8.0", NEXT_DIGEST)
+        store = self.exported("cortex-store", data=data, tag="v2.8.0")
+        record = json.loads((store / "EXPORT.json").read_text())
+        self.assertEqual(record["runtime_profile"], "cortex-inprocess")
+        self.assertEqual(set(record["images"]), {"app", "flaresolverr"})
+        readme = (store / "README.md").read_text()
+        self.assertIn(f"ghcr.io/lavx/bazarr:2.8.0@{NEXT_DIGEST}", readme)
+        self.assertIn(FLARESOLVERR_IMAGE, readme)
+        self.assertNotIn("ai-subtitle-translator", readme)
+        for relative in ("stacks/bazarr-plus/compose.yaml", "Apps/BazarrPlusStack/docker-compose.yml"):
+            compose = yaml.safe_load((store / relative).read_text())
+            self.assertEqual(set(compose["services"]), {"bazarr", "flaresolverr"}, relative)
+            self.assertEqual(compose["x-bazarr-plus-package"]["version"], "2.8.0", relative)
+            self.assertEqual(compose["x-bazarr-plus-package"]["revision"], "2.0.0", relative)
+        verify = subprocess.run([sys.executable, ".github/scripts/verify_export.py"], cwd=store,
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(verify.returncode, 0, verify.stderr)
 
     def test_destination_scaffold_is_exported_verbatim_and_hashed(self):
         store = self.exported()
