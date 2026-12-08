@@ -1,7 +1,10 @@
+import { FunctionComponent } from "react";
+import { fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { WhatsNewView } from "@/components/modals/WhatsNewModal";
+import { WhatsNewModal, WhatsNewView } from "@/components/modals/WhatsNewModal";
 import type { WhatsNewSlide } from "@/data/whatsNew";
+import { useModals } from "@/modules/modals";
 import { customRender, screen, waitFor } from "@/tests";
 
 const SLIDES: WhatsNewSlide[] = [
@@ -12,6 +15,36 @@ const SLIDES: WhatsNewSlide[] = [
     cta: { label: "Open Settings", to: "/settings/general" },
   },
 ];
+
+const VIDEO_SLIDES: WhatsNewSlide[] = [
+  {
+    title: "Watch the Bazarr+ 2.8.0 Cortex preview",
+    body: "Play the release video or step through the slides.",
+    image: "/poster.webp",
+    video: {
+      src: "/release.mp4",
+      poster: "/poster.webp",
+      playLabel: "Play release film",
+    },
+  },
+  ...SLIDES,
+];
+
+const ModalOpener: FunctionComponent<{ slides: WhatsNewSlide[] }> = ({
+  slides,
+}) => {
+  const modals = useModals();
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        modals.openContextModal(WhatsNewModal, { version: "2.8.0", slides })
+      }
+    >
+      Open modal
+    </button>
+  );
+};
 
 describe("WhatsNewView wizard", () => {
   it("starts on the first slide with Back disabled", () => {
@@ -89,59 +122,104 @@ describe("WhatsNewView wizard", () => {
       .spyOn(HTMLMediaElement.prototype, "pause")
       .mockImplementation(() => undefined);
 
-    const videoSlides: WhatsNewSlide[] = [
-      {
-        title: "Watch the Bazarr+ 2.8.0 Cortex preview",
-        body: "Play the release video or step through the slides.",
-        image: "/poster.webp",
-        video: {
-          src: "/release.mp4",
-          poster: "/poster.webp",
-          playLabel: "Play release film",
-        },
-      },
-      ...SLIDES,
-    ];
+    try {
+      customRender(<WhatsNewView version="2.8.0" slides={VIDEO_SLIDES} />);
 
-    customRender(<WhatsNewView version="2.8.0" slides={videoSlides} />);
+      expect(
+        screen.queryByTestId("whats-new-video-theater"),
+      ).not.toBeInTheDocument();
 
-    expect(
-      screen.queryByTestId("whats-new-video-theater"),
-    ).not.toBeInTheDocument();
+      await user.click(
+        screen.getByRole("button", { name: "Play release film" }),
+      );
 
-    await user.click(screen.getByRole("button", { name: "Play release film" }));
+      const theater = screen.getByTestId("whats-new-video-theater");
+      expect(theater).toBeInTheDocument();
 
-    expect(screen.getByTestId("whats-new-video-theater")).toBeInTheDocument();
+      const video = screen.getByTestId(
+        "whats-new-video-player",
+      ) as HTMLVideoElement;
+      expect(video).toHaveAttribute("src", "/release.mp4");
+      expect(video.muted).toBe(false);
+      expect(playSpy).toHaveBeenCalled();
 
-    const video = screen.getByTestId(
-      "whats-new-video-player",
-    ) as HTMLVideoElement;
-    expect(video).toHaveAttribute("src", "/release.mp4");
-    expect(video.muted).toBe(false);
-    expect(playSpy).toHaveBeenCalled();
+      // Dragging from the video out onto the backdrop must not dismiss the theater
+      fireEvent.mouseDown(video);
+      fireEvent.click(theater);
+      expect(screen.getByTestId("whats-new-video-theater")).toBeInTheDocument();
 
-    await user.keyboard("{Escape}");
-    expect(
-      screen.queryByTestId("whats-new-video-theater"),
-    ).not.toBeInTheDocument();
-    expect(pauseSpy).toHaveBeenCalled();
+      await user.keyboard("{Escape}");
+      expect(
+        screen.queryByTestId("whats-new-video-theater"),
+      ).not.toBeInTheDocument();
+      expect(pauseSpy).toHaveBeenCalled();
 
-    // Reopen and close via the close button
-    await user.click(screen.getByRole("button", { name: "Play release film" }));
-    expect(screen.getByTestId("whats-new-video-theater")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Close video" }));
-    expect(
-      screen.queryByTestId("whats-new-video-theater"),
-    ).not.toBeInTheDocument();
+      // Reopen and close via the close button
+      await user.click(
+        screen.getByRole("button", { name: "Play release film" }),
+      );
+      expect(screen.getByTestId("whats-new-video-theater")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Close video" }));
+      expect(
+        screen.queryByTestId("whats-new-video-theater"),
+      ).not.toBeInTheDocument();
 
-    // Reopen and close via backdrop click
-    await user.click(screen.getByRole("button", { name: "Play release film" }));
-    await user.click(screen.getByTestId("whats-new-video-theater"));
-    expect(
-      screen.queryByTestId("whats-new-video-theater"),
-    ).not.toBeInTheDocument();
+      // Reopen and close via direct backdrop click
+      await user.click(
+        screen.getByRole("button", { name: "Play release film" }),
+      );
+      await user.click(screen.getByTestId("whats-new-video-theater"));
+      expect(
+        screen.queryByTestId("whats-new-video-theater"),
+      ).not.toBeInTheDocument();
+    } finally {
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
+    }
+  });
 
-    playSpy.mockRestore();
-    pauseSpy.mockRestore();
+  it("closes only the theater on Escape when opened inside ModalsProvider, then closes the modal on a second Escape", async () => {
+    const user = userEvent.setup();
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined);
+    const pauseSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "pause")
+      .mockImplementation(() => undefined);
+
+    try {
+      customRender(<ModalOpener slides={VIDEO_SLIDES} />);
+
+      await user.click(screen.getByRole("button", { name: "Open modal" }));
+      const previewButton = await screen.findByRole("button", {
+        name: "Play release film",
+      });
+
+      await user.click(previewButton);
+      const video = screen.getByTestId("whats-new-video-player");
+
+      await waitFor(() => expect(video).toHaveFocus());
+
+      // First Escape closes only the theater; the What's New modal stays open and regains focus
+      await user.keyboard("{Escape}");
+      expect(
+        screen.queryByTestId("whats-new-video-theater"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText("Watch the Bazarr+ 2.8.0 Cortex preview"),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(previewButton).toHaveFocus());
+
+      // Second Escape closes the What's New modal itself
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(
+          screen.queryByText("Watch the Bazarr+ 2.8.0 Cortex preview"),
+        ).not.toBeInTheDocument(),
+      );
+    } finally {
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
+    }
   });
 });
