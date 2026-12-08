@@ -107,7 +107,7 @@ export const whatsNew: Record<string, WhatsNewSlide[]> = {
   "2.8.0": [
     {
       title: "Watch the Bazarr+ 2.8.0 Cortex preview",
-      body: "Take a 44-second tour of embedded subtitle OCR, in-process AI translation, live Plugin Hub updates, standalone libraries and direct playback, or step through the highlights below.",
+      body: "Take a 64-second tour of embedded subtitle OCR, in-process AI translation, live Plugin Hub updates, standalone libraries and direct playback, or step through the highlights below.",
       image: cortexPosterUrl,
       video: {
         src: cortexVideoUrl,
