@@ -123,13 +123,13 @@ export const whatsNew: Record<string, WhatsNewSlide[]> = {
     },
     {
       title: "AI translation moves inside Bazarr+",
-      body: "Configure OpenRouter, OpenAI-compatible servers (OpenAI, LM Studio, Ollama), Gemini or Google Translate directly on the new Translation page with spending caps and live models. No sidecar container is needed.",
+      body: "Configure OpenRouter, OpenAI-compatible (LM Studio, Ollama), Gemini, Google Translate or AI Harness CLIs (Claude Code, Codex, OpenCode) on the Translation page with spending caps and built-in Auto Translate. No sidecar container is needed.",
       icon: faLanguage,
       cta: { label: "Open Translation", to: "/translation" },
     },
     {
       title: "Plugin Hub with consent and live updates",
-      body: "Install, update and roll back translator and service plugins without restarting Bazarr+. Every install or update shows its permissions, endpoints and caps for your approval first.",
+      body: "Install, update and roll back subtitle provider, translator and service plugins live without restarting Bazarr+. Every install or update shows its permissions, endpoints and caps for your approval first.",
       icon: faPlug,
       cta: { label: "Open Plugin Hub", to: "/plugin-hub" },
     },
