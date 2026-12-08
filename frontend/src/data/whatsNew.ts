@@ -25,6 +25,9 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import cortexVideoUrl from "@/assets/media/whats-new-cortex-2.8.0.mp4";
 import cortexPosterUrl from "@/assets/media/whats-new-cortex-2.8.0-poster.webp";
+import { latestWhatsNewVersion } from "@/data/whatsNewVersion";
+
+export { latestWhatsNewVersion };
 
 export interface WhatsNewSlide {
   /** Short headline for the change. */
@@ -47,13 +50,6 @@ export interface WhatsNewSlide {
   /** Optional deep-link to the relevant page ("Take me there"). */
   cta?: { label: string; to: string };
 }
-
-/**
- * The release being announced. The maintainer bumps this (and adds an entry below) when
- * cutting a release. Kept as an explicit token so the wizard never has to parse the
- * fork's `version + YYMMDD` runtime string.
- */
-export const latestWhatsNewVersion = "2.8.0";
 
 // v2.6.0 feature slides; v2.6.1 (a patch on the same line) leads with its
 // fix and keeps the whole Clockwork tour behind it.

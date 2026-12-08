@@ -33,7 +33,7 @@ describe("the end-to-end What's New marker", () => {
   });
 
   afterEach(() => {
-    vi.doUnmock("@/data/whatsNew");
+    vi.doUnmock("@/data/whatsNewVersion");
     vi.doUnmock("@/utilities/whatsNew");
     vi.resetModules();
   });
@@ -54,7 +54,9 @@ describe("the end-to-end What's New marker", () => {
   });
 
   it("follows the app when a release moves the version or the key", async () => {
-    vi.doMock("@/data/whatsNew", () => ({ latestWhatsNewVersion: "99.1.0" }));
+    vi.doMock("@/data/whatsNewVersion", () => ({
+      latestWhatsNewVersion: "99.1.0",
+    }));
     vi.doMock("@/utilities/whatsNew", () => ({
       WHATS_NEW_SEEN_KEY: "bazarr-whats-new-seen-next",
     }));
