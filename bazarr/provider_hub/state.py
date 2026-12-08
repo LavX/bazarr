@@ -41,8 +41,15 @@ def _official_catalog_url(environ=os.environ) -> str:
         return DEFAULT_OFFICIAL_CATALOG_URL
     parsed = urlparse(url)
     parts = [part for part in parsed.path.split("/") if part]
-    if parsed.scheme != "https" or parsed.netloc.lower() != "github.com" or len(parts) < 5 or parts[2] not in (
-            "blob", "raw"):
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc.lower() != "github.com"
+        or parsed.query
+        or parsed.fragment
+        or any(part in (".", "..") for part in parts)
+        or len(parts) < 5
+        or parts[2] not in ("blob", "raw")
+    ):
         # A typo must not stop Bazarr+ from starting; the upstream catalog keeps serving.
         logger.error("%s must be a GitHub file URL such as "
                      "https://github.com/<owner>/<repo>/blob/<branch>/catalog.json; using %s",

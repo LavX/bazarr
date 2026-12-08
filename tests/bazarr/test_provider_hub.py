@@ -10404,6 +10404,10 @@ _FORK_CATALOG_REPO = "fork/bazarr-provider-catalog"
     # A branch with a "/" cannot be told apart from a folder, so it is refused rather than half read.
     ("https://github.com/fork/bazarr-provider-catalog/blob/feat/season-packs/catalog.json", None),
     ("https://github.com/fork/bazarr-provider-catalog/blob/beta/other.json", None),
+    (f"{_FORK_CATALOG_URL}?raw=1", None),
+    (f"{_FORK_CATALOG_URL}#frag", None),
+    ("https://github.com/fork/../bazarr-provider-catalog/blob/beta/catalog.json", None),
+    ("https://github.com/../bazarr-provider-catalog/blob/beta/catalog.json", None),
 ])
 def test_the_official_catalog_url_comes_from_the_environment(value, expected):
     from provider_hub.state import (
@@ -10426,6 +10430,7 @@ def test_a_forked_official_catalog_is_fetched_and_trusted_from_the_fork(tmp_path
 
     monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_URL", _FORK_CATALOG_URL)
     monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_REPO", _FORK_CATALOG_REPO)
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_IS_FORK", True)
     monkeypatch.setattr("provider_hub.service.OFFICIAL_CATALOG_REPO", _FORK_CATALOG_REPO)
     monkeypatch.setattr("provider_hub.service.OFFICIAL_CATALOG_IS_FORK", True)
     # Trust is checked against the fork's own branches, so GitHub answers for the fork.
@@ -10470,9 +10475,10 @@ def test_a_forked_official_catalog_is_read_as_it_is_and_not_through_the_inherite
     """A fork carries the upstream signed files as they were when it synced. Read through them, the fork's own
     catalog would be hidden behind the upstream one, so on a fork the signed feed is not read at all, even on a
     channel the host has already accepted a signed catalog for."""
+    from plugin_platform_helpers import SERVICE_KIND
     from signed_feed_helpers import HEAD, SignedWorld
     from provider_hub import catalog_feed
-    from provider_hub.service import refresh_catalog
+    from provider_hub.service import _install_refusal, refresh_catalog
     from provider_hub.state import load_state, save_state
 
     world = SignedWorld(monkeypatch)
@@ -10485,6 +10491,7 @@ def test_a_forked_official_catalog_is_read_as_it_is_and_not_through_the_inherite
     if latched:
         refresh_catalog()
         assert catalog_feed.stored_record(load_state(), "beta").latched
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_IS_FORK", True)
     monkeypatch.setattr("provider_hub.service.OFFICIAL_CATALOG_IS_FORK", True)
     world.requests.clear()
 
@@ -10498,3 +10505,75 @@ def test_a_forked_official_catalog_is_read_as_it_is_and_not_through_the_inherite
     listed = {(entry["provider_id"], entry["catalog_list"]) for entry in state["catalog_entries"].values()}
     # The fork's own catalog, its plugins list included; nothing from the signed upstream body.
     assert listed == {("forkhub", "providers"), ("forkplugin", "plugins")}
+    if latched:
+        assert catalog_feed.supply_refusal(state, official) is None
+        assert _install_refusal(state, "official", "forkhub", version="1.0.0") is None
+        assert _install_refusal(state, "official", "forkplugin", kind=SERVICE_KIND, version="1.0.0") is None
+        # Returning to the upstream catalog immediately blocks installs from the unsigned fork cache.
+        monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_IS_FORK", False)
+        assert catalog_feed.supply_refusal(state, official) is not None
+
+
+def test_switching_to_a_synced_fork_rewrites_entry_repos_and_skips_upstream_floor(tmp_path, monkeypatch):
+    import requests as req_lib
+    from provider_hub.service import refresh_catalog
+    from provider_hub.state import load_state
+
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_URL", _FORK_CATALOG_URL)
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_REPO", _FORK_CATALOG_REPO)
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_IS_FORK", True)
+    monkeypatch.setattr("provider_hub.service.OFFICIAL_CATALOG_REPO", _FORK_CATALOG_REPO)
+    monkeypatch.setattr("provider_hub.service.OFFICIAL_CATALOG_IS_FORK", True)
+    monkeypatch.setitem(globals(), "_OFFICIAL_REPO_API", f"https://api.github.com/repos/{_FORK_CATALOG_REPO}")
+    github = _FakeGitHub(monkeypatch, providers=[_official_manifest("examplehub", commit=_BETA)])
+    calls = []
+
+    def get(url, timeout, **kwargs):
+        calls.append(url)
+        return github.get(url, timeout, **kwargs)
+
+    monkeypatch.setattr("provider_hub.service.requests.get", get)
+    stale_upstream_entry = _entry("official", _official_manifest("examplehub", commit=_BETA))
+    _hub_state(
+        tmp_path,
+        monkeypatch,
+        sources={
+            "official": {
+                "id": "official",
+                "name": "Official Bazarr Provider Catalog",
+                "type": "github",
+                "url": _FORK_CATALOG_URL,
+                "enabled": True,
+                "official": True,
+                "trusted": True,
+                "dev_ref": None,
+                "resolved_commit": _BETA,
+                "catalog_signature": "verified",
+                "catalog_channel": "main",
+            }
+        },
+        entries=stale_upstream_entry,
+    )
+
+    refresh_catalog()
+
+    entry = next(item for item in load_state()["catalog_entries"].values() if item["provider_id"] == "examplehub")
+    assert entry["manifest"]["source"]["repo"] == _FORK_CATALOG_REPO
+    assert f"https://raw.githubusercontent.com/{_FORK_CATALOG_REPO}/{_BETA}/catalog.json" in calls
+
+    calls.clear()
+    refresh_catalog()
+    assert not any(url.endswith("/catalog.json") for url in calls)
+
+    # A failed first refresh of a fork must not silently seed from the baked upstream floor.
+    fresh_dir = tmp_path / "fresh"
+    fresh_dir.mkdir()
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(_empty_state_file(fresh_dir)))
+    monkeypatch.setattr(
+        "provider_hub.service.requests.get",
+        lambda *_a, **_kw: (_ for _ in ()).throw(req_lib.exceptions.ConnectionError("offline")),
+    )
+    refresh_catalog()
+    failed_state = load_state()
+    assert failed_state["catalog_entries"] == {}
+    assert failed_state["catalog_sources"]["official"]["last_error"] is not None
