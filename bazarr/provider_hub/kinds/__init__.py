@@ -98,6 +98,10 @@ class Kind:
         so this cannot refuse it; it returns a short message when something needs the person's attention, which
         the host shows as the plugin's last error, or None.
         """
+
+    def on_attached_live(self, plugin_id: str, previous_manifest: dict[str, Any] | None,
+                         manifest: dict[str, Any], *, draining: bool = False) -> None:
+        """Called right after a live (non-boot) promotion commits in state."""
         return None
 
     def detach(self, plugin_id: str, *, withdraw: bool, grace: float | None = None,

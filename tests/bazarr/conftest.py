@@ -133,6 +133,58 @@ def _keep_the_session_generation():
         auth["session_generation"] = before
 
 
+@pytest.fixture(autouse=True)
+def _restore_live_provider_registry():
+    """Remove any Provider Hub proxy classes registered during a test.
+
+    Live hot-attach registers synthetic provider classes directly into the
+    process-wide ``provider_registry`` when a test stages or installs a
+    provider. Removing any newly registered proxies on teardown keeps later test
+    files isolated without importing Provider Hub or Subliminal in tests that
+    never loaded them.
+    """
+    import sys
+
+    def snapshot():
+        reg = sys.modules.get("provider_hub.registry")
+        if reg is not None:
+            registered = set(reg._REGISTERED_PROVIDER_HUB_IDS)
+            withdrawn = set(reg._WITHDRAWN_PROVIDER_IDS)
+        else:
+            registered = set()
+            withdrawn = set()
+        ext = sys.modules.get("subliminal_patch.extensions")
+        if ext is not None:
+            with ext.provider_registry.lock:
+                proxies = {
+                    name
+                    for name, cls in ext.provider_registry._providers.items()
+                    if getattr(cls, "hub_proxy", False)
+                }
+        else:
+            proxies = set()
+        return reg, ext, registered, withdrawn, proxies
+
+    _, _, before_registered, before_withdrawn, before_hub_proxies = snapshot()
+    yield
+    reg = sys.modules.get("provider_hub.registry")
+    ext = sys.modules.get("subliminal_patch.extensions")
+    if reg is not None:
+        for provider_id in sorted(set(reg._REGISTERED_PROVIDER_HUB_IDS) - before_registered):
+            reg.unregister_provider_class(provider_id)
+        with reg._REGISTRY_GUARD:
+            reg._WITHDRAWN_PROVIDER_IDS.intersection_update(before_withdrawn)
+    if ext is not None:
+        with ext.provider_registry.lock:
+            leaked = [
+                (name, cls)
+                for name, cls in ext.provider_registry._providers.items()
+                if getattr(cls, "hub_proxy", False) and name not in before_hub_proxies
+            ]
+            for name, cls in leaked:
+                ext.provider_registry.unregister(name, expected=cls)
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_teardown(item, nextitem):
     """A release that is detached while a test runs is finished on threads of its own (its row deleted once its

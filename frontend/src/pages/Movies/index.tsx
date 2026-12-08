@@ -64,6 +64,7 @@ import {
   LibrarySourceRowActions,
   LibrarySourceSelectionActions,
 } from "@/pages/views/LibrarySourceActions";
+import MediaSourcesBar from "@/pages/views/MediaSourcesBar";
 import { useLibraryProfileEdit } from "@/pages/views/useLibraryProfileEdit";
 import { BuildKey } from "@/utilities";
 
@@ -623,6 +624,7 @@ const MovieView: FunctionComponent = () => {
 
   return (
     <Container fluid px={0}>
+      <MediaSourcesBar mediaKind="movie" />
       <ItemView
         query={query}
         columns={columns}

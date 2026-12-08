@@ -418,6 +418,7 @@ jobs:
             tests/bazarr/test_plugin_compatibility.py \
             tests/bazarr/test_plugin_sdk_vendored.py \
             tests/bazarr/test_provider_registry_pruning.py \
+            tests/bazarr/test_autotranslate_provider.py \
             tests/bazarr/test_builtin_provider_id_guard.py \
             tests/bazarr/test_provider_pool_config_reload.py \
             tests/bazarr/test_provider_pool_detach.py \
@@ -442,6 +443,7 @@ jobs:
             tests/bazarr/test_provider_hub_dev_source.py \
             tests/bazarr/test_provider_hub_releases.py \
             tests/bazarr/test_provider_hub_detach.py \
+            tests/bazarr/test_provider_hub_hot_attach.py \
             tests/bazarr/test_arr_instances_schema.py \
             tests/bazarr/test_sportarr_instances.py \
             tests/bazarr/test_arr_ownership_columns.py \
@@ -922,6 +924,10 @@ jobs:
             tests/bazarr/test_plugin_front_runtime.py \
             tests/bazarr/test_service_leases.py \
             tests/bazarr/test_managed_oci_services.py \
+            tests/bazarr/test_provider_hub_archive_store.py \
+            tests/bazarr/test_provider_hub_archive_daemon.py \
+            tests/bazarr/test_ai_harness_server.py \
+            tests/bazarr/test_ai_harness_integration.py \
             tests/bazarr/test_plugin_sandbox_sweep.py \
             tests/bazarr/test_provider_hub_ai_events.py \
             tests/bazarr/test_ai_translated_history.py \

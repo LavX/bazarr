@@ -1,7 +1,7 @@
 /* eslint-disable camelcase -- transport names. */
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import queryClient from "@/apis/queries";
 import { plainSummary } from "@/components/plugin-consent/fixtures";
 import { act, customRender, screen, waitFor, within } from "@/tests";
@@ -104,9 +104,14 @@ beforeEach(() => {
 // The add menu's items are asked for with `hidden`: the menu hides itself when its button has no
 // place on screen, and in these tests nothing has a size.
 async function showPage() {
+  window.history.replaceState({}, "", "/?tab=engine");
   customRender(<TranslationView />);
   return screen.findByRole("radiogroup", { name: "Engine" });
 }
+
+afterEach(() => {
+  window.history.replaceState({}, "", "/");
+});
 
 const row = (name: string) =>
   screen
@@ -1123,7 +1128,7 @@ describe("Translation page", () => {
     fail = false;
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(
-      await screen.findByRole("radiogroup", { name: "Engine" }),
+      await screen.findByText("Nothing has been translated yet"),
     ).toBeVisible();
   });
 
@@ -2136,5 +2141,461 @@ describe("Translation page, defaults and activity", () => {
     expect(
       await screen.findByText("Nothing has been translated yet"),
     ).toBeVisible();
+  });
+
+  it("opens on the Activity tab by default with Activity listed first", async () => {
+    customRender(<TranslationView />);
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
+      "Activity",
+      "Engine",
+      "Defaults",
+    ]);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(
+      await screen.findByText("Nothing has been translated yet"),
+    ).toBeVisible();
+  });
+
+  it("deep-links to a running job card and stops it when Stop is clicked", async () => {
+    const actions: Array<{ id: string | null; action: string | null }> = [];
+    server.use(
+      http.post("/api/system/jobs", ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        actions.push({
+          id: params.get("id"),
+          action: params.get("action"),
+        });
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.get("/api/translation/history", ({ request }) => {
+        const status = new URL(request.url).searchParams.get("status");
+        const rows = [
+          job(1, {
+            media_type: "movie",
+            media_id: 1890,
+            media_route: "/movies/2008",
+            media_title: "Kölcsönlakás",
+            source_language: "hu",
+            target_language: "en",
+            status: "running",
+            finished_at: null,
+            input_tokens: 9193,
+            output_tokens: 0,
+            duration_seconds: 60,
+            tokens_per_second: 153.2,
+            source_label: "Kolcsonlakas (2019).mkv (embedded hu)",
+            live: {
+              queue_job_id: 12,
+              progress_value: 160,
+              progress_max: 1395,
+              progress_message:
+                "OpenCode (opencode/free-model): 160 of 1,395 lines, 2 batches done",
+            },
+            connections: [
+              {
+                connection_id: 1,
+                backend_type: "opencode",
+                models: ["opencode/free-model"],
+                attempts: 0,
+                batches: 2,
+                input_tokens: 9193,
+                output_tokens: 0,
+                cost: 0,
+                failed_over: false,
+                last_error_class: null,
+              },
+            ],
+          }),
+        ].filter((item) => !status || item.status === status);
+        return HttpResponse.json({ data: rows, total: rows.length });
+      }),
+    );
+    window.history.replaceState({}, "", "/?job=1");
+    const user = userEvent.setup();
+    customRender(<TranslationView />);
+    const now = await screen.findByRole("list", { name: "Translating now" });
+    const cards = within(now).getAllByRole("listitem");
+    expect(cards[0]).toHaveAttribute("data-selected", "true");
+    expect(within(now).getByText("11%")).toBeVisible();
+    expect(within(now).getByText("160 of 1,395 lines")).toBeVisible();
+    expect(within(now).getByText("2 batches done")).toBeVisible();
+    expect(within(now).getByText("9,193")).toBeVisible();
+    expect(within(now).getAllByText("153 tok/s").length).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(within(now).getByText("Queue job #12")).toBeVisible();
+    expect(
+      within(now).getByText(/Kolcsonlakas \(2019\)\.mkv \(embedded hu\)/),
+    ).toBeVisible();
+    expect(
+      within(now).getByRole("link", { name: "Kölcsönlakás" }),
+    ).toHaveAttribute("href", "/movies/2008");
+    await user.click(within(now).getByRole("button", { name: "Stop" }));
+    await waitFor(() =>
+      expect(actions).toEqual([{ id: "12", action: "cancel" }]),
+    );
+  });
+
+  it("filters history rows by title or model", async () => {
+    server.use(
+      http.get("/api/translation/history", () =>
+        HttpResponse.json({
+          data: [
+            job(2, { media_title: "Dune: Part Two" }),
+            job(3, { media_title: "Flow" }),
+          ],
+          total: 2,
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    customRender(<TranslationView />);
+    const history = await screen.findByRole("list", { name: "History" });
+    expect(within(history).getByText("Dune: Part Two")).toBeVisible();
+    expect(within(history).getByText("Flow")).toBeVisible();
+    await user.type(screen.getByLabelText("Filter history"), "Flow");
+    expect(within(history).queryByText("Dune: Part Two")).toBeNull();
+    expect(within(history).getByText("Flow")).toBeVisible();
+  });
+
+  it("displays tok/s throughput on history rows and in expanded details", async () => {
+    server.use(
+      http.get("/api/translation/history", ({ request }) => {
+        const status = new URL(request.url).searchParams.get("status");
+        const rows = [
+          job(11, {
+            media_title: "Arrival",
+            status: "completed",
+            input_tokens: 12000,
+            output_tokens: 0,
+            duration_seconds: 100,
+            tokens_per_second: 120.0,
+            connections: [
+              {
+                connection_id: 1,
+                backend_type: "openrouter",
+                models: ["z-ai/glm-5.3-flash"],
+                attempts: 1,
+                batches: 4,
+                input_tokens: 12000,
+                output_tokens: 0,
+                cost: 0.01,
+                tokens_per_second: 120.0,
+                failed_over: false,
+                last_error_class: null,
+              },
+            ],
+          }),
+        ].filter((item) => !status || item.status === status);
+        return HttpResponse.json({ data: rows, total: rows.length });
+      }),
+    );
+    const user = userEvent.setup();
+    customRender(<TranslationView />);
+    const history = await screen.findByRole("list", { name: "History" });
+    expect(within(history).getByText("120 tok/s")).toBeVisible();
+    await user.click(within(history).getByRole("button", { name: /Arrival/ }));
+    expect(within(history).getAllByText("120 tok/s").length).toBeGreaterThan(1);
+    expect(within(history).getByText("Speed")).toBeVisible();
+  });
+
+  it("links history rows via resolved media_route and hides broken links when null", async () => {
+    server.use(
+      http.get("/api/translation/history", () =>
+        HttpResponse.json({
+          data: [
+            job(21, {
+              media_type: "movie",
+              media_id: 1890,
+              media_route: "/movies/2008",
+              media_title: "Kölcsönlakás",
+            }),
+            job(22, {
+              media_type: "episode",
+              media_id: 999,
+              media_route: "/series/42",
+              media_title: "Severance",
+            }),
+            job(23, {
+              media_type: "movie",
+              media_id: 77777,
+              media_route: null,
+              media_title: "Deleted Film",
+            }),
+          ],
+          total: 3,
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    customRender(<TranslationView />);
+    const history = await screen.findByRole("list", { name: "History" });
+
+    await user.click(
+      within(history).getByRole("button", { name: /Kölcsönlakás/ }),
+    );
+    expect(
+      within(history).getByRole("link", { name: "Open movie" }),
+    ).toHaveAttribute("href", "/movies/2008");
+
+    await user.click(
+      within(history).getByRole("button", { name: /Severance/ }),
+    );
+    expect(
+      within(history).getByRole("link", { name: "Open series" }),
+    ).toHaveAttribute("href", "/series/42");
+
+    await user.click(
+      within(history).getByRole("button", { name: /Deleted Film/ }),
+    );
+    expect(
+      within(history)
+        .getAllByRole("link")
+        .map((el) => el.getAttribute("href")),
+    ).toEqual(["/movies/2008", "/series/42"]);
+  });
+
+  it("animates an indeterminate progress bar while a running job is at 0%", async () => {
+    server.use(
+      http.get("/api/translation/history", ({ request }) => {
+        const status = new URL(request.url).searchParams.get("status");
+        const rows = [
+          job(31, {
+            media_title: "The Exam",
+            media_route: "/movies/1953",
+            status: "running",
+            finished_at: null,
+            input_tokens: 0,
+            output_tokens: 0,
+            live: {
+              queue_job_id: 1,
+              progress_value: 0,
+              progress_max: 859,
+              progress_message:
+                "OpenCode (opencode/opencode-go/subq-savant-1.4-free): Batch 1: request in progress for 20 lines (attempt 3)",
+            },
+          }),
+        ].filter((item) => !status || item.status === status);
+        return HttpResponse.json({ data: rows, total: rows.length });
+      }),
+    );
+    customRender(<TranslationView />);
+    const now = await screen.findByRole("list", { name: "Translating now" });
+    expect(within(now).getByText("0%")).toBeVisible();
+    expect(
+      within(now).getByText(/request in progress for 20 lines \(attempt 3\)/),
+    ).toBeVisible();
+    expect(
+      within(now).getByRole("progressbar", { name: "Translation progress" }),
+    ).toHaveAttribute("aria-valuenow", "100");
+  });
+
+  it("supports Retry, Pass to next back end, and Cancel in Activity", async () => {
+    const actions: Array<{ kind: string; id: string; body?: unknown }> = [];
+    state = {
+      enabled: true,
+      engine: 1,
+      fallback_engine: 2,
+      capabilities: ["queue"],
+      instances: [
+        second,
+        engine({
+          connections: [
+            connection(1, { backend_type: "openrouter", model: "fast-1" }),
+            connection(2, {
+              backend_type: "openai_compatible",
+              model: "codex/gpt-6-luna",
+              values: {
+                base_url: "http://ai-harness.bazarr.internal:8080/v1",
+                model: "codex/gpt-6-luna",
+              },
+            }),
+          ],
+        }),
+      ],
+    };
+    server.use(
+      http.get("/api/translation/queue", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: "1",
+              media_type: "movie",
+              media_id: 1890,
+              media_title: "Kölcsönlakás",
+              source_language: "hu",
+              target_language: "en",
+              engine_instance_id: 1,
+              last_connection_id: 1,
+              can_retry: true,
+              status: "awaiting_retry",
+              queued_at: "2026-12-07T12:00:00",
+            },
+          ],
+          total: 1,
+        }),
+      ),
+      http.get("/api/translation/history", ({ request }) => {
+        const status = new URL(request.url).searchParams.get("status");
+        const rows = [
+          job(1, {
+            job_id: "1",
+            media_title: "Kölcsönlakás",
+            status: "awaiting_retry",
+            can_retry: true,
+            finished_at: null,
+            connections: [
+              {
+                connection_id: 1,
+                backend_type: "openrouter",
+                models: ["fast-1"],
+                attempts: 1,
+                batches: 2,
+                input_tokens: 5000,
+                output_tokens: 0,
+                cost: 0,
+                failed_over: false,
+                last_error_class: "interrupted",
+              },
+            ],
+          }),
+          job(2, {
+            job_id: "2",
+            media_title: "Active Movie",
+            status: "running",
+            finished_at: null,
+            connections: [
+              {
+                connection_id: 1,
+                backend_type: "openrouter",
+                models: ["fast-1"],
+                attempts: 0,
+                batches: 1,
+                input_tokens: 1500,
+                output_tokens: 0,
+                cost: 0,
+                failed_over: false,
+                last_error_class: null,
+              },
+            ],
+          }),
+        ].filter((item) => !status || item.status === status);
+        return HttpResponse.json({ data: rows, total: rows.length });
+      }),
+      http.post(
+        "/api/translation/jobs/:id/retry",
+        async ({ params, request }) => {
+          const body = await request.json();
+          actions.push({ kind: "retry", id: String(params.id), body });
+          return HttpResponse.json({
+            action: "queued",
+            job_id: String(params.id),
+            queue_job_id: 42,
+            connection_id:
+              typeof (body as { connection_id?: number }).connection_id ===
+              "number"
+                ? (body as { connection_id: number }).connection_id
+                : null,
+          });
+        },
+      ),
+      http.post("/api/translation/jobs/:id/cancel", ({ params }) => {
+        actions.push({ kind: "cancel", id: String(params.id) });
+        return HttpResponse.json({
+          action: "cancelled",
+          job_id: String(params.id),
+          queue_job_id: null,
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<TranslationView />);
+
+    const now = await screen.findByRole("list", { name: "Translating now" });
+    await user.click(
+      within(now).getByRole("button", { name: "Pass to Codex CLI" }),
+    );
+    await waitFor(() =>
+      expect(actions).toContainEqual({
+        kind: "retry",
+        id: "2",
+        body: { connection_id: 2 },
+      }),
+    );
+
+    const waiting = await screen.findByRole("list", { name: "Waiting" });
+    await user.click(within(waiting).getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(actions).toContainEqual({
+        kind: "retry",
+        id: "1",
+        body: { mode: "same" },
+      }),
+    );
+    await user.click(
+      within(waiting).getByRole("button", { name: "Pass to Codex CLI" }),
+    );
+    await waitFor(() =>
+      expect(actions).toContainEqual({
+        kind: "retry",
+        id: "1",
+        body: { connection_id: 2 },
+      }),
+    );
+    await user.click(within(waiting).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(actions).toContainEqual({ kind: "cancel", id: "1" }),
+    );
+
+    const history = screen.getByRole("list", { name: "History" });
+    await user.click(
+      within(history).getByRole("button", { name: /Kölcsönlakás/ }),
+    );
+    expect(
+      within(history).getByRole("button", { name: "Retry" }),
+    ).toBeVisible();
+    expect(
+      within(history).getByRole("button", { name: "Cancel retry" }),
+    ).toBeVisible();
+  });
+
+  it("refreshes history automatically when a running job finishes", async () => {
+    let finished = false;
+    server.use(
+      http.get("/api/translation/history", ({ request }) => {
+        const status = new URL(request.url).searchParams.get("status");
+        const rows = finished
+          ? [job(1, { media_title: "Kölcsönlakás", status: "completed" })]
+          : [
+              job(1, {
+                media_title: "Kölcsönlakás",
+                status: "running",
+                finished_at: null,
+              }),
+            ];
+        const filtered = rows.filter(
+          (item) => !status || item.status === status,
+        );
+        return HttpResponse.json({ data: filtered, total: filtered.length });
+      }),
+    );
+
+    customRender(<TranslationView />);
+    const now = await screen.findByRole("list", { name: "Translating now" });
+    expect(within(now).getByText("Kölcsönlakás")).toBeVisible();
+    expect(screen.queryByRole("list", { name: "History" })).toBeNull();
+
+    finished = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["translation", "history", "running"],
+      });
+    });
+
+    const history = await screen.findByRole("list", { name: "History" });
+    expect(within(history).getByText("Kölcsönlakás")).toBeVisible();
+    expect(within(history).getByText("Completed")).toBeVisible();
   });
 });

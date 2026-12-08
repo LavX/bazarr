@@ -475,7 +475,7 @@ describe("System Status", () => {
 
     expect(
       await screen.findByText(
-        /gaps: truncating a file is not controlled\. Also not covered: network connections are not restricted\.$/,
+        /gaps: truncating a file is not controlled\.$/,
         undefined,
         {
           timeout: 8000,
@@ -483,6 +483,78 @@ describe("System Status", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/^On:/)).toBeNull();
+    expect(
+      screen.queryByText("network connections are not restricted"),
+    ).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Scope details (1)" });
+    await userEvent.click(toggle);
+    expect(
+      screen.getByText("network connections are not restricted"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps subtitle provider sandbox limitations collapsed until expanded", async () => {
+    statusWith({
+      sandbox: {
+        abi: 10,
+        enforced: true,
+        workers_sandboxed: false,
+        filesystem: "enforced",
+        network: "enforced",
+        signal_scope: "enforced",
+        capabilities: "dropped",
+        label: "Sandbox available: Landlock ABI 10.",
+        reason: "",
+        limitations: [],
+        providers: {
+          enabled: true,
+          state: "enforced",
+          notice: null,
+          unsandboxed: [],
+          limitations: [
+            "the file-size and process-count limits are not applied",
+            "ordinary workers can read media inside configured libraries",
+          ],
+        },
+      },
+    });
+    customRender(<SystemStatusView />);
+
+    expect(
+      await screen.findByText(
+        /^On: subtitle provider plugins cannot read the configuration or the database, and media is read-only to them\.$/,
+        undefined,
+        { timeout: 8000 },
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "the file-size and process-count limits are not applied",
+      ),
+    ).toBeNull();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Scope details (2)" }),
+    );
+    expect(
+      screen.getByText(
+        "the file-size and process-count limits are not applied",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "ordinary workers can read media inside configured libraries",
+      ),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Hide scope details" }),
+    );
+    expect(
+      screen.queryByText(
+        "the file-size and process-count limits are not applied",
+      ),
+    ).toBeNull();
   });
 
   it("says a subtitle provider whose sandbox could not be applied was not started", async () => {

@@ -17,6 +17,7 @@ declare namespace Manager {
     status: string;
     error?: System.JobError | null;
     action?: System.JobAction | null;
+    link?: System.JobLink | null;
   }
 }
 

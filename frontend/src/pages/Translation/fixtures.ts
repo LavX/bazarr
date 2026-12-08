@@ -145,45 +145,55 @@ export const second: TranslationEngine = engine({
 export const job = (
   id: number,
   patch: Partial<TranslationHistoryJob> = {},
-): TranslationHistoryJob => ({
-  id,
-  job_id: `job-${id}`,
-  media_type: "movie",
-  media_id: id,
-  media_title: `Film ${id}`,
-  source_language: "en",
-  target_language: "hu",
-  plugin_id: "ai_translator",
-  plugin_version: "2.2.0",
-  engine_instance_id: 1,
-  status: "completed",
-  input_tokens: 1200,
-  output_tokens: 900,
-  cost: 0.0124,
-  error_class: null,
-  error_detail: null,
-  failovers: 0,
-  declined_by_instance_id: null,
-  declined_reason: null,
-  taken_over_by_instance_id: null,
-  started_at: "2026-11-01T10:00:00Z",
-  finished_at: "2026-11-01T10:03:00Z",
-  connections: [
-    {
-      connection_id: 1,
-      backend_type: "openai_compatible",
-      models: ["model-1"],
-      attempts: 1,
-      batches: 4,
-      input_tokens: 1200,
-      output_tokens: 900,
-      cost: 0.0124,
-      failed_over: false,
-      last_error_class: null,
-    },
-  ],
-  ...patch,
-});
+): TranslationHistoryJob => {
+  const mediaType = patch.media_type ?? "movie";
+  const mediaId = patch.media_id ?? id;
+  return {
+    id,
+    job_id: `job-${id}`,
+    media_type: mediaType,
+    media_id: mediaId,
+    media_route:
+      patch.media_route !== undefined
+        ? patch.media_route
+        : mediaType === "movie" && mediaId != null
+          ? `/movies/${mediaId}`
+          : null,
+    media_title: `Film ${id}`,
+    source_language: "en",
+    target_language: "hu",
+    plugin_id: "ai_translator",
+    plugin_version: "2.2.0",
+    engine_instance_id: 1,
+    status: "completed",
+    input_tokens: 1200,
+    output_tokens: 900,
+    cost: 0.0124,
+    error_class: null,
+    error_detail: null,
+    failovers: 0,
+    declined_by_instance_id: null,
+    declined_reason: null,
+    taken_over_by_instance_id: null,
+    started_at: "2026-11-01T10:00:00Z",
+    finished_at: "2026-11-01T10:03:00Z",
+    connections: [
+      {
+        connection_id: 1,
+        backend_type: "openai_compatible",
+        models: ["model-1"],
+        attempts: 1,
+        batches: 4,
+        input_tokens: 1200,
+        output_tokens: 900,
+        cost: 0.0124,
+        failed_over: false,
+        last_error_class: null,
+      },
+    ],
+    ...patch,
+  };
+};
 
 /**
  * Lingarr as the server lists it: run by Bazarr+ itself, no plugin, a URL and a token from a small

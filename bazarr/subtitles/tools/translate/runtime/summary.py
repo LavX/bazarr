@@ -9,14 +9,16 @@ waiting on the in-memory queue, or, failing both, the file and target of the job
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping
 
 from sqlalchemy import func, select
 
-from app.database import TableTranslatorJob
+from app.database import (TableTranslationHistory, TableTranslationHistoryConnection, TableTranslationUsage,
+                          TableTranslatorJob)
 
 from .history import HistoryStore
 from .jobs import AWAITING_RETRY, QUEUED
@@ -27,6 +29,13 @@ logger = logging.getLogger(__name__)
 
 # The page shows at most this many waiting jobs and says how many more there are.
 QUEUE_PAGE = 50
+STATS_TIMEFRAMES: dict[str, int | None] = {
+    "week": 7,
+    "month": 30,
+    "trimester": 90,
+    "year": 365,
+    "all": None,
+}
 
 QueueCounts = Callable[[], Mapping[str, int]]
 QueueJob = Callable[[int], Mapping[str, Any] | None]
@@ -68,6 +77,18 @@ def _iso(value: datetime | None) -> str | None:
 
 def _count(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def _loads_models(text: str | None) -> list[str]:
+    try:
+        value = json.loads(text) if text else []
+    except ValueError:
+        return []
+    return [str(item) for item in value if item] if isinstance(value, list) else []
+
+
+def _cost_dollars(micros: int) -> float:
+    return micros_to_dollars(max(0, int(micros))) or 0.0
 
 
 class TranslationSummary:
@@ -143,7 +164,14 @@ class TranslationSummary:
                 "total": total}
 
     def _queued(self, row, history: HistoryStore) -> dict[str, Any]:
+        from .job_actions import can_retry_job
+
         known = history.get_by_job(str(row.id)) or {}
+        conns = known.get("connections") or []
+        last_connection_id = next(
+            (item.get("connection_id") for item in reversed(conns) if item.get("connection_id") is not None),
+            None,
+        )
         media = {key: known.get(key) for key in ("media_type", "media_id", "media_title",
                                                   "source_language", "target_language")}
         if not all(media.get(key) for key in ("media_title", "source_language", "target_language")):
@@ -159,6 +187,8 @@ class TranslationSummary:
             "source_language": media.get("source_language") or None,
             "target_language": media.get("target_language") or target or None,
             "engine_instance_id": known.get("engine_instance_id") or row.engine_instance_id,
+            "last_connection_id": last_connection_id,
+            "can_retry": can_retry_job(str(row.id), media.get("media_type"), media.get("media_id"), row.source_path),
             "status": row.state,
             "queued_at": _iso(row.created_at),
         }
@@ -195,3 +225,355 @@ class TranslationSummary:
             logger.debug("Could not read the title of a waiting translation", exc_info=True)
         return {"media_type": media_type, "media_id": media_id, "media_title": title or None,
                 "source_language": kwargs.get("from_lang"), "target_language": kwargs.get("to_lang")}
+
+    # --------------------------------------------------------------- stats
+    def stats(self, time_frame: str = "month") -> dict[str, Any]:
+        """Aggregate translation history, token usage, cost, throughput, and model breakdowns."""
+        if time_frame not in STATS_TIMEFRAMES:
+            raise ValueError(f"Unsupported timeFrame: {time_frame}")
+
+        base = self.summary()
+        days = STATS_TIMEFRAMES[time_frame]
+        timestamp_col = func.coalesce(
+            TableTranslationHistory.finished_at,
+            TableTranslationHistory.started_at,
+            TableTranslationHistory.created_at,
+        )
+        query = select(TableTranslationHistory)
+        if days is not None:
+            cutoff = self._clock() - timedelta(days=days)
+            query = query.where(timestamp_col >= cutoff)
+
+        rows = list(self._session.execute(query).scalars().all())
+        history_ids = [row.id for row in rows]
+        conns_by_history: dict[int, list[TableTranslationHistoryConnection]] = {}
+        if history_ids:
+            conns = self._session.execute(
+                select(TableTranslationHistoryConnection)
+                .where(TableTranslationHistoryConnection.history_id.in_(history_ids))
+                .order_by(TableTranslationHistoryConnection.id)
+            ).scalars().all()
+            for conn in conns:
+                conns_by_history.setdefault(conn.history_id, []).append(conn)
+
+        multi_job_ids = sorted(
+            {
+                row.job_id
+                for row in rows
+                for conn in conns_by_history.get(row.id, ())
+                if len(_loads_models(conn.models_json)) > 1
+            }
+        )
+
+        usage_by_job_conn: dict[tuple[str, int], list] = {}
+        if multi_job_ids:
+            usage_rows = self._session.execute(
+                select(
+                    TableTranslationUsage.job_id,
+                    TableTranslationUsage.connection_id,
+                    TableTranslationUsage.model,
+                    TableTranslationUsage.input_tokens,
+                    TableTranslationUsage.output_tokens,
+                    TableTranslationUsage.actual_micros,
+                    TableTranslationUsage.worst_case_micros,
+                ).where(TableTranslationUsage.job_id.in_(multi_job_ids))
+            ).all()
+            for item in usage_rows:
+                if item.connection_id is not None:
+                    usage_by_job_conn.setdefault((item.job_id, item.connection_id), []).append(item)
+
+        totals, durations = self._empty_totals(), []
+        daily_buckets: dict[str, dict[str, Any]] = {}
+        model_buckets: dict[tuple[str, str], dict[str, Any]] = {}
+        lang_buckets: dict[tuple[str, str], dict[str, Any]] = {}
+
+        for row in rows:
+            row_conns = conns_by_history.get(row.id, ())
+            row_batches = sum(int(c.batches or 0) for c in row_conns)
+            row_in = int(row.input_tokens or 0)
+            row_out = int(row.output_tokens or 0)
+            row_tokens = row_in + row_out
+            row_cost_micros = int(row.cost_micros or 0)
+
+            self._accumulate_totals(totals, durations, row, row_batches, row_in, row_out, row_cost_micros)
+            self._accumulate_daily(daily_buckets, row, row_batches, row_tokens, row_cost_micros)
+            self._accumulate_models(model_buckets, row, row_conns, usage_by_job_conn)
+            self._accumulate_language_pair(lang_buckets, row, row_tokens, row_cost_micros)
+
+        if durations:
+            totals["avg_duration_seconds"] = round(sum(durations) / len(durations), 1)
+        totals["cost"] = _cost_dollars(totals.pop("_cost_micros"))
+
+        daily = [
+            {
+                "date": bucket["date"],
+                "jobs": bucket["jobs"],
+                "completed": bucket["completed"],
+                "partial": bucket["partial"],
+                "failed": bucket["failed"],
+                "batches": bucket["batches"],
+                "tokens": bucket["tokens"],
+                "cost": _cost_dollars(bucket["cost_micros"]),
+            }
+            for bucket in sorted(daily_buckets.values(), key=lambda item: item["date"])
+        ]
+
+        by_model = [
+            {
+                "backend_type": bucket["backend_type"],
+                "model": bucket["model"],
+                "jobs": len(bucket["job_ids"]),
+                "batches": bucket["batches"],
+                "failovers": bucket["failovers"],
+                "input_tokens": bucket["input_tokens"],
+                "output_tokens": bucket["output_tokens"],
+                "tokens": bucket["input_tokens"] + bucket["output_tokens"],
+                "cost": _cost_dollars(bucket["cost_micros"]),
+            }
+            for bucket in sorted(
+                model_buckets.values(),
+                key=lambda item: (
+                    -item["cost_micros"],
+                    -(item["input_tokens"] + item["output_tokens"]),
+                    -len(item["job_ids"]),
+                    item["model"],
+                    item["backend_type"],
+                ),
+            )
+        ]
+
+        by_language_pair = [
+            {
+                "source_language": bucket["source_language"],
+                "target_language": bucket["target_language"],
+                "jobs": bucket["jobs"],
+                "completed": bucket["completed"],
+                "failed": bucket["failed"],
+                "tokens": bucket["tokens"],
+                "cost": _cost_dollars(bucket["cost_micros"]),
+            }
+            for bucket in sorted(
+                lang_buckets.values(),
+                key=lambda item: (
+                    -item["jobs"],
+                    -item["tokens"],
+                    item["target_language"],
+                    item["source_language"] or "",
+                ),
+            )
+        ]
+
+        return {
+            "time_frame": time_frame,
+            "month": base["month"],
+            "job_cap": base["job_cap"],
+            "queue": base["queue"],
+            "totals": totals,
+            "daily": daily,
+            "by_model": by_model,
+            "by_language_pair": by_language_pair,
+        }
+
+    @staticmethod
+    def _empty_totals() -> dict[str, Any]:
+        return {
+            "jobs": 0,
+            "completed": 0,
+            "partial": 0,
+            "failed": 0,
+            "cancelled": 0,
+            "running": 0,
+            "awaiting_retry": 0,
+            "failovers": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "batches": 0,
+            "_cost_micros": 0,
+            "avg_duration_seconds": None,
+        }
+
+    @staticmethod
+    def _accumulate_totals(
+        totals: dict[str, Any],
+        durations: list[float],
+        row: TableTranslationHistory,
+        row_batches: int,
+        row_in: int,
+        row_out: int,
+        row_cost_micros: int,
+    ) -> None:
+        totals["jobs"] += 1
+        if row.status in ("completed", "partial", "failed", "cancelled", "running", "awaiting_retry"):
+            totals[row.status] += 1
+        totals["failovers"] += int(row.failovers or 0)
+        totals["input_tokens"] += row_in
+        totals["output_tokens"] += row_out
+        totals["total_tokens"] += row_in + row_out
+        totals["batches"] += row_batches
+        totals["_cost_micros"] += row_cost_micros
+        if row.status in ("completed", "partial") and row.started_at and row.finished_at:
+            delta = (row.finished_at - row.started_at).total_seconds()
+            if delta >= 0:
+                durations.append(delta)
+
+    @staticmethod
+    def _accumulate_daily(
+        daily_buckets: dict[str, dict[str, Any]],
+        row: TableTranslationHistory,
+        row_batches: int,
+        row_tokens: int,
+        row_cost_micros: int,
+    ) -> None:
+        moment = row.finished_at or row.started_at or row.created_at
+        if moment is None:
+            return
+        date_key = moment.strftime("%Y-%m-%d")
+        bucket = daily_buckets.setdefault(
+            date_key,
+            {
+                "date": date_key,
+                "jobs": 0,
+                "completed": 0,
+                "partial": 0,
+                "failed": 0,
+                "batches": 0,
+                "tokens": 0,
+                "cost_micros": 0,
+            },
+        )
+        bucket["jobs"] += 1
+        if row.status in ("completed", "partial", "failed"):
+            bucket[row.status] += 1
+        bucket["batches"] += row_batches
+        bucket["tokens"] += row_tokens
+        bucket["cost_micros"] += row_cost_micros
+
+    @staticmethod
+    def _model_bucket(
+        model_buckets: dict[tuple[str, str], dict[str, Any]],
+        backend_type: str,
+        model: str,
+    ) -> dict[str, Any]:
+        return model_buckets.setdefault(
+            (backend_type, model),
+            {
+                "backend_type": backend_type,
+                "model": model,
+                "job_ids": set(),
+                "batches": 0,
+                "failovers": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cost_micros": 0,
+            },
+        )
+
+    def _accumulate_models(
+        self,
+        model_buckets: dict[tuple[str, str], dict[str, Any]],
+        row: TableTranslationHistory,
+        row_conns: list[TableTranslationHistoryConnection],
+        usage_by_job_conn: dict[tuple[str, int], list],
+    ) -> None:
+        if not row_conns:
+            row_in = int(row.input_tokens or 0)
+            row_out = int(row.output_tokens or 0)
+            row_cost = int(row.cost_micros or 0)
+            if (
+                (row.plugin_id and row.status in ("completed", "partial"))
+                or row_in > 0
+                or row_out > 0
+                or row_cost > 0
+            ):
+                plugin = row.plugin_id or "unknown"
+                bucket = self._model_bucket(model_buckets, plugin, plugin)
+                bucket["job_ids"].add(row.id)
+                bucket["input_tokens"] += row_in
+                bucket["output_tokens"] += row_out
+                bucket["cost_micros"] += row_cost
+            return
+
+        for conn in row_conns:
+            backend_type = conn.backend_type or ""
+            models = _loads_models(conn.models_json)
+            if len(models) <= 1:
+                model_name = models[0] if models else "unknown"
+                bucket = self._model_bucket(model_buckets, backend_type, model_name)
+                bucket["job_ids"].add(row.id)
+                bucket["batches"] += int(conn.batches or 0)
+                bucket["failovers"] += 1 if conn.failed_over else 0
+                bucket["input_tokens"] += int(conn.input_tokens or 0)
+                bucket["output_tokens"] += int(conn.output_tokens or 0)
+                bucket["cost_micros"] += int(conn.cost_micros or 0)
+                continue
+
+            usage_rows = usage_by_job_conn.get((row.job_id, conn.connection_id), [])
+            if not usage_rows:
+                bucket = self._model_bucket(model_buckets, backend_type, models[0])
+                bucket["job_ids"].add(row.id)
+                bucket["batches"] += int(conn.batches or 0)
+                bucket["failovers"] += 1 if conn.failed_over else 0
+                bucket["input_tokens"] += int(conn.input_tokens or 0)
+                bucket["output_tokens"] += int(conn.output_tokens or 0)
+                bucket["cost_micros"] += int(conn.cost_micros or 0)
+                continue
+
+            per_usage_model: dict[str, dict[str, int]] = {}
+            for item in usage_rows:
+                model_name = item.model or "unknown"
+                entry = per_usage_model.setdefault(
+                    model_name, {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cost_micros": 0}
+                )
+                entry["calls"] += 1
+                entry["input_tokens"] += int(item.input_tokens or 0)
+                entry["output_tokens"] += int(item.output_tokens or 0)
+                entry["cost_micros"] += int(
+                    item.actual_micros if item.actual_micros is not None else (item.worst_case_micros or 0)
+                )
+
+            conn_batches = int(conn.batches or 0)
+            total_calls = sum(entry["calls"] for entry in per_usage_model.values())
+            for idx, (model_name, entry) in enumerate(per_usage_model.items()):
+                bucket = self._model_bucket(model_buckets, backend_type, model_name)
+                bucket["job_ids"].add(row.id)
+                if total_calls == conn_batches:
+                    bucket["batches"] += entry["calls"]
+                elif idx == 0:
+                    bucket["batches"] += conn_batches
+                if conn.failed_over and idx == 0:
+                    bucket["failovers"] += 1
+                bucket["input_tokens"] += entry["input_tokens"]
+                bucket["output_tokens"] += entry["output_tokens"]
+                bucket["cost_micros"] += entry["cost_micros"]
+
+    @staticmethod
+    def _accumulate_language_pair(
+        lang_buckets: dict[tuple[str, str], dict[str, Any]],
+        row: TableTranslationHistory,
+        row_tokens: int,
+        row_cost_micros: int,
+    ) -> None:
+        tgt = (row.target_language or "").strip()
+        if not tgt:
+            return
+        src = (row.source_language or "").strip()
+        bucket = lang_buckets.setdefault(
+            (src, tgt),
+            {
+                "source_language": src or None,
+                "target_language": tgt,
+                "jobs": 0,
+                "completed": 0,
+                "failed": 0,
+                "tokens": 0,
+                "cost_micros": 0,
+            },
+        )
+        bucket["jobs"] += 1
+        if row.status == "completed":
+            bucket["completed"] += 1
+        elif row.status == "failed":
+            bucket["failed"] += 1
+        bucket["tokens"] += row_tokens
+        bucket["cost_micros"] += row_cost_micros

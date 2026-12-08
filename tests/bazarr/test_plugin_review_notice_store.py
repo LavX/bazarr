@@ -138,6 +138,7 @@ def test_kept_data_goes_back_only_to_the_same_plugin_from_the_same_source_and_ki
     for name, hook in hooks.items():
         for method in observed_hooks:
             monkeypatch.setattr(hook, method, Mock(wraps=getattr(hook, method)))
+        monkeypatch.setattr(hook, "attach_policy", kinds.ATTACH_ON_RESTART)
         monkeypatch.setitem(kinds._KINDS, name, hook)
     kind = hooks[plugin_kind]
     monkeypatch.setattr(service, "provider_hub_dir", lambda: tmp_path)

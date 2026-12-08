@@ -1,0 +1,87 @@
+name: Build AI Harness Image
+
+on:
+  push:
+    branches:
+      - development
+      - master
+    paths:
+      - "docker/ai-harness/**"
+      - ".github/workflows/build-ai-harness.yml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional extra tag to push (e.g. 1.0.0)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository_owner }}/bazarr-ai-harness
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Lowercase repository owner
+        id: repo
+        run: echo "image=$(echo '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.repo.outputs.image }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' }}
+            type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
+          labels: |
+            org.opencontainers.image.title=Bazarr+ AI Harness
+            org.opencontainers.image.description=Isolated CLI harness container (Claude Code, Codex CLI, OpenCode) for Bazarr+ AI Subtitle Translator.
+            org.opencontainers.image.vendor=LavX
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+      - name: Build and push multi-arch image
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: ./docker/ai-harness
+          file: ./docker/ai-harness/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=ai-harness
+          cache-to: type=gha,mode=max,scope=ai-harness
+
+      - name: Summary
+        run: |
+          {
+            echo "## AI Harness Image Published"
+            echo "- Image: \`${{ steps.repo.outputs.image }}\`"
+            echo "- Digest: \`${{ steps.push.outputs.digest }}\`"
+            echo "- Platforms: \`linux/amd64, linux/arm64\`"
+          } >> "$GITHUB_STEP_SUMMARY"

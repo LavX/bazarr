@@ -21,7 +21,9 @@ from __future__ import annotations
 import re
 
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
 
 from .manifest import ManifestValidationError
 
@@ -49,6 +51,11 @@ OCI_IMAGE_RE = re.compile(
 # not of one platform's manifest: the same pin then holds on every architecture. Only sha256.
 OCI_INDEX_DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}\Z")
 OCI_IMAGE_MAX_CHARS = 255
+ARCHIVE_FORMATS = frozenset({"tar.gz", "zip"})
+ARCHIVE_MAX_SIZE = 1024 * 1024 * 1024  # 1 GiB
+ARCHIVE_MAX_URL_CHARS = 2048
+ARCHIVE_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+MEMORY_REQUEST_MAX_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB
 SEMVER_RE = re.compile(
     r"^v?(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)\.(?P<patch>0|[1-9][0-9]*)"
     r"(?:-(?P<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
@@ -111,6 +118,17 @@ class Extends:
 
 
 @dataclass(frozen=True)
+class ArchiveAsset:
+    """One pinned prebuilt archive for a specific host platform."""
+
+    url: str
+    sha256: str
+    size: int
+    format: str
+    entrypoint: str
+
+
+@dataclass(frozen=True)
 class PluginManifest:
     raw: dict[str, Any]
     schema_version: int
@@ -140,6 +158,16 @@ class PluginManifest:
     # For an oci runtime only: the image name (no tag) and the digest of its multi-arch index.
     oci_image: str | None = None
     oci_index_digest: str | None = None
+    # For an archive runtime: sorted (platform, ArchiveAsset) pairs and optional disclosed memory budget.
+    archives: tuple[tuple[str, ArchiveAsset], ...] = ()
+    memory_request: int | None = None
+
+    def archive_for(self, plat: str) -> ArchiveAsset | None:
+        """Return the pinned archive asset for ``plat``, or None if not declared."""
+        for candidate, asset in self.archives:
+            if candidate == plat:
+                return asset
+        return None
 
     @property
     def oci_reference(self) -> str | None:
@@ -251,18 +279,100 @@ def _oci_pin(value: Any, artifact: str) -> tuple[str | None, str | None]:
     return image, digest
 
 
+def _validate_archive_url(url: Any, plat: str) -> str:
+    if not isinstance(url, str) or not url.strip():
+        raise ManifestValidationError(f"runtime.archives.{plat}.url must be a non-empty https URL")
+    if len(url) > ARCHIVE_MAX_URL_CHARS or any(ch.isspace() or ord(ch) < 32 for ch in url):
+        raise ManifestValidationError(f"runtime.archives.{plat}.url must be a clean https URL")
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        raise ManifestValidationError(
+            f"runtime.archives.{plat}.url must use https with a host name and no credentials"
+        )
+    return url
+
+
+def _validate_archive_entrypoint(entrypoint: Any, plat: str) -> str:
+    if not isinstance(entrypoint, str) or not entrypoint.strip() or "\\" in entrypoint or "\x00" in entrypoint:
+        raise ManifestValidationError(f"runtime.archives.{plat}.entrypoint must be a relative POSIX path")
+    if entrypoint.startswith("/") or any(part in ("", ".", "..") for part in entrypoint.split("/")):
+        raise ManifestValidationError(f"runtime.archives.{plat}.entrypoint must be a relative POSIX path")
+    pure = PurePosixPath(entrypoint)
+    if pure.is_absolute() or ".." in pure.parts:
+        raise ManifestValidationError(f"runtime.archives.{plat}.entrypoint must be a relative POSIX path")
+    return pure.as_posix()
+
+
+def _archive_pins(
+    value: Any,
+    artifact: str,
+    process: str,
+    platforms: tuple[str, ...],
+) -> tuple[tuple[tuple[str, ArchiveAsset], ...], int | None]:
+    """Validate optional ``memory_request`` and, for ``(archive, daemon)``, per-platform ``archives``."""
+    memory_request: int | None = None
+    if isinstance(value, dict) and "memory_request" in value and value["memory_request"] is not None:
+        raw_mem = value["memory_request"]
+        if not isinstance(raw_mem, int) or isinstance(raw_mem, bool) or not 1 <= raw_mem <= MEMORY_REQUEST_MAX_BYTES:
+            raise ManifestValidationError(
+                f"runtime.memory_request must be an integer between 1 and {MEMORY_REQUEST_MAX_BYTES}"
+            )
+        memory_request = raw_mem
+    if artifact != ARCHIVE or process != "daemon":
+        return (), memory_request
+    raw_archives = value.get("archives") if isinstance(value, dict) else None
+    if not isinstance(raw_archives, dict) or not raw_archives:
+        raise ManifestValidationError("runtime.archives is required for an archive daemon plugin")
+    unknown_platforms = sorted(set(raw_archives) - PLATFORMS)
+    if unknown_platforms:
+        raise ManifestValidationError(
+            f"runtime.archives names an unknown platform: {', '.join(unknown_platforms)}"
+        )
+    if set(raw_archives) != set(platforms):
+        raise ManifestValidationError("runtime.archives must declare one asset for each platform in platforms")
+    assets: list[tuple[str, ArchiveAsset]] = []
+    for plat in sorted(raw_archives):
+        item = raw_archives[plat]
+        if not isinstance(item, dict):
+            raise ManifestValidationError(f"runtime.archives.{plat} must be an object")
+        url = _validate_archive_url(item.get("url"), plat)
+        sha256 = item.get("sha256")
+        if not isinstance(sha256, str) or not ARCHIVE_SHA256_RE.fullmatch(sha256):
+            raise ManifestValidationError(
+                f"runtime.archives.{plat}.sha256 must be 64 lowercase hex digits"
+            )
+        size = item.get("size")
+        if not isinstance(size, int) or isinstance(size, bool) or not 1 <= size <= ARCHIVE_MAX_SIZE:
+            raise ManifestValidationError(
+                f"runtime.archives.{plat}.size must be an integer between 1 and {ARCHIVE_MAX_SIZE}"
+            )
+        fmt = item.get("format")
+        if not isinstance(fmt, str) or fmt not in ARCHIVE_FORMATS:
+            raise ManifestValidationError(
+                f"runtime.archives.{plat}.format must be one of: {', '.join(sorted(ARCHIVE_FORMATS))}"
+            )
+        entrypoint = _validate_archive_entrypoint(item.get("entrypoint"), plat)
+        assets.append((plat, ArchiveAsset(url=url, sha256=sha256, size=size, format=fmt, entrypoint=entrypoint)))
+    return tuple(assets), memory_request
+
+
 def _check_runtime_needs(artifact: str, process: str, platforms: tuple[str, ...], permissions: tuple[str, ...]) -> None:
     """Refuse a manifest that declares a runtime without what that runtime needs.
 
     A platform archive carries a native build with a digest per platform, so the
-    manifest must name the platforms it is built for. A managed container needs
-    Docker access, which a plugin declares as the docker permission. Whether this
-    host can start the runtime is decided later, in compatibility.py.
+    manifest must name the platforms it is built for, and an archive daemon must
+    declare the binaries permission. A managed container needs Docker access,
+    which a plugin declares as the docker permission. Whether this host can
+    start the runtime is decided later, in compatibility.py.
     """
     if artifact == ARCHIVE and ANY_PLATFORM in platforms:
         raise ManifestValidationError(
             f"runtime {artifact} run as {process} ships a native build per platform, "
             "so platforms must name the platforms it is built for, not any")
+    if artifact == ARCHIVE and process == "daemon" and "binaries" not in permissions:
+        raise ManifestValidationError(
+            f"runtime {artifact} run as {process} downloads and executes a native binary, "
+            "so permissions must include binaries")
     if artifact == OCI and "docker" not in permissions:
         raise ManifestValidationError(
             f"runtime {artifact} run as {process} starts a managed container, so permissions must include docker")
@@ -512,6 +622,7 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
     platforms = _platforms(manifest.get("platforms"))
     _check_runtime_needs(artifact, process, platforms, permissions)
     oci_image, oci_index_digest = _oci_pin(manifest.get("runtime"), artifact)
+    archives, memory_request = _archive_pins(manifest.get("runtime"), artifact, process, platforms)
     login = _login(manifest, permissions)
     return PluginManifest(
         raw=dict(manifest),
@@ -538,4 +649,6 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
         login=login,
         oci_image=oci_image,
         oci_index_digest=oci_index_digest,
+        archives=archives,
+        memory_request=memory_request,
     )

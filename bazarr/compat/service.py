@@ -937,7 +937,7 @@ def _omdb_lookup_by_imdb(video) -> None:
 # Providers whose check() passes for a virtual video but that physically
 # cannot produce results without the file on disk. Skipping them at fanout
 # time frees a thread-pool slot and cuts wall time.
-_SKIP_FOR_VIRTUAL_VIDEO = frozenset({"embeddedsubtitles"})
+_SKIP_FOR_VIRTUAL_VIDEO = frozenset({"embeddedsubtitles", "autotranslate"})
 
 # Reserved provider name addressing locally-stored subtitles in the allow-list /
 # exclude knobs. Locals are not a pool provider, so they are governed by this

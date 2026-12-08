@@ -119,8 +119,25 @@ def test_a_bound_worker_gets_the_plugins_test_with_the_stored_key_for_the_saved_
     assert (plugin_id, op) == (PLUGIN, "test")
     assert params["config"]["connection"]["type"] == "openai_compatible"
     assert params["config"]["connection"]["settings"]["base_url"] == ADDRESS
+    assert "budget" not in params
     assert secrets == {"api_key": KEY} and KEY not in str(params)
     assert timeout > 0
+
+
+def test_a_priced_worker_probe_forwards_positive_budget_and_zero_price_omits_it(app_service):
+    from subtitles.tools.translate.runtime.usage import worst_case_micros
+
+    port = FakePort({"ok": True})
+    workers.bind(port)
+    service = app_service.service
+    service.update_connection(app_service.connection_id, {
+        "expected_revision": service._store.get_connection(app_service.connection_id, fresh=True).revision,
+        "values": {"price_input_per_million": 0.0356, "price_output_per_million": 0.0815},
+    })
+    app_service.service.test_connection(app_service.connection_id)
+    ((_plugin_id, _op, params, _secrets, _timeout),) = port.calls
+    expected = worst_case_micros(4096, 512, 0.0356, 0.0815) / 1_000_000
+    assert params["budget"] == pytest.approx(expected)
 
 
 def test_a_failed_test_reports_the_plugins_message_with_the_key_masked(app_service):
@@ -279,7 +296,7 @@ def test_the_short_worker_reports_usage_inside_the_saved_test_reservation(app_se
 
     class Metered(_Pool):
         def run_once(self, definition, op, params, *, context, **kwargs):
-            assert op == "test" and params["config"]["connection"]["settings"]["max_tokens"] == 16
+            assert op == "test" and params["config"]["connection"]["settings"]["max_tokens"] == 512
             holds = []
             if scenario == "over_budget":
                 with pytest.raises(HostCallError) as refused:
@@ -315,7 +332,7 @@ def test_the_short_worker_reports_usage_inside_the_saved_test_reservation(app_se
         assert result["ok"] and rows == [] and budgets == []
     else:
         (row,) = rows
-        assert row.worst_case_micros == 32
+        assert row.worst_case_micros == 1024
         assert [budget.state for budget in budgets] == ["released"]
         if scenario == "priced":
             assert result["ok"] and (row.input_tokens, row.output_tokens, row.actual_micros) == (24, 0, 8)
@@ -325,7 +342,7 @@ def test_the_short_worker_reports_usage_inside_the_saved_test_reservation(app_se
             assert result["outcome"] == "failed" and KEY not in result["message"]
             assert (row.input_tokens, row.output_tokens, row.actual_micros) == (24, 0, 8)
         else:
-            assert result["outcome"] == "failed" and row.actual_micros == 32
+            assert result["outcome"] == "failed" and row.actual_micros == 1024
 
 
 def _refusals():
@@ -477,3 +494,16 @@ def test_a_test_refused_for_the_per_plugin_cap_says_how_long_to_wait_and_is_not_
     result = app_service.service.test_connection(app_service.connection_id)
     assert result["ok"] is False and result["outcome"] == "not_ready"
     assert "about 50 minutes" in result["message"] and "in a moment" not in result["message"]
+
+
+def test_a_request_timeout_before_usage_returns_a_clear_timeout_message(app_service):
+    from provider_hub.runtime.errors import RequestTimeout
+
+    class TimedOut(_Pool):
+        def run_once(self, definition, op, params, *, context, **kwargs):
+            raise RequestTimeout("request exceeded its deadline")
+
+    workers.bind(workers.PoolWorkers(TimedOut(), _definition))
+    result = app_service.service.test_connection(app_service.connection_id)
+    assert result["ok"] is False and result["outcome"] == "failed"
+    assert "within 45 seconds" in result["message"]

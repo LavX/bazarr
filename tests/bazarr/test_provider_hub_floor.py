@@ -740,7 +740,10 @@ def test_an_offline_install_stages_a_bundle_from_the_floor(tmp_path, snapshot, h
     checks, staging) runs with the network blocked. Environment creation and
     the worker smoke check are mocked, so this proves staging from the floor,
     not a full install."""
+    from provider_hub import kinds
     from provider_hub.state import load_state
+
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     _offline(monkeypatch, hub)
     _no_network(monkeypatch, hub)
@@ -1439,6 +1442,8 @@ def test_marketplace_installs_and_tests_a_signed_seeded_provider(
     hub.refresh_catalog()
     monkeypatch.setattr(hub.PluginEnvironment, "install", lambda *_args, **_kw: pytest.fail("unexpected pip"))
     monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled", lambda *_: True)
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     hub.install_catalog_entry("official", "examplehub", "1.0.0")
     assert hub.activate_staged_installations() == ["examplehub"]
@@ -1559,6 +1564,8 @@ def test_invalid_runtime_seed_marketplace_falls_back_to_the_verified_floor_copy(
     _no_network(monkeypatch, hub)
     hub.refresh_catalog()
     monkeypatch.setattr(hub.provider_kind, "set_bazarr_provider_enabled", lambda *_: True)
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     hub.install_catalog_entry("official", "examplehub", "1.0.0")
     assert hub.activate_staged_installations() == ["examplehub"]
@@ -1714,6 +1721,8 @@ def test_google_first_start_prefers_an_existing_config_release_on_a_tie(
     try:
         # The raw floor remains signed and usable. In the absence of the derived
         # runtime this first install stages the official bundle in config.
+        from provider_hub import kinds
+        monkeypatch.setattr(kinds.get_kind(kinds.TRANSLATOR), "attach_policy", kinds.ATTACH_ON_RESTART)
         hub.refresh_catalog()
         digest = hub.install_consent("official", seed.GOOGLE_PLUGIN_ID, "1.0.0")["digest"]
         staged = hub.install_catalog_entry("official", seed.GOOGLE_PLUGIN_ID, "1.0.0", consent_digest=digest)
@@ -1751,6 +1760,8 @@ def test_google_startup_and_worker_reject_a_config_release_before_ranking_it(
     old.chmod(0o555)
     _unreachable(monkeypatch)
     _no_network(monkeypatch, hub)
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind(kinds.TRANSLATOR), "attach_policy", kinds.ATTACH_ON_RESTART)
     hub.refresh_catalog()
     digest = hub.install_consent("official", seed.GOOGLE_PLUGIN_ID, "2.0.0")["digest"]
     hub.install_catalog_entry("official", seed.GOOGLE_PLUGIN_ID, "2.0.0", consent_digest=digest)
@@ -1956,6 +1967,8 @@ def test_google_rollback_survives_two_ordinary_application_startups(
     incompatible_id = incompatible.id
     preview = hub.rollback_preview(plugin_id)
     assert preview["blocked_reason"] is None
+    from provider_hub import kinds as hub_kinds
+    monkeypatch.setattr(hub_kinds.get_kind(TRANSLATOR), "attach_policy", hub_kinds.ATTACH_ON_RESTART)
     result = hub.rollback_release(plugin_id, consent_digest=preview["consent"]["digest"],
                                   expected_version="1.0.0", confirmation_identity=preview["confirmation_identity"])
     assert result.outcome == hub.ACTIVATION_WAITING

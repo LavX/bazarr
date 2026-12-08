@@ -68,7 +68,7 @@ UNOWNED = 0
 # Providers that synthesise a subtitle rather than distributing a released one.
 # Their release description is generated text, so it can neither be evidence of
 # a release type nor a victim of one.
-GENERATED_SUBTITLE_PROVIDERS = frozenset({'whisperai'})
+GENERATED_SUBTITLE_PROVIDERS = frozenset({'whisperai', 'autotranslate'})
 
 
 

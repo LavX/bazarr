@@ -623,6 +623,8 @@ class RuntimeSpec:
     # False makes dropping the capabilities best effort: for a host whose architecture has no capability
     # bindings, where the provider profile still applies Landlock and says what is missing.
     require_capabilities: bool = True
+    # Only opted in for native daemon services (such as FlareSolverr) that honor the host's proxy config.
+    allow_proxy_env: bool = False
 
     def __post_init__(self) -> None:
         # The spec keeps its own validated copy, read-only: whoever built the mapping, a proxy
@@ -631,7 +633,7 @@ class RuntimeSpec:
         for key, value in env.items():
             if not isinstance(key, str) or not isinstance(value, str) or "=" in key or "\0" in key + value:
                 raise PolicyError("environment entries must be plain strings: %r" % (key,))
-            if is_proxy_key(key):
+            if not self.allow_proxy_env and is_proxy_key(key):
                 raise PolicyError("workers get no proxy variables: %s" % key)
         object.__setattr__(self, "env", MappingProxyType(env))
 

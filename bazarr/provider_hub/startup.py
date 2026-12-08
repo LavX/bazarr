@@ -45,6 +45,13 @@ def start_after_migrations() -> bool:
     except Exception:  # pragma: no cover - hub failures must not prevent startup
         logger.exception("Unable to reconcile Provider Hub environments on startup")
     try:
+        from provider_hub.service import clear_resolved_compatibility_failures
+        cleared_compat = clear_resolved_compatibility_failures()
+        if cleared_compat:
+            logger.info("Cleared resolved compatibility failures on startup: %s", cleared_compat)
+    except Exception:  # pragma: no cover - hub failures must not prevent startup
+        logger.exception("Unable to clear resolved compatibility failures on startup")
+    try:
         # A package uploaded for an install that never ran: its job did not
         # survive the restart, so nothing will install or remove it now.
         from provider_hub.service import discard_local_package_uploads
@@ -63,9 +70,9 @@ def start_after_migrations() -> bool:
         from provider_hub.managed_services import start_managed_services
         started_services = start_managed_services()
         if started_services:
-            logger.info("Registered managed OCI services on startup: %s", started_services)
+            logger.info("Registered managed services on startup: %s", started_services)
     except Exception:  # pragma: no cover - managed container setup must not prevent startup
-        logger.exception("Unable to start managed OCI services on startup")
+        logger.exception("Unable to start managed services on startup")
     existing_providers = provider_registry.names()
     enabled_providers = settings.general.enabled_providers
     disabled_providers = list(getattr(settings.general, 'disabled_providers', None) or [])

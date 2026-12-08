@@ -57,6 +57,7 @@ class AttemptContext:
     # Called on every reserve, usage and checkpoint: the worker is alive and making headway.
     activity: Callable[[], None] | None = None
     batches: int = 0
+    tokens: int = 0
 
     @property
     def ledger_id(self) -> str:
@@ -227,6 +228,8 @@ def usage(call) -> dict:
              for index, hold in enumerate(holds)], limits=limits)
     except UsageError:
         raise _refuse("invalid_request", "those reservations are not this job's to settle") from None
+    if not settlement.already_settled:
+        context.tokens += tokens
     over_budget = settlement.over_budget
     if over_budget:
         context.over_budget = True

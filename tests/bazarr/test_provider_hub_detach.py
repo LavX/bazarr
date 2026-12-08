@@ -681,11 +681,11 @@ def test_a_release_that_was_detached_holds_no_trust_for_the_host_capabilities(wo
 # ---- a replaced release -----------------------------------------------------------------------------------------
 
 
-def test_the_provider_kind_stops_live_and_attaches_on_restart():
-    from provider_hub.kinds import ATTACH_ON_RESTART, DETACH_LIVE, SUBTITLE_PROVIDER, get_kind
+def test_the_provider_kind_stops_live_and_attaches_live():
+    from provider_hub.kinds import ATTACH_LIVE, DETACH_LIVE, SUBTITLE_PROVIDER, get_kind
 
     kind = get_kind(SUBTITLE_PROVIDER)
-    assert kind.detach_policy == DETACH_LIVE and kind.attach_policy == ATTACH_ON_RESTART
+    assert kind.detach_policy == DETACH_LIVE and kind.attach_policy == ATTACH_LIVE
 
 
 def test_a_kind_with_an_unknown_detach_policy_is_refused():

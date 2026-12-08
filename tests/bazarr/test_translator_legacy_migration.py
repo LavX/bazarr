@@ -926,6 +926,8 @@ def _replacement_translator(hub_path, monkeypatch):
         checked_data.append((data_dir / "fixture").is_file())
 
     monkeypatch.setattr(translator.TranslatorKind, "smoke_test", smoke_test)
+    from provider_hub import kinds
+    monkeypatch.setattr(kinds.get_kind(kinds.TRANSLATOR), "attach_policy", kinds.ATTACH_ON_RESTART)
     return replacement, checked_data
 
 

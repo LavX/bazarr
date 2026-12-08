@@ -15,6 +15,9 @@ const server = setupServer(
   http.get("/api/system/searches", () => HttpResponse.json([])),
   http.get("/api/system/arr-instances", () => HttpResponse.json([])),
   http.get("/api/system/media-sources", () => HttpResponse.json({ data: [] })),
+  http.get("/api/system/media-server-instances", () =>
+    HttpResponse.json({ data: [] }),
+  ),
   http.get("/api/plugins/installations", () => HttpResponse.json({ data: [] })),
   // The movie, episode and sports tables ask which embedded tracks are
   // hidden as soon as they render. Nothing hidden unless a test says so.
@@ -27,6 +30,10 @@ const server = setupServer(
     HttpResponse.json({ data: [] }),
   ),
   // The searches the Discover tests queue finish with the answer they describe.
+  http.get(
+    "/api/translation/harness/status",
+    () => new HttpResponse(null, { status: 404 }),
+  ),
   searchJobResultHandler,
 );
 

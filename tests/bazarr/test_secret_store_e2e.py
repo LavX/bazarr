@@ -1513,12 +1513,12 @@ def test_a_repeated_credential_key_refusal_leaves_nothing_applied(
         with pytest.raises(ValidationError):
             config.save_settings([
                 (f"settings-{provider_id}-region", ["us"]),
-                (f"settings-{provider_id}-api_token", ["first", "second"]),
+                (f"settings-{provider_id}-api_token", ["rejected-secret-first", "rejected-secret-second"]),
             ])
         assert config.settings.get(provider_id, {}).get("region") == before_region
         assert config.settings.get(provider_id, {}).get("api_token", "") == ""
         with open(config.config_yaml_file, encoding="utf-8") as handle:
-            assert "first" not in handle.read()
+            assert "rejected-secret-first" not in handle.read()
     finally:
         _remove_settings_section(provider_id)
 

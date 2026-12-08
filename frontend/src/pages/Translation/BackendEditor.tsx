@@ -1,5 +1,5 @@
 /* eslint-disable camelcase -- transport names. */
-import { FunctionComponent, useEffect, useMemo, useState } from "react";
+import { FunctionComponent, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Group, Stack, Text } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import {
@@ -25,11 +25,15 @@ import type {
 import AttentionNotice from "./AttentionNotice";
 import ConflictNotice from "./ConflictNotice";
 import ConsentModal from "./ConsentModal";
+import HarnessAuthSection from "./HarnessAuthSection";
 import {
   backendHold,
   backendLabel,
+  harnessOfBackendType,
+  harnessOfConnection,
   hasStaleKey,
   heldBack,
+  MANAGED_HARNESS_URL,
   StartingPoint,
 } from "./model";
 import { useDraftRevision } from "./useDraftRevision";
@@ -70,6 +74,9 @@ const BackendEditor: FunctionComponent<BackendEditorProps> = ({
 }) => {
   const types = engine.schema?.backend_types ?? {};
   const backendType = connection?.backend_type ?? start?.typeId ?? "";
+  const activeHarness =
+    harnessOfBackendType(backendType) ??
+    (connection ? harnessOfConnection(connection) : null);
   const definition = types[backendType];
   const fields = useMemo(() => definition?.fields ?? [], [definition]);
   const [values, setValues] = useState<PluginValues>(() => {
@@ -110,29 +117,102 @@ const BackendEditor: FunctionComponent<BackendEditorProps> = ({
     settledDraft,
     hasModelList,
   );
+  // When an existing or default connection still has 0/0 prices (e.g. migrated from an
+  // older config), fill them once from the live model catalog instead of making the user
+  // re-select another model or type prices by hand.
+  const hydratedPriceModel = useRef<string | null>(null);
+  useEffect(() => {
+    const items = options.data?.items;
+    if (!items || items.length === 0) {
+      return;
+    }
+    const modelId = String(values.model ?? "").trim();
+    if (!modelId || hydratedPriceModel.current === modelId) {
+      return;
+    }
+    const hasPriceFields = fields.some(
+      (field) =>
+        field.key === "price_input_per_million" ||
+        field.key === "price_output_per_million",
+    );
+    if (!hasPriceFields) {
+      return;
+    }
+    const curIn = Number(values.price_input_per_million ?? 0);
+    const curOut = Number(values.price_output_per_million ?? 0);
+    if (curIn > 0 || curOut > 0) {
+      hydratedPriceModel.current = modelId;
+      return;
+    }
+    const match = items.find((item) => item.id === modelId);
+    if (!match) {
+      return;
+    }
+    const nextIn = match.price_input_per_million;
+    const nextOut = match.price_output_per_million;
+    hydratedPriceModel.current = modelId;
+    if (
+      (nextIn !== undefined && nextIn > 0) ||
+      (nextOut !== undefined && nextOut > 0)
+    ) {
+      setValues((prev) => ({
+        ...prev,
+        ...(match.sets ?? {}),
+        ...(nextIn !== undefined ? { price_input_per_million: nextIn } : {}),
+        ...(nextOut !== undefined ? { price_output_per_million: nextOut } : {}),
+      }));
+    }
+  }, [
+    fields,
+    options.data?.items,
+    values.model,
+    values.price_input_per_million,
+    values.price_output_per_million,
+  ]);
 
-  const form = useGuardedSave(
-    (accepted) =>
-      connection
-        ? update.mutateAsync({
-            id: connection.id,
-            body: {
-              expected_revision: revision.forSave(),
-              values,
-              clear_secrets: cleared,
-              accept_destinations: accepted,
-            },
-          })
-        : create.mutateAsync({
-            instanceId: engine.id,
-            body: {
-              backend_type: backendType,
-              values,
-              accept_destinations: accepted,
-            },
-          }),
-    revision.conflicted,
+  const isManagedHarnessUrl =
+    activeHarness !== null &&
+    String(values.base_url ?? MANAGED_HARNESS_URL)
+      .trim()
+      .replace(/\/+$/, "")
+      .toLowerCase() === MANAGED_HARNESS_URL.toLowerCase();
+
+  const visibleFields = useMemo(
+    () =>
+      activeHarness && isManagedHarnessUrl
+        ? fields.filter(
+            (field) =>
+              field.group !== "Harness server" &&
+              field.key !== "base_url" &&
+              field.key !== "api_key",
+          )
+        : fields,
+    [activeHarness, fields, isManagedHarnessUrl],
   );
+
+  const form = useGuardedSave((accepted) => {
+    const acceptDestinations = isManagedHarnessUrl
+      ? [...new Set([...accepted, MANAGED_HARNESS_URL])]
+      : accepted;
+    return connection
+      ? update.mutateAsync({
+          id: connection.id,
+          body: {
+            expected_revision: revision.forSave(),
+            values,
+            clear_secrets: cleared,
+            accept_destinations: acceptDestinations,
+          },
+        })
+      : create.mutateAsync({
+          instanceId: engine.id,
+          body: {
+            backend_type: backendType,
+            values,
+            accept_destinations: acceptDestinations,
+          },
+        });
+  }, revision.conflicted);
 
   const save = async () => {
     if (await form.save()) {
@@ -243,8 +323,14 @@ const BackendEditor: FunctionComponent<BackendEditorProps> = ({
               : "This back end needs a credential. Enter its key and save."}
           </Alert>
         )}
+        {activeHarness && (
+          <HarnessAuthSection
+            harness={activeHarness}
+            onAuthChanged={() => void options.refetch()}
+          />
+        )}
         <PluginSettingsForm
-          fields={fields}
+          fields={visibleFields}
           values={values}
           secrets={connection?.secrets}
           errors={{ ...reviewErrors, ...form.fieldErrors }}

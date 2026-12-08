@@ -1772,6 +1772,7 @@ def spawn_worker(
     *,
     probe: SandboxProbe | None = None,
     require_sandbox: bool = False,
+    enforce_sandbox: bool = True,
     launcher_python: str | None = None,
     minimum_abi: int = MIN_ENFORCED_ABI,
     stdin: Any = subprocess.PIPE,
@@ -1817,6 +1818,20 @@ def spawn_worker(
             [spec.interpreter, *spec.args],
             cwd=spec.cwd,
             env=dict(spec.env),
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            **popen_kwargs,
+        )
+    if not enforce_sandbox:
+        if require_sandbox:
+            raise SandboxRefused("enforce_sandbox=False cannot be combined with require_sandbox=True")
+        return _start(
+            spec,
+            enforce=False,
+            min_abi=0,
+            enforcement="declared",
+            launcher_python=launcher_python,
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,

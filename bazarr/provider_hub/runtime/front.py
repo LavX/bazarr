@@ -46,6 +46,7 @@ import ipaddress
 import json
 import os
 import re
+import select
 import signal
 import socket
 import socketserver
@@ -64,6 +65,7 @@ __all__ = [
     "ENV_MAX_BODY",
     "ENV_MAX_RESPONSE",
     "ENV_PORT",
+    "ENV_ROUTE_PROFILE",
     "ENV_UPSTREAM",
     "ENV_UPSTREAM_TIMEOUT",
     "FRONT_PORT",
@@ -73,6 +75,8 @@ __all__ = [
     "MAX_ADMIN_CONCURRENT",
     "MAX_CONCURRENT",
     "MAX_LEASES",
+    "ROUTE_PROFILE_AI_HARNESS",
+    "ROUTE_PROFILE_FLARESOLVERR",
     "main",
     "token_digest",
 ]
@@ -88,6 +92,10 @@ ENV_ALLOW_NET = "BAZARR_FRONT_ALLOW_NET"
 ENV_MAX_BODY = "BAZARR_FRONT_MAX_BODY"
 ENV_MAX_RESPONSE = "BAZARR_FRONT_MAX_RESPONSE"
 ENV_UPSTREAM_TIMEOUT = "BAZARR_FRONT_UPSTREAM_TIMEOUT"
+ENV_ROUTE_PROFILE = "BAZARR_FRONT_ROUTE_PROFILE"
+ROUTE_PROFILE_FLARESOLVERR = "flaresolverr"
+ROUTE_PROFILE_AI_HARNESS = "ai_harness"
+_ROUTE_PROFILES = (ROUTE_PROFILE_FLARESOLVERR, ROUTE_PROFILE_AI_HARNESS)
 
 MAX_LEASES = 256
 DEFAULT_MAX_BODY = 1024 * 1024
@@ -106,6 +114,18 @@ CHUNK = 64 * 1024
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,128}\Z")
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}\Z")
 _PROXY_RE = re.compile(r"/l/([^/?#]+)/v1\Z")
+_AI_HARNESS_PATH_RE = re.compile(r"\A/l/([^/?#]+)(/.*)\Z")
+_AI_HARNESS_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = (
+    ("GET", re.compile(r"\A/health\Z")),
+    ("GET", re.compile(r"\A/v1/models\Z")),
+    ("GET", re.compile(r"\A/models/opencode\Z")),
+    ("POST", re.compile(r"\A/v1/chat/completions\Z")),
+    ("GET", re.compile(r"\A/auth/status\Z")),
+    ("POST", re.compile(r"\A/auth/(?:claude|codex|opencode)/(?:start|token|sync)\Z")),
+    ("GET", re.compile(r"\A/auth/(?:claude|codex|opencode)/status/[A-Za-z0-9_-]{8,64}\Z")),
+    ("POST", re.compile(r"\A/auth/claude/code/[A-Za-z0-9_-]{8,64}\Z")),
+    ("DELETE", re.compile(r"\A/auth/(?:claude|codex|opencode)\Z")),
+)
 _UPSTREAM_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9.-]{0,252}):([0-9]{1,5})\Z")
 _CONTENT_TYPE_RE = re.compile(r'[A-Za-z0-9!#$&^_.+/;=" -]{1,200}\Z')
 _UNAUTHORIZED = b'{"error": "unauthorized"}'
@@ -152,7 +172,8 @@ class FrontConfig:
 
     def __init__(self, *, admin_sha256: str, upstream_host: str, upstream_port: int, port: int = FRONT_PORT,
                  admin_port: int = ADMIN_PORT, allow_net: str | None = None, max_body: int = DEFAULT_MAX_BODY,
-                 max_response: int = DEFAULT_MAX_RESPONSE, upstream_timeout: float = DEFAULT_UPSTREAM_TIMEOUT):
+                 max_response: int = DEFAULT_MAX_RESPONSE, upstream_timeout: float = DEFAULT_UPSTREAM_TIMEOUT,
+                 route_profile: str = ROUTE_PROFILE_FLARESOLVERR):
         if not _DIGEST_RE.fullmatch(admin_sha256 or ""):
             raise ValueError("the admin digest must be a lowercase sha256 hex string")
         if not 1 <= upstream_port <= 65535 or not 0 <= port <= 65535 or not 0 <= admin_port <= 65535:
@@ -163,6 +184,8 @@ class FrontConfig:
             raise ValueError("a size cap is out of range")
         if not 1 <= upstream_timeout <= 900:
             raise ValueError("the upstream timeout is out of range")
+        if route_profile not in _ROUTE_PROFILES:
+            raise ValueError("route_profile is invalid")
         self.admin_digest = bytes.fromhex(admin_sha256)
         self.upstream_host = upstream_host
         self.upstream_port = upstream_port
@@ -172,6 +195,7 @@ class FrontConfig:
         self.max_body = max_body
         self.max_response = max_response
         self.upstream_timeout = float(upstream_timeout)
+        self.route_profile = route_profile
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "FrontConfig":
@@ -189,6 +213,7 @@ class FrontConfig:
             max_body=int(env.get(ENV_MAX_BODY) or DEFAULT_MAX_BODY),
             max_response=int(env.get(ENV_MAX_RESPONSE) or DEFAULT_MAX_RESPONSE),
             upstream_timeout=float(env.get(ENV_UPSTREAM_TIMEOUT) or DEFAULT_UPSTREAM_TIMEOUT),
+            route_profile=(env.get(ENV_ROUTE_PROFILE) or ROUTE_PROFILE_FLARESOLVERR).strip(),
         )
 
 
@@ -215,6 +240,52 @@ class _Deadline:
 
     def cancel(self) -> None:
         self._timer.cancel()
+
+
+class _ClientDisconnectWatcher:
+    """Poll a downstream socket while waiting on upstream, closing upstream if the client hangs up."""
+
+    def __init__(self, client_sock: socket.socket, *upstream_getters) -> None:
+        self._client_sock = client_sock
+        self._upstream_getters = upstream_getters
+        self._stop = threading.Event()
+        self.disconnected = False
+        self._thread = threading.Thread(target=self._watch, daemon=True)
+        self._thread.start()
+
+    def _shutdown_upstream(self) -> None:
+        for getter in self._upstream_getters:
+            try:
+                sock = getter()
+                if sock is not None:
+                    sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def _watch(self) -> None:
+        while not self._stop.is_set():
+            try:
+                readable, _, errored = select.select([self._client_sock], [], [self._client_sock], 0.1)
+            except (OSError, ValueError):
+                if not self._stop.is_set():
+                    self.disconnected = True
+                    self._shutdown_upstream()
+                return
+            if self._stop.is_set():
+                return
+            if readable or errored:
+                try:
+                    peek = self._client_sock.recv(1, socket.MSG_PEEK)
+                except OSError:
+                    peek = b""
+                if peek == b"":
+                    self.disconnected = True
+                    self._shutdown_upstream()
+                    return
+                self._stop.wait(0.1)
+
+    def cancel(self) -> None:
+        self._stop.set()
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -274,12 +345,24 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if target != ADMIN_PATH:
                 return self._unauthorized()
             return self._admin(server)
+        if server.config.route_profile == ROUTE_PROFILE_AI_HARNESS:
+            matched = _AI_HARNESS_PATH_RE.fullmatch(target)
+            if matched is None or not server.leases.allows(matched.group(1)):
+                return self._unauthorized()
+            subpath = matched.group(2)
+            path_known = any(pat.fullmatch(subpath) is not None for _, pat in _AI_HARNESS_ROUTES)
+            if not path_known:
+                return self._reply(404, b'{"error": "not found"}')
+            allowed = any(m == self.command and pat.fullmatch(subpath) is not None for m, pat in _AI_HARNESS_ROUTES)
+            if not allowed:
+                return self._reply(405, b"{}")
+            return self._proxy(server, method=self.command, upstream_path=subpath)
         found = _PROXY_RE.fullmatch(target)
         if found is None or not server.leases.allows(found.group(1)):
             return self._unauthorized()
         if self.command != "POST":
             return self._reply(405, b"{}")
-        self._proxy(server)
+        self._proxy(server, method="POST", upstream_path="/v1")
 
     do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_PATCH = do_OPTIONS = _handle
 
@@ -343,11 +426,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return None
         return data
 
-    def _proxy(self, server: "FrontServer") -> None:
+    def _proxy(self, server: "FrontServer", *, method: str = "POST", upstream_path: str = "/v1") -> None:
         config = server.config
-        body = self._read_body(config.max_body)
-        if body is None:
-            return
+        body: bytes | None = b""
+        if method == "POST":
+            body = self._read_body(config.max_body)
+            if body is None:
+                return
         content_type = self.headers.get("Content-Type") or "application/json"
         if not _CONTENT_TYPE_RE.fullmatch(content_type):
             content_type = "application/json"
@@ -356,16 +441,28 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         connection.set_debuglevel(0)
         # The whole exchange, reply included, is bounded: a daemon or a client that dribbles cannot hold the slot.
         deadline = _Deadline(config.upstream_timeout, lambda: self.request, lambda: connection.sock)
+        watcher: _ClientDisconnectWatcher | None = None
         try:
             try:
-                connection.request("POST", "/v1", body=body, headers={
-                    "Content-Type": content_type,
-                    "Content-Length": str(len(body)),
+                headers = {
                     "Host": "%s:%d" % (config.upstream_host, config.upstream_port),
                     "Connection": "close",
-                })
-                response = connection.getresponse()
+                }
+                if method == "POST":
+                    headers["Content-Type"] = content_type
+                    headers["Content-Length"] = str(len(body))
+                    connection.request(method, upstream_path, body=body, headers=headers)
+                else:
+                    connection.request(method, upstream_path, headers=headers)
+                watcher = _ClientDisconnectWatcher(self.request, lambda: connection.sock)
+                try:
+                    response = connection.getresponse()
+                finally:
+                    watcher.cancel()
             except (OSError, http.client.HTTPException):
+                if watcher is not None and watcher.disconnected:
+                    self.close_connection = True
+                    return
                 return self._reply(502, b'{"error": "upstream unavailable"}')
             length = response.getheader("Content-Length")
             if not 200 <= response.status <= 599:
@@ -394,6 +491,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             # A short body ends the connection, and the client sees the length it was promised go unmet.
             self.close_connection = True
         finally:
+            if watcher is not None:
+                watcher.cancel()
             deadline.cancel()
             connection.close()
 

@@ -96,7 +96,8 @@ def _job(session, state, path="/media/Show/S01E01.en.srt", target="hu", **fields
 
 # ------------------------------------------------------------------- the switch
 
-ROUTES = [("get", "summary", None), ("put", "limits", {"month_cap": 1, "job_cap": None}), ("get", "queue", None)]
+ROUTES = [("get", "summary", None), ("put", "limits", {"month_cap": 1, "job_cap": None}), ("get", "queue", None),
+          ("get", "stats", None)]
 
 
 @pytest.mark.parametrize("method,path,body", ROUTES)
@@ -318,7 +319,8 @@ def test_a_waiting_job_is_named_from_its_history_row_first(world):
     assert item == {
         "job_id": str(row.id), "media_type": "episode", "media_id": 4112,
         "media_title": "Severance S02E05: Trojan's Horse", "source_language": "en", "target_language": "hu",
-        "engine_instance_id": 1, "status": "awaiting_retry", "queued_at": MOMENT.isoformat()}
+        "engine_instance_id": 1, "can_retry": True, "last_connection_id": None,
+        "status": "awaiting_retry", "queued_at": MOMENT.isoformat()}
 
 
 def test_a_queued_job_is_named_from_the_job_waiting_on_the_in_memory_queue(world):
@@ -470,3 +472,280 @@ def test_the_dispatcher_reads_the_caps_through_the_locked_reader_and_never_sees_
     assert seen["blocked"] is True
     assert (seen["caps"].month_cap, seen["caps"].job_cap) == (before.month_cap_micros, before.job_cap_micros)
     assert seen["caps"] == limits.current_cost_limits()
+
+
+# ---------------------------------------------------------------------- stats
+
+
+def test_stats_empty_database_returns_zeroed_totals_and_empty_breakdowns(world):
+    world.memory.set(10_000_000, None, 2)
+    response = world.call("get", "stats")
+    assert response.status_code == 200
+    assert response.json == {
+        "time_frame": "month",
+        "month": {"key": "2026-11", "spent": 0.0, "cap": 10.0},
+        "job_cap": None,
+        "queue": {"running": 1, "pending": 2, "limit": 2},
+        "totals": {
+            "jobs": 0,
+            "completed": 0,
+            "partial": 0,
+            "failed": 0,
+            "cancelled": 0,
+            "running": 0,
+            "awaiting_retry": 0,
+            "failovers": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "batches": 0,
+            "cost": 0.0,
+            "avg_duration_seconds": None,
+        },
+        "daily": [],
+        "by_model": [],
+        "by_language_pair": [],
+    }
+
+
+def test_stats_rejects_unsupported_timeframe(world):
+    response = world.call("get", "stats?timeFrame=decade")
+    assert response.status_code == 400
+    assert response.json["error"] == "invalid"
+
+
+def test_stats_aggregates_jobs_models_daily_duration_and_timeframes(world):
+    from datetime import timedelta
+
+    from app.database import TableTranslationHistory, TableTranslationHistoryConnection
+
+    ledger = UsageLedger(world.session, clock=lambda: MOMENT)
+    # Job 1: completed on 2026-11-14 with OpenRouter, 10s duration
+    h1 = TableTranslationHistory(
+        job_id="101",
+        media_type="episode",
+        media_id=1,
+        media_title="Show - S01E01",
+        source_language="en",
+        target_language="hu",
+        plugin_id="ai_translator",
+        status="completed",
+        input_tokens=1000,
+        output_tokens=500,
+        cost_micros=25_000,
+        failovers=0,
+        started_at=MOMENT - timedelta(days=1, seconds=10),
+        finished_at=MOMENT - timedelta(days=1),
+        created_at=MOMENT - timedelta(days=1),
+        updated_at=MOMENT - timedelta(days=1),
+    )
+    # Job 2: partial on 2026-11-14, failed over from opencode to codex_cli, 20s duration
+    h2 = TableTranslationHistory(
+        job_id="102",
+        media_type="movie",
+        media_id=2,
+        media_title="Film",
+        source_language="en",
+        target_language="hu",
+        plugin_id="ai_translator",
+        status="partial",
+        input_tokens=400,
+        output_tokens=200,
+        cost_micros=10_000,
+        failovers=1,
+        started_at=MOMENT - timedelta(days=1, seconds=20),
+        finished_at=MOMENT - timedelta(days=1),
+        created_at=MOMENT - timedelta(days=1),
+        updated_at=MOMENT - timedelta(days=1),
+    )
+    # Job 3: failed earlier in month (12 days ago -> excluded by week, included by month)
+    h3 = TableTranslationHistory(
+        job_id="103",
+        media_type="episode",
+        media_id=3,
+        media_title="Show - S01E02",
+        source_language="es",
+        target_language="en",
+        plugin_id="ai_translator",
+        status="failed",
+        input_tokens=300,
+        output_tokens=0,
+        cost_micros=5_000,
+        failovers=0,
+        started_at=MOMENT - timedelta(days=12, seconds=30),
+        finished_at=MOMENT - timedelta(days=12),
+        created_at=MOMENT - timedelta(days=12),
+        updated_at=MOMENT - timedelta(days=12),
+    )
+    # Job 4: cancelled today (zero tokens/cost)
+    h4 = TableTranslationHistory(
+        job_id="104",
+        media_type="episode",
+        media_id=4,
+        media_title="Show - S01E03",
+        source_language="en",
+        target_language="hu",
+        plugin_id="ai_translator",
+        status="cancelled",
+        input_tokens=0,
+        output_tokens=0,
+        cost_micros=0,
+        failovers=0,
+        started_at=MOMENT,
+        finished_at=MOMENT,
+        created_at=MOMENT,
+        updated_at=MOMENT,
+    )
+    # Job 5: very old job (60 days ago -> excluded by week & month, included by trimester & all)
+    h5 = TableTranslationHistory(
+        job_id="105",
+        media_type="movie",
+        media_id=5,
+        media_title="Old Film",
+        source_language="fr",
+        target_language="en",
+        plugin_id="google_translate",
+        status="completed",
+        input_tokens=0,
+        output_tokens=0,
+        cost_micros=0,
+        failovers=0,
+        started_at=MOMENT - timedelta(days=60, seconds=5),
+        finished_at=MOMENT - timedelta(days=60),
+        created_at=MOMENT - timedelta(days=60),
+        updated_at=MOMENT - timedelta(days=60),
+    )
+    world.session.add_all([h1, h2, h3, h4, h5])
+    world.session.flush()
+    world.session.add_all([
+        TableTranslationHistoryConnection(
+            history_id=h1.id, connection_id=1, backend_type="openrouter",
+            models_json=json.dumps(["z-ai/glm-5.3-flash"]), attempts=1, batches=5,
+            input_tokens=1000, output_tokens=500, cost_micros=25_000, failed_over=0,
+        ),
+        TableTranslationHistoryConnection(
+            history_id=h2.id, connection_id=2, backend_type="opencode",
+            models_json=json.dumps(["opencode/free"]), attempts=1, batches=1,
+            input_tokens=100, output_tokens=50, cost_micros=0, failed_over=1,
+        ),
+        TableTranslationHistoryConnection(
+            history_id=h2.id, connection_id=3, backend_type="codex_cli",
+            models_json=json.dumps(["codex/gpt-6-luna"]), attempts=1, batches=3,
+            input_tokens=300, output_tokens=150, cost_micros=10_000, failed_over=0,
+        ),
+        TableTranslationHistoryConnection(
+            history_id=h3.id, connection_id=1, backend_type="openrouter",
+            models_json=json.dumps(["z-ai/glm-5.3-flash"]), attempts=1, batches=2,
+            input_tokens=300, output_tokens=0, cost_micros=5_000, failed_over=0,
+        ),
+    ])
+    # Also ensure usage ledger reflects this month's spend cleanly
+    limits = CostLimits()
+    ledger.reserve_job_budget("101", limits)
+    ledger.reserve_call("101", "c1", worst_case_micros=25_000, limits=limits, connection_id=1,
+                        backend_type="openrouter", model="z-ai/glm-5.3-flash")
+    ledger.settle_call("101", "c1", actual_micros=25_000, input_tokens=1000, output_tokens=500)
+    world.session.commit()
+
+    # Week: excludes h3 (12d) and h5 (60d); includes h1, h2, h4
+    week_resp = world.call("get", "stats?timeFrame=week").json
+    assert week_resp["time_frame"] == "week"
+    assert week_resp["totals"] == {
+        "jobs": 3,
+        "completed": 1,
+        "partial": 1,
+        "failed": 0,
+        "cancelled": 1,
+        "running": 0,
+        "awaiting_retry": 0,
+        "failovers": 1,
+        "input_tokens": 1400,
+        "output_tokens": 700,
+        "total_tokens": 2100,
+        "batches": 9,
+        "cost": 0.035,
+        "avg_duration_seconds": 15.0,
+    }
+    assert week_resp["daily"] == [
+        {"date": "2026-11-14", "jobs": 2, "completed": 1, "partial": 1, "failed": 0,
+         "batches": 9, "tokens": 2100, "cost": 0.035},
+        {"date": "2026-11-15", "jobs": 1, "completed": 0, "partial": 0, "failed": 0,
+         "batches": 0, "tokens": 0, "cost": 0.0},
+    ]
+    assert week_resp["by_model"] == [
+        {"backend_type": "openrouter", "model": "z-ai/glm-5.3-flash", "jobs": 1, "batches": 5,
+         "failovers": 0, "input_tokens": 1000, "output_tokens": 500, "tokens": 1500, "cost": 0.025},
+        {"backend_type": "codex_cli", "model": "codex/gpt-6-luna", "jobs": 1, "batches": 3,
+         "failovers": 0, "input_tokens": 300, "output_tokens": 150, "tokens": 450, "cost": 0.01},
+        {"backend_type": "opencode", "model": "opencode/free", "jobs": 1, "batches": 1,
+         "failovers": 1, "input_tokens": 100, "output_tokens": 50, "tokens": 150, "cost": 0.0},
+    ]
+    assert week_resp["by_language_pair"] == [
+        {"source_language": "en", "target_language": "hu", "jobs": 3, "completed": 1,
+         "failed": 0, "tokens": 2100, "cost": 0.035},
+    ]
+
+    # Month: includes h3 too
+    month_resp = world.call("get", "stats?timeFrame=month").json
+    assert month_resp["totals"]["jobs"] == 4
+    assert month_resp["totals"]["failed"] == 1
+    assert month_resp["totals"]["cost"] == 0.04
+    assert month_resp["by_model"][0]["jobs"] == 2
+    assert month_resp["by_model"][0]["batches"] == 7
+
+    # All: includes connectionless h5 as well
+    all_resp = world.call("get", "stats?timeFrame=all").json
+    assert all_resp["totals"]["jobs"] == 5
+    assert all_resp["totals"]["completed"] == 2
+    assert any(row["backend_type"] == "google_translate" and row["jobs"] == 1 for row in all_resp["by_model"])
+
+
+def test_stats_splits_multi_model_connection_via_usage_ledger(world):
+    from app.database import TableTranslationHistory, TableTranslationHistoryConnection
+
+    ledger = UsageLedger(world.session, clock=lambda: MOMENT)
+    h = TableTranslationHistory(
+        job_id="201",
+        media_type="episode",
+        media_id=10,
+        media_title="Multi Model Episode",
+        source_language="en",
+        target_language="es",
+        plugin_id="ai_translator",
+        status="completed",
+        input_tokens=500,
+        output_tokens=200,
+        cost_micros=30_000,
+        failovers=0,
+        started_at=MOMENT,
+        finished_at=MOMENT,
+        created_at=MOMENT,
+        updated_at=MOMENT,
+    )
+    world.session.add(h)
+    world.session.flush()
+    world.session.add(
+        TableTranslationHistoryConnection(
+            history_id=h.id, connection_id=7, backend_type="openrouter",
+            models_json=json.dumps(["model-a", "model-b"]), attempts=1, batches=2,
+            input_tokens=500, output_tokens=200, cost_micros=30_000, failed_over=0,
+        )
+    )
+    limits = CostLimits()
+    ledger.reserve_job_budget("201", limits)
+    ledger.reserve_call("201", "c1", worst_case_micros=20_000, limits=limits, connection_id=7,
+                        backend_type="openrouter", model="model-a")
+    ledger.settle_call("201", "c1", actual_micros=20_000, input_tokens=300, output_tokens=100)
+    ledger.reserve_call("201", "c2", worst_case_micros=10_000, limits=limits, connection_id=7,
+                        backend_type="openrouter", model="model-b")
+    ledger.settle_call("201", "c2", actual_micros=10_000, input_tokens=200, output_tokens=100)
+    world.session.commit()
+
+    resp = world.call("get", "stats").json
+    assert resp["totals"]["batches"] == 2
+    assert resp["by_model"] == [
+        {"backend_type": "openrouter", "model": "model-a", "jobs": 1, "batches": 1,
+         "failovers": 0, "input_tokens": 300, "output_tokens": 100, "tokens": 400, "cost": 0.02},
+        {"backend_type": "openrouter", "model": "model-b", "jobs": 1, "batches": 1,
+         "failovers": 0, "input_tokens": 200, "output_tokens": 100, "tokens": 300, "cost": 0.01},
+    ]

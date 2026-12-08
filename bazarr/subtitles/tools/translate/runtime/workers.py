@@ -389,6 +389,15 @@ class PoolWorkers:
     def abandon(self, plugin_id):
         self.retire(plugin_id)
 
+    def reattach(self, plugin_id):
+        """Allow a previously detached translator plugin to admit jobs again on reinstall."""
+        lock = getattr(self, "_lock", None)
+        withdrawn = getattr(self, "_withdrawn", None)
+        if lock is None or withdrawn is None:
+            return
+        with lock:
+            withdrawn.discard(plugin_id)
+
     def detach(self, plugin_id, *, grace=None):
         """Take the plugin out of service for good. The submissions that follow are refused, the worker that holds
         jobs keeps them until they finish (retired, so it is stopped when the last is done), and with ``grace`` the

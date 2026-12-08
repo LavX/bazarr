@@ -42,9 +42,13 @@ interface Props {
   kind: ServerSourceKind;
 }
 
-type Editor =
-  | { mode: "create" }
-  | { mode: "add"; source: MediaSource }
+export type ServerSourceEditor =
+  | { mode: "create"; defaultContentKind?: SourceContentKind }
+  | {
+      mode: "add";
+      source: MediaSource;
+      defaultContentKind?: SourceContentKind;
+    }
   | { mode: "roots"; source: MediaSource; library: SourceLibrary };
 
 const emptyRoot = () => ({ server_path: "", local_path: "" });
@@ -63,13 +67,15 @@ function pathError(path: string, server: boolean) {
   return undefined;
 }
 
-function SourceLibraryEditor({
+export function SourceLibraryEditor({
   editor,
   instance,
   kind,
   onClose,
-}: Props & { editor: Editor; onClose: () => void }) {
+}: Props & { editor: ServerSourceEditor; onClose: () => void }) {
   const library = editor.mode === "roots" ? editor.library : undefined;
+  const defaultKind =
+    "defaultContentKind" in editor ? editor.defaultContentKind : undefined;
   const discovery = useServerSourceLibraryChoices(instance.id, !library);
   const { data: profiles } = useLanguageProfiles();
   const save = useWriteMediaSource();
@@ -158,7 +164,7 @@ function SourceLibraryEditor({
   const selectLibrary = (id: string) => {
     const choice = choices.find((item) => item.id === id);
     setSelection(id);
-    setContent(choice?.content_kind ?? "");
+    setContent(choice?.content_kind ?? defaultKind ?? "");
     setRoots(
       choice?.roots.length
         ? choice.roots.map(({ server_path, local_path }) => ({
@@ -502,7 +508,7 @@ function SourceLibraryEditor({
 export default function SourceLibraries({ instance, kind }: Props) {
   const query = useMediaSources();
   const scan = useScanMediaSource();
-  const [editor, setEditor] = useState<Editor | null>(null);
+  const [editor, setEditor] = useState<ServerSourceEditor | null>(null);
   const source = query.data?.data.find(
     (row) => row.kind === kind && row.media_server_instance_id === instance.id,
   );

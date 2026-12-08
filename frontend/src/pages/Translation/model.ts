@@ -6,6 +6,7 @@ import {
   PluginField,
 } from "@/components/plugin-settings";
 import type {
+  HarnessName,
   RestartChange,
   TranslationBackendType,
   TranslationConnection,
@@ -13,6 +14,86 @@ import type {
   TranslationJobStatus,
   TranslationState,
 } from "@/types/translation";
+
+export const MANAGED_HARNESS_URL = "http://ai-harness.bazarr.internal:8080/v1";
+
+export const HARNESS_LABELS: Record<HarnessName, string> = {
+  claude: "Claude Code",
+  codex: "Codex CLI",
+  opencode: "OpenCode",
+};
+
+export const HARNESS_BACKEND_TYPE_MAP: Record<string, HarnessName> = {
+  claude_code: "claude",
+  codex_cli: "codex",
+  opencode: "opencode",
+};
+
+export function harnessOfBackendType(
+  typeId: string | null | undefined,
+): HarnessName | null {
+  if (!typeId) {
+    return null;
+  }
+  return HARNESS_BACKEND_TYPE_MAP[typeId] ?? null;
+}
+
+export function harnessOfConnection(
+  item: Pick<TranslationConnection, "backend_type" | "model" | "values">,
+): HarnessName | null {
+  const direct = harnessOfBackendType(item.backend_type);
+  if (direct) {
+    return direct;
+  }
+  if (item.backend_type !== "openai_compatible") {
+    return null;
+  }
+  const rawUrl = String(item.values.base_url ?? "")
+    .trim()
+    .replace(/\/+$/, "")
+    .toLowerCase();
+  if (rawUrl !== MANAGED_HARNESS_URL.toLowerCase()) {
+    return null;
+  }
+  const rawModel = String(item.model || item.values.model || "")
+    .trim()
+    .toLowerCase();
+  const prefix = rawModel.split("/")[0];
+  if (prefix === "claude" || prefix === "codex" || prefix === "opencode") {
+    return prefix;
+  }
+  return null;
+}
+
+export function harnessAuthLabel(
+  harness: HarnessName,
+  method: string | null | undefined,
+): string {
+  switch (method) {
+    case "claude_oauth":
+      return "Claude account";
+    case "oauth":
+      return "Setup-token";
+    case "device_auth":
+      return harness === "codex" ? "ChatGPT account" : "OpenCode account";
+    case "auth_json":
+      return "Codex auth.json";
+    case "free":
+      return "OpenCode Free";
+    case "zen":
+      return "OpenCode Zen key";
+    case "go":
+      return "OpenCode Go key";
+    case "api_key":
+      return harness === "claude"
+        ? "Anthropic API key"
+        : harness === "codex"
+          ? "OpenAI API key"
+          : "Provider API key";
+    default:
+      return "Signed in";
+  }
+}
 
 /** The official engine first, the rest in the order they were installed. */
 export const orderedEngines = (engines: TranslationEngine[]) =>
@@ -52,6 +133,10 @@ export function backendLabel(
   engine: TranslationEngine,
   item: TranslationConnection,
 ): string {
+  const harness = harnessOfConnection(item);
+  if (harness) {
+    return HARNESS_LABELS[harness];
+  }
   const type = backendTypes(engine)[item.backend_type];
   if (!type) {
     return item.backend_type;
@@ -426,6 +511,19 @@ export function tokens(value: number): string {
     return `${(value / 1000).toFixed(1)}k`;
   }
   return String(value);
+}
+
+export function tokenRate(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value) || value <= 0) {
+    return "";
+  }
+  if (value >= 1000) {
+    return `${(value / 1000).toFixed(1)}k tok/s`;
+  }
+  if (value >= 10) {
+    return `${Math.round(value).toLocaleString("en-US")} tok/s`;
+  }
+  return `${value.toFixed(1)} tok/s`;
 }
 
 export const JOB_STATUS: Record<

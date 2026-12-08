@@ -44,7 +44,7 @@ export const HubCard: FunctionComponent<HubCardProps> = ({
         style={{
           display: "flex",
           gap: 10,
-          alignItems: "center",
+          alignItems: "flex-start",
           minWidth: 0,
         }}
       >
@@ -76,7 +76,7 @@ export const HubCard: FunctionComponent<HubCardProps> = ({
       <div className={styles.hubCardDescription}>{description}</div>
     )}
     {note && (
-      <div className={styles.hubCardDescription} role="note">
+      <div className={styles.hubCardNote} role="note">
         {note}
       </div>
     )}

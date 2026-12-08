@@ -931,4 +931,22 @@ describe("official catalog channel and sources controls", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sources" }));
     expect(await dialogNamed("Catalog sources")).toBeVisible();
   });
+
+  it("links unavailable managed container services to the setup guide", async () => {
+    current = catalog([
+      {
+        ...flaresolverr,
+        blocked_reason:
+          "needs the oci daemon runtime, which this Bazarr+ does not provide",
+      },
+    ]);
+    showPage("?type=service");
+    const link = await screen.findByRole("link", {
+      name: "Managed container setup guide",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://lavx.github.io/bazarr/guides/managed-services.html",
+    );
+  });
 });

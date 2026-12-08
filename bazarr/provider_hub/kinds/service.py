@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from . import ATTACH_ON_RESTART, DETACH_LIVE, SERVICE, Kind, register_kind
+from . import ATTACH_LIVE, DETACH_LIVE, SERVICE, Kind, register_kind
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +29,7 @@ SERVICE_KIND_API = "bazarr.service.v1"
 class ServiceKind(Kind):
     name = SERVICE
     kind_apis = frozenset({SERVICE_KIND_API})
-    # A new release starts at the next restart. A service that is switched off, removed or revoked stops now.
-    attach_policy = ATTACH_ON_RESTART
+    attach_policy = ATTACH_LIVE
     detach_policy = DETACH_LIVE
     noun = "service"
 
@@ -40,7 +39,14 @@ class ServiceKind(Kind):
 
         ``grace`` does not apply: a lease on a service that is going away is not left to run out, the way a call
         of a provider may be. The calls that held one fail on their next request to it. The returned thread ends
-        when what the service ran has stopped."""
+        when what the service ran has stopped.
+
+        On a live replacement (``withdraw=False`` with ``release_key`` set), ``on_activated`` already swaps the
+        registered service atomically via ``_swap_registered_service``, so draining afterwards must not unregister
+        the newly active service.
+        """
+        if not withdraw and release_key is not None:
+            return []
         from .. import leases
 
         return leases.detach_service(plugin_id)
@@ -77,12 +83,27 @@ class ServiceKind(Kind):
         return True
 
     def smoke_test(self, validated, bundle_path, python_path, timeout=None, *, data_dir=None) -> None:
-        from ..managed_services import build_service_spec
-        from ..plugin_manifest import OCI, parse_plugin_manifest
+        from ..compatibility import host_platform
+        from ..managed_services import build_archive_service_spec, build_service_spec
+        from ..plugin_manifest import ARCHIVE, OCI, parse_plugin_manifest
+        from ..runtime import archive_daemon, archive_store
+        from ..state import provider_hub_dir
 
         plugin = parse_plugin_manifest(validated.raw)
         if plugin.artifact == OCI:
             build_service_spec(plugin)
+            return
+        if plugin.artifact == ARCHIVE and plugin.process == "daemon":
+            plat = host_platform()
+            spec = build_archive_service_spec(plugin, plat=plat)
+            if spec.requires_xvfb:
+                archive_daemon.check_flaresolverr_host_prereqs()
+            hub_root = provider_hub_dir()
+            download_timeout = 300.0 if timeout is None else max(30.0, float(timeout))
+            archive_store.download_and_extract(
+                hub_root, plugin.plugin_id, plugin.version, plat, spec.asset, timeout=download_timeout,
+            )
+            archive_store.verify_extracted(hub_root, plugin.plugin_id, plugin.version, plat, spec.asset)
 
     def validate_manifest(self, manifest, trusted: bool):
         from ..manifest import ManifestValidationError, validate_plugin_bundle

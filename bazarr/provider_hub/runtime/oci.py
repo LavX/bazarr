@@ -380,6 +380,37 @@ def flaresolverr_spec(plugin_id: str, image: str, index_digest: str, **overrides
     return ContainerSpec(**values)
 
 
+def ai_harness_spec(plugin_id: str, image: str, index_digest: str, **overrides) -> ContainerSpec:
+    """The spec for a managed AI Harness daemon exposing an OpenAI-compatible HTTP API."""
+    values: dict[str, Any] = {
+        "plugin_id": plugin_id,
+        "image": image,
+        "index_digest": index_digest,
+        "port": 8195,
+        "env": {
+            "HARNESS_PORT": "8195",
+            "DISABLE_AUTOUPDATER": "1",
+            "OPENCODE_DISABLE_AUTOUPDATE": "1",
+        },
+        "memory_bytes": 1536 * MIB,
+        "pids_limit": 256,
+        "shm_bytes": 64 * MIB,
+        "read_only_rootfs": True,
+        "tmpfs": (("/tmp", 512 * MIB),),
+        "start_timeout": 300.0,
+        "health": HealthSpec(
+            test=(
+                "python3",
+                "-c",
+                "import urllib.request,sys;"
+                "sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8195/health',timeout=4).status==200 else 1)",
+            )
+        ),
+    }
+    values.update(overrides)
+    return ContainerSpec(**values)
+
+
 def _endpoint(network_id: str | None, aliases: Sequence[str] = (DAEMON_ALIAS,)) -> dict[str, Any]:
     entry: dict[str, Any] = {"Aliases": list(aliases)}
     if network_id:

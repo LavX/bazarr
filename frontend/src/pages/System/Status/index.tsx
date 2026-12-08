@@ -40,7 +40,6 @@ import {
 } from "@/apis/hooks";
 import { useArrKindAvailability } from "@/apis/hooks/arrInstances";
 import { useAppTitle } from "@/apis/hooks/site";
-import api from "@/apis/raw";
 import { QueryOverlay } from "@/components/async";
 import {
   hasWhatsNew,
@@ -133,9 +132,13 @@ function sandboxValue(sandbox: System.SandboxStatus): string {
   return sandbox.label;
 }
 
-function providerSandboxValue(
-  providers: System.ProviderSandboxStatus,
-): ReactNode {
+function ProviderSandboxValue({
+  providers,
+}: {
+  providers: System.ProviderSandboxStatus;
+}): JSX.Element {
+  const [expanded, setExpanded] = useState(false);
+
   // A provider that runs without the sandbox is said so plainly, in the colour
   // of a warning. Nothing here is worded as protection the host does not give.
   if (providers.state === "unsandboxed" || providers.state === "blocked") {
@@ -145,22 +148,72 @@ function providerSandboxValue(
       </Text>
     );
   }
-  const notCovered = providers.limitations?.join("; ") ?? "";
-  if (providers.state === "partial") {
+  if (providers.state === "off") {
     return (
+      <>
+        Off: subtitle provider plugins run without a sandbox (switched off in
+        the Subtitle Hub settings)
+      </>
+    );
+  }
+
+  const limitations = (providers.limitations ?? []).filter(
+    (item) => item.trim().length > 0,
+  );
+  const summary =
+    providers.state === "partial" ? (
       <Text component="span" size="sm" c="orange" fw="bold">
         {(
           providers.notice ??
           "Subtitle provider plugins are sandboxed with gaps on this kernel."
         ).replace(/\.$/, "")}
-        {notCovered ? `. Also not covered: ${notCovered}.` : "."}
+        .
       </Text>
+    ) : (
+      <>
+        On: subtitle provider plugins cannot read the configuration or the
+        database, and media is read-only to them.
+      </>
     );
-  }
-  if (providers.state === "off") {
-    return "Off: subtitle provider plugins run without a sandbox (switched off in the Subtitle Hub settings)";
-  }
-  return `On: subtitle provider plugins cannot read the configuration or the database, and media is read-only to them${notCovered ? `. Not covered: ${notCovered}` : ""}`;
+
+  return (
+    <>
+      <Group gap="xs" wrap="wrap" align="baseline">
+        <span>{summary}</span>
+        {limitations.length > 0 ? (
+          <Anchor
+            component="button"
+            type="button"
+            size="xs"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            {expanded
+              ? "Hide scope details"
+              : `Scope details (${limitations.length})`}
+          </Anchor>
+        ) : null}
+      </Group>
+      {expanded && limitations.length > 0 ? (
+        <ul
+          style={{
+            marginTop: "0.4rem",
+            marginBottom: 0,
+            paddingLeft: "1.15rem",
+            listStyleType: "disc",
+          }}
+        >
+          {limitations.map((item) => (
+            <li key={item} style={{ marginBottom: "0.2rem" }}>
+              <Text component="span" size="xs" c="dimmed">
+                {item}
+              </Text>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
 }
 
 function mediaServerValue(server: System.MediaServerStatus): string {
@@ -385,7 +438,7 @@ const SystemStatusView: FunctionComponent = () => {
           {status?.sandbox?.providers &&
           status.sandbox.providers.state !== "pending" ? (
             <Row title="Subtitle Provider Sandbox">
-              {providerSandboxValue(status.sandbox.providers)}
+              <ProviderSandboxValue providers={status.sandbox.providers} />
             </Row>
           ) : null}
           {status?.dev_plugin_source ? (

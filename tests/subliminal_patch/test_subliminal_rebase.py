@@ -10,6 +10,7 @@ EXPECTED_PROVIDER_NAMES = [
     "animesubinfo",
     "animetosho",
     "assrt",
+    "autotranslate",
     "avistaz",
     "betaseries",
     "bsplayer",

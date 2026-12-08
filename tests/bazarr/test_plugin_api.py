@@ -611,10 +611,13 @@ def test_a_capability_another_enabled_plugin_also_provides_leaves_nobody_dependi
                          headers={"X-API-KEY": API_KEY}).status_code == 202
 
 
-def test_a_staged_change_reports_whether_it_needs_a_restart(client):
-    """Both listings serve the same field: a staged provider waits for a restart, a staged plugin of a kind that
-    attaches live does not."""
+def test_a_staged_change_reports_whether_it_needs_a_restart(client, monkeypatch):
+    """Both listings serve the same field: a staged plugin on an attach-on-restart kind waits for a restart, a staged
+    plugin of a kind that attaches live does not."""
+    from provider_hub import kinds
     from provider_hub.state import mutate_state
+
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     def stage(state):
         state["installations"]["providerhub"]["pending_restart"] = True
@@ -632,11 +635,12 @@ def test_a_staged_change_reports_whether_it_needs_a_restart(client):
 @pytest.fixture
 def rollback_store(client, hub_store, tmp_path, monkeypatch):  # noqa: F811
     """Real retained releases and verified bundle files, isolated from the application's database."""
-    from provider_hub import releases, service, state
+    from provider_hub import kinds, releases, service, state
 
     root = tmp_path / "provider_hub"
     monkeypatch.setattr(state, "state_file", lambda: root / "state.json")
     monkeypatch.setattr("provider_hub.consent.sandbox_status", lambda: {})
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "smoke_test", lambda *_args, **_kwargs: None)
 
     def seed(plugin_id="exampleservice", *, previous=None, current=None, previous_supplied_by=None,
              previous_payloads=None, draining_previous=False, source_id="official", stage_current=False,
@@ -770,11 +774,17 @@ def test_a_plugin_without_a_previous_release_reports_why_rollback_is_unavailable
     assert _rollback(client).status_code == 409
 
 
-@pytest.mark.parametrize("plugin_id,status", [("exampleservice", "activated"), ("providerhub", "waiting")])
+@pytest.mark.parametrize(
+    ("plugin_id", "policy", "status"),
+    [("exampleservice", None, "activated"), ("providerhub", None, "activated"), ("providerhub", "restart", "waiting")],
+)
 def test_rollback_uses_the_kinds_existing_activation_policy_and_preserves_data(
-        client, rollback_store, monkeypatch, tmp_path, plugin_id, status):
+        client, rollback_store, monkeypatch, tmp_path, plugin_id, policy, status):
     from app.config import settings
-    from provider_hub import service, state
+    from provider_hub import kinds, service, state
+
+    if policy is not None:
+        monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", policy)
 
     original = rollback_store(plugin_id)
     data = tmp_path / "provider_hub" / "data" / plugin_id / "kept.txt"
@@ -1163,8 +1173,13 @@ def community_install_job(client, rollback_store, tmp_path, monkeypatch):
 
     monkeypatch.setattr(service, "_fetch_bundle", fetch_bundle)
     monkeypatch.setattr(service.PluginEnvironment, "install", install_environment)
+    from provider_hub.kinds import ATTACH_ON_RESTART
+
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "smoke_test", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "on_activated", lambda *_args: None)
+    from provider_hub.kinds import ATTACH_ON_RESTART
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
 
     def replace_catalog():
         assert service.remove_catalog_source(source_id)
@@ -1515,6 +1530,9 @@ def test_legacy_catalog_binding_requires_matching_evidence(
                 "staged_python_path": interpreters[1], "staged_manifest": staged} if pending else {}),
         }},
     )
+    from provider_hub.kinds import ATTACH_ON_RESTART
+
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "smoke_test", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "on_activated", lambda *_args: None)
 
@@ -1607,6 +1625,8 @@ def test_authenticated_rollback_smokes_a_private_snapshot_of_the_confirmed_relea
         smoke_paths.append(data_dir)
 
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda **_: True)
+    from provider_hub.kinds import ATTACH_ON_RESTART
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "smoke_test", smoke)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "on_activated", lambda *_args: None)
 
@@ -1834,9 +1854,12 @@ def test_provider_rollback_restores_its_settings_section_after_credential_check(
     from provider_hub import registry, release_settings, service, state
     from provider_hub.kinds.subtitle_provider import SUBTITLE_PROVIDER_KIND
 
+    from provider_hub.kinds import ATTACH_ON_RESTART
+
     plugin_id = "providerhub"
     path = f"/api/plugins/installations/{plugin_id}/rollback"
     monkeypatch.setattr(config.settings.general, "secrets_encryption_key", "fixture-setting-encryption", raising=False)
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "smoke_test", lambda *args, **kwargs: None)
     monkeypatch.setitem(config.settings, plugin_id, {"region": "before", "api_key": "", "unrelated": "keep"})
     saves = []
@@ -1905,7 +1928,10 @@ def test_legacy_provider_rollback_checks_renamed_destination_fields(client, roll
     from provider_hub import service, state
     from provider_hub.kinds.subtitle_provider import SUBTITLE_PROVIDER_KIND
 
+    from provider_hub.kinds import ATTACH_ON_RESTART
+
     plugin_id = "providerhub"
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "smoke_test", lambda *args, **kwargs: None)
     monkeypatch.setattr(config, "write_config", lambda: True)
     monkeypatch.setitem(config.settings, plugin_id, {"endpoint": "https://original.example.test",
@@ -1964,8 +1990,11 @@ def test_legacy_provider_rollback_keeps_an_unchanged_effective_address(
     from provider_hub import service, state
     from provider_hub.kinds.subtitle_provider import SUBTITLE_PROVIDER_KIND
 
+    from provider_hub.kinds import ATTACH_ON_RESTART
+
     plugin_id = "providerhub"
     address = "https://same.example.test"
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "smoke_test", lambda *args, **kwargs: None)
     monkeypatch.setattr(config, "write_config", lambda: True)
     monkeypatch.setitem(config.settings, plugin_id, {})
@@ -1994,9 +2023,12 @@ def test_provider_rollback_rechecks_the_effective_address_before_or_after_activa
     from provider_hub import release_settings, service, state
     from provider_hub.kinds.subtitle_provider import SUBTITLE_PROVIDER_KIND
 
+    from provider_hub.kinds import ATTACH_ON_RESTART
+
     plugin_id = "providerhub"
     initial_url = "https://original.example.test"
     later_url = "https://current.example.test"
+    monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "smoke_test", lambda *args, **kwargs: None)
     monkeypatch.setattr(config.settings.general, "secrets_encryption_key", "fixture-setting-encryption", raising=False)
     monkeypatch.setitem(config.settings, plugin_id, {"base_url": initial_url})
@@ -2079,6 +2111,8 @@ def test_translator_rollback_restores_only_surviving_declared_owners(
 
     monkeypatch.setattr(settings.general, "secrets_encryption_key", "fixture-setting-encryption", raising=False)
     monkeypatch.setitem(_KINDS, "translator", TranslatorKind())
+    from provider_hub.kinds import ATTACH_ON_RESTART
+    monkeypatch.setattr(TranslatorKind, "attach_policy", ATTACH_ON_RESTART)
     monkeypatch.setattr(TranslatorKind, "smoke_test", lambda *args, **kwargs: None)
     for model in (TableTranslatorEngineInstance, TableTranslatorConnection, TableTranslatorSecret):
         Base.metadata.create_all(hub_engine, tables=[model.__table__])

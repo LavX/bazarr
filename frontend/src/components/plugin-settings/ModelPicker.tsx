@@ -89,16 +89,21 @@ const ModelPicker: FunctionComponent<ModelPickerProps> = ({
 
   const renderOption: SelectProps["renderOption"] = ({ option }) => {
     const model = models.find((item) => item.id === option.value);
+    const hasPrice =
+      model !== undefined &&
+      (model.price_input_per_million !== undefined ||
+        model.price_output_per_million !== undefined);
+    const ctx = model?.context_length ? context(model.context_length) : "";
     return (
       <Group justify="space-between" wrap="nowrap" w="100%" gap="md">
         <Text size="sm" truncate>
           {option.label}
         </Text>
-        {model && (
+        {model && (hasPrice || ctx) && (
           <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
-            {price(model.price_input_per_million)} in,{" "}
-            {price(model.price_output_per_million)} out
-            {model.context_length ? `, ${context(model.context_length)}` : ""}
+            {hasPrice
+              ? `${price(model.price_input_per_million)} in, ${price(model.price_output_per_million)} out${ctx ? `, ${ctx}` : ""}`
+              : ctx}
           </Text>
         )}
       </Group>

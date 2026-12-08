@@ -1,7 +1,15 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { tryRecoverChunkError } from "@/utilities/chunkReload";
 import { AllProviders } from "./providers";
 import { Router } from "./Router";
+
+window.addEventListener("vite:preloadError", (event) => {
+  const preloadEvent = event as Event & { payload?: unknown };
+  if (tryRecoverChunkError(preloadEvent.payload, { force: true })) {
+    event.preventDefault();
+  }
+});
 
 const container = document.getElementById("root");
 

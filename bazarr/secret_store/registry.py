@@ -184,7 +184,7 @@ def is_system_secret(key: str) -> bool:
 
 
 # Credentials encrypted at rest and omitted from all settings responses.
-WRITE_ONLY_SECRETS = frozenset({"discover.tmdb_access_token"})
+WRITE_ONLY_SECRETS = frozenset({"discover.tmdb_access_token", "endpoints.ai_harness_v1_token"})
 
 
 def is_write_only_secret(path: str) -> bool:

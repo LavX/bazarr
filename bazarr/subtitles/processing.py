@@ -614,7 +614,7 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
         # Auto-translate: trigger translation to any profile language configured with translate_from.
         # A caller that downloads on purpose to replace a source it distrusts (the forced duplicate search)
         # turns it off, so the new file is not turned into translations of other languages.
-        if auto_translate:
+        if auto_translate and downloaded_provider != 'autotranslate':
             _trigger_auto_translation(
                 downloaded_lang=downloaded_language_code2,
                 subtitle_path=downloaded_path,

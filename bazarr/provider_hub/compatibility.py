@@ -2,10 +2,11 @@
 """Can this Bazarr+ run a catalog entry, and which entry is the one to use.
 
 An entry is compatible when this host defines its ``kind_api``, meets its
-``min_host_version`` (full semantic-version order, so 2.8.0-rc.1 is below
-2.8.0), runs on one of its ``platforms`` and offers its runtime. Selection
-picks the highest compatible version among the entries a caller is allowed
-to use.
+``min_host_version`` (a release floor such as 2.8.0 accepts 2.8.0 pre-releases
+like 2.8.0-rc1 and 2.8.0-beta.1 as well as any higher version, while an explicit
+pre-release floor compares pre-release order), runs on one of its ``platforms``
+and offers its runtime. Selection picks the highest compatible version among the
+entries a caller is allowed to use.
 
 The catalog listing, the install paths and the update and autoinstall selection
 call this module. An entry it refuses is listed as blocked, cannot be installed
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
 from .manifest import ManifestValidationError
-from .plugin_manifest import ANY_PLATFORM, PYTHON_BUNDLE, STDIO_WORKER, PluginManifest, parse_plugin_manifest
+from .plugin_manifest import ANY_PLATFORM, ARCHIVE, OCI, PYTHON_BUNDLE, STDIO_WORKER, PluginManifest, parse_plugin_manifest
 from .versions import host_version_key, version_key
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,8 @@ CATALOG_LIST_PLUGINS = "plugins"
 
 # The runtimes this host can always start. New runtimes are added here once the host can start them.
 # An entry that needs a runtime not listed here is refused on every host. current_host adds
-# (oci, daemon) where the Docker daemon can be used.
+# (oci, daemon) in containers where the Docker daemon can be used, and (archive, daemon) on
+# bare-metal hosts outside containers.
 AVAILABLE_RUNTIMES = frozenset({(PYTHON_BUNDLE, STDIO_WORKER)})
 
 # The most characters of validator or failure text that is recorded or shown.
@@ -115,6 +117,9 @@ def current_host() -> HostFacts:
         except Exception as error:
             # A probe that fails must never make the host unreadable: the runtime is simply not offered.
             logger.debug("the managed container runtime could not be checked (%s)", type(error).__name__)
+    else:
+        # Bare-metal hosts offer the native archive daemon runtime for the platforms a manifest declares.
+        runtimes = runtimes | frozenset({(ARCHIVE, "daemon")})
     return HostFacts(
         version=os.environ.get("BAZARR_VERSION") or None,
         platform=host_platform(),
@@ -138,7 +143,12 @@ def host_meets(host_version: str | None, min_host_version: str | None) -> bool:
             _REPORTED_UNVERSIONED_HOST = True
             logger.info("Bazarr+ has no version, so plugin minimum versions are not checked")
         return True
-    return host_key >= version_key(min_host_version)
+    min_key = version_key(min_host_version)
+    if min_key is None:
+        return True
+    if host_key[0] == 1 and min_key[0] == 1 and min_key[2] == (1,):
+        return host_key[1] >= min_key[1]
+    return host_key >= min_key
 
 
 def evaluate(plugin: PluginManifest, host: HostFacts) -> tuple[bool, str | None]:
@@ -160,8 +170,10 @@ def evaluate_runtime(plugin: PluginManifest, host: HostFacts) -> tuple[bool, str
         return False, f"not available for Python {host.python_tag}"
     if (plugin.artifact, plugin.process) not in host.runtimes:
         return False, f"needs the {plugin.artifact} {plugin.process} runtime, which this Bazarr+ does not provide"
+    if (plugin.artifact, plugin.process) == (ARCHIVE, "daemon") and plugin.archive_for(host.platform) is None:
+        return False, f"not available for {host.platform}"
     # Reached only for an oci runtime that the host offers.
-    if plugin.artifact == "oci" and not host.in_container:
+    if plugin.artifact == OCI and not host.in_container:
         return False, "a managed container needs Bazarr+ itself to run in a container"
     return True, None
 

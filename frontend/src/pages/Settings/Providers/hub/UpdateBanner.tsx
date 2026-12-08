@@ -96,8 +96,7 @@ export const UpdateBanner: FunctionComponent<UpdateBannerProps> = ({
             : `${n} provider updates are available`}
         </div>
         <div className={styles.bannerSubtitle}>
-          Review changes before applying. A restart is required to activate
-          staged versions.
+          Review changes before applying. Updates activate automatically.
         </div>
       </div>
       <div className={styles.bannerActions}>

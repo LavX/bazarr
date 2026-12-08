@@ -527,6 +527,9 @@ def test_a_document_written_before_the_tables_is_read_whole_and_moved_at_its_nex
 @pytest.fixture
 def staged(hub, monkeypatch):
     """What a restart finds: ``alpha`` active at 1.0.0 with 1.1.0 staged, the worker checks stubbed to pass."""
+    from provider_hub import kinds
+
+    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
     monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda manifest, root: None)
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
     monkeypatch.setattr("provider_hub.service.validated_bundle_path", lambda root, path: Path(path))
@@ -1787,6 +1790,8 @@ def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
 
     plugin_id = "examplehub"
     kind = get_kind(SUBTITLE_PROVIDER)
+    from provider_hub import kinds as _kinds
+    monkeypatch.setattr(kind, "attach_policy", _kinds.ATTACH_ON_RESTART)
     published = provider_manifest_v2(plugin_id, "1.1.0", permissions=["data_dir"])
     url = "https://github.com/owner/repo/blob/main/catalog.json"
     for source in ("catalog-a", "catalog-b"):
@@ -2086,6 +2091,8 @@ def catalog_data_owner(hub, monkeypatch):
     monkeypatch.setattr(kind, "smoke_test", lambda *args, **kwargs: None)
     monkeypatch.setattr(kind, "on_activated", lambda *args: None)
     monkeypatch.setattr(kind, "settle_data", lambda *_: True)
+    from provider_hub import kinds as _kinds
+    monkeypatch.setattr(kind, "attach_policy", _kinds.ATTACH_ON_RESTART)
     return service, kind, published, active, url
 
 
@@ -2491,9 +2498,12 @@ def data_release(hub, service_kind, monkeypatch):
 
 
 @pytest.fixture
-def catalog_data_release(data_release, monkeypatch):
+def catalog_data_release(data_release, service_kind, monkeypatch):
     from plugin_platform_helpers import verified_official_source
+    from provider_hub import kinds
     from provider_hub.state import mutate_state
+
+    monkeypatch.setattr(service_kind, "attach_policy", kinds.ATTACH_ON_RESTART)
 
     service, manifest, _ = data_release
 
@@ -3733,6 +3743,9 @@ def test_public_release_activation_owns_smoke_data_until_worker_stop_is_confirme
 
     def activate():
         if operation == "rollback":
+            from provider_hub import kinds
+
+            monkeypatch.setattr(service_kind, "attach_policy", kinds.ATTACH_LIVE)
             return service.rollback_release("exampleservice").activated
         return service.activate_staged_installations() == ["exampleservice"]
 

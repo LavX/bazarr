@@ -812,4 +812,27 @@ describe("FlareSolverrIntegration", () => {
       ).toBeInTheDocument();
     });
   });
+
+  it("links to Plugin Hub and the Managed Services setup guide", () => {
+    server.use(
+      http.get("/api/providers/flaresolverr", () =>
+        HttpResponse.json(status()),
+      ),
+    );
+    customRender(
+      <Harness>
+        <FlareSolverrIntegration />
+      </Harness>,
+    );
+    expect(screen.getByRole("link", { name: "Plugin Hub" })).toHaveAttribute(
+      "href",
+      "/plugin-hub",
+    );
+    expect(
+      screen.getByRole("link", { name: "Managed Services guide" }),
+    ).toHaveAttribute(
+      "href",
+      "https://lavx.github.io/bazarr/guides/managed-services.html",
+    );
+  });
 });

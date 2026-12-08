@@ -457,6 +457,25 @@ describe("SubtitleToolsMenu OCR to text", () => {
         ...extra,
       }) as Subtitle;
 
+    async function sourceOptions(user: ReturnType<typeof userEvent.setup>) {
+      const combobox = screen.getByRole("combobox", {
+        name: "Source subtitle",
+      });
+      await user.click(combobox);
+      const dropdown = await waitFor(() => {
+        // eslint-disable-next-line testing-library/no-node-access
+        const el = document.getElementById(
+          combobox.getAttribute("aria-controls") ?? "",
+        );
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      return {
+        combobox,
+        options: within(dropdown).getAllByRole("option", { hidden: true }),
+      };
+    }
+
     async function openMissing(
       sources: Subtitle[],
       mediaType: "movie" | "episode" | "sports" = "movie",
@@ -482,6 +501,8 @@ describe("SubtitleToolsMenu OCR to text", () => {
       );
       await user.click(screen.getByRole("button", { name: "Tools" }));
       await screen.findByText("Remove HI Tags");
+      await user.click(await menuItem("Translate..."));
+      await screen.findByRole("dialog", { name: "Translate to Hungarian" });
       return user;
     }
 
@@ -497,10 +518,11 @@ describe("SubtitleToolsMenu OCR to text", () => {
       async (codec, label) => {
         await openMissing([source(codec)]);
 
-        const item = menuItem(
-          `Translate from English (embedded ${label}, read with OCR) ${NOTE}`,
-        );
-        expect(item).toBeEnabled();
+        expect(
+          screen.getByRole("combobox", { name: "Source subtitle" }),
+        ).toHaveValue(`English (embedded ${label}, read with OCR)`);
+        expect(screen.getByText(NOTE)).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
       },
     );
 
@@ -509,64 +531,79 @@ describe("SubtitleToolsMenu OCR to text", () => {
       async (codec) => {
         await openMissing([source(codec)]);
 
-        expect(
-          menuItem(/Translate from English \(embedded .*, read with OCR\)/),
-        ).toBeEnabled();
+        const input = screen.getByRole("combobox", {
+          name: "Source subtitle",
+        }) as HTMLInputElement;
+        expect(input.value).toMatch(/^English \(embedded .*, read with OCR\)$/);
+        expect(screen.getByText(NOTE)).toBeInTheDocument();
       },
     );
 
     it("does not promise a file name or a folder the settings may change", async () => {
-      // The name takes the HI Extension setting (hi, sdh, cc), the language's
-      // own file code and forced over HI, and the folder is the configured
-      // subtitle folder, so the note names none of them.
       await openMissing([
         source("pgs", { hi: true }),
         source("vobsub", { forced: true }),
         source("pgs"),
       ]);
 
-      expect(screen.getAllByText(NOTE)).toHaveLength(3);
+      expect(screen.getByText(NOTE)).toBeInTheDocument();
       expect(screen.queryByText(/<video>/)).not.toBeInTheDocument();
       expect(screen.queryByText(/\.hi\b/)).not.toBeInTheDocument();
       expect(screen.queryByText(/next to the video/)).not.toBeInTheDocument();
     });
 
     it("keeps DVB disabled, with no text to read", async () => {
-      await openMissing([source("dvbsub")]);
+      const user = await openMissing([source("dvbsub")]);
 
-      expect(
-        menuItem("Translate from English (embedded DVB, no text)"),
-      ).toBeDisabled();
+      const { options } = await sourceOptions(user);
+      const dvb = options.find((o) =>
+        o.textContent?.includes("English (embedded DVB, no text)"),
+      );
+      expect(dvb).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
     });
 
-    it("leaves a text or unknown source as it was, with no OCR note", async () => {
-      await openMissing([source("subrip"), source(null, { hi: true })]);
+    it("leaves a text or unknown source selectable, with no OCR note", async () => {
+      const user = await openMissing([
+        source("subrip"),
+        source(null, { hi: true }),
+      ]);
 
-      const items = screen.getAllByRole("menuitem", {
-        name: /Translate from English \(embedded\)/,
-        hidden: true,
-      });
-      expect(items).toHaveLength(2);
-      items.forEach((item) => expect(item).toBeEnabled());
+      const { options } = await sourceOptions(user);
+      expect(options).toHaveLength(2);
+      options.forEach((opt) =>
+        expect(opt).not.toHaveAttribute("aria-disabled", "true"),
+      );
       expect(screen.queryByText(/Reads the track with OCR/)).toBeNull();
     });
 
     it("disables an image source on a sports event and points to OCR to text", async () => {
-      await openMissing([source("pgs")], "sports");
+      const user = await openMissing([source("pgs")], "sports");
 
-      const item = menuItem(/Translate from English \(embedded PGS/);
-      expect(item).toBeDisabled();
+      const { options } = await sourceOptions(user);
+      const pgs = options.find((o) =>
+        o.textContent?.includes("English (embedded PGS, read with OCR)"),
+      );
+      expect(pgs).toHaveAttribute("aria-disabled", "true");
       expect(
         screen.getByText(
           "Not available for sports events. Run OCR to text on this track first, then translate the file it writes.",
         ),
       ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
     });
 
-    it("sends the source row's codec with the request", async () => {
+    it("sends the selected source row's codec with the request", async () => {
       const user = await openMissing([source("pgs"), source("subrip")]);
 
-      await user.click(menuItem(/embedded PGS, read with OCR/));
+      // Default prefers text over OCR; switch explicitly to PGS and submit.
+      const { options } = await sourceOptions(user);
+      await user.click(
+        options.find((o) =>
+          o.textContent?.includes("English (embedded PGS, read with OCR)"),
+        )!,
+      );
+      await user.click(screen.getByRole("button", { name: "Start" }));
 
       await waitFor(() =>
         expect(api.subtitles.modify).toHaveBeenCalledTimes(1),
@@ -587,7 +624,7 @@ describe("SubtitleToolsMenu OCR to text", () => {
     it("sends no codec for a source row whose format is not known", async () => {
       const user = await openMissing([source(null)]);
 
-      await user.click(menuItem(/Translate from English \(embedded\)/));
+      await user.click(screen.getByRole("button", { name: "Start" }));
 
       await waitFor(() =>
         expect(api.subtitles.modify).toHaveBeenCalledTimes(1),

@@ -34,8 +34,8 @@ from secret_store.registry import SECRET_DESCRIPTOR_KEY as SECRET_DESCRIPTORS_KE
 from secret_store.scrub import mask_credential_refusal, scrub_job_secrets, scrub_text
 
 from .manifest import ManifestValidationError, manifest_provider_id, validate_manifest
-from .kinds import (ATTACH_LIVE, ATTACH_ON_RESTART, DETACH_LIVE, SUBTITLE_PROVIDER, TRANSLATOR, UnknownKindError,
-                    catalog_kind_of, get_kind, kind_for_api, kind_of, known_kinds)
+from .kinds import (ATTACH_LIVE, ATTACH_ON_RESTART, DETACH_LIVE, SERVICE, SUBTITLE_PROVIDER, TRANSLATOR,
+                    UnknownKindError, catalog_kind_of, get_kind, kind_for_api, kind_of, known_kinds)
 from .kinds import subtitle_provider as provider_kind
 from . import catalog_feed, closure, consent, datadir, detach, dev_source, floor, release_settings, releases, revocation, secret_paths, seed
 from .bundle import verify_bundle_tree
@@ -115,6 +115,7 @@ _JOB_LOG_LIMIT = 200
 JOB_TIME_LIMIT_SECONDS = 2 * 60 * 60
 # Which run of Bazarr+ wrote a job row, so a row left open by a process that is gone can be told from a live one.
 _PROCESS_SESSION = uuid.uuid4().hex
+_DEFER_LIVE_ACTIVATION: contextvars.ContextVar[bool] = contextvars.ContextVar("_DEFER_LIVE_ACTIVATION", default=False)
 JOB_STOPPED_MESSAGE = "Bazarr+ stopped before this finished."
 JOB_TIMED_OUT_MESSAGE = "This did not finish in time and was given up on."
 PLUGIN_MANIFEST_UNREADABLE_REASON = "This plugin manifest could not be read, so it was not stored."
@@ -1461,26 +1462,30 @@ def autoinstall_enabled_builtins() -> list[str]:
     budget_seconds = 180.0
     started = time.monotonic()
     staged: list[str] = []
-    for provider_id in candidates:
-        manifest = _latest_official_catalog_manifest(state, provider_id)
-        if manifest is None:
-            continue
-        remaining = budget_seconds - (time.monotonic() - started)
-        if remaining <= 0:
-            logger.warning(
-                "Provider Hub startup auto-install: time budget exceeded at %s; deferring remaining to next start",
-                provider_id,
-            )
-            break
-        try:
-            # Bound the install itself by the remaining budget so one stuck pip/venv
-            # step can't block boot indefinitely; failures are swallowed and the
-            # built-in keeps serving until the next start.
-            stage_install(manifest, install_timeout=remaining)
-            staged.append(provider_id)
-            logger.info("Provider Hub startup auto-install: staged %s from the official catalog", provider_id)
-        except Exception:
-            logger.exception("Provider Hub startup auto-install: failed to stage %s; keeping built-in", provider_id)
+    defer_token = _DEFER_LIVE_ACTIVATION.set(True)
+    try:
+        for provider_id in candidates:
+            manifest = _latest_official_catalog_manifest(state, provider_id)
+            if manifest is None:
+                continue
+            remaining = budget_seconds - (time.monotonic() - started)
+            if remaining <= 0:
+                logger.warning(
+                    "Provider Hub startup auto-install: time budget exceeded at %s; deferring remaining to next start",
+                    provider_id,
+                )
+                break
+            try:
+                # Bound the install itself by the remaining budget so one stuck pip/venv
+                # step can't block boot indefinitely; failures are swallowed and the
+                # built-in keeps serving until the next start.
+                stage_install(manifest, install_timeout=remaining)
+                staged.append(provider_id)
+                logger.info("Provider Hub startup auto-install: staged %s from the official catalog", provider_id)
+            except Exception:
+                logger.exception("Provider Hub startup auto-install: failed to stage %s; keeping built-in", provider_id)
+    finally:
+        _DEFER_LIVE_ACTIVATION.reset(defer_token)
     return staged
 
 
@@ -2289,11 +2294,21 @@ def _capability_report(installation: dict[str, Any]) -> list[dict[str, Any]]:
 def needs_restart(installation: dict[str, Any]) -> bool:
     """Whether the change waiting on this installation takes effect only once Bazarr+ restarts.
 
-    A change is waiting while ``pending_restart`` is set; it needs a restart when its kind attaches on restart. A
-    kind that attaches live never reports one. This is the one field every restart prompt in the interface reads,
-    so a kind that starts attaching live changes no screen."""
+    A change is waiting while ``pending_restart`` is set; it needs a restart when a restart-fallback condition
+    is recorded on the row (waiting removal, failed live detach/revoke, waiting worker data cleanup, or a
+    migration install) or when its kind attaches on restart.
+    """
     if not installation.get("pending_restart"):
         return False
+    if (
+        installation.get("state") == "removed"
+        or installation.get("revoked_restart")
+        or installation.get("detach_failed")
+        or installation.get("data_worker_cleanup_pending")
+        or installation.get("data_activation_waiting")
+        or installation.get("migration_install") is not None
+    ):
+        return True
     try:
         return get_kind(kind_of(installation)).attach_policy == ATTACH_ON_RESTART
     except UnknownKindError:
@@ -4273,6 +4288,7 @@ def _stage_validated(
     expected_registration: Any = _UNSET,
     stage_guard=None,
     migration_install: dict | None = None,
+    activate_live: bool = False,
 ) -> dict[str, Any]:
     """Shared install core: prepare the release, smoke-test, record.
 
@@ -4565,19 +4581,55 @@ def _stage_validated(
                 f"it was staged but could not be enabled: {ENABLED_PROVIDERS_NOT_SAVED}. "
                 "Enable it once the configuration can be written"
             )
+        required_suffix = ""
+        if (validated.kind == SUBTITLE_PROVIDER and missing_required
+                and not get_kind(validated.kind).is_enabled(installation)):
+            required_suffix = (
+                ". It is not enabled yet because it still needs its required settings: "
+                "add it under Enabled search providers and fill them in"
+            )
+        if (activate_live and not _DEFER_LIVE_ACTIVATION.get() and not signed_seed
+                and migration_install is None and get_kind(validated.kind).attach_policy == ATTACH_LIVE):
+            activation = activate_release(
+                validated.provider_id,
+                _expected_staged={
+                    "staged_version": validated.version,
+                    "staged_path": str(bundle_path),
+                    "staged_python_path": str(staged_python_path),
+                },
+                _already_smoke_tested=not data_deferred,
+                _record_job=False,
+            )
+            if activation.outcome == ACTIVATION_FAILED:
+                raise ProviderHubInstallError(activation.error or "Activation failed")
+            latest = (load_state().get("installations") or {}).get(validated.provider_id)
+            if isinstance(latest, dict):
+                installation = dict(latest)
+            if activation.outcome == ACTIVATED:
+                if is_update:
+                    message = f"Updated {existing_version} -> {validated.version} and activated"
+                else:
+                    message = f"Installed and activated v{validated.version}{required_suffix}"
+            elif activation.outcome == ACTIVATION_WAITING:
+                fallback = activation.error or "restart Bazarr+ to activate"
+                if is_update:
+                    message = f"Staged update {existing_version} -> {validated.version} ({fallback})"
+                else:
+                    message = f"Staged install of v{validated.version} ({fallback}){required_suffix}"
+            else:
+                message = (
+                    f"Staged update {existing_version} -> {validated.version}"
+                    if is_update else f"Staged install of v{validated.version}{required_suffix}"
+                )
+            job.update(message=message)
+            return _redact_installation(installation)
         if is_update:
             message = (
                 f"Staged update {existing_version} -> {validated.version} "
                 f"(restart Bazarr+ to activate)"
             )
         else:
-            message = f"Staged install of v{validated.version} (restart Bazarr+ to activate)"
-            if (validated.kind == SUBTITLE_PROVIDER and missing_required
-                    and not get_kind(validated.kind).is_enabled(installation)):
-                message += (
-                    ". It is not enabled yet because it still needs its required settings: "
-                    "add it under Enabled search providers and fill them in"
-                )
+            message = f"Staged install of v{validated.version} (restart Bazarr+ to activate){required_suffix}"
         job.update(message=message)
         return _redact_installation(installation)
 
@@ -4643,7 +4695,7 @@ def _discard_stopped_install(paths) -> None:
 def stage_install(
     manifest: dict[str, Any], install_timeout: float | None = None, checkpoint=None,
     source_id: str | None = None, catalog_list: str | None = None, *, expected_registration: Any = _UNSET,
-    stage_guard=None, migration_install: dict | None = None,
+    stage_guard=None, migration_install: dict | None = None, activate_live: bool = True,
 ) -> dict[str, Any]:
     """Install ``manifest``, bound to the catalog entry Bazarr+ holds for it.
 
@@ -4707,6 +4759,7 @@ def stage_install(
             expected_registration=releases.catalog_registration(state, source_id),
             stage_guard=stage_guard,
             migration_install=migration_install,
+            activate_live=activate_live and migration_install is None,
         )
     finally:
         _BUNDLE_MIRROR_CHANNEL.reset(token)
@@ -4973,6 +5026,7 @@ def _stage_closure_members(resolved, source_id: str, checkpoint=None, *, expecte
             stage_install(
                 member.entry["manifest"], checkpoint=checkpoint, source_id=source_id,
                 catalog_list=member.entry.get("catalog_list", CATALOG_LIST_PROVIDERS),
+                activate_live=False,
                 **({"expected_registration": expected_registration} if expected_registration is not _UNSET else {}),
             )
     except Exception as error:
@@ -4985,6 +5039,28 @@ def _stage_closure_members(resolved, source_id: str, checkpoint=None, *, expecte
                 f"installed: {ENABLED_PROVIDERS_NOT_SAVED}") from error
         raise
     return written()
+
+
+def _activate_closure_live(member_ids: list[str], root_id: str) -> dict[str, Any]:
+    """Activate freshly staged closure dependencies and then their root plugin after all staging succeeds."""
+    if not _DEFER_LIVE_ACTIVATION.get():
+        for member_id in member_ids:
+            row = (load_state().get("installations") or {}).get(member_id)
+            if not isinstance(row, dict) or row.get("state") != "staged":
+                continue
+            if get_kind(kind_of(row)).attach_policy != ATTACH_LIVE:
+                continue
+            activation = activate_release(member_id, _already_smoke_tested=True, _record_job=False)
+            if activation.outcome == ACTIVATION_FAILED:
+                raise ProviderHubInstallError(activation.error or f"Activation failed for {member_id}")
+        root_row = (load_state().get("installations") or {}).get(root_id)
+        if isinstance(root_row, dict) and root_row.get("state") == "staged":
+            if get_kind(kind_of(root_row)).attach_policy == ATTACH_LIVE:
+                activation = activate_release(root_id, _already_smoke_tested=True, _record_job=False)
+                if activation.outcome == ACTIVATION_FAILED:
+                    raise ProviderHubInstallError(activation.error or f"Activation failed for {root_id}")
+    latest = (load_state().get("installations") or {}).get(root_id)
+    return _redact_installation(latest) if isinstance(latest, dict) else {}
 
 
 def _discard_staged_members(plugin_ids: list[str], root_id: str | None = None) -> None:
@@ -5134,11 +5210,15 @@ def install_catalog_entry(
     ) if resolved is not None and stage_guard is None else [])
     try:
         # An entry stored before the plugins list existed carries no list and came from providers.
-        return stage_install(
+        staged_row = stage_install(
             entry["manifest"], checkpoint=checkpoint, source_id=source_id,
             catalog_list=entry.get("catalog_list", CATALOG_LIST_PROVIDERS),
+            activate_live=not members,
             **registration_kwargs,
         )
+        if members and migration_install is None:
+            return _activate_closure_live(members, provider_id)
+        return staged_row
     except ProviderHubSettingsError:
         # The plugin is staged and only could not be enabled: it keeps what it needs.
         raise
@@ -5147,7 +5227,7 @@ def install_catalog_entry(
         raise
 
 
-def stage_install_local(package: bytes | str | Path, checkpoint=None) -> dict[str, Any]:
+def stage_install_local(package: bytes | str | Path, checkpoint=None, *, activate_live: bool = True) -> dict[str, Any]:
     """Install a Provider Hub provider from an uploaded .zip package.
 
     ``package`` is the path of the spooled upload, or the package's bytes.
@@ -5192,6 +5272,7 @@ def stage_install_local(package: bytes | str | Path, checkpoint=None) -> dict[st
             source_id=None,
             bundle_stager=lambda candidate, deadline=None: _stage_local_bundle(candidate, bundle_root),
             checkpoint=checkpoint,
+            activate_live=activate_live,
         )
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -5608,7 +5689,9 @@ class Activation:
         return self.outcome == ACTIVATED
 
 
-def _verified_staged_release(provider_id: str, installation: dict[str, Any], revocations, *, data_path=None):
+def _verified_staged_release(
+    provider_id: str, installation: dict[str, Any], revocations, *, data_path=None, skip_smoke_test: bool = False,
+):
     """The manifest of the staged release once it has been checked, or the reason it cannot activate (raised).
 
     The checks, in order: the release is not revoked, its kind accepts its manifest, the bundle and interpreter
@@ -5645,8 +5728,9 @@ def _verified_staged_release(provider_id: str, installation: dict[str, Any], rev
         raise ProviderHubInstallError("staged bundle path is not one of the hub's bundles")
     staged_bundle_path, staged_interpreter = runtime
     _verify_bundle_for_run(manifest, staged_bundle_path)
-    kind.smoke_test(manifest, staged_bundle_path, staged_interpreter,
-                    **({"data_dir": data_path} if data_path is not None else {}))
+    if not skip_smoke_test:
+        kind.smoke_test(manifest, staged_bundle_path, staged_interpreter,
+                        **({"data_dir": data_path} if data_path is not None else {}))
     return manifest
 
 
@@ -5671,8 +5755,24 @@ def _staged_catalog_changed(state, row, stage) -> bool:
             and not _same_release_owner(state, stage, source_id, row.get("origin")))
 
 
+class _NoopJob:
+    def __init__(self) -> None:
+        self.data: dict[str, Any] = {}
+        self.started_perf = time.perf_counter()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> bool:
+        return False
+
+    def update(self, **_kwargs) -> None:
+        return None
+
+
 def _fail_staged_activation(provider_id, installation, stage, job, message, error) -> bool:
     """Record the failure and drop the stage in the same state write."""
+    persist_job = not isinstance(job, _NoopJob)
     now = utcnow_iso()
     failed = dict(job.data, state="failed", error=error, message=f"Activation failed: {error}",
                   completed_at=now, updated_at=now, duration_ms=int((time.perf_counter() - job.started_perf) * 1000))
@@ -5683,7 +5783,8 @@ def _fail_staged_activation(provider_id, installation, stage, job, message, erro
         if not _same_staged_release(row, installation) or slots.get(releases.STAGED) != stage:
             return False
         _abandon_staged_release(state, provider_id, row, message)
-        _persist_job(failed, state)
+        if persist_job:
+            _persist_job(failed, state)
         return True
 
     if not mutate_state(drop):
@@ -5827,7 +5928,10 @@ def _prepare_activation_data(plugin_id, row, active_data, same_owner, testing: P
 
 
 @datadir.serialized
-def activate_release(provider_id: str, *, at_boot: bool = False, _expected_staged=None) -> Activation:
+def activate_release(
+    provider_id: str, *, at_boot: bool = False, _expected_staged=None, _already_smoke_tested: bool = False,
+    _record_job: bool = True,
+) -> Activation:
     """The one way a staged release becomes the active one, at boot and while Bazarr+ runs.
 
     The staged release is checked (not revoked, accepted by its kind, bundle matches its manifest, starts).
@@ -5904,14 +6008,18 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
         if not authorized_stage(state, installation):
             refusal = "the cached translator release or its migration authorization changed"
 
-    with record_job(
-        "activate",
-        target_kind="provider",
-        target_id=provider_id,
-        target_name=target_name,
-        from_version=previous_version,
-        to_version=target_version,
-    ) as job, contextlib.ExitStack() as activation_files:
+    job_ctx = (
+        record_job(
+            "activate",
+            target_kind="provider",
+            target_id=provider_id,
+            target_name=target_name,
+            from_version=previous_version,
+            to_version=target_version,
+        )
+        if _record_job else _NoopJob()
+    )
+    with job_ctx as job, contextlib.ExitStack() as activation_files:
         def refused_rollback(message):
             job.data["state"] = "failed"
             job.update(error=message, message=message)
@@ -5953,8 +6061,12 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
             with workspace as probe_data:
                 data_key, target = (None, None) if not has_data else _prepare_activation_data(
                     provider_id, installation, active_data, same_owner, probe_data)
-                manifest = _verified_staged_release(provider_id, installation, _revocations(state),
-                                                    **({"data_path": probe_data} if probe_data is not None else {}))
+                verify_kwargs: dict[str, Any] = {}
+                if probe_data is not None:
+                    verify_kwargs["data_path"] = probe_data
+                if _already_smoke_tested and not has_data and active_data is None:
+                    verify_kwargs["skip_smoke_test"] = True
+                manifest = _verified_staged_release(provider_id, installation, _revocations(state), **verify_kwargs)
                 if target is not None:
                     # The saved stage stays available if this process exits before the promotion commits.
                     datadir.publish_activation_data(root, probe_data, target)
@@ -5989,8 +6101,13 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
                                                            translator_owners, section=provider_section)
                                  if same_owner else None)
             reconcile_after_commit = migration_install is None and (rollback or translator_update)
-            attention = (None if reconcile_after_commit or migration_install is not None
-                         else activation_attention(manifest))
+            post_commit_service_hook = (
+                migration_install is None and not reconcile_after_commit and kind_of(installation) == SERVICE
+            )
+            attention = (
+                None if reconcile_after_commit or post_commit_service_hook or migration_install is not None
+                else activation_attention(manifest)
+            )
         except Exception as error:
             message = refusal_text(error)
             if _fail_staged_activation(
@@ -6135,6 +6252,17 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
         _archive_active_manifest(provider_id, manifest.raw)
         if reconcile_after_commit:
             _finish_rollback_activation(load_state_strict(), provider_id, just_promoted=True)
+        if post_commit_service_hook and installation.get("enabled", True):
+            service_attention = activation_attention(manifest)
+            if service_attention:
+                attention_text = refusal_text(service_attention)
+
+                def note_service_attention(state: dict[str, Any]) -> None:
+                    row = (state.get("installations") or {}).get(provider_id)
+                    if isinstance(row, dict) and row.get("active_version") == target_version and not row.get("last_error"):
+                        row["last_error"] = attention_text
+
+                mutate_state(note_service_attention)
         if rollback:
             job.update(message=f"Activated rollback {previous_version} -> {target_version}")
         elif previous_version:
@@ -6142,6 +6270,13 @@ def activate_release(provider_id: str, *, at_boot: bool = False, _expected_stage
         else:
             job.update(message=f"Activated plugin '{target_name}' v{target_version}")
         draining = bool(previous_version and not at_boot and active_data is None)
+        if not at_boot:
+            try:
+                get_kind(kind_of(installation)).on_attached_live(
+                    provider_id, previous_manifest, manifest.raw, draining=draining,
+                )
+            except Exception:
+                logging.getLogger(__name__).exception("The kind's live attachment step failed for %s", provider_id)
         drained = (_drain_replaced_release(provider_id, kind_of(installation), previous_manifest, previous_version)
                    if draining else None)
         return Activation(provider_id, ACTIVATED, target_version, previous_version, draining=draining, drained=drained)
@@ -6313,7 +6448,11 @@ def _finish_rollback_activation(state, provider_id: str, *, just_promoted=False)
             settings_copy = release_settings.unseal(marker["settings_copy"], field="settings_copy")
             restore_release_settings(_store(), provider_id, marker.get("previous_manifest"), row["manifest"],
                                      settings_copy["owners"], settings_copy["revisions"])
-        attention = get_kind(kind_of(row)).on_activated(provider_id, marker.get("previous_manifest"), row["manifest"])
+        attention = (
+            None
+            if kind_of(row) == SERVICE and not row.get("enabled", True)
+            else get_kind(kind_of(row)).on_activated(provider_id, marker.get("previous_manifest"), row["manifest"])
+        )
     except Exception:
         logging.getLogger(__name__).exception("The kind's rollback activation step failed for %s", provider_id)
         attention = _ACTIVATION_HOOK_ERROR
@@ -7009,6 +7148,33 @@ def reconcile_plugin_environments() -> dict[str, list[str]]:
         from .sandbox.sweep import persist_previous_worker_observations
 
         persist_previous_worker_observations(provider_hub_dir().parent)
+
+
+def clear_resolved_compatibility_failures() -> list[str]:
+    """Drop uninstalled ``failed`` records caused by an older host-version floor once compatible."""
+    host = current_host()
+
+    def clean(state: dict[str, Any]) -> list[str]:
+        installations = state.get("installations")
+        if not isinstance(installations, dict) or not installations:
+            return []
+        entries = list((state.get("catalog_entries") or {}).values())
+        if not entries:
+            return []
+        cleared: list[str] = []
+        for pid, row in list(installations.items()):
+            if not isinstance(row, dict):
+                continue
+            if row.get("state") != "failed" or row.get("active_version") or row.get("pending_restart"):
+                continue
+            if not str(row.get("last_error") or "").startswith("needs Bazarr+ "):
+                continue
+            if select_entry(entries, pid, usable=lambda entry: entry_compatibility(entry, host)[0]) is not None:
+                installations.pop(pid, None)
+                cleared.append(pid)
+        return cleared
+
+    return mutate_state(clean)
 
 
 def repair_installation_environment(provider_id: str, checkpoint=None) -> dict[str, Any]:
@@ -7914,7 +8080,13 @@ def apply_update(provider_id: str, checkpoint=None, consent_digest: str | None =
         except ProviderHubInstallError as error:
             return _record_failed_update(provider_id, provider, refusal_text(error), catalog_binding)
     try:
-        return stage_install(entry["manifest"], checkpoint=checkpoint, source_id=source_id, **registration_kwargs)
+        staged_row = stage_install(
+            entry["manifest"], checkpoint=checkpoint, source_id=source_id,
+            activate_live=not members, **registration_kwargs,
+        )
+        if members:
+            return _activate_closure_live(members, provider_id)
+        return staged_row
     except ProviderHubSettingsError:
         raise
     except CatalogRegistrationChanged:

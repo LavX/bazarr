@@ -65,6 +65,7 @@ import {
   LibrarySourceRowActions,
   LibrarySourceSelectionActions,
 } from "@/pages/views/LibrarySourceActions";
+import MediaSourcesBar from "@/pages/views/MediaSourcesBar";
 import { useLibraryProfileEdit } from "@/pages/views/useLibraryProfileEdit";
 
 function upgradableKey(upstreamId: number, arrInstanceId?: number | null) {
@@ -654,6 +655,7 @@ const SeriesView: FunctionComponent = () => {
 
   return (
     <Container px={0} fluid>
+      <MediaSourcesBar mediaKind="series" />
       <ItemView
         query={query}
         columns={columns}

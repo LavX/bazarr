@@ -378,6 +378,11 @@ def translate_subtitles_file(video_path, source_srt_file, from_lang, to_lang, fo
                     _pick.bind(_pick_key(video_path, source_srt_file, to_lang, forced, hi, embedded_source, source,
                                          source_video_version if source is not None else None,
                                          source_tool if source is not None else None, from_lang), job_id)
+                    if job_id:
+                        set_job_link = getattr(jobs_queue, "set_job_link", None)
+                        if callable(set_job_link):
+                            set_job_link(job_id, {"path": "/translation?tab=activity",
+                                                  "label": "View translation"})
                     return job_id or None
             except BaseException:
                 # The request never queued its job: its pick must not be lent to the next request on this thread.
@@ -730,6 +735,10 @@ def _extract_embedded_source(video_path, media_type, embedded_source, job_id, ar
             arr_instance_id=arr_instance_id,
         )
         if extracted:
+            update_progress = getattr(jobs_queue, "update_job_progress", None)
+            if callable(update_progress):
+                update_progress(job_id=job_id, progress_value=0, progress_max=0,
+                                progress_message='Preparing subtitle for translation')
             return extracted
         if requested_codec:
             raise JobFailed('Could not extract the embedded subtitle track, or the language track '

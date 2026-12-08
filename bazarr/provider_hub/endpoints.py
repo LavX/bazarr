@@ -30,6 +30,14 @@ FLARESOLVERR_FORM_KEY = f"settings-{ENDPOINTS_SECTION}-{FLARESOLVERR_SETTING_KEY
 FLARESOLVERR_ENV = "FLARESOLVERR_URL"
 FLARESOLVERR_PROVIDER_FIELD = "flaresolverr_url"
 
+AI_HARNESS_CAPABILITY = "ai_harness.v1"
+AI_HARNESS_SETTING_KEY = "ai_harness_v1_url"
+AI_HARNESS_SETTING_PATH = f"{ENDPOINTS_SECTION}.{AI_HARNESS_SETTING_KEY}"
+AI_HARNESS_TOKEN_SETTING_KEY = "ai_harness_v1_token"
+AI_HARNESS_TOKEN_SETTING_PATH = f"{ENDPOINTS_SECTION}.{AI_HARNESS_TOKEN_SETTING_KEY}"
+AI_HARNESS_ENV = "AI_HARNESS_URL"
+AI_HARNESS_TOKEN_ENV = "AI_HARNESS_TOKEN"
+
 # The name a FlareSolverr container gets next to Bazarr in the usual compose
 # stack. It can also resolve through a search domain to a host nobody set up
 # for this, which is why it is only ever offered, never used unasked.
@@ -113,6 +121,51 @@ def flaresolverr_url_source(settings=None) -> tuple[str, str]:
 
 def resolve_flaresolverr_url(settings=None) -> str:
     return flaresolverr_url_source(settings)[0]
+
+
+def ai_harness_url_source(settings=None) -> tuple[str, str]:
+    """Return the configured external AI Harness base URL (if any) and its source."""
+    if settings is None:
+        from app.config import settings
+    section = settings.get(ENDPOINTS_SECTION, {}) if hasattr(settings, "get") else {}
+    try:
+        stored = section.get(AI_HARNESS_SETTING_KEY)
+    except AttributeError:
+        stored = getattr(section, AI_HARNESS_SETTING_KEY, None)
+    url = normalize_endpoint_url(stored)
+    if url:
+        return url.rstrip("/"), "setting"
+    url = normalize_endpoint_url(os.environ.get(AI_HARNESS_ENV))
+    if url:
+        return url.rstrip("/"), "env"
+    return "", "none"
+
+
+def ai_harness_token(settings=None) -> str:
+    """Return the optional bearer token for an external AI Harness endpoint."""
+    if settings is None:
+        from app.config import settings
+    section = settings.get(ENDPOINTS_SECTION, {}) if hasattr(settings, "get") else {}
+    try:
+        stored = section.get(AI_HARNESS_TOKEN_SETTING_KEY)
+    except AttributeError:
+        stored = getattr(section, AI_HARNESS_TOKEN_SETTING_KEY, None)
+    raw = str(stored or os.environ.get(AI_HARNESS_TOKEN_ENV) or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("enc:v1:"):
+        from secret_store.crypto import decrypt_secret
+
+        try:
+            raw = str(decrypt_secret(raw) or "").strip()
+        except ValueError:
+            logger.warning("Stored AI Harness external bearer token could not be decrypted")
+            return ""
+    if len(raw) >= 8:
+        from secret_store.scrub import add_runtime_secret_values
+
+        add_runtime_secret_values([raw])
+    return raw
 
 
 def may_receive_flaresolverr(installation) -> bool:

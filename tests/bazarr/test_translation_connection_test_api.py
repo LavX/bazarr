@@ -223,7 +223,7 @@ def test_a_back_end_that_answers_is_ok_with_its_latency_and_the_key_it_was_given
     assert asked.secrets == {"api_key": SECRET}
     assert asked.destinations == frozenset({LAN})
     assert asked.values == {"base_url": LAN}
-    assert (asked.input_token_limit, asked.output_token_limit) == (64, 16)
+    assert (asked.input_token_limit, asked.output_token_limit) == (4096, 512)
     _nothing_leaked(world, caplog)
     assert SECRET not in repr(asked)
 
@@ -418,7 +418,7 @@ def test_a_priced_test_is_settled_at_what_it_used_and_its_budget_is_given_back(w
     usage, budgets = _calls(world)
     (call,) = usage
     # 10 input tokens at 3 and 2 output tokens at 15, in micro-dollars.
-    assert (call.state, call.actual_micros, call.worst_case_micros) == ("settled", 60, 432)
+    assert (call.state, call.actual_micros, call.worst_case_micros) == ("settled", 60, 19968)
     assert (call.input_tokens, call.output_tokens, call.connection_id) == (10, 2, connection_id)
     assert [item.state for item in budgets] == ["released"]
     assert UsageLedger(world.session).month_usage()[1] == 60
@@ -429,7 +429,7 @@ def test_a_priced_test_that_reports_no_tokens_is_charged_at_its_worst_case(world
     connection_id = _priced(world)
     world.call("post", f"connections/{connection_id}/test", {})
     (call,), _ = _calls(world)
-    assert call.actual_micros == call.worst_case_micros == 432
+    assert call.actual_micros == call.worst_case_micros == 19968
 
 
 def test_a_priced_test_that_failed_keeps_its_worst_case_charge_because_the_provider_may_have_billed(world):
@@ -437,7 +437,7 @@ def test_a_priced_test_that_failed_keeps_its_worst_case_charge_because_the_provi
     connection_id = _priced(world)
     assert world.call("post", f"connections/{connection_id}/test", {}).json["ok"] is False
     (call,), (budget,) = _calls(world)
-    assert (call.actual_micros, call.state, budget.state) == (432, "settled", "released")
+    assert (call.actual_micros, call.state, budget.state) == (19968, "settled", "released")
 
 
 def test_a_priced_test_that_never_left_is_the_one_failure_settled_at_nothing(world):
@@ -454,7 +454,7 @@ def test_a_priced_test_whose_probe_raised_keeps_its_worst_case_charge_and_is_rel
     response = world.call("post", f"connections/{connection_id}/test", {})
     assert response.json["ok"] is False
     (call,), (budget,) = _calls(world)
-    assert (call.actual_micros, budget.state) == (432, "released")
+    assert (call.actual_micros, budget.state) == (19968, "released")
     _nothing_leaked(world, caplog)
 
 
@@ -488,7 +488,7 @@ def test_a_priced_test_is_refused_when_the_month_cap_is_used_up_and_nothing_is_s
 
 def test_a_priced_test_is_refused_when_the_job_cap_cannot_cover_it(world):
     world.probe({"ok": True})
-    world.limits = CostLimits(job_cap=100, translation_limit=1)  # 100 micro-dollars, the test may cost 432
+    world.limits = CostLimits(job_cap=100, translation_limit=1)  # 100 micro-dollars, the test may cost 19968
     connection_id = _priced(world)
     response = world.call("post", f"connections/{connection_id}/test", {})
     assert response.json["ok"] is False and "limit" in response.json["message"]
@@ -549,7 +549,7 @@ def test_saved_settings_that_no_longer_fit_the_plugin_are_a_failed_test_not_a_se
 
 def test_the_refusal_names_the_month_cap_when_only_that_one_is_set(world):
     world.probe({"ok": True})
-    world.limits = CostLimits(month_cap=100, translation_limit=1)  # fits the budget, not the 432 a test may cost
+    world.limits = CostLimits(month_cap=100, translation_limit=1)  # fits the budget, not the 19968 a test may cost
     connection_id = _priced(world)
     message = world.call("post", f"connections/{connection_id}/test", {}).json["message"]
     assert "monthly limit" in message and "one translation" not in message
@@ -615,7 +615,7 @@ def test_a_priced_test_holds_only_what_it_may_cost_not_a_whole_job_budget(world)
     connection_id = _priced(world)
     assert world.call("post", f"connections/{connection_id}/test", {}).json["ok"] is True
     (budget,) = _calls(world)[1]
-    assert budget.budget_micros == 432
+    assert budget.budget_micros == 19968
 
 
 def test_the_probe_is_given_a_timeout_and_a_hung_one_is_a_failed_test_that_keeps_its_charge(world, monkeypatch):
@@ -643,14 +643,14 @@ def test_the_probe_is_given_a_timeout_and_a_hung_one_is_a_failed_test_that_keeps
     assert response.status_code == 200 and response.json["ok"] is False and "Bazarr+ log" in response.json["message"]
     assert seen and seen[0] > 0
     (call,), (budget,) = _calls(world)
-    assert (call.actual_micros, budget.state) == (432, "released")
+    assert (call.actual_micros, budget.state) == (19968, "released")
 
 
 def test_the_default_timeout_is_part_of_every_probe_request(world):
     world.probe({"ok": True})
     connection_id = world.lan_connection()
     world.call("post", f"connections/{connection_id}/test", {})
-    assert world.requests[0].timeout_seconds == 20.0
+    assert world.requests[0].timeout_seconds == 45.0
 
 
 def test_both_caps_set_names_the_one_that_leaves_less_room(world):
@@ -689,7 +689,7 @@ def test_our_own_programming_errors_are_not_turned_into_a_failed_test(world, cap
     assert SECRET not in response.get_data(as_text=True)
     # The charge was still settled and the hold given back.
     (call,), (budget,) = _calls(world)
-    assert (call.actual_micros, budget.state) == (432, "released")
+    assert (call.actual_micros, budget.state) == (19968, "released")
 
 
 def test_the_probe_failure_traceback_goes_to_the_debug_log_with_every_secret_masked(world, caplog):

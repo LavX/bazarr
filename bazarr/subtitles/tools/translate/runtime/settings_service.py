@@ -125,12 +125,12 @@ PluginValidator = Callable[[str, str, str, Mapping[str, Any]], Mapping[str, str]
 OptionsSource = Callable[[int, str, str, Mapping[str, Any]], Mapping[str, Any] | None]
 
 # The most a connection test may send and receive, so its worst-case charge is small and known before it runs.
-TEST_INPUT_TOKENS = 64
-TEST_OUTPUT_TOKENS = 16
+TEST_INPUT_TOKENS = 4096
+TEST_OUTPUT_TOKENS = 512
 TEST_MESSAGE_LIMIT = 300
 # A probe is told to give up after this long, and is not waited for much longer: a hung worker must not hold a
 # request thread, and its worst-case charge stays counted.
-TEST_TIMEOUT_SECONDS = 20.0
+TEST_TIMEOUT_SECONDS = 45.0
 # A test's worker has to be waited for and started before the request is sent (a permit when two others run, then the
 # worker's start), and stopped after it, so the wait for the probe is longer than the request's own time by more than a
 # second or two.
@@ -445,6 +445,14 @@ class TranslatorSettingsService:
         settings = store.settings_of(instance)
         destinations = effective_destinations(schema, settings)
         description = self._parsed(plugin).raw.get("description") if plugin is not None and self._parsed(plugin) else None
+        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID and plugin is not None:
+            parsed = self._parsed(plugin)
+            if parsed is not None:
+                from . import ai_harness
+
+                ai_harness.migrate_legacy_harness_connections(
+                    store, instance.id, dict(parsed.backend_fields).keys()
+                )
         view = {
             "id": instance.id, "plugin_id": instance.plugin_id, "name": instance.name or (plugin.name if plugin else ""),
             "official": self._is_official(instance, plugin), "enabled": bool(instance.enabled),

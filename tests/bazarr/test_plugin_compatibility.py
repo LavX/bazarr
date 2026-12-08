@@ -170,7 +170,7 @@ def _host(**overrides):
 @pytest.mark.parametrize("overrides,host,reason", [
     ({"kind_api": "bazarr.subtitle_provider.v2"}, {}, "this Bazarr+ does not support bazarr.subtitle_provider.v2"),
     ({"min_host_version": "2.8.1"}, {}, "needs Bazarr+ 2.8.1 or later"),
-    ({"min_host_version": "2.8.0"}, {"version": "2.8.0-rc.2"}, "needs Bazarr+ 2.8.0 or later"),
+    ({"min_host_version": "2.8.0-rc.2"}, {"version": "2.8.0-rc.1"}, "needs Bazarr+ 2.8.0-rc.2 or later"),
     ({"platforms": ["linux-aarch64"]}, {}, "not available for linux-x86_64"),
     (archive_runtime("worker"), {},
      "needs the archive worker runtime, which this Bazarr+ does not provide"),
@@ -214,6 +214,26 @@ def test_a_catalog_entry_with_an_invalid_runtime_is_blocked_with_the_specific_re
 
     assert entry_compatibility(entry, _host(runtimes=runtimes)) == (
         False, "runtime oci run as daemon starts a managed container, so permissions must include docker")
+
+
+def test_archive_daemon_is_offered_only_off_container_and_matches_platform(monkeypatch):
+    from provider_hub import compatibility
+    from provider_hub.compatibility import current_host, evaluate
+    from provider_hub.plugin_manifest import ARCHIVE, parse_plugin_manifest
+
+    plugin = parse_plugin_manifest(provider_manifest_v2(**archive_runtime("daemon")))
+    assert evaluate(plugin, _host(runtimes=frozenset({(ARCHIVE, "daemon")}), in_container=False)) == (True, None)
+    assert evaluate(plugin, _host(runtimes=frozenset({(ARCHIVE, "daemon")}), platform="freebsd-x86_64",
+                                  in_container=False)) == (False, "not available for freebsd-x86_64")
+
+    monkeypatch.setattr(compatibility, "running_in_container", lambda: False)
+    bare_metal = current_host()
+    assert (ARCHIVE, "daemon") in bare_metal.runtimes
+
+    monkeypatch.setattr(compatibility, "running_in_container", lambda: True)
+    monkeypatch.setattr("provider_hub.runtime.oci.offered_runtimes", lambda in_container=True: frozenset())
+    in_docker = current_host()
+    assert (ARCHIVE, "daemon") not in in_docker.runtimes
 
 
 def test_an_oci_runtime_needs_a_host_that_runs_in_a_container():
@@ -265,6 +285,9 @@ def test_the_blocked_reason_of_an_unreadable_stored_manifest_is_capped(monkeypat
 @pytest.mark.parametrize("overrides,host", [
     ({}, {}),
     ({"min_host_version": "2.8.0-rc.1"}, {"version": "2.8.0-rc.1"}),
+    ({"min_host_version": "2.8.0"}, {"version": "2.8.0-rc1"}),
+    ({"min_host_version": "2.8.0"}, {"version": "2.8.0-rc.2"}),
+    ({"min_host_version": "2.8.0"}, {"version": "2.8.0-beta.1"}),
     ({"min_host_version": "2.7.0"}, {"version": "2.7.0-12-gabc1234"}),
     ({"min_host_version": "9.0.0"}, {"version": "unknown"}),     # a source checkout
     ({"platforms": ["linux-x86_64", "linux-aarch64"], "python_tags": ["cp314"]}, {}),
@@ -275,6 +298,18 @@ def test_an_entry_that_runs_here_is_compatible(overrides, host):
     from provider_hub.plugin_manifest import parse_plugin_manifest
 
     assert evaluate(parse_plugin_manifest(provider_manifest_v2(**overrides)), _host(**host)) == (True, None)
+
+
+def test_release_floor_includes_prereleases_of_the_same_release_line():
+    from provider_hub.compatibility import host_meets
+
+    assert host_meets("2.8.0-rc1", "2.8.0")
+    assert host_meets("2.8.0-rc.2", "2.8.0")
+    assert host_meets("2.8.0-beta.1", "2.8.0")
+    assert host_meets("2.8.0", "2.8.0")
+    assert host_meets("2.8.1-beta.1", "2.8.0")
+    assert not host_meets("2.7.9", "2.8.0")
+    assert not host_meets("2.8.0-beta.1", "2.8.0-beta.2")
 
 
 @pytest.mark.parametrize("system,machine,libc,musl,expected", [
@@ -304,3 +339,51 @@ def test_running_in_a_container_is_detected(monkeypatch, tmp_path):
     monkeypatch.setattr(compatibility, "open", lambda *args, **kwargs: (_ for _ in ()).throw(OSError()),
                         raising=False)
     assert compatibility.running_in_container() is False
+
+
+def test_clear_resolved_compatibility_failures_removes_only_now_compatible_host_version_failures(monkeypatch):
+    from provider_hub import service
+
+    state = {
+        "catalog_entries": {
+            "google_translate": {
+                "provider_id": "google_translate",
+                "manifest": provider_manifest_v2("google_translate", version="0.1.1", min_host_version="2.8.0"),
+            },
+            "blocked_future": {
+                "provider_id": "blocked_future",
+                "manifest": provider_manifest_v2("blocked_future", version="0.1.0", min_host_version="9.0.0"),
+            },
+            "proxy_fail": {
+                "provider_id": "proxy_fail",
+                "manifest": provider_manifest_v2("proxy_fail", version="0.1.0"),
+            },
+        },
+        "installations": {
+            "google_translate": {
+                "state": "failed",
+                "active_version": None,
+                "pending_restart": False,
+                "last_error": "needs Bazarr+ 2.8.0 or later",
+            },
+            "blocked_future": {
+                "state": "failed",
+                "active_version": None,
+                "pending_restart": False,
+                "last_error": "needs Bazarr+ 9.0.0 or later",
+            },
+            "proxy_fail": {
+                "state": "failed",
+                "active_version": None,
+                "pending_restart": False,
+                "last_error": "Your proxy blocked the download.",
+            },
+        },
+    }
+    monkeypatch.setattr(service, "current_host", lambda: _host(version="2.8.0-rc1"))
+    monkeypatch.setattr(service, "mutate_state", lambda fn: fn(state))
+
+    assert service.clear_resolved_compatibility_failures() == ["google_translate"]
+    assert "google_translate" not in state["installations"]
+    assert "blocked_future" in state["installations"]
+    assert "proxy_fail" in state["installations"]

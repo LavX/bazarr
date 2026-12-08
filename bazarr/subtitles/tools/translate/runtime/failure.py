@@ -170,7 +170,11 @@ def classify(error: BaseException, *, budget_refusal: str | None = None) -> Atte
             return AttemptFailure(WORKER_FAILED, MESSAGES[WORKER_FAILED], retry_after, code)
         return AttemptFailure(WORKER_UNAVAILABLE, MESSAGES[WORKER_UNAVAILABLE], retry_after, code)
     if isinstance(error, session_errors.SessionBusy):
-        return AttemptFailure(WORKER_UNAVAILABLE, MESSAGES[WORKER_UNAVAILABLE], reason=error.code)
+        return AttemptFailure(
+            WORKER_UNAVAILABLE,
+            "The translator plugin is busy with other jobs. The job will be tried again later.",
+            reason=error.code,
+        )
     if isinstance(error, session_errors.SessionError):
         return AttemptFailure(WORKER_FAILED, MESSAGES[WORKER_FAILED], reason=getattr(error, "code", None))
     return AttemptFailure(INTERNAL, "The translation failed unexpectedly.", reason=type(error).__name__)

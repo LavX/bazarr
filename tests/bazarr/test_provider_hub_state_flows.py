@@ -81,7 +81,8 @@ def test_a_local_install_is_stored_and_registers_its_secret_paths(hub, tmp_path,
 
     installation = stage_install_local(package)
 
-    assert installation["state"] == "staged"
+    assert installation["state"] == "active"
+    assert installation["pending_restart"] is False
     stored = _stored(hub)
     assert stored["installations"]["locallyinstalled"]["origin"] == "local"
     assert "locallyinstalled.api_key" in stored["plugin_secret_paths"]
