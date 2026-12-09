@@ -571,3 +571,24 @@ def test_plugin_pre_send_budget_exhausted_refusal_settles_at_zero_spend(app_serv
     assert "Cost budget exhausted" in result["message"]
     rows = service._store.session.query(TableTranslationUsage).all()
     assert [(row.state, row.actual_micros) for row in rows] == [("settled", 0)]
+
+
+def test_plugin_pre_send_auth_required_refusal_maps_to_refused_with_zero_spend(app_service):
+    from app.database import TableTranslationUsage
+
+    service = app_service.service
+    service.update_connection(app_service.connection_id, {
+        "expected_revision": service._store.get_connection(app_service.connection_id, fresh=True).revision,
+        "values": {"price_input_per_million": 1.0, "price_output_per_million": 2.0},
+    })
+    workers.bind(FakePort({
+        "ok": False,
+        "code": "auth_required",
+        "message": "Sign in before testing this connection.",
+    }))
+    result = service.test_connection(app_service.connection_id)
+    assert result["ok"] is False
+    assert result["outcome"] == "refused"
+    assert "Sign in" in result["message"]
+    rows = service._store.session.query(TableTranslationUsage).all()
+    assert [(row.state, row.actual_micros) for row in rows] == [("settled", 0)]

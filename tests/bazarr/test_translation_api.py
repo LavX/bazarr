@@ -1142,6 +1142,10 @@ def test_a_flag_that_is_not_a_boolean_is_refused(world):
 
 
 def test_secret_trims_surrounding_whitespace_and_updates_last4_on_create_and_update(world):
+    import json
+
+    from subtitles.tools.translate.runtime.store import CONNECTION
+
     first = "sk-or-v1-first-secret-1111"  # pragma: allowlist secret
     second = "sk-or-v1-second-secret-98ab"  # pragma: allowlist secret
     created = world.call("post", f"engines/{world.instance.id}/connections", {
@@ -1158,3 +1162,17 @@ def test_secret_trims_surrounding_whitespace_and_updates_last4_on_create_and_upd
     })
     assert updated.status_code == 200, updated.json
     assert updated.json["connection"]["secrets"]["api_key"]["last4"] == "98ab"
+
+    gem_key = "gem-secret-padded-5678"  # pragma: allowlist secret
+    gem_created = world.call("post", f"engines/{world.instance.id}/connections", {
+        "backend_type": "gemini",
+        "values": {"api_keys": [f"  {gem_key}\n"]},
+    })
+    assert gem_created.status_code == 201, gem_created.json
+    gem_conn = gem_created.json["connection"]
+    assert gem_conn["secrets"]["api_keys"]["count"] == 1
+    granted = world.store.secrets_for_request(
+        (CONNECTION, gem_conn["id"]),
+        frozenset({"https://generativelanguage.googleapis.com:443"}),
+    )
+    assert json.loads(granted["api_keys"]) == [gem_key]

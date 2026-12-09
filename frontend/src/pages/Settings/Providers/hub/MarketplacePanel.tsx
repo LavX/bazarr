@@ -96,9 +96,8 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
   const uninstall = useProviderHubUninstall();
   const repair = useProviderHubRepair();
   const runGated = useGatedAction();
-  // A schema 2 provider is decided by the same flow the Plugin Hub and the Translation page use: it asks
-  // for consent when its closure adds a plugin that is not a subtitle provider, and installs at once when
-  // it does not. A schema 1 provider keeps the direct install.
+  // Subtitle provider installs and updates go through confirmation: schema 2 uses PluginConsent
+  // and schema 1 shows an install/update confirmation modal before sending the request.
   const consent = usePluginConsentFlow({
     // A finished install replaces the button that opened the dialog, and focus would fall to the page. It
     // goes to the search box instead, so the next keypress starts from a known place.
@@ -553,7 +552,7 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
             return (
               <Stack gap="md">
                 <Text size="sm">
-                  Bazarr+ will install{" "}
+                  Bazarr+ will {isUpdate ? "update" : "install"}{" "}
                   <strong>
                     {schema1Target.name ?? schema1Target.provider_id}
                   </strong>{" "}
@@ -595,7 +594,7 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
                             provider_id: entryToInstall.provider_id,
                             version: entryToInstall.version,
                           }),
-                        "install this provider",
+                        `${isUpdate ? "update" : "install"} this provider`,
                       );
                     }}
                   >

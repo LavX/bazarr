@@ -118,7 +118,7 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
     if (value.get("ok") is False and not meter.reserved_once and not meter.reported
             and value.get("code") == "auth_required"):
         message = value.get("message") if isinstance(value.get("message"), str) else ""
-        return {"ok": False, "sent": False, "message": message}
+        return {"ok": False, "sent": False, "refused": True, "message": message}
     answer: dict[str, Any] = {"ok": value.get("ok") is True,
                               "message": value.get("message") if isinstance(value.get("message"), str) else ""}
     for key in _TOKEN_KEYS:

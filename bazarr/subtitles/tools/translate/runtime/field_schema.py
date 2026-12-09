@@ -188,6 +188,8 @@ def validate_values(fields: Sequence[Mapping[str, Any]], values: Mapping[str, An
         value = values.get(key)
         if secret and definition.get("type") == "secret" and isinstance(value, str):
             value = value.strip()
+        elif secret and definition.get("type") in LIST_TYPES and isinstance(value, list):
+            value = [item.strip() if isinstance(item, str) else item for item in value]
         # An empty secret keeps what is stored; Clear is a separate request.
         # An empty value of any other field is dropped, so its default applies again.
         provided = key in values and not (_is_empty(value) and definition.get("type") != "toggle")

@@ -12,11 +12,9 @@ import { needsPassword, reasonOf } from "./refusal";
 
 export interface PluginConsentFlow {
   /**
-   * Start an install, an update or a roll back. A roll back always opens the dialog.
-   * The dialog opens for an install, except for a subtitle provider
-   * whose closure adds no plugin of another kind and whose replacement adds no access. An update opens it
-   * only when the server says it adds a destination, a permission, a program or a plugin, and
-   * otherwise goes ahead on its own, with the digest the server gave.
+   * Start an install, an update or a roll back. An install or a roll back always opens the dialog.
+   * An update opens it only when the server says it adds a destination, a permission, a program or a
+   * plugin, and otherwise goes ahead on its own, with the digest the server gave.
    */
   begin: (target: PluginConsentTarget) => Promise<void>;
   /** The dialog. Render it once, anywhere under the providers. */

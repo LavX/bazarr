@@ -60,7 +60,7 @@
   height: 100%;
   display: grid;
   grid-template-columns:
-    minmax(min(max-content, 240px), 1fr) minmax(0, min(720px, 54%))
+    minmax(min(100%, 220px), 1fr) minmax(0, min(720px, 54%))
     minmax(0, 1fr);
   align-items: center;
   gap: 24px;
