@@ -10,6 +10,7 @@ import {
   Alert,
   Button,
   Container,
+  FileButton,
   SegmentedControl,
   Skeleton,
   Tabs,
@@ -21,6 +22,7 @@ import {
   faPlug,
   faRotate,
   faStore,
+  faUpload,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useQuery } from "@tanstack/react-query";
@@ -75,6 +77,8 @@ import styles from "./PluginHub.module.scss";
 
 type TabKey = "marketplace" | "installed" | "updates" | "activity";
 const TABS: TabKey[] = ["marketplace", "installed", "updates", "activity"];
+const MAX_LOCAL_PACKAGE_MIB = 100;
+const MAX_LOCAL_PACKAGE_SIZE = MAX_LOCAL_PACKAGE_MIB * 1024 * 1024;
 
 /** The page while its first answer is on the way, in the shape it will take. */
 const LoadingPage: FunctionComponent = () => (
@@ -298,6 +302,48 @@ const PluginHubView: FunctionComponent = () => {
       kind: row.kind,
     });
   };
+  const resetLocalPicker = useRef<(() => void) | null>(null);
+  const installLocalFile = (file: File | null) => {
+    resetLocalPicker.current?.();
+    if (!file) {
+      return;
+    }
+    if (file.size > MAX_LOCAL_PACKAGE_SIZE) {
+      showNotification(
+        notification.warn(
+          "Package is too large",
+          `${file.name} is larger than ${MAX_LOCAL_PACKAGE_MIB} MiB.`,
+        ),
+      );
+      return;
+    }
+    const label = file.name.replace(/\.zip$/i, "") || file.name;
+    void flow.begin({
+      action: "install_local",
+      pluginId: label,
+      name: label,
+      file,
+    });
+  };
+  const localPackageButton = (
+    <FileButton
+      resetRef={resetLocalPicker}
+      accept=".zip,application/zip"
+      onChange={installLocalFile}
+    >
+      {(fileButtonProps) => (
+        <Button
+          {...fileButtonProps}
+          size="xs"
+          variant="default"
+          disabled={flow.busy}
+          leftSection={<FontAwesomeIcon icon={faUpload} />}
+        >
+          Install local package
+        </Button>
+      )}
+    </FileButton>
+  );
   const update = (row: PluginRow) =>
     void flow.begin({ action: "update", pluginId: row.id, name: row.name });
   const rollback = (row: PluginRow) => {
@@ -587,6 +633,7 @@ const PluginHubView: FunctionComponent = () => {
             rows={marketplace}
             filter={filter}
             searching={searching}
+            localAction={localPackageButton}
             {...actions}
           />
         </Tabs.Panel>

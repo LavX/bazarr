@@ -9,7 +9,6 @@ from plugin_platform_helpers import service_manifest, write_state
 from test_provider_hub import _AdvertisementResponse, _FakeResponse, _git_advertisement
 
 PLUGIN = "devtranslator"
-REASON = "Only the official catalog can install this kind of plugin."
 SOURCE = "branch-catalog"
 SOURCE_URL = "https://github.com/example/providers/blob/main/catalog.json"
 
@@ -64,24 +63,26 @@ def _stored():
     return {entry["source"]: entry for entry in load_state()["catalog_entries"].values()}
 
 
-def test_with_the_variable_unset_the_source_is_refused_like_any_community_source(hub):
-    from provider_hub.service import list_jobs
-
-    _refresh()
-
-    assert _stored() == {}
-    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
-    assert {record["reason"] for record in rejected} == {REASON}
-
-
-def test_with_the_variable_set_only_the_named_source_may_carry_a_new_kind(hub, monkeypatch):
-    monkeypatch.setenv("BAZARR_DEV_PLUGIN_SOURCE", SOURCE)
-
+def test_with_the_variable_unset_community_sources_still_carry_new_kinds_untrusted(hub):
     _refresh()
 
     entries = _stored()
-    assert set(entries) == {SOURCE}
+    assert set(entries) == {SOURCE, "another"}
+    assert all(entry["trusted"] is False and entry["provider_id"] == PLUGIN for entry in entries.values())
+
+
+def test_with_the_variable_set_only_the_named_source_is_marked_development(hub, monkeypatch):
+    from provider_hub.service import list_catalog
+
+    monkeypatch.setenv("BAZARR_DEV_PLUGIN_SOURCE", SOURCE)
+    _refresh()
+
+    entries = _stored()
+    assert set(entries) == {SOURCE, "another"}
     assert entries[SOURCE]["trusted"] is False and entries[SOURCE]["provider_id"] == PLUGIN
+    catalog = list_catalog()
+    dev_flags = {entry["source"]: entry["development_source"] for entry in catalog["entries"]}
+    assert dev_flags == {SOURCE: True, "another": False}
 
 
 def test_the_entry_and_the_source_are_marked_as_development(hub, monkeypatch):
@@ -91,7 +92,6 @@ def test_the_entry_and_the_source_are_marked_as_development(hub, monkeypatch):
     _refresh()
 
     catalog = list_catalog()
-    assert [(e["provider_id"], e["development_source"]) for e in catalog["entries"]] == [(PLUGIN, True)]
     flags = {source["id"]: source["development_source"] for source in catalog["sources"]}
     assert flags == {"official": False, SOURCE: True, "another": False}
     assert all(not e.get("blocked_reason") for e in catalog["entries"])
@@ -117,13 +117,16 @@ def test_the_official_source_is_untouched_whether_or_not_the_variable_is_set(hub
 
 def test_the_official_source_cannot_be_named_as_the_development_source(hub, monkeypatch):
     from provider_hub import dev_source
+    from provider_hub.service import list_catalog
 
     monkeypatch.setenv("BAZARR_DEV_PLUGIN_SOURCE", "official")
 
     assert dev_source.is_dev_source("official", {"official": True}) is False
     assert dev_source.is_dev_source("lookalike", {"name": "lookalike", "official": True}) is False
     _refresh()
-    assert _stored() == {}
+    flags = {source["id"]: source["development_source"] for source in list_catalog()["sources"]}
+    assert flags == {"official": False, SOURCE: False, "another": False}
+    assert "official" not in {entry["source"] for entry in _stored_all()}
 
 
 def _digest():
@@ -173,7 +176,7 @@ def test_an_install_from_the_development_source_is_untrusted_and_badged(staging,
     assert listed["development_source"] is True and listed["source_name"] == SOURCE
 
 
-def test_after_the_variable_is_unset_the_install_stays_and_gets_no_update(staging, monkeypatch):
+def test_after_the_variable_is_unset_the_install_stays_and_keeps_receiving_updates(staging, monkeypatch):
     from provider_hub.service import _latest_catalog_manifest, install_catalog_entry, list_installations
     from provider_hub.state import load_state
 
@@ -184,8 +187,9 @@ def test_after_the_variable_is_unset_the_install_stays_and_gets_no_update(stagin
 
     [listed] = list_installations()
     assert listed["development_source"] is False and listed["trusted"] is False
-    assert _latest_catalog_manifest(load_state(), PLUGIN, "0.9.0", SOURCE, "plugins",
-                                    installed_kind="test_service") is None
+    latest = _latest_catalog_manifest(load_state(), PLUGIN, "0.9.0", SOURCE, "plugins",
+                                      installed_kind="test_service")
+    assert latest is not None and latest["version"] == "1.0.0"
 
 
 def test_the_consent_summary_names_the_development_source(hub, monkeypatch):
@@ -237,7 +241,7 @@ def test_the_development_source_is_read_again_when_its_commit_did_not_move(tmp_p
     add_catalog_source(SOURCE, SOURCE_URL)
     refresh_catalog()
     # Its subtitle provider is stored, its plugin is not, and the commit stays the same.
-    assert {entry["provider_id"] for entry in _stored_all()} == {"devsubs"}
+    assert {entry["provider_id"] for entry in _stored_all()} == {"devsubs", PLUGIN}
 
     monkeypatch.setenv("BAZARR_DEV_PLUGIN_SOURCE", SOURCE)
     refresh_catalog()

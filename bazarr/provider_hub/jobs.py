@@ -10,6 +10,7 @@ the queue is what reports progress and failure. A failure raises with the
 provider's name and the reason, which is what marks the job failed.
 """
 
+import inspect
 import threading
 
 from app.job_errors import reason_of
@@ -99,18 +100,24 @@ def _discard_abandoned_packages():
 
 
 def queue_install_local(package_path, filename=None):
-    """Queue the install of a package the upload route spooled to disk.
-
-    The job takes the file over and removes it when it ends. A job removed
-    while still pending never runs, so the next local install removes its file
-    instead, and startup removes whatever a restart left. The job carries only
-    the path: the queue keeps a job's arguments until it runs, and the
-    finished-jobs history keeps them after.
-    """
+    """Queue the install of a subtitle provider package the upload route spooled to disk."""
     _discard_abandoned_packages()
     label = f"Installing provider package {filename}" if filename else "Installing provider package"
     job_id = _enqueue(label, "install_local_provider",
                       {"package_path": str(package_path), "filename": filename})
+    with _queued_packages_lock:
+        _queued_packages.add(str(package_path))
+    return job_id
+
+
+def queue_install_local_plugin(package_path, filename=None, *, consent=None):
+    """Queue the install of a plugin package the upload route spooled to disk."""
+    _discard_abandoned_packages()
+    label = f"Installing plugin package {filename}" if filename else "Installing plugin package"
+    kwargs = {"package_path": str(package_path), "filename": filename, "allow_non_provider": True, "noun": "plugin"}
+    if consent is not None:
+        kwargs["consent"] = consent
+    job_id = _enqueue(label, "install_local_provider", kwargs)
     with _queued_packages_lock:
         _queued_packages.add(str(package_path))
     return job_id
@@ -170,10 +177,17 @@ def install_provider(source_id, provider_id, version, name=None, job_id=None, en
     return result
 
 
-def install_local_provider(package_path, filename=None, job_id=None):
+def install_local_provider(package_path, filename=None, job_id=None, *, consent=None,
+                           allow_non_provider=False, noun="provider"):
     label = filename or "the uploaded package"
     try:
-        installation = service.stage_install_local(package_path, checkpoint=_checkpoint(job_id))
+        kwargs = {"checkpoint": _checkpoint(job_id)}
+        params = inspect.signature(service.stage_install_local).parameters
+        if "allow_non_provider" in params:
+            kwargs["allow_non_provider"] = allow_non_provider
+        if consent is not None and "consent_digest" in params:
+            kwargs["consent_digest"] = consent
+        installation = service.stage_install_local(package_path, **kwargs)
     except service.ProviderHubStopped as stopped:
         raise JobCancelled(str(stopped)) from stopped
     except Exception as error:
@@ -184,7 +198,7 @@ def install_local_provider(package_path, filename=None, job_id=None):
     if isinstance(installation, dict):
         name = installation.get("name") or installation.get("provider_id")
     if name:
-        jobs_queue.update_job_name(job_id=job_id, new_job_name=f"Installing provider {name}")
+        jobs_queue.update_job_name(job_id=job_id, new_job_name=f"Installing {noun} {name}")
     if isinstance(installation, dict) and installation.get("needs_restart"):
         staged_ver = installation.get("staged_version")
         suffix = f" v{staged_ver}" if staged_ver else ""

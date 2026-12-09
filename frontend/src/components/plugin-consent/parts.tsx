@@ -102,6 +102,9 @@ export const BinaryList: FunctionComponent<{ binaries: PluginBinary[] }> = ({
 
 /** Where a plugin comes from and whether Bazarr+ trusts that place, from Bazarr+'s own record of it. */
 export function sourceText(source: PluginSourceInfo): string {
+  if (source.local) {
+    return "An uploaded local package. Its code has not been reviewed.";
+  }
   if (source.development) {
     return "A development source. Its code has not been reviewed.";
   }

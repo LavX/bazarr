@@ -306,7 +306,40 @@ def _provider_fields_of_schema_2(manifest: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
-def validate_plugin_bundle(manifest: dict[str, Any]) -> ValidatedManifest:
+def _validate_manifest_source(
+    raw_source: Any,
+    *,
+    bundle_sha256: str,
+    allow_local_source: bool = False,
+) -> tuple[str, str, str, str, bool]:
+    if raw_source is None and allow_local_source:
+        return "", "local", bundle_sha256[:40], "", False
+    source = _require_mapping(raw_source, "source")
+    source_type = source.get("type")
+    if source_type == "local" and allow_local_source:
+        raw_commit = source.get("commit")
+        source_commit = (
+            raw_commit.strip().lower()
+            if isinstance(raw_commit, str) and _HEX_COMMIT_RE.match(raw_commit.strip())
+            else bundle_sha256[:40]
+        )
+        return "", "local", source_commit, "", False
+    if source_type != "github":
+        raise ManifestValidationError(
+            "source.type must be github or local" if allow_local_source else "source.type must be github"
+        )
+    source_repo = _require_text(source.get("repo"), "source.repo")
+    if source_repo.count("/") != 1:
+        raise ManifestValidationError("source.repo must be owner/repo")
+    source_ref = _require_text(source.get("ref"), "source.ref")
+    source_commit = _require_text(source.get("commit"), "source.commit")
+    if not _HEX_COMMIT_RE.match(source_commit):
+        raise ManifestValidationError("source.commit must be an immutable commit SHA")
+    source_path = _validate_source_path(source.get("path") or source.get("bundle_path") or "")
+    return source_repo, source_ref, source_commit.lower(), source_path, bool(source.get("trusted", False))
+
+
+def validate_plugin_bundle(manifest: dict[str, Any], *, allow_local_source: bool = False) -> ValidatedManifest:
     """Validate the bundle fields a schema-2 plugin of any kind carries.
 
     A subtitle provider has more to check (entry module, config schema, media)
@@ -319,6 +352,8 @@ def validate_plugin_bundle(manifest: dict[str, Any]) -> ValidatedManifest:
     plugin = parse_plugin_manifest(manifest)
     if plugin.schema_version != 2:
         raise ManifestValidationError("a plugin that is not a subtitle provider is a schema 2 manifest")
+    if plugin.plugin_id in reserved_settings_sections():
+        raise ManifestValidationError(f"provider_id {plugin.plugin_id!r} is reserved by a Bazarr settings section")
     version = plugin.version
     if (not _EXACT_VERSION_RE.match(version) or version in (".", "..")
             or any(sep in version for sep in ("/", "\\"))):
@@ -331,15 +366,11 @@ def validate_plugin_bundle(manifest: dict[str, Any]) -> ValidatedManifest:
     if not files:
         raise ManifestValidationError("files must not be empty")
     bundle_sha256 = _validate_sha256(_require_text(manifest.get("bundle_sha256"), "bundle_sha256"), "bundle_sha256")
-    source = _require_mapping(manifest.get("source"), "source")
-    if source.get("type") != "github":
-        raise ManifestValidationError("source.type must be github")
-    source_repo = _require_text(source.get("repo"), "source.repo")
-    if source_repo.count("/") != 1:
-        raise ManifestValidationError("source.repo must be owner/repo")
-    source_commit = _require_text(source.get("commit"), "source.commit")
-    if not _HEX_COMMIT_RE.match(source_commit):
-        raise ManifestValidationError("source.commit must be an immutable commit SHA")
+    source_repo, source_ref, source_commit, source_path, trusted = _validate_manifest_source(
+        manifest.get("source"),
+        bundle_sha256=bundle_sha256,
+        allow_local_source=allow_local_source,
+    )
     dependencies = _require_mapping(manifest.get("dependencies", {}), "dependencies")
     return ValidatedManifest(
         raw=dict(manifest),
@@ -356,10 +387,10 @@ def validate_plugin_bundle(manifest: dict[str, Any]) -> ValidatedManifest:
         files=files,
         bundle_sha256=bundle_sha256,
         source_repo=source_repo,
-        source_ref=_require_text(source.get("ref"), "source.ref"),
-        source_commit=source_commit.lower(),
-        source_path=_validate_source_path(source.get("path") or source.get("bundle_path") or ""),
-        trusted=bool(source.get("trusted", False)),
+        source_ref=source_ref,
+        source_commit=source_commit,
+        source_path=source_path,
+        trusted=trusted,
         dependency_requirements=_validate_dependencies(dependencies),
         schema_version=2,
         kind=plugin.kind,
@@ -374,16 +405,30 @@ def manifest_provider_id(manifest: Any) -> str:
     return str(manifest.get(key) or "")
 
 
-def validate_manifest(manifest: dict[str, Any], built_in_provider_ids: set[str] | None = None) -> ValidatedManifest:
-    return _validate_provider_bundle(manifest, built_in_provider_ids or set())
+def validate_manifest(
+    manifest: dict[str, Any],
+    built_in_provider_ids: set[str] | None = None,
+    *,
+    allow_local_source: bool = False,
+) -> ValidatedManifest:
+    return _validate_provider_bundle(
+        manifest,
+        built_in_provider_ids or set(),
+        allow_local_source=allow_local_source,
+    )
 
 
-def validate_provider_bundle(manifest: dict[str, Any]) -> ValidatedManifest:
+def validate_provider_bundle(manifest: dict[str, Any], *, allow_local_source: bool = False) -> ValidatedManifest:
     """Validate provider bundle fields independently of runtime settings ownership."""
-    return _validate_provider_bundle(manifest, None)
+    return _validate_provider_bundle(manifest, None, allow_local_source=allow_local_source)
 
 
-def _validate_provider_bundle(manifest: dict[str, Any], built_in_provider_ids: set[str] | None) -> ValidatedManifest:
+def _validate_provider_bundle(
+    manifest: dict[str, Any],
+    built_in_provider_ids: set[str] | None,
+    *,
+    allow_local_source: bool = False,
+) -> ValidatedManifest:
     manifest = _require_mapping(manifest, "manifest")
 
     schema_version = manifest.get("schema_version")
@@ -454,19 +499,11 @@ def _validate_provider_bundle(manifest: dict[str, Any], built_in_provider_ids: s
         "bundle_sha256",
     )
 
-    source = _require_mapping(manifest.get("source"), "source")
-    source_type = source.get("type")
-    if source_type != "github":
-        raise ManifestValidationError("source.type must be github")
-    source_repo = _require_text(source.get("repo"), "source.repo")
-    if "/" not in source_repo or source_repo.count("/") != 1:
-        raise ManifestValidationError("source.repo must be owner/repo")
-    source_ref = _require_text(source.get("ref"), "source.ref")
-    source_commit = _require_text(source.get("commit"), "source.commit")
-    if not _HEX_COMMIT_RE.match(source_commit):
-        raise ManifestValidationError("source.commit must be an immutable commit SHA")
-    source_path = _validate_source_path(source.get("path") or source.get("bundle_path") or "")
-    trusted = bool(source.get("trusted", False))
+    source_repo, source_ref, source_commit, source_path, trusted = _validate_manifest_source(
+        manifest.get("source"),
+        bundle_sha256=bundle_sha256,
+        allow_local_source=allow_local_source,
+    )
 
     dependencies = _require_mapping(manifest.get("dependencies", {}), "dependencies")
     dependency_requirements = _validate_dependencies(dependencies)

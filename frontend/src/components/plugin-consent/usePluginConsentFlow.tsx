@@ -77,7 +77,11 @@ export function usePluginConsentFlow({
       setUpdating(next.pluginId);
       const label = next.name ?? next.pluginId;
       try {
-        if (next.action === "rollback" || next.action === "install") {
+        if (
+          next.action === "rollback" ||
+          next.action === "install" ||
+          next.action === "install_local"
+        ) {
           setTarget(next);
           return;
         }

@@ -168,6 +168,22 @@ OFFICIAL_CATALOG_PROVIDER_IDS = frozenset({
 })
 
 
+# Official non-provider plugin ids shipped by Bazarr+ or its official catalog.
+OFFICIAL_CATALOG_PLUGIN_IDS = frozenset({
+    "ai_translator",
+    "google_translate",
+    "flaresolverr",
+    "flaresolverr_native",
+    "ai_harness",
+})
+
+
+# Built-in non-provider integration ids that no plugin source may impersonate.
+RESERVED_BUILT_IN_PLUGIN_IDS = frozenset({
+    "lingarr",
+})
+
+
 # Both sets are shadowable, by a trusted source only. Catalog plugins are the
 # provider mechanism going forward, so a trusted catalog entry adopting a migrated
 # or a retired built-in id is the intended path, not an attack: "trusted" means

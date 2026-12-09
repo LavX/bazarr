@@ -127,6 +127,20 @@ export function usePluginInstallConsent(
   });
 }
 
+export function usePluginLocalInstallConsent(file: File | null) {
+  const fileKey = file ? [file.name, file.size, file.lastModified] : null;
+  return useQuery({
+    queryKey: [...pluginsKey, CONSENT, "install-local", fileKey],
+    queryFn: () =>
+      withInlineErrors(() => api.plugins.localInstallConsent(file!)),
+    enabled: file !== null,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
 export function usePluginUpdateConsent(id: string | null) {
   return useQuery({
     queryKey: [...pluginsKey, CONSENT, "update", id],
@@ -217,6 +231,24 @@ export function usePluginInstall({
       inlineErrors,
       async (request: PluginInstallRequest) => {
         const { job_id: jobId } = await api.plugins.install(request);
+        await waitForPluginJob(client, jobId);
+      },
+    ),
+    onSettled: refresh,
+  });
+}
+
+export function usePluginInstallLocal({
+  inlineErrors = false,
+}: { inlineErrors?: boolean } = {}) {
+  const client = useQueryClient();
+  const refresh = useRefreshAfterChange();
+  return useMutation({
+    mutationKey: [...pluginsKey, QueryKeys.Actions, "install-local"],
+    mutationFn: inlineWhen(
+      inlineErrors,
+      async ({ file, consent }: { file: File; consent?: string }) => {
+        const { job_id: jobId } = await api.plugins.installLocal(file, consent);
         await waitForPluginJob(client, jobId);
       },
     ),

@@ -70,7 +70,13 @@ class ServiceKind(Kind):
 
     def set_enabled(self, installation: dict[str, Any], enabled: bool) -> bool:
         installation["enabled"] = bool(enabled)
-        if enabled and installation.get("state") == "active" and installation.get("active_version") and installation.get("trusted"):
+        if (
+            enabled
+            and installation.get("state") == "active"
+            and installation.get("active_version")
+            and not installation.get("revoked")
+            and not installation.get("blocked")
+        ):
             manifest = installation.get("manifest")
             plugin_id = str(installation.get("provider_id") or "")
             if isinstance(manifest, dict) and plugin_id:
@@ -105,11 +111,11 @@ class ServiceKind(Kind):
             )
             archive_store.verify_extracted(hub_root, plugin.plugin_id, plugin.version, plat, spec.asset)
 
-    def validate_manifest(self, manifest, trusted: bool):
+    def validate_manifest(self, manifest, trusted: bool, *, allow_local_source: bool = False):
         from ..manifest import ManifestValidationError, validate_plugin_bundle
         from ..plugin_manifest import parse_plugin_manifest
 
-        validated = validate_plugin_bundle(manifest)
+        validated = validate_plugin_bundle(manifest, allow_local_source=allow_local_source)
         if validated.kind != SERVICE or validated.api_version != SERVICE_KIND_API:
             raise ManifestValidationError(f"this is not a {SERVICE_KIND_API} manifest")
         if not parse_plugin_manifest(manifest).provides:

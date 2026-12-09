@@ -45,7 +45,7 @@ def community_feed(monkeypatch):
     monkeypatch.setattr("provider_hub.service.requests.get", fake_get)
 
 
-def test_a_community_catalog_cannot_store_a_plugin_of_a_new_kind(tmp_path, monkeypatch, service_kind, community_feed):
+def test_a_community_catalog_stores_a_plugin_of_a_new_kind_untrusted(tmp_path, monkeypatch, service_kind, community_feed):
     from provider_hub.service import add_catalog_source, list_jobs, refresh_catalog
     from provider_hub.state import load_state
 
@@ -53,10 +53,12 @@ def test_a_community_catalog_cannot_store_a_plugin_of_a_new_kind(tmp_path, monke
     add_catalog_source("community", "https://github.com/example/providers/blob/main/catalog.json")
     refresh_catalog()
 
-    # The new kind is rejected with its reason, and the subtitle provider in the same list is kept.
-    assert [entry["provider_id"] for entry in load_state()["catalog_entries"].values()] == ["commsub"]
-    rejected = list_jobs()[-1]["details"]["rejected_plugins"]
-    assert [(record["provider_id"], record["reason"]) for record in rejected] == [(PLUGIN, REASON)]
+    entries = load_state()["catalog_entries"].values()
+    by_id = {entry["provider_id"]: entry for entry in entries}
+    assert set(by_id) == {PLUGIN, "commsub"}
+    assert by_id[PLUGIN]["trusted"] is False
+    assert by_id[PLUGIN]["catalog_list"] == "plugins"
+    assert list_jobs()[-1]["details"].get("rejected_plugins") in (None, [])
 
 
 def test_the_official_catalog_stores_a_plugin_of_a_new_kind(tmp_path, monkeypatch, service_kind):
@@ -101,17 +103,16 @@ def test_an_untrusted_official_source_cannot_store_one_either(tmp_path, monkeypa
     assert [record["reason"] for record in list_jobs()[-1]["details"]["rejected_plugins"]] == [REASON]
 
 
-def test_an_entry_a_community_source_holds_is_blocked_and_cannot_be_installed(tmp_path, monkeypatch, service_kind):
-    from provider_hub.service import ProviderHubInstallError, list_catalog, resolve_catalog_install
+def test_an_entry_a_community_source_holds_resolves_for_install(tmp_path, monkeypatch, service_kind):
+    from provider_hub.service import list_catalog, resolve_catalog_install
 
     entry = _entry("community", _plugin(), trusted=False)
     _state(tmp_path, monkeypatch, catalog_sources={"community": _community_source()},
            catalog_entries={f"community:plugins:{PLUGIN}:1.0.0": entry})
 
     blocked = {item["provider_id"]: item.get("blocked_reason") for item in list_catalog()["entries"]}
-    assert blocked == {PLUGIN: REASON}
-    with pytest.raises(ProviderHubInstallError, match="Only the official catalog"):
-        resolve_catalog_install("community", PLUGIN, "1.0.0", catalog_list="plugins")
+    assert blocked == {PLUGIN: None}
+    assert resolve_catalog_install("community", PLUGIN, "1.0.0", catalog_list="plugins")["provider_id"] == PLUGIN
 
 
 def test_a_manifest_no_trusted_entry_holds_cannot_be_staged_as_a_new_kind(tmp_path, monkeypatch, service_kind):
@@ -123,15 +124,16 @@ def test_a_manifest_no_trusted_entry_holds_cannot_be_staged_as_a_new_kind(tmp_pa
         stage_install(_plugin())
 
 
-def test_an_installed_plugin_bound_to_a_community_source_is_offered_no_update(tmp_path, monkeypatch, service_kind):
+def test_an_installed_plugin_bound_to_a_community_source_is_offered_updates(tmp_path, monkeypatch, service_kind):
     from provider_hub.service import _latest_catalog_manifest
     from provider_hub.state import load_state
 
     _state(tmp_path, monkeypatch, catalog_sources={"community": _community_source()},
            catalog_entries={f"community:plugins:{PLUGIN}:2.0.0": _entry("community", _plugin("2.0.0"), trusted=False)})
 
-    assert _latest_catalog_manifest(load_state(), PLUGIN, "1.0.0", "community", "plugins",
-                                    installed_kind="test_service") is None
+    latest = _latest_catalog_manifest(load_state(), PLUGIN, "1.0.0", "community", "plugins",
+                                      installed_kind="test_service")
+    assert latest is not None and latest["version"] == "2.0.0"
 
 
 def test_the_official_entry_of_a_new_kind_installs_and_a_subtitle_provider_still_comes_from_anywhere(

@@ -707,6 +707,86 @@ describe("a subtitle provider through the flow", () => {
   });
 });
 
+describe("local package consent", () => {
+  it("requests local package consent summary, shows unreviewed source copy, and submits with consent digest", async () => {
+    const file = new File(["zip-bytes"], "custom-plugin.zip", {
+      type: "application/zip",
+    });
+    const localSummary = {
+      ...installSummary,
+      plugin: {
+        id: "custom_plugin",
+        name: "Custom Plugin",
+        version: "1.0.0",
+        kind: "translator",
+      },
+      members: [
+        {
+          ...installSummary.members[0],
+          id: "custom_plugin",
+          name: "Custom Plugin",
+          version: "1.0.0",
+          source: {
+            id: null,
+            name: "Local package",
+            official: false,
+            trusted: false,
+            local: true,
+          },
+        },
+      ],
+      digest: "sha256:local-digest",
+    };
+    server.use(
+      http.post("/api/plugins/installations/local/consent", async () => {
+        record("post", "local-consent");
+        return HttpResponse.json(localSummary);
+      }),
+      http.post("/api/plugins/installations/local", async ({ request }) => {
+        const body = await request.text();
+        record("post", "local-install", {
+          hasDigest: body.includes("sha256:local-digest"),
+          hasFileField: body.includes('name="file"'),
+        });
+        return HttpResponse.json({ job_id: null }, { status: 202 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(
+      <Alone
+        target={{
+          action: "install_local",
+          pluginId: "custom-plugin",
+          name: "Custom Plugin",
+          file,
+        }}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: /Install Custom Plugin\?/,
+    });
+    await waitFor(() => expect(dialog).toBeVisible());
+    expect(
+      await within(dialog).findByText(
+        "An uploaded local package. Its code has not been reviewed.",
+      ),
+    ).toBeVisible();
+    const agree = within(dialog).getByRole("button", { name: "Install" });
+    await waitFor(() => expect(agree).toBeEnabled());
+    await user.click(agree);
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: "post",
+        path: "local-install",
+        body: { hasDigest: true, hasFileField: true },
+      }),
+    );
+  });
+});
+
 describe("the narrow layout of the update table", () => {
   // jsdom does no layout, so this reads the stylesheet: at phone width the table has two columns and
   // the empty corner cell has to leave the grid, or every heading lands over the wrong column.

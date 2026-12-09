@@ -29,6 +29,7 @@ export interface PluginSourceInfo {
   name: string | null;
   official: boolean;
   trusted: boolean;
+  local?: boolean;
   development?: boolean;
   signature?: unknown;
 }
@@ -257,6 +258,35 @@ class PluginsApi extends BaseApi {
     const response = await this.postRaw<ProviderHubJobRef>(
       "/installations",
       request,
+    );
+    return response.data;
+  }
+
+  async localInstallConsent(file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    // Override the client's default application/json Content-Type so Axios sends
+    // multipart/form-data (with boundary) and Flask populates request.files.
+    const response = await this.postRaw<PluginConsentSummary>(
+      "/installations/local/consent",
+      form,
+      undefined,
+      { "Content-Type": "multipart/form-data" },
+    );
+    return response.data;
+  }
+
+  async installLocal(file: File, consent?: string) {
+    const form = new FormData();
+    form.append("file", file);
+    if (consent) {
+      form.append("consent", consent);
+    }
+    const response = await this.postRaw<ProviderHubJobRef>(
+      "/installations/local",
+      form,
+      undefined,
+      { "Content-Type": "multipart/form-data" },
     );
     return response.data;
   }

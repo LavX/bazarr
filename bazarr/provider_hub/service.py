@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import copy
+import inspect
 import io
 import json
 import logging
@@ -38,14 +39,16 @@ from .kinds import (ATTACH_LIVE, ATTACH_ON_RESTART, DETACH_LIVE, SERVICE, SUBTIT
                     UnknownKindError, catalog_kind_of, get_kind, kind_for_api, kind_of, known_kinds)
 from .kinds import subtitle_provider as provider_kind
 from . import catalog_feed, closure, consent, datadir, detach, dev_source, floor, release_settings, releases, revocation, secret_paths, seed
-from .bundle import verify_bundle_tree
+from .bundle import bundle_sha256, verify_bundle_tree
 from .compatibility import (
     CATALOG_LIST_PLUGINS, CATALOG_LIST_PROVIDERS, HostFacts, current_host, entry_compatibility, refusal_text,
     select_entry,
 )
 from .migration import (
     MIGRATED_BUILT_IN_PROVIDER_IDS,
+    OFFICIAL_CATALOG_PLUGIN_IDS,
     OFFICIAL_CATALOG_PROVIDER_IDS,
+    RESERVED_BUILT_IN_PLUGIN_IDS,
     RETIRED_BUILT_IN_PROVIDER_IDS,
     validation_built_in_provider_ids,
 )
@@ -2032,9 +2035,7 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                         rejected_plugins.append(_rejected_plugin(
                             source, manifest, PLUGIN_KIND_MISMATCH_REASON))
                         continue
-                    if kind.name != SUBTITLE_PROVIDER and not (
-                            (is_official and source.get("trusted") is True)
-                            or dev_source.is_dev_source(source_key, source)):
+                    if kind.name != SUBTITLE_PROVIDER and is_official and source.get("trusted") is not True:
                         rejected_plugins.append(_rejected_plugin(
                             source, manifest, NEW_KIND_OFFICIAL_ONLY_REASON))
                         continue
@@ -3255,6 +3256,7 @@ def test_provider_connection(provider_id: str) -> dict[str, Any] | None:
                     manifest_data,
                     trusted,
                 ),
+                allow_local_source=(provider.get("origin") == "local"),
             )
             refusal = seed.runtime_refusal(manifest.raw)
             if refusal:
@@ -3352,9 +3354,8 @@ def _manifest_provider_id(manifest: dict[str, Any]) -> str:
 
 PLUGIN_KIND_NOT_INSTALLED_REASON = "This Bazarr+ does not install this kind of plugin."
 NEW_KIND_OFFICIAL_ONLY_REASON = "Only the official catalog can install this kind of plugin."
-LOCAL_PACKAGE_KIND_REASON = (
-    "A local package can only be a subtitle provider. Only the official catalog can install this kind of plugin."
-)
+LOCAL_PACKAGE_KIND_REASON = "A local subtitle provider package can only contain a subtitle provider."
+RESERVED_BUILT_IN_PLUGIN_ID_REASON = "This plugin id is reserved for a built-in Bazarr+ integration."
 
 
 def _kind_for_manifest(manifest: Any):
@@ -3589,13 +3590,22 @@ def _safe_extract_zip(package: bytes | str | Path, dest: Path) -> None:
 
 def _find_local_manifest(extracted: Path) -> tuple[dict[str, Any], Path]:
     """Locate the manifest inside an extracted local package and its bundle root."""
+    manifest_names = ("plugin.json", "provider.json", "manifest.json")
     candidates = sorted(
-        list(extracted.rglob("provider.json")) + list(extracted.rglob("manifest.json")),
-        key=lambda path: len(path.parts),
+        (
+            path
+            for name in manifest_names
+            for path in extracted.rglob(name)
+            if path.is_file()
+        ),
+        key=lambda path: (len(path.parts), manifest_names.index(path.name)),
     )
     if not candidates:
-        raise ProviderHubInstallError("package must contain a provider.json manifest")
+        raise ProviderHubInstallError("package must contain a plugin.json or provider.json manifest")
     manifest_file = candidates[0]
+    same_dir = [path for path in candidates if path.parent == manifest_file.parent]
+    if len(same_dir) > 1:
+        raise ProviderHubInstallError("package contains conflicting manifest files")
     try:
         manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -3704,8 +3714,10 @@ def _reserved_provider_ids(state: dict[str, Any]) -> set[str]:
     return (
         {str(item) for item in published or [] if isinstance(item, str)}
         | OFFICIAL_CATALOG_PROVIDER_IDS
+        | OFFICIAL_CATALOG_PLUGIN_IDS
         | MIGRATED_BUILT_IN_PROVIDER_IDS
         | RETIRED_BUILT_IN_PROVIDER_IDS
+        | RESERVED_BUILT_IN_PLUGIN_IDS
     )
 
 
@@ -3719,13 +3731,13 @@ def _supply_refusal(state: dict[str, Any]) -> str | None:
 def _source_may_carry_new_kinds(state: dict[str, Any], source_id: str | None) -> bool:
     """Whether ``source_id`` may supply plugins of a kind other than the subtitle provider.
 
-    Only the official source may, and only while Bazarr+ trusts it. A community source never may, except
-    the one source the development install path names, which stays untrusted all the same.
+    The official source must still verify as trusted; enabled community catalog sources may also list
+    schema-2 plugins (kept untrusted behind user consent).
     """
     source = (state.get("catalog_sources") or {}).get(source_id) if source_id else None
     if source_id == OFFICIAL_CATALOG_SOURCE_ID:
         return isinstance(source, dict) and source.get("trusted") is True
-    return isinstance(source, dict) and dev_source.is_dev_source(source_id, source)
+    return isinstance(source, dict) and source.get("enabled") is not False
 
 
 def _revocation_lists(state: dict[str, Any]) -> dict[str, revocation.ChannelList]:
@@ -3786,6 +3798,8 @@ def _install_refusal(
     revoked = _revocation_refusal(state, provider_id, version, name)
     if revoked:
         return revoked
+    if str(provider_id) in RESERVED_BUILT_IN_PLUGIN_IDS:
+        return RESERVED_BUILT_IN_PLUGIN_ID_REASON
     if kind != SUBTITLE_PROVIDER and not _source_may_carry_new_kinds(state, source_id):
         return NEW_KIND_OFFICIAL_ONLY_REASON
     if source_id != OFFICIAL_CATALOG_SOURCE_ID and str(provider_id) in _reserved_provider_ids(state):
@@ -4280,7 +4294,12 @@ def _running_release_candidate(installation, kind):
     if not isinstance(raw, dict) or not all(isinstance(path, str) and path for path in paths):
         return None
     try:
-        manifest = kind.validate_manifest(raw, bool(installation.get("trusted", False)))
+        manifest = _validate_kind_manifest(
+            kind,
+            raw,
+            bool(installation.get("trusted", False)),
+            allow_local_source=(installation.get("origin") == "local"),
+        )
     except ManifestValidationError:
         return None
     return manifest, *paths
@@ -4381,6 +4400,12 @@ def _stage_validated(
     existing = (state.get("installations") or {}).get(validated.provider_id)
     if expected_installation is not _ANY_INSTALLATION and existing != expected_installation:
         raise ProviderHubInstallError(f"{validated.provider_id} changed while the seed was being chosen")
+    if isinstance(existing, dict) and existing.get("state") != "removed" and (
+            existing.get("active_version") or existing.get("staged_version")):
+        if (existing.get("source_bound")
+                and existing.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID
+                and source_id != OFFICIAL_CATALOG_SOURCE_ID):
+            raise ProviderHubInstallError(RESERVED_ID_REASON)
     if isinstance(existing, dict) and kind_of(existing) != validated.kind:
         # An installation's kind never changes: the id already belongs to a
         # plugin of another kind, and replacing it would hand that plugin's
@@ -4522,10 +4547,12 @@ def _stage_validated(
             current = installations.get(validated.provider_id)
             if expected_installation is not _ANY_INSTALLATION and current != expected_installation:
                 raise ProviderHubInstallError(f"{validated.provider_id} changed while the seed was being checked")
-            if is_fresh and isinstance(current, dict) and current.get("state") == "removed":
-                # The row of a plugin removed in this run still carries its saved settings and keys. They go to the
-                # same plugin from the same source and to nobody else, so a package from another source, or an
-                # upload over a catalog install, starts with none, before anything is copied from the row.
+            if isinstance(current, dict) and (current.get("state") == "removed" or (
+                    current.get("source_bound")
+                    and (current.get("source_id"), current.get("origin") or origin) != (source_id, origin))):
+                # The row of a plugin removed in this run (or bound to a different source/origin)
+                # keeps saved settings and keys only for the exact same owner, so a package from
+                # another source or local upload never inherits an unrelated plugin's secrets.
                 active = _release_slots(state, validated.provider_id).get(releases.ACTIVE)
                 same_owner = (_active_release_owned(state, current, active)
                               and (active.source_id, active.origin) == (source_id, origin))
@@ -5258,16 +5285,109 @@ def install_catalog_entry(
         raise
 
 
-def stage_install_local(package: bytes | str | Path, checkpoint=None, *, activate_live: bool = True) -> dict[str, Any]:
-    """Install a Provider Hub provider from an uploaded .zip package.
+def _local_source_description(state: dict[str, Any]):
+    base = _source_description(state)
 
-    ``package`` is the path of the spooled upload, or the package's bytes.
+    def describe(source_id: Any) -> dict[str, Any]:
+        if source_id is None:
+            return {
+                "id": None,
+                "name": "Local package",
+                "official": False,
+                "trusted": False,
+                "local": True,
+                "development": False,
+                "signature": None,
+            }
+        return base(source_id)
 
-    A local package has no catalog vouching for it, so it is always recorded as
-    origin="local" and forced untrusted: it can never shadow a built-in provider.
-    Its files are still hash-verified against the manifest and smoke-tested before
-    activation, exactly like a catalog install.
-    """
+    return describe
+
+
+def _normalize_local_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(manifest)
+    if normalized.get("source") is None:
+        normalized["source"] = {"type": "local"}
+    return normalized
+
+
+def _validate_kind_manifest(kind, manifest: dict[str, Any], trusted: bool, *, allow_local_source: bool = False):
+    sig = inspect.signature(kind.validate_manifest)
+    if "allow_local_source" in sig.parameters:
+        return kind.validate_manifest(manifest, trusted, allow_local_source=allow_local_source)
+    return kind.validate_manifest(manifest, trusted)
+
+
+def _verify_local_payload_files(validated, bundle_root: Path) -> None:
+    resolved_root = bundle_root.resolve()
+    for relative_path, expected_sha256 in validated.files.items():
+        file_path = bundle_root / relative_path
+        if file_path.is_symlink():
+            raise ProviderHubInstallError(f"symlink not allowed in package: {relative_path}")
+        try:
+            resolved_file = file_path.resolve(strict=True)
+        except OSError as error:
+            raise ProviderHubInstallError(f"package is missing declared file: {relative_path}") from error
+        if resolved_root not in resolved_file.parents or not resolved_file.is_file():
+            raise ProviderHubInstallError(f"package is missing declared file: {relative_path}")
+        actual = sha256(resolved_file.read_bytes()).hexdigest()
+        if actual != expected_sha256:
+            raise ProviderHubInstallError(f"SHA256 mismatch for {relative_path}")
+    if bundle_sha256(validated, resolved_root) != validated.bundle_sha256:
+        raise ProviderHubInstallError("bundle SHA256 mismatch")
+
+
+def _local_entry(validated) -> dict[str, Any]:
+    catalog_list = CATALOG_LIST_PLUGINS if validated.schema_version == 2 else CATALOG_LIST_PROVIDERS
+    return {
+        "source": None,
+        "provider_id": validated.provider_id,
+        "version": validated.version,
+        "name": validated.name,
+        "trusted": False,
+        "manifest": validated.raw,
+        "catalog_list": catalog_list,
+    }
+
+
+def _inspect_local_package_dir(
+    work_dir: Path,
+    state: dict[str, Any],
+    *,
+    allow_non_provider: bool = True,
+):
+    raw_manifest, bundle_root = _find_local_manifest(work_dir)
+    manifest = _normalize_local_manifest(raw_manifest)
+    kind = _kind_for_manifest(manifest)
+    if not allow_non_provider and kind.name != SUBTITLE_PROVIDER:
+        raise ProviderHubInstallError(LOCAL_PACKAGE_KIND_REASON)
+    try:
+        validated = _validate_kind_manifest(kind, manifest, False, allow_local_source=True)
+    except ManifestValidationError:
+        if kind.name != SUBTITLE_PROVIDER and manifest.get("schema_version") != 2:
+            raise
+        raise
+    if validated.provider_id in RESERVED_BUILT_IN_PLUGIN_IDS:
+        raise ProviderHubInstallError(RESERVED_BUILT_IN_PLUGIN_ID_REASON)
+    if validated.provider_id in _reserved_provider_ids(state):
+        raise ProviderHubInstallError(RESERVED_ID_REASON)
+    revoked = _revocation_refusal(
+        state, validated.provider_id, validated.version, validated.raw.get("name"), "installed")
+    if revoked:
+        raise ProviderHubInstallError(revoked)
+    refusal = _host_refusal({"manifest": validated.raw}, current_host())
+    if refusal:
+        raise ProviderHubInstallError(refusal)
+    _verify_local_payload_files(validated, bundle_root)
+    entry = _local_entry(validated)
+    resolved = _closure_of(state, entry)
+    if not resolved.members:
+        raise ProviderHubInstallError(resolved.refusal or "The plugins this one needs could not be resolved.")
+    return validated, bundle_root, kind, entry, resolved
+
+
+@contextlib.contextmanager
+def _open_local_package(package: bytes | str | Path):
     if isinstance(package, (bytes, bytearray)):
         if not package:
             raise ProviderHubInstallError("uploaded package is empty")
@@ -5275,38 +5395,86 @@ def stage_install_local(package: bytes | str | Path, checkpoint=None, *, activat
     elif not isinstance(package, (str, Path)):
         raise ProviderHubInstallError("uploaded package is empty")
 
-    # A local upload can be the very first Provider Hub write, before any catalog
-    # refresh/job has created the directory, so make sure it exists.
     hub_dir = provider_hub_dir()
     hub_dir.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="phub-local-", dir=str(hub_dir)))
     try:
         _safe_extract_zip(package, work_dir)
-        manifest, bundle_root = _find_local_manifest(work_dir)
-        # A local package has no catalog behind it, and only the official catalog installs the other kinds.
-        if isinstance(manifest, dict) and manifest.get("schema_version") == 2 and (
-                manifest.get("kind") or SUBTITLE_PROVIDER) != SUBTITLE_PROVIDER:
-            raise ProviderHubInstallError(LOCAL_PACKAGE_KIND_REASON)
-        # Untrusted (full built-in set, no replacements): a local package can
-        # never shadow a built-in provider.
-        validated = validate_manifest(
-            manifest,
-            built_in_provider_ids=_built_in_provider_ids(),
-        )
-        refusal = _host_refusal({"manifest": manifest}, current_host())
-        if refusal:
-            raise ProviderHubInstallError(refusal)
+        yield work_dir
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _local_install_summary(state: dict[str, Any], entry: dict[str, Any], resolved: closure.Closure,
+                           *, marks: bool = False) -> dict[str, Any]:
+    summary = consent.install_summary(
+        resolved, _local_source_description(state), consent.sandbox_status() if marks else None)
+    delta = _provider_replacement_delta(state, entry, resolved)
+    if delta or _closure_needs_consent(resolved):
+        summary["needs_consent"] = True
+    if delta:
+        summary["digest"] = consent.digest_of({"install": summary["digest"], "update": delta["digest"]})
+    return summary
+
+
+def local_install_consent(package: bytes | str | Path) -> dict[str, Any]:
+    """Compute the consent summary and digest for an uploaded local .zip package."""
+    state = load_state()
+    with _open_local_package(package) as work_dir:
+        _validated, _bundle_root, _kind, entry, resolved = _inspect_local_package_dir(
+            work_dir, state, allow_non_provider=True)
+        return _local_install_summary(state, entry, resolved, marks=True)
+
+
+def check_local_install_consent(digest: Any, package: bytes | str | Path) -> dict[str, Any]:
+    """Validate consent for an uploaded local .zip package before queuing installation."""
+    summary = local_install_consent(package)
+    if digest is None or digest == "":
+        if summary.get("needs_consent") or any(member["kind"] != SUBTITLE_PROVIDER for member in summary["members"]):
+            raise ProviderHubConsentError(CONSENT_MISSING_REASON)
+        return summary
+    if digest != summary["digest"]:
+        raise ProviderHubConsentError(CONSENT_CHANGED_REASON, changed=True)
+    return summary
+
+
+def stage_install_local(
+    package: bytes | str | Path,
+    checkpoint=None,
+    *,
+    activate_live: bool = True,
+    consent_digest: str | None = None,
+    allow_non_provider: bool = True,
+) -> dict[str, Any]:
+    """Install a Provider Hub plugin or subtitle provider from an uploaded .zip package.
+
+    ``package`` is the path of the spooled upload, or the package's bytes.
+
+    A local package has no catalog vouching for it, so it is always recorded as
+    origin="local" and forced untrusted: it can never shadow a built-in provider
+    or an official catalog id. Its files are still hash-verified against the
+    manifest and smoke-tested before activation, exactly like a catalog install.
+    """
+    state = load_state()
+    with _open_local_package(package) as work_dir:
+        validated, bundle_root, _kind, entry, resolved = _inspect_local_package_dir(
+            work_dir, state, allow_non_provider=allow_non_provider)
+        summary = _local_install_summary(state, entry, resolved)
+        if consent_digest is not None:
+            if summary["digest"] != consent_digest:
+                raise ProviderHubConsentError(CONSENT_CHANGED_REASON, changed=True)
+        elif summary.get("needs_consent") or _closure_needs_consent(resolved):
+            raise ProviderHubConsentError(CONSENT_MISSING_REASON)
         return _stage_validated(
             validated,
             source_trusted=False,
             origin="local",
             source_id=None,
+            catalog_list=entry["catalog_list"],
             bundle_stager=lambda candidate, deadline=None: _stage_local_bundle(candidate, bundle_root),
             checkpoint=checkpoint,
             activate_live=activate_live,
         )
-    finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 BLOCKED_BY_REVOCATION = "revoked"
@@ -5736,11 +5904,14 @@ def _verified_staged_release(
         raise ProviderHubInstallError(_revocation_text(
             revocation.refusal, found, target_name, target_version, "installed"))
     trusted = bool(installation.get("trusted", False))
+    allow_local = installation.get("origin") == "local"
     # The kind validates its own manifests: a translator is not a subtitle provider.
     kind = get_kind(kind_of(installation))
-    manifest = kind.validate_manifest(installation.get("manifest") or {}, trusted)
+    manifest = _validate_kind_manifest(
+        kind, installation.get("manifest") or {}, trusted, allow_local_source=allow_local)
     if isinstance(installation.get("staged_manifest"), dict):
-        manifest = kind.validate_manifest(installation.get("staged_manifest"), trusted)
+        manifest = _validate_kind_manifest(
+            kind, installation.get("staged_manifest"), trusted, allow_local_source=allow_local)
     staged_path = installation.get("staged_path")
     staged_python_path = installation.get("staged_python_path")
     if not staged_path or not staged_python_path:
@@ -5866,7 +6037,12 @@ def _keyless_stage_owner(
 
 def _verify_restaged_bundle(installation: dict[str, Any]) -> None:
     kind = get_kind(kind_of(installation))
-    manifest = kind.validate_manifest(installation["staged_manifest"], bool(installation.get("trusted")))
+    manifest = _validate_kind_manifest(
+        kind,
+        installation["staged_manifest"],
+        bool(installation.get("trusted")),
+        allow_local_source=(installation.get("origin") == "local"),
+    )
     path = validated_bundle_path(provider_hub_dir(), installation.get("staged_path"))
     if path is None or path != _bundle_path_for(manifest).resolve():
         raise ProviderHubInstallError("the staged bundle path does not match its manifest")
@@ -6686,7 +6862,12 @@ def _checked_rollback_target(state, provider_id, target, *, verify_files=True):
     # anything changes.
     try:
         kind = get_kind(kind_of(row))
-        manifest = kind.validate_manifest(target.manifest, bool(row.get("trusted", False)))
+        manifest = _validate_kind_manifest(
+            kind,
+            target.manifest,
+            bool(row.get("trusted", False)),
+            allow_local_source=(getattr(target, "origin", None) == "local" or row.get("origin") == "local"),
+        )
         if target.bundle_digest and manifest.bundle_sha256 != target.bundle_digest:
             raise ProviderHubInstallError("bundle digest changed")
         if verify_files:
@@ -7156,7 +7337,12 @@ def reconcile_plugin_environments() -> dict[str, list[str]]:
     def validate(row: dict[str, Any], staged: bool):
         raw = row.get("staged_manifest") if staged and isinstance(row.get("staged_manifest"), dict) else row.get("manifest")
         # Each kind validates its own manifests; the subtitle provider kind delegates to the provider validator.
-        return get_kind(kind_of(row)).validate_manifest(raw, bool(row.get("trusted", False)))
+        return _validate_kind_manifest(
+            get_kind(kind_of(row)),
+            raw,
+            bool(row.get("trusted", False)),
+            allow_local_source=(row.get("origin") == "local"),
+        )
 
     def probe_data(validated, bundle_path: Path, python_path: Path, row, staged: bool) -> None:
         refusal = seed.runtime_refusal(validated.raw)
@@ -7260,7 +7446,12 @@ def _repair_environment(provider_id: str, row, deadline: float, checkpoint=None)
         env_path = None
         try:
             kind = get_kind(kind_of(row))
-            validated = kind.validate_manifest(manifest_data, bool(row.get("trusted", False)))
+            validated = _validate_kind_manifest(
+                kind,
+                manifest_data,
+                bool(row.get("trusted", False)),
+                allow_local_source=(row.get("origin") == "local"),
+            )
             try:
                 _verify_bundle_for_run(validated, bundle_path)
             except Exception:

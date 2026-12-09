@@ -202,10 +202,10 @@ class TranslatorKind(Kind):
         _retire_worker(str(installation.get("provider_id") or ""))
         return True
 
-    def validate_manifest(self, manifest: dict[str, Any], trusted: bool):
+    def validate_manifest(self, manifest: dict[str, Any], trusted: bool, *, allow_local_source: bool = False):
         from ..manifest import ManifestValidationError, validate_plugin_bundle
 
-        validated = validate_plugin_bundle(manifest)
+        validated = validate_plugin_bundle(manifest, allow_local_source=allow_local_source)
         if validated.kind != TRANSLATOR or validated.api_version != TRANSLATOR_KIND_API:
             raise ManifestValidationError(f"this is not a {TRANSLATOR_KIND_API} manifest")
         return validated

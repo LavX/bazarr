@@ -378,7 +378,9 @@ function rowOf(
     sourceId,
     sourceName: entry
       ? (entry.source_name ?? entry.source ?? UNKNOWN_SOURCE)
-      : (installation!.source_name ?? UNKNOWN_SOURCE),
+      : installation!.origin === "local"
+        ? "Local package"
+        : (installation!.source_name ?? UNKNOWN_SOURCE),
     trusted: entry ? Boolean(entry.trusted) : Boolean(installation!.trusted),
     official: isOfficial(id, sourceId, sources, development),
     facts,
