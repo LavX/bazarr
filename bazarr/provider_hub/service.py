@@ -6464,7 +6464,9 @@ def activate_release(
                 logging.getLogger(__name__).warning("Could not delete the removed data of %s", provider_id,
                                                     exc_info=True)
             if kind_of(installation) == TRANSLATOR:
-                get_kind(TRANSLATOR).after_removed(provider_id, keep_data=False)
+                translator_kind = get_kind(TRANSLATOR)
+                translator_kind.after_removed(provider_id, keep_data=False)
+                translator_kind.on_installed(provider_id)
         if isinstance(previous_manifest, dict):
             _archive_active_manifest(provider_id, previous_manifest)
         _archive_active_manifest(provider_id, manifest.raw)

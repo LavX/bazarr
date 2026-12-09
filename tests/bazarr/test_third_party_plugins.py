@@ -501,12 +501,19 @@ def test_detached_catalog_translator_reinstall_from_another_source_wipes_prior_s
     }))
 
     wiped = []
+    ensured = []
     translator_kind = kinds.get_kind(TRANSLATOR)
     orig_after_removed = translator_kind.after_removed
+    orig_on_installed = translator_kind.on_installed
     monkeypatch.setattr(
         translator_kind,
         "after_removed",
         lambda pid, keep_data=False: (wiped.append((pid, keep_data)), orig_after_removed(pid, keep_data=keep_data))[1],
+    )
+    monkeypatch.setattr(
+        translator_kind,
+        "on_installed",
+        lambda pid: (ensured.append(pid), orig_on_installed(pid))[1],
     )
     monkeypatch.setattr(service, "_fetch_github_bundle_file", lambda validated, path, **kw: new_payloads[path])
 
@@ -515,3 +522,4 @@ def test_detached_catalog_translator_reinstall_from_another_source_wipes_prior_s
     assert installed["active_version"] == "2.0.0"
     assert installed["source_id"] == "community_b"
     assert wiped == [("detached_tr", False)]
+    assert ensured == ["detached_tr"]
