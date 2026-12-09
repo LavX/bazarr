@@ -795,6 +795,7 @@ def register_active_provider_classes(installations=None) -> list[str]:
                     built_in_provider_ids,
                     trusted,
                 ),
+                allow_local_source=(getattr(installation, "origin", None) == "local"),
             )
         except ManifestValidationError:
             logger.exception("Skipping invalid Provider Hub manifest for %s", provider_id)

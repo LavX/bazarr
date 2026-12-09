@@ -404,14 +404,17 @@ class SubtitleProviderKind(Kind):
     def on_config_saved(self, plugin_id: str) -> None:
         forget_credential_throttle(plugin_id)
 
-    def validate_manifest(self, manifest: dict[str, Any], trusted: bool):
+    def validate_manifest(self, manifest: dict[str, Any], trusted: bool, *, allow_local_source: bool = False):
         # The provider validator, with the built-in shadow rule that depends
         # on whether the catalog is trusted. It returns what is staged.
         from provider_hub import service
         from provider_hub.manifest import validate_manifest
 
         return validate_manifest(
-            manifest, built_in_provider_ids=service._validation_built_in_provider_ids(manifest, trusted))
+            manifest,
+            built_in_provider_ids=service._validation_built_in_provider_ids(manifest, trusted),
+            allow_local_source=allow_local_source,
+        )
 
     def smoke_test(self, validated, bundle_path, python_path, timeout=None, *, data_dir=None) -> None:
         # Looked up at call time, so a test that patches the service function reaches it.

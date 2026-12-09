@@ -949,4 +949,86 @@ describe("official catalog channel and sources controls", () => {
       "https://lavx.github.io/bazarr/guides/managed-services.html",
     );
   });
+
+  it("shows Local package metadata for local installations and opens consent flow on zip upload", async () => {
+    const file = new File(["zip-bytes"], "custom-translator.zip", {
+      type: "application/zip",
+    });
+    const localSummary = {
+      ...installSummary,
+      plugin: {
+        id: "local_translator",
+        name: "Local Translator",
+        version: "1.0.0",
+        kind: "translator",
+      },
+      members: [
+        {
+          ...installSummary.members[0],
+          id: "local_translator",
+          name: "Local Translator",
+          version: "1.0.0",
+          source: {
+            id: null,
+            name: "Local package",
+            official: false,
+            trusted: false,
+            local: true,
+          },
+        },
+      ],
+      digest: "sha256:hub-local",
+    };
+    installed = [
+      installation(
+        "local_translator",
+        "translator",
+        { name: "Local Translator" },
+        {
+          name: "Local Translator",
+          origin: "local",
+          source_id: null,
+          source_name: null,
+          trusted: false,
+          source_bound: false,
+        },
+      ),
+    ];
+    server.use(
+      http.post("/api/plugins/installations/local/consent", () =>
+        HttpResponse.json(localSummary),
+      ),
+      http.post("/api/plugins/installations/local", async ({ request }) => {
+        const body = await request.text();
+        record("post", "local-install", {
+          hasDigest: body.includes("sha256:hub-local"),
+        });
+        return HttpResponse.json({ job_id: null }, { status: 202 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    showPage("?tab=installed");
+    expect(await screen.findByText(/v.*from Local package/)).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Marketplace" }));
+    const panel = await screen.findByRole("tabpanel", { name: /Marketplace/i });
+    // The package picker is a hidden native file input behind the button.
+    // eslint-disable-next-line testing-library/no-node-access
+    const input = panel.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input).not.toBeNull();
+    await user.upload(input!, file);
+    const dialog = await dialogNamed("Install custom-translator?");
+    const confirm = await within(dialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: "post",
+        path: "local-install",
+        body: { hasDigest: true },
+      }),
+    );
+  });
 });

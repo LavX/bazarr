@@ -21,6 +21,7 @@ from api.utils import (UploadTooLarge, authenticate, copy_bounded_upload, upload
 from provider_hub import jobs as hub_jobs
 from provider_hub import service
 from provider_hub.kinds import UnknownKindError, catalog_kind_of, get_kind, kind_of, known_kinds
+from provider_hub.manifest import ManifestValidationError
 from provider_hub.service import CatalogSourceError, ProviderHubConsentError, ProviderHubSettingsError
 
 
@@ -162,6 +163,50 @@ class PluginsInstallations(Resource):
             catalog_registration=entry.get("catalog_registration"))}, 202
 
 
+def _spool_local_package():
+    """Validate bounds and write an uploaded local .zip package to a temp file."""
+    if upload_declared_too_large(service.MAX_LOCAL_PACKAGE_SIZE):
+        return None, None, _package_too_large()
+    upload = request.files.get("file") or request.files.get("package")
+    if upload is None:
+        return None, None, ('a .zip package file is required', 400)
+    uploads = service.local_package_uploads_dir()
+    uploads.mkdir(parents=True, exist_ok=True)
+    handle, package_path = tempfile.mkstemp(prefix='package-', suffix='.zip', dir=str(uploads))
+    try:
+        with os.fdopen(handle, 'wb') as spool:
+            size = copy_bounded_upload(upload, spool, service.MAX_LOCAL_PACKAGE_SIZE)
+        if not size:
+            service.discard_local_package(package_path)
+            return None, None, ('uploaded package is empty', 400)
+        return package_path, (upload.filename or None), None
+    except UploadTooLarge:
+        service.discard_local_package(package_path)
+        return None, None, _package_too_large()
+    except BaseException:
+        service.discard_local_package(package_path)
+        raise
+
+
+@api_ns_plugins.route('plugins/installations/local/consent')
+class PluginsLocalInstallConsent(Resource):
+    @authenticate
+    @api_ns_plugins.response(200, 'Success')
+    @api_ns_plugins.response(400, 'Invalid package')
+    @api_ns_plugins.response(401, 'Not Authenticated')
+    @api_ns_plugins.response(413, 'Package is too large')
+    def post(self):
+        package_path, _filename, error = _spool_local_package()
+        if error is not None:
+            return error
+        try:
+            return service.local_install_consent(package_path)
+        except (service.ProviderHubInstallError, ManifestValidationError) as install_error:
+            return str(install_error), 400
+        finally:
+            service.discard_local_package(package_path)
+
+
 @api_ns_plugins.route('plugins/installations/local')
 class PluginsLocalInstallations(Resource):
     @authenticate
@@ -170,29 +215,23 @@ class PluginsLocalInstallations(Resource):
     @api_ns_plugins.response(400, 'Invalid package')
     @api_ns_plugins.response(401, 'Not Authenticated')
     @api_ns_plugins.response(403, 'Password confirmation required')
+    @api_ns_plugins.response(409, 'Consent summary changed')
     @api_ns_plugins.response(413, 'Package is too large')
     def post(self):
-        # Same as the provider-hub route: refuse an oversized package from its
-        # declared length before the form is parsed, spool the upload to a file
-        # with a bounded copy, and queue the path, never the bytes.
-        if upload_declared_too_large(service.MAX_LOCAL_PACKAGE_SIZE):
-            return _package_too_large()
-        upload = request.files.get("file") or request.files.get("package")
-        if upload is None:
-            return 'a .zip package file is required', 400
-        uploads = service.local_package_uploads_dir()
-        uploads.mkdir(parents=True, exist_ok=True)
-        handle, package_path = tempfile.mkstemp(prefix='package-', suffix='.zip', dir=str(uploads))
+        package_path, filename, error = _spool_local_package()
+        if error is not None:
+            return error
         try:
-            with os.fdopen(handle, 'wb') as spool:
-                size = copy_bounded_upload(upload, spool, service.MAX_LOCAL_PACKAGE_SIZE)
-            if not size:
+            consent = request.form.get("consent")
+            try:
+                service.check_local_install_consent(consent, package_path)
+            except ProviderHubConsentError as consent_error:
                 service.discard_local_package(package_path)
-                return 'uploaded package is empty', 400
-            job_id = hub_jobs.queue_install_local(package_path, upload.filename or None)
-        except UploadTooLarge:
-            service.discard_local_package(package_path)
-            return _package_too_large()
+                return str(consent_error), 409 if consent_error.changed else 400
+            except (service.ProviderHubInstallError, ManifestValidationError) as install_error:
+                service.discard_local_package(package_path)
+                return str(install_error), 400
+            job_id = hub_jobs.queue_install_local_plugin(package_path, filename, consent=consent or None)
         except BaseException:
             service.discard_local_package(package_path)
             raise

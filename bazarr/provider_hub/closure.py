@@ -85,6 +85,8 @@ def installed_plugins(state: dict[str, Any]) -> dict[str, tuple[PluginManifest, 
 
 
 def _source_entries(state: dict[str, Any], source_id: Any) -> list[dict[str, Any]]:
+    if source_id is None:
+        return []
     return [
         entry for entry in (state.get("catalog_entries") or {}).values()
         if isinstance(entry, dict) and isinstance(entry.get("manifest"), dict) and entry.get("source") == source_id

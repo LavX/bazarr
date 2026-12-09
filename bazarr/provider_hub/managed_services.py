@@ -612,7 +612,9 @@ def start_managed_services(
     for plugin_id, row in sorted((state.get("installations") or {}).items()):
         if not isinstance(row, dict) or kind_of(row) != SERVICE:
             continue
-        if row.get("state") != "active" or not row.get("active_version") or not row.get("trusted"):
+        if row.get("state") != "active" or not row.get("active_version"):
+            continue
+        if row.get("revoked") or row.get("blocked"):
             continue
         if not closure.is_on(row):
             continue

@@ -316,6 +316,11 @@ export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
           <Badge size="xs" variant="outline" color="gray">
             {kindLabel(row.kind)}
           </Badge>
+          {installation?.origin === "local" && (
+            <Badge size="xs" variant="outline" color="gray">
+              Local
+            </Badge>
+          )}
           {facts.permissions.map((name) => {
             const mark = permissionMark(name, sandbox);
             // On hover for a mouse, and in the text for a screen reader, since a badge has no role to name.

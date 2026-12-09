@@ -140,8 +140,8 @@ def test_a_subtitle_provider_is_still_staged_by_the_worker_check(staged_world, t
     assert staged_world.smoke == []
 
 
-def test_a_local_package_of_a_translator_is_refused_with_its_reason(staged_world, tmp_path):
-    from provider_hub.service import ProviderHubInstallError, stage_install_local
+def test_a_subtitle_hub_local_package_of_a_translator_is_refused(staged_world, tmp_path):
+    from provider_hub.service import ProviderHubConsentError, ProviderHubInstallError, local_install_consent, stage_install_local
 
     manifest = _translator()
     buffer = io.BytesIO()
@@ -150,10 +150,15 @@ def test_a_local_package_of_a_translator_is_refused_with_its_reason(staged_world
         package.writestr("provider.json", json.dumps(manifest))
         package.writestr("service.py", "class Service: pass\n")
 
-    with pytest.raises(ProviderHubInstallError, match="only be a subtitle provider"):
+    with pytest.raises(ProviderHubInstallError, match="only contain a subtitle provider"):
+        stage_install_local(buffer.getvalue(), allow_non_provider=False)
+
+    with pytest.raises(ProviderHubConsentError):
         stage_install_local(buffer.getvalue())
 
-    assert staged_world.smoke == [] and staged_world.worker == []
+    digest = local_install_consent(buffer.getvalue())["digest"]
+    row = stage_install_local(buffer.getvalue(), consent_digest=digest)
+    assert row["origin"] == "local" and row["trusted"] is False and row["kind"] == "translator"
 
 
 def test_every_kind_is_told_about_a_first_install_with_the_missing_fields(monkeypatch, tmp_path):

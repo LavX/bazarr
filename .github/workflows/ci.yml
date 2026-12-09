@@ -437,6 +437,7 @@ jobs:
             tests/bazarr/test_provider_hub_update_kinds.py \
             tests/bazarr/test_provider_hub_kind_staging.py \
             tests/bazarr/test_provider_hub_new_kinds.py \
+            tests/bazarr/test_third_party_plugins.py \
             tests/bazarr/test_provider_hub_closure.py \
             tests/bazarr/test_provider_hub_revocation.py \
             tests/bazarr/test_provider_hub_consent.py \

@@ -80,16 +80,14 @@ interface PanelProps extends CardActions {
   searching: boolean;
 }
 
-export const MarketplacePanel: FunctionComponent<PanelProps> = ({
-  rows,
-  filter,
-  searching,
-  ...actions
-}) => (
+export const MarketplacePanel: FunctionComponent<
+  PanelProps & { localAction?: ReactNode }
+> = ({ rows, filter, searching, localAction, ...actions }) => (
   <Stack gap="md">
     <Header
       title="Browse the catalog"
-      description="Translators, translator back ends and services from the official catalog. Subtitle providers are in the Subtitle Hub."
+      description="Translators, translator back ends and services from your configured catalogs. Subtitle providers are in the Subtitle Hub."
+      action={localAction}
     />
     {rows.length > 0 ? (
       <Grid rows={rows} {...actions} />

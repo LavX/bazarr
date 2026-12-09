@@ -8,6 +8,8 @@ import {
   usePluginInstall,
   usePluginInstallation,
   usePluginInstallConsent,
+  usePluginInstallLocal,
+  usePluginLocalInstallConsent,
   usePluginRollback,
   usePluginRollbackPreview,
   usePluginUpdateConsent,
@@ -40,6 +42,12 @@ export type PluginConsentTarget =
        */
       wording?: "install" | "update";
     }
+  | {
+      action: "install_local";
+      pluginId: string;
+      name?: string;
+      file: File;
+    }
   | { action: "update"; pluginId: string; name?: string }
   | {
       action: "rollback";
@@ -67,11 +75,13 @@ export interface PluginConsentProps {
 export function wordingOf(
   target: PluginConsentTarget,
 ): "install" | "update" | "roll back" {
-  return target.action === "install"
-    ? (target.wording ?? "install")
-    : target.action === "rollback"
-      ? "roll back"
-      : "update";
+  if (target.action === "install") {
+    return target.wording ?? "install";
+  }
+  if (target.action === "install_local") {
+    return "install";
+  }
+  return target.action === "rollback" ? "roll back" : "update";
 }
 
 const FAILED = {
@@ -101,6 +111,7 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   const client = useQueryClient();
   const runGated = useGatedAction();
   const install = usePluginInstall({ inlineErrors: true });
+  const installLocal = usePluginInstallLocal({ inlineErrors: true });
   const applyUpdate = usePluginApplyUpdate({ inlineErrors: true });
   const rollback = usePluginRollback();
   // The dialog keeps showing what it was asked about while it fades out.
@@ -110,6 +121,7 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   }
   const current = target ?? shown.current;
   const installing = target?.action === "install" ? target : null;
+  const installingLocal = target?.action === "install_local" ? target : null;
   const updating = target?.action === "update" ? target : null;
   const rollingBack = target?.action === "rollback" ? target : null;
   const summaryQuery = usePluginInstallConsent(
@@ -121,6 +133,9 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
         }
       : null,
   );
+  const localSummaryQuery = usePluginLocalInstallConsent(
+    installingLocal?.file ?? null,
+  );
   const deltaQuery = usePluginUpdateConsent(updating?.pluginId ?? null);
   const rollbackQuery = usePluginRollbackPreview(rollingBack?.pluginId ?? null);
   const installedQuery = usePluginInstallation(
@@ -128,9 +143,11 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   );
   const query = installing
     ? summaryQuery
-    : rollingBack
-      ? rollbackQuery
-      : deltaQuery;
+    : installingLocal
+      ? localSummaryQuery
+      : rollingBack
+        ? rollbackQuery
+        : deltaQuery;
 
   const [problem, setProblem] = useState("");
   // One flag for the whole run: the password question and the job. Until it is over the buttons stay
@@ -143,11 +160,17 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
     onClose();
   };
 
-  const digest = installing
-    ? summaryQuery.data?.digest
-    : rollingBack
-      ? rollbackQuery.data?.consent?.digest
-      : deltaQuery.data?.digest;
+  const summaryData = installing
+    ? summaryQuery.data
+    : installingLocal
+      ? localSummaryQuery.data
+      : undefined;
+  const digest =
+    installing || installingLocal
+      ? summaryData?.digest
+      : rollingBack
+        ? rollbackQuery.data?.consent?.digest
+        : deltaQuery.data?.digest;
   // What the person confirms is what is on screen: the set is shown only once everything it is drawn
   // from has arrived, and the buttons that agree to it wait for the same moment.
   const complete =
@@ -202,6 +225,11 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
           source: target.source,
           id: target.pluginId,
           version: target.version,
+          consent: digest,
+        });
+      } else if (target.action === "install_local") {
+        await installLocal.mutateAsync({
+          file: target.file,
           consent: digest,
         });
       } else {
@@ -318,11 +346,8 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
             </Alert>
           ) : (
             <div className={styles.body}>
-              {installing && summaryQuery.data && (
-                <InstallSummary
-                  summary={summaryQuery.data}
-                  costCaps={costCaps}
-                />
+              {(installing || installingLocal) && summaryData && (
+                <InstallSummary summary={summaryData} costCaps={costCaps} />
               )}
               {updating && deltaQuery.data && (
                 <UpdateDelta

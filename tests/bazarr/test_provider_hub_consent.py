@@ -205,8 +205,8 @@ def test_an_install_with_a_stale_digest_is_refused_before_anything_is_staged(wor
     assert staged == ["parent", "addon"]
 
 
-def test_a_community_entry_has_no_consent_summary(world):
-    from provider_hub.service import ProviderHubInstallError
+def test_a_community_entry_produces_an_untrusted_consent_summary(world):
+    from provider_hub.service import install_consent
 
     manifest = _plugin("addon")
     community = {"id": "community", "name": "community", "type": "github", "enabled": True, "trusted": False,
@@ -217,9 +217,10 @@ def test_a_community_entry_has_no_consent_summary(world):
     state["catalog_entries"]["community:plugins:addon:1.0.0"] = _entry(manifest, "community")
     save_state(state)
 
-    with pytest.raises(ProviderHubInstallError, match="Only the official catalog"):
-        from provider_hub.service import install_consent
-        install_consent("community", "addon", "1.0.0", catalog_list="plugins")
+    summary = install_consent("community", "addon", "1.0.0", catalog_list="plugins")
+    assert summary["plugin"]["id"] == "addon"
+    assert summary["members"][0]["source"]["official"] is False
+    assert summary["members"][0]["source"]["trusted"] is False
 
 
 @pytest.fixture
