@@ -30,11 +30,14 @@ import { QueryOverlay } from "@/components/async";
 import Language from "@/components/bazarr/Language";
 import SourceBadge from "@/components/bazarr/SourceBadge";
 import { ChangeProfileModal } from "@/components/forms/ChangeProfileForm";
+import HiddenTracks from "@/components/HiddenTracks";
 import { FullPageDropzone } from "@/components/inputs";
+import PlayOnMenu from "@/components/PlayOnMenu";
 import SimpleTable from "@/components/tables/SimpleTable";
 import { useModals, withModal } from "@/modules/modals";
 import ItemOverview, { OverviewItem } from "@/pages/views/ItemOverview";
 import { basename } from "@/utilities/files";
+import { subtitleCodecLabel } from "@/utilities/subtitles";
 import {
   sameSourceItem,
   sourceDetailApi,
@@ -238,6 +241,21 @@ export function SourceMovieActions({
         >
           Identity fix
         </Toolbox.Button>
+        {!item.server_missing && (
+          <PlayOnMenu
+            mediaType={
+              item.kind === "sports_event"
+                ? "sports"
+                : item.kind === "episode"
+                  ? "episode"
+                  : "movie"
+            }
+            origin="source"
+            id={item.id}
+            itemLabel={item.title}
+            variant="toolbox"
+          />
+        )}
       </Group>
       {search.isError && <Alert color="red">{sourceError(search.error)}</Alert>}
       {scan.isError && <Alert color="red">{sourceError(scan.error)}</Alert>}
@@ -294,6 +312,15 @@ export function SourceSeriesActions({ item }: { item: SourceGroup }) {
         >
           Identity fix
         </Toolbox.Button>
+        {item.kind === "show" && available && (
+          <PlayOnMenu
+            mediaType="series"
+            origin="source"
+            id={item.id}
+            itemLabel={item.title}
+            variant="toolbox"
+          />
+        )}
       </Group>
       {scan.isError && <Alert color="red">{sourceError(scan.error)}</Alert>}
       {search.isError && <Alert color="red">{sourceError(search.error)}</Alert>}
@@ -326,20 +353,28 @@ export function SourceSubtitleTable({
         cell: ({ row }) => (row.original.path ? "External" : "Embedded"),
       },
       {
-        header: "File",
+        header: "Subtitle Path",
         accessorKey: "path",
-        cell: ({ row }) => (
-          <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-            {row.original.path
-              ? basename(row.original.path)
-              : (row.original.codec ?? "-")}
-          </Text>
-        ),
+        cell: ({ row }) =>
+          row.original.path ? (
+            <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+              {basename(row.original.path)}
+            </Text>
+          ) : (
+            <Group gap={6} wrap="nowrap">
+              <Text size="sm">Video File Subtitle Track</Text>
+              {row.original.codec && (
+                <Badge size="xs" variant="light">
+                  {subtitleCodecLabel(row.original.codec) ?? row.original.codec}
+                </Badge>
+              )}
+            </Group>
+          ),
       },
       {
         id: "actions",
         cell: ({ row }) =>
-          row.original.path && sourceItemHasFile(item) && available ? (
+          sourceItemHasFile(item) && available ? (
             <SourceSubtitleMenu
               item={item}
               subtitle={row.original}
@@ -360,6 +395,7 @@ export function SourceSubtitleTable({
         }
         tableStyles={{ emptyText: "No subtitles" }}
       />
+      <HiddenTracks mediaType="source" mediaId={item.id} align="end" />
       {(item.missing_subtitles ?? []).length > 0 && (
         <Group>
           <Text size="sm">Missing Subtitles</Text>
@@ -471,9 +507,21 @@ function SourceLeagueEvents({ id }: { id: number }) {
           </Group>
         ),
       },
-      { header: "Round", accessorKey: "episode" },
-      { header: "Part", accessorKey: "part_name" },
-      { header: "Date", accessorKey: "event_date" },
+      {
+        header: "Round",
+        accessorKey: "episode",
+        cell: ({ row }) => row.original.episode ?? "-",
+      },
+      {
+        header: "Part",
+        accessorKey: "part_name",
+        cell: ({ row }) => row.original.part_name || "-",
+      },
+      {
+        header: "Date",
+        accessorKey: "event_date",
+        cell: ({ row }) => row.original.event_date || "-",
+      },
       {
         header: "Missing Subtitles",
         id: "missing",
@@ -486,6 +534,20 @@ function SourceLeagueEvents({ id }: { id: number }) {
             ))}
           </Group>
         ),
+      },
+      {
+        id: "play",
+        header: "",
+        cell: ({ row }) =>
+          row.original.path && !row.original.server_missing ? (
+            <PlayOnMenu
+              mediaType="sports"
+              origin="source"
+              id={row.original.id}
+              itemLabel={row.original.title}
+              variant="action"
+            />
+          ) : null,
       },
     ],
     [modals, openEditor],

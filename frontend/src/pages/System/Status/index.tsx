@@ -382,7 +382,7 @@ const SystemStatusView: FunctionComponent = () => {
           <Space />
         </Stack>
         <InfoContainer title="About">
-          <Row title="Bazarr Version">
+          <Row title="Bazarr+ Version">
             <Group gap="sm">
               {status?.bazarr_version}
               {showWhatsNew && (
@@ -453,8 +453,8 @@ const SystemStatusView: FunctionComponent = () => {
           ) : null}
           <Row title="Database Engine">{status?.database_engine}</Row>
           <Row title="Database Version">{status?.database_migration}</Row>
-          <Row title="Bazarr Directory">{status?.bazarr_directory}</Row>
-          <Row title="Bazarr Config Directory">
+          <Row title="Bazarr+ Directory">{status?.bazarr_directory}</Row>
+          <Row title="Bazarr+ Config Directory">
             {status?.bazarr_config_directory}
           </Row>
           <Row title="Uptime">{uptime}</Row>

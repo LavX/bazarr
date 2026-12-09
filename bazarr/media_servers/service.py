@@ -296,8 +296,6 @@ def probe_instance(session, instance_id, body, *, libraries=False):
         _refuse_account_row_destination(session, row, body, probe=True, account_owned=account_owned)
         if row.api_key and _destination_changed(body, row) and not body.get('api_key'):
             raise MediaServerError('reenter_key')
-        if libraries and row.kind == 'emby':
-            raise MediaServerError('invalid_kind')
         # The credential the probe sends comes from the row snapshot the
         # comparison used, never a fresh read: an address-and-key replacement
         # landing after the row was fetched cannot pair its key with the
@@ -359,8 +357,6 @@ def probe_connection(body, *, libraries=False):
             raise MediaServerError('missing_credentials')
         validate_server_url(url)
         verify_ssl = parse_verify_ssl(body.get('verify_ssl', True))
-        if libraries and kind == 'emby':
-            raise MediaServerError('invalid_kind')
     except MediaServerError as error:
         return dict(empty, error_code=error.code), 400
     return _probe(kind, url, key, verify_ssl, libraries), 200
@@ -368,8 +364,8 @@ def probe_connection(body, *, libraries=False):
 
 def _probe(kind, url, key, verify_ssl, libraries):
     if kind == 'emby':
-        from emby.operations import emby_test_connection
-        return emby_test_connection(url, key, verify_ssl)
+        from emby.operations import emby_get_libraries, emby_test_connection
+        return (emby_get_libraries if libraries else emby_test_connection)(url, key, verify_ssl)
     if kind == 'jellyfin':
         return _jellyfin_probe(url, key, verify_ssl, libraries)
     if kind == 'plex':

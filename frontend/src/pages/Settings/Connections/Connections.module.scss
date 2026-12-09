@@ -1,8 +1,7 @@
 .tabList {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  -webkit-overflow-scrolling: touch;
+  flex-wrap: wrap;
+  overflow-x: visible;
+  row-gap: 4px;
 
   > * {
     flex: 0 0 auto;

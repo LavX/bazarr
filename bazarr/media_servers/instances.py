@@ -188,6 +188,6 @@ def validate_connection(values, *, probe=False):
     if values['enabled'] or probe:
         if not values['api_key'].strip():
             raise MediaServerError('missing_credentials')
-        if not mappings and not probe and needs_path_mappings(values['kind']):
+        if not mappings and not probe and values['kind'] == 'silo':
             raise MediaServerError('mapping_missing')
     return values

@@ -14,11 +14,13 @@ _ROOT = 'system/media-server-links'
 
 
 def _row():
-    """The media type and local id a request names, or None when it is not one."""
+    """The media type, local id and origin a request names, or None when invalid."""
     media_type, raw_id = request.args.get('media_type'), request.args.get('id', '')
-    if media_type not in links.MEDIA_TYPES or not re.fullmatch(r'[0-9]{1,10}', raw_id) or int(raw_id) <= 0:
+    origin = request.args.get('origin', 'arr')
+    if (media_type not in links.MEDIA_TYPES or origin not in ('arr', 'source')
+            or not re.fullmatch(r'[0-9]{1,10}', raw_id) or int(raw_id) <= 0):
         return None
-    return media_type, int(raw_id)
+    return media_type, int(raw_id), origin
 
 
 @api_ns_system_media_server_links.route(_ROOT + '/destinations')
@@ -37,7 +39,8 @@ class MediaServerLinkCandidates(Resource):
         row = _row()
         if row is None:
             return {'error_code': 'invalid_media'}, 400
-        data = links.candidate_rows(*row)
+        media_type, local_id, origin = row
+        data = links.candidate_rows(media_type, local_id, origin=origin)
         if data is None:
             return {'error_code': 'not_found'}, 404
         return {'data': data}, 200
@@ -51,7 +54,8 @@ class MediaServerLinkResolve(Resource):
         row, instance_id = _row(), request.args.get('instance_id', '')
         if row is None or not instance_id:
             return {'error_code': 'invalid_media'}, 400
-        answer = links.resolve(instance_id, *row)
+        media_type, local_id, origin = row
+        answer = links.resolve(instance_id, media_type, local_id, origin=origin)
         if answer is None:
             return {'error_code': 'not_found'}, 404
         return answer, 200

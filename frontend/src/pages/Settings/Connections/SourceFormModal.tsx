@@ -4,6 +4,7 @@ import {
   Button,
   Group,
   List,
+  Loader,
   Modal,
   NumberInput,
   Select,
@@ -207,6 +208,7 @@ export default function SourceFormModal({
                 readOnly={!newLibrary}
                 value={path}
                 placeholder={newLibrary ? "/media/movies" : undefined}
+                rightSection={checking ? <Loader size="xs" /> : undefined}
                 onChange={(event) => setPath(event.currentTarget.value)}
                 error={
                   result?.errors.length ? (
@@ -217,9 +219,12 @@ export default function SourceFormModal({
                 }
               />
               {checking && (
-                <Text role="status" size="sm" c="dimmed">
-                  Checking folder…
-                </Text>
+                <Group role="status" gap="xs">
+                  <Loader size="xs" />
+                  <Text size="sm" c="dimmed">
+                    Checking folder…
+                  </Text>
+                </Group>
               )}
               {pathError && (
                 <Alert
@@ -286,7 +291,11 @@ export default function SourceFormModal({
             >
               Cancel
             </Button>
-            <Button type="submit" loading={save.isPending} disabled={!canSave}>
+            <Button
+              type="submit"
+              loading={save.isPending || checking}
+              disabled={!canSave}
+            >
               {mode === "create-source"
                 ? "Add source"
                 : newLibrary

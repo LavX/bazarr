@@ -119,6 +119,9 @@ class BazarrClient {
         }
       },
       (error: AxiosError) => {
+        if (Axios.isCancel(error)) {
+          return Promise.reject(error);
+        }
         // A confirmation refusal voids the remembered window, so the next
         // gated action prompts again instead of believing it is confirmed
         // (after a restart, or when the server's window is shorter).

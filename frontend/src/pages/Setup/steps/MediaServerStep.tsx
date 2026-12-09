@@ -215,7 +215,7 @@ const MediaServerStep: FC<WizardStepProps> = ({
   return (
     <StepLayout
       title="Media servers"
-      description="Optionally connect a media server so Bazarr refreshes it after it downloads subtitles. Bazarr finds and downloads subtitles with no media server at all, so you can set one up later in Settings, Connections."
+      description="Optionally connect a media server so Bazarr+ refreshes it after it downloads subtitles. Bazarr+ finds and downloads subtitles with no media server at all, so you can set one up later in Settings, Connections."
       layout="wide"
       actions={
         <StepActions

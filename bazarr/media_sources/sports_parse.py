@@ -9,16 +9,24 @@ from subliminal_patch.core import guessit
 
 
 _DATE = re.compile(r'(?<!\d)(\d{4})([-._ ])(\d{2})\2(\d{2})(?!\d)')
-_DAY_FIRST = re.compile(r'(?<!\d)\d{2}[-._ ]\d{2}[-._ ]\d{4}(?!\d)')
+_COMPACT_DATE = re.compile(r'(?<!\d)(19\d{2}|20\d{2})(\d{2})(\d{2})(?!\d)')
+_DAY_FIRST = re.compile(r'(?<!\d)(\d{2})([-._ ])(\d{2})\2(\d{4})(?!\d)')
 _ROUND = re.compile(
     r'(?<![^\W_])(?:S(?P<season>\d{1,4})E(?P<serial>\d{1,4})|'
     r'(?:Round[ ._-]+|Week[ ._-]+|R)(?P<number>\d{1,4}))(?![^\W_])', re.IGNORECASE)
 _SEASON_DIRECTORY = re.compile(r'(?:Season[ ._-]+)?(\d{1,4})(?:-(\d{4}))?', re.IGNORECASE)
-_SESSIONS = ('Qualifying', 'Sprint', 'Race', 'Practice', 'FP1', 'FP2', 'FP3', 'Pre-Race', 'Post-Race')
+_SESSIONS = (
+    'Qualifying', 'Sprint', 'Race', 'Practice', 'FP1', 'FP2', 'FP3', 'Pre-Race', 'Post-Race',
+    'Main Card', 'Prelims', 'Early Prelims', 'Full Match', 'Highlights', '1st Half', '2nd Half',
+    'First Half', 'Second Half', 'Overtime', 'Final', 'Semifinal', 'Quarterfinal',
+)
 _CANONICAL_SESSIONS = {value.lower(): (value, number) for number, value in enumerate(_SESSIONS, 1)}
-_PART = re.compile(r'(?:^|[\s-])(?:Part[ -]+(?P<part>\d{1,4})|Pt(?P<short>\d{1,4})|'
-                   r'(?P<session>Pre[- ]Race|Post[- ]Race|Qualifying|Sprint|Race|Practice|FP[123]))$',
-                   re.IGNORECASE)
+_PART = re.compile(
+    r'(?:^|[\s-])(?:Part[ -]+(?P<part>\d{1,4})|Pt(?P<short>\d{1,4})|Game[ -]+(?P<game>\d{1,4})|'
+    r'(?P<session>Pre[- ]Race|Post[- ]Race|Qualifying|Sprint|Race|Practice|FP[123]|'
+    r'Main[- ]Card|Early[- ]Prelims|Prelims|Full[- ]Match|Highlights|1st[- ]Half|2nd[- ]Half|'
+    r'First[- ]Half|Second[- ]Half|Overtime|Final|Semifinal|Quarterfinal))$',
+    re.IGNORECASE)
 _ATTRIBUTES = frozenset({'screen_size', 'source', 'video_codec', 'audio_codec', 'audio_channels',
                          'audio_profile', 'video_profile', 'color_depth', 'release_group', 'streaming_service',
                          'other', 'bit_rate', 'frame_rate'})
@@ -50,6 +58,22 @@ def season_year(value):
 def _event_date(stem):
     for match in _DATE.finditer(stem):
         year, _, month, day = match.groups()
+        if season_year(year) is None:
+            continue
+        try:
+            return date(int(year), int(month), int(day))
+        except ValueError:
+            continue
+    for match in _DAY_FIRST.finditer(stem):
+        day, _, month, year = match.groups()
+        if season_year(year) is None:
+            continue
+        try:
+            return date(int(year), int(month), int(day))
+        except ValueError:
+            continue
+    for match in _COMPACT_DATE.finditer(stem):
+        year, month, day = match.groups()
         if season_year(year) is None:
             continue
         try:
@@ -108,7 +132,13 @@ def part_details(value):
         return value, None
     if match['session']:
         key = match['session'].lower().replace(' ', '-')
-        return _CANONICAL_SESSIONS[key]
+        if key in _CANONICAL_SESSIONS:
+            return _CANONICAL_SESSIONS[key]
+        spaces_key = key.replace('-', ' ')
+        return _CANONICAL_SESSIONS[spaces_key]
+    if match['game']:
+        number = int(match['game'])
+        return f'Game {number}', number
     number = int(match['part'] or match['short'])
     return f'Part {number}', number
 
@@ -128,12 +158,15 @@ def parse_sports_file(path, league_directory=None):
         year = calendar_date.year
 
     text = _without_release_attributes(filename, stem)
-    text = _ROUND.sub(' ', _DAY_FIRST.sub(' ', _DATE.sub(' ', text)))
+    text = _ROUND.sub(' ', _COMPACT_DATE.sub(' ', _DAY_FIRST.sub(' ', _DATE.sub(' ', text))))
     league = os.path.basename(os.path.normpath(league_directory)) if league_directory else None
     title = _without_league(_spaces(text), league)
     part = _PART.search(title)
-    name, number = part_details(part[0].strip(' -')) if part else (None, None)
-    if part:
-        title = _spaces(title[:part.start()])
+    prefix = _spaces(title[:part.start()]) if part else ''
+    if part and prefix:
+        name, number = part_details(part[0].strip(' -'))
+        title = prefix
+    else:
+        name, number = (None, None)
     return SportsParse(title or stem, title or None, year, directory_season if directory_season is not None else year,
                        round_number, calendar_date.isoformat() if calendar_date else None, name, number, stem)

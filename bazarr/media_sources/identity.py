@@ -362,12 +362,12 @@ class ArrIndex:
         row = self.by_path.get(real)
         return (row, RUNG_PATH) if row is not None else None
 
-    def match_stat(self, path, stat):
+    def match_stat(self, path, stat, *, attributes: bool = True):
         """Stage two: the rungs that stat, narrowed to the arr rows of equal size, plus the rows with no size and
         the same file name. A scan stats a handful of files, not a whole arr library."""
         candidates = list(self.by_size.get(stat.size, ())) + list(self.unsized_by_name.get(os.path.basename(path), ()))
         for row in candidates:
-            rung = same_file(path, row.path, attributes=True, stat_first=stat)
+            rung = same_file(path, row.path, attributes=attributes, stat_first=stat)
             if rung is not None:
                 return row, rung
         return None
@@ -572,7 +572,7 @@ class ArrOwners:
         return None
 
 
-    def stat_stage(self, path, stat):
+    def stat_stage(self, path, stat, *, attributes: bool = True):
         """Judge aliases from equal-size rows and unsized rows with this file name."""
         from app.database import database
 
@@ -597,7 +597,7 @@ class ArrOwners:
                 arr_row = self._arr_row(instance, table, row[0], row[1], row[2], row[3])
                 if arr_row is not None:
                     rows.append(arr_row)
-        return ArrIndex(rows).match_stat(path, stat)
+        return ArrIndex(rows).match_stat(path, stat, attributes=attributes)
 
 
 def _mapped_sql_path(path, rules, *, reverse=False):

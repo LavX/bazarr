@@ -22,7 +22,7 @@ import tempfile
 import threading
 from contextlib import contextmanager
 
-from app.database import TableEpisodes, TableMovies, TableSportsEvents, database, select
+from app.database import TableEpisodes, TableMovies, TableSourceItems, TableSportsEvents, database, select
 from app.jobs_queue import JobFailed, jobs_queue
 from languages.get_languages import alpha3_from_alpha2
 from subtitles.indexer.entries import entry_codec, normalize_codec
@@ -48,7 +48,7 @@ PROVIDER_PREFIX = "ocr-"
 DEFAULT_CANVAS = {"pgs": (1920, 1080), "vobsub": (720, 576)}
 PROBE_TIMEOUT = 120
 
-_TABLES = {"movie": TableMovies, "episode": TableEpisodes, "sports": TableSportsEvents}
+_TABLES = {"movie": TableMovies, "episode": TableEpisodes, "sports": TableSportsEvents, "source": TableSourceItems}
 
 # One OCR run at a time in this process. A run keeps a core busy for minutes on
 # a NAS. A second run never waits for it inside its job: a waiting job would
@@ -72,7 +72,13 @@ def stored_codecs(track):
     it, and a row indexed before codecs were stored lists None.
     """
     table = _TABLES[track.media_type]
-    raw = database.execute(select(table.subtitles).where(table.id == track.local_id)).scalar()
+    if track.media_type == "source":
+        from media_sources.db import handle
+
+        session = handle()
+    else:
+        session = database
+    raw = session.execute(select(table.subtitles).where(table.id == track.local_id)).scalar()
     try:
         entries = ast.literal_eval(raw) if raw else []
     except (ValueError, SyntaxError):

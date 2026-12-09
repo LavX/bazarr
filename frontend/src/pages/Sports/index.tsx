@@ -520,7 +520,9 @@ const SportarrLeagues: FunctionComponent<{ instances: ArrInstance[] }> = ({
         cell: ({ row: { original } }) =>
           original.sport ? (
             <Badge variant="light">{original.sport}</Badge>
-          ) : null,
+          ) : (
+            "-"
+          ),
       },
       // Owning Sportarr instance, shown only when more than one is configured,
       // matching how Series and Movies label their rows.

@@ -147,7 +147,7 @@ class Movies(Resource):
             if length > 0:
                 stmt = stmt.limit(length).offset(start)
             rows = database.execute(stmt).all()
-            count = database.execute(count_query).scalar()
+            count = len(rows) if length <= 0 and start == 0 else database.execute(count_query).scalar()
         results = [library_row(row, mixed) for row in rows]
 
         if scores:

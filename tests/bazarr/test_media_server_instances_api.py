@@ -616,12 +616,22 @@ def test_unsaved_probe_refuses_malformed_settings(instance_api, body, code):
     assert response.json == {'success': False, 'error_code': code}
 
 
-def test_unsaved_library_probe_is_refused_for_the_kind_that_has_none(instance_api):
-    """Emby scopes its libraries through path mappings and lists none here."""
-    body = {'kind': 'emby', 'url': 'http://emby.example', 'apikey': 'key'}
+def test_unsaved_emby_library_probe_returns_virtual_folders(instance_api, http_fixture):
+    url, records = http_fixture([(200, [
+        {'ItemId': 'lib-m', 'Name': 'Movies', 'CollectionType': 'movies', 'Locations': ['/media/movies']},
+        {'Id': 'lib-t', 'Name': 'Shows', 'CollectionType': 'tvshows', 'Locations': ['/media/tv']},
+    ], {})])
+    body = {'kind': 'emby', 'url': url, 'apikey': 'key'}
     response = instance_api.post(ROOT + '/probe-libraries', json=body, headers=HEADERS)
-    assert response.status_code == 400
-    assert response.json == {'data': [], 'error_code': 'invalid_kind'}
+    assert response.status_code == 200
+    assert response.json == {
+        'data': [
+            {'id': 'lib-m', 'name': 'Movies', 'type': 'movies', 'paths': ['/media/movies']},
+            {'id': 'lib-t', 'name': 'Shows', 'type': 'tvshows', 'paths': ['/media/tv']},
+        ],
+        'error_code': None,
+    }
+    assert len(records) == 1
 
 
 def test_refresh_libraries_is_authenticated_and_reports_what_it_asked_for(instance_api, monkeypatch):

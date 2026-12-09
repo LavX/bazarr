@@ -543,16 +543,21 @@ def _change_library_roots(source_id, library_id, roots, session=None, *, confirm
 
 
 def describe_source(source_id, session=None):
+    from .scanner import scanning_ids
+
     source = repository.get_source(source_id, session)
     if source is None:
         return None
+    active_sources, active_libraries = scanning_ids()
     body = {key: (value.isoformat() if hasattr(value, 'isoformat') else value)
             for key, value in source._mapping.items()}
     body['enabled'] = bool(body['enabled'])
+    body['scanning'] = source.id in active_sources
     body['libraries'] = [
         {**{key: (value.isoformat() if hasattr(value, 'isoformat') else value)
             for key, value in library._mapping.items()},
          'enabled': bool(library.enabled),
+         'scanning': library.id in active_libraries,
          'roots': [{'id': root.id, 'local_path': root.local_path, 'server_path': root.server_path}
                    for root in repository.get_roots(library.id, session)]}
         for library in repository.list_libraries(source_id, session)]
@@ -560,12 +565,16 @@ def describe_source(source_id, session=None):
 
 
 def describe_library(library_id, session=None):
+    from .scanner import scanning_ids
+
     library = repository.get_library(library_id, session)
     if library is None:
         return None
+    _active_sources, active_libraries = scanning_ids()
     body = {key: (value.isoformat() if hasattr(value, 'isoformat') else value)
             for key, value in library._mapping.items()}
     body['enabled'] = bool(body['enabled'])
+    body['scanning'] = library.id in active_libraries
     body['roots'] = [{'id': root.id, 'local_path': root.local_path, 'server_path': root.server_path}
                      for root in repository.get_roots(library_id, session)]
     return body

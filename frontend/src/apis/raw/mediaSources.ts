@@ -34,6 +34,7 @@ export interface SourceLibrary {
   content_kind: SourceContentKind;
   profile_id: number | null;
   enabled: boolean;
+  scanning?: boolean;
   last_scan_status: string | null;
   last_scan_message: string | null;
 }
@@ -44,6 +45,7 @@ export interface MediaSource {
   media_server_instance_id?: string | null;
   name: string;
   enabled: boolean;
+  scanning?: boolean;
   scan_frequency_hours: number;
   libraries: SourceLibrary[];
 }

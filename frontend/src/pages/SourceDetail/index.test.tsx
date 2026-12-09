@@ -10,9 +10,10 @@ import client from "@/apis/raw/client";
 import { AllProviders } from "@/providers";
 import { act, fireEvent, rawRender, screen, waitFor, within } from "@/tests";
 import server from "@/tests/mocks/node";
-import { sourceDetailApi, sourceDetailKeys } from "./api";
+import { sourceDetailApi, sourceDetailKeys, type SourceItem } from "./api";
 import {
   SourceLeagueDetailView,
+  SourceMovieActions,
   SourceMovieDetailView,
   SourceSeriesDetailView,
 } from ".";
@@ -647,9 +648,9 @@ it("reads the source movie despite a colliding Arr cache and normalizes its stor
   expect(screen.getByText("movie.en.hi.srt")).toBeVisible();
   expect(screen.getByText("en:HI")).toBeVisible();
   expect(screen.getByText("hu:Forced")).toBeVisible();
-  expect(screen.getByText("pgs")).toBeVisible();
+  expect(screen.getByText("PGS")).toBeVisible();
   await waitFor(() =>
-    expect(screen.getAllByLabelText("Actions")).toHaveLength(1),
+    expect(screen.getAllByLabelText("Actions")).toHaveLength(2),
   );
   expect(queryClient.getQueryData(sourceDetailKeys.item(7))).toMatchObject({
     id: 7,
@@ -660,7 +661,9 @@ it("reads the source movie despite a colliding Arr cache and normalizes its stor
   const tools = within(
     await screen.findByRole("dialog", { name: "Subtitle Tools" }),
   );
-  expect(await tools.findByRole("button", { name: "Upgrade" })).toBeVisible();
+  await waitFor(() =>
+    expect(tools.getByRole("button", { name: "Upgrade" })).toBeVisible(),
+  );
 });
 
 it("labels untagged source audio tracks while preserving named tracks", async () => {
@@ -929,7 +932,8 @@ it("deletes only the selected source sidecar and hides embedded track actions", 
     }),
   );
   openPage("movie");
-  await user.click(await screen.findByLabelText("Actions"));
+  const actionButtons = await screen.findAllByLabelText("Actions");
+  await user.click(actionButtons[0]);
   expect(
     screen.queryByRole("menuitem", {
       name: /OCR to text|Extract to file|Hide track/,
@@ -1158,4 +1162,165 @@ it("invalidates Sports source queries when a source subtitle action finishes", a
   } finally {
     queryClient.removeQueries({ queryKey: [QueryKeys.Sports] });
   }
+});
+
+it("offers Extract, OCR, and Hide track actions on embedded source tracks", async () => {
+  const user = userEvent.setup();
+  const patchRequests: unknown[] = [];
+  const hideRequests: unknown[] = [];
+  server.use(
+    http.get("/api/subtitles/embedded-hidden", () =>
+      HttpResponse.json({
+        data: [
+          {
+            media_type: "source",
+            media_id: 7,
+            arr_instance_id: null,
+            language: "fr",
+            code2: "fr",
+            name: "French",
+            hi: false,
+            forced: false,
+            codec: "subrip",
+            hidden_at: null,
+          },
+        ],
+      }),
+    ),
+    http.patch("/api/subtitles", async ({ request }) => {
+      const action = new URL(request.url).searchParams.get("action");
+      const form = Object.fromEntries(await request.formData());
+      patchRequests.push({ action, ...form });
+      return HttpResponse.json({ job_id: 77, path: "/media/movie.de.srt" });
+    }),
+    http.post("/api/subtitles/embedded-hidden", async ({ request }) => {
+      hideRequests.push(Object.fromEntries(await request.formData()));
+      return HttpResponse.json({
+        data: {
+          wanted: false,
+          covered_by: [],
+          hidden: { code2: "de", name: "German", hi: false, forced: false },
+          newly_wanted: [],
+          still_wanted: [],
+          remaining_subtitles: [],
+          covering_subtitles: [],
+        },
+      });
+    }),
+  );
+
+  openPage("movie");
+  const actionButtons = await screen.findAllByLabelText("Actions");
+  expect(actionButtons).toHaveLength(2);
+  expect(screen.getByText("Video File Subtitle Track")).toBeInTheDocument();
+  expect(screen.getByText("PGS")).toBeInTheDocument();
+  expect(
+    await screen.findByRole("button", { name: /Hidden tracks \(1\)/i }),
+  ).toBeInTheDocument();
+  await user.click(actionButtons[1]);
+  expect(
+    await screen.findByRole("menuitem", { name: "OCR to text..." }),
+  ).toBeInTheDocument();
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Extract to file" }),
+  );
+  await waitFor(() =>
+    expect(patchRequests).toEqual([
+      {
+        action: "extract",
+        id: "7",
+        type: "source",
+        language: "de",
+        path: "",
+        hi: "False",
+        forced: "False",
+        codec: "pgs",
+      },
+    ]),
+  );
+
+  await user.click(actionButtons[1]);
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Hide track..." }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Hide this embedded track?",
+  });
+  await user.click(within(dialog).getByRole("button", { name: "Hide track" }));
+  await waitFor(() =>
+    expect(hideRequests).toEqual([
+      {
+        media_type: "source",
+        media_id: "7",
+        language: "de",
+        hi: "False",
+        forced: "False",
+      },
+    ]),
+  );
+});
+
+it("passes origin=source in PlayOnMenu and shows dash fallbacks for blank league cells", async () => {
+  const user = userEvent.setup();
+  const requests: string[] = [];
+  server.use(
+    http.get("/api/system/media-server-links/destinations", () =>
+      HttpResponse.json({
+        data: [{ instance_id: "emby-1", kind: "emby", display_name: "Emby" }],
+      }),
+    ),
+    http.get("/api/system/media-server-links/candidates", ({ request }) => {
+      requests.push(new URL(request.url).search);
+      return HttpResponse.json({
+        data: [{ instance_id: "emby-1", kind: "emby", display_name: "Emby" }],
+      });
+    }),
+    http.get("/api/system/media-server-links/resolve", ({ request }) => {
+      requests.push(new URL(request.url).search);
+      return HttpResponse.json({
+        instance_id: "emby-1",
+        state: "resolved",
+        url: "https://emby.example.com/item",
+      });
+    }),
+  );
+
+  openPage("movie");
+  const playButton = await screen.findByLabelText(
+    /Play on Emby: Folder movie/i,
+  );
+  await user.pointer({ target: playButton });
+  await waitFor(() =>
+    expect(requests.some((search) => search.includes("origin=source"))).toBe(
+      true,
+    ),
+  );
+  await waitFor(() =>
+    expect(playButton).toHaveAttribute("href", "https://emby.example.com/item"),
+  );
+
+  const episodeItem = {
+    ...movie,
+    id: 8,
+    kind: "episode",
+    title: "Folder episode",
+  } as unknown as SourceItem;
+  rawRender(
+    <AllProviders>
+      <SourceMovieActions item={episodeItem} openEditor={vi.fn()} />
+    </AllProviders>,
+  );
+  const episodePlay = await screen.findByLabelText(
+    /Play on Emby: Folder episode/i,
+  );
+  await user.pointer({ target: episodePlay });
+  await waitFor(() =>
+    expect(
+      requests.some(
+        (search) =>
+          search.includes("media_type=episode") &&
+          search.includes("origin=source"),
+      ),
+    ).toBe(true),
+  );
 });

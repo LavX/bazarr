@@ -126,7 +126,7 @@ const SeerrStep: FC<WizardStepProps> = ({ onNext, onBack, stepKey }) => {
         )}
       {test.isError && (
         <Alert color="red" title="Test failed">
-          Could not reach the Bazarr API to run the connection test.
+          Could not reach the Bazarr+ API to run the connection test.
         </Alert>
       )}
       {saveError && (

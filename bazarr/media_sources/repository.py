@@ -169,7 +169,13 @@ def update_library(library_id, target=None, **values):
 def delete_library(library_id, target=None):
     """Delete a library. Its roots, groups and items go (cascade); their history and blacklist rows stay, with
     their links set to NULL."""
-    _target(target).execute(sa.delete(Libraries).where(Libraries.c.id == library_id))
+    from subtitles.embedded_hidden import forget_hidden
+
+    session = _target(target)
+    item_ids = session.execute(sa.select(Items.c.id).where(Items.c.library_id == library_id)).scalars().all()
+    if item_ids:
+        forget_hidden(session, 'source', item_ids)
+    session.execute(sa.delete(Libraries).where(Libraries.c.id == library_id))
 
 
 def replace_roots(library_id, roots, target=None):
@@ -186,7 +192,13 @@ def replace_roots(library_id, roots, target=None):
 def delete_source(source_id, target=None):
     """Delete a source. Its libraries, roots, groups and items go with it (cascade); its history and blacklist
     rows stay, with their links set to NULL."""
-    _target(target).execute(sa.delete(Sources).where(Sources.c.id == source_id))
+    from subtitles.embedded_hidden import forget_hidden
+
+    session = _target(target)
+    item_ids = session.execute(sa.select(Items.c.id).where(Items.c.source_id == source_id)).scalars().all()
+    if item_ids:
+        forget_hidden(session, 'source', item_ids)
+    session.execute(sa.delete(Sources).where(Sources.c.id == source_id))
 
 
 # Groups
@@ -303,7 +315,8 @@ def count_items(*, source_id=None, library_id=None, group_id=None, kind=None, ta
 
 _MATCH_COLUMNS = ('id', 'path', 'kind', 'group_id', 'source_id', 'library_id', 'file_dev', 'file_ino', 'file_size',
                   'file_mtime_ns', 'identity_source', 'external_id', 'missing_scans', 'server_missing',
-                  'title', 'year', 'imdb_id', 'tmdb_id', 'tvdb_id', 'episode_title', 'season', 'episode', 'event_date')
+                  'title', 'year', 'poster', 'imdb_id', 'tmdb_id', 'tvdb_id', 'episode_title', 'season', 'episode',
+                  'event_date')
 
 
 def library_items(library_id, target=None):
@@ -461,14 +474,26 @@ def update_item(item_id, target=None, *, owner_library_id=None, only_automatic=F
 
 def delete_items(item_ids, target=None, *, owner_library_id=None):
     """Delete items. Their history and blacklist rows stay, with ``item_id`` set to NULL."""
+    from subtitles.embedded_hidden import forget_hidden
+
+    session = _target(target)
     item_ids = list(item_ids)
     deleted = 0
     # In batches: SQLite refuses an IN list of more than 32,766 values.
     for start in range(0, len(item_ids), 500):
-        statement = sa.delete(Items).where(Items.c.id.in_(item_ids[start:start + 500]))
+        batch = item_ids[start:start + 500]
+        if owner_library_id is not None:
+            deleted_ids = session.execute(
+                sa.select(Items.c.id).where(Items.c.id.in_(batch), Items.c.library_id == owner_library_id)
+            ).scalars().all()
+        else:
+            deleted_ids = batch
+        if deleted_ids:
+            forget_hidden(session, 'source', deleted_ids)
+        statement = sa.delete(Items).where(Items.c.id.in_(batch))
         if owner_library_id is not None:
             statement = statement.where(Items.c.library_id == owner_library_id)
-        deleted += _target(target).execute(statement).rowcount
+        deleted += session.execute(statement).rowcount
     return deleted
 
 

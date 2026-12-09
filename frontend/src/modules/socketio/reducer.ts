@@ -426,9 +426,11 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
       key: "source-item",
       update: (itemIds) => {
         void invalidateSourceSubtitleDocuments(queryClient, itemIds);
+        invalidateHiddenTracks("source");
       },
       delete: (itemIds) => {
         void invalidateSourceSubtitleDocuments(queryClient, itemIds);
+        invalidateHiddenTracks("source");
       },
       any: () => {
         invalidateSourceWanted();

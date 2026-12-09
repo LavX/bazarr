@@ -94,11 +94,11 @@ export default function SourceCard({
               size="xs"
               variant="light"
               leftSection={<FontAwesomeIcon icon={faRotateRight} />}
-              disabled={!canScan}
-              loading={scan.isPending}
+              disabled={!canScan || Boolean(source.scanning)}
+              loading={scan.isPending || Boolean(source.scanning)}
               onClick={runScan}
             >
-              Scan now
+              {source.scanning ? "Scanning..." : "Scan now"}
             </Button>
             <Button
               type="button"

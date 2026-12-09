@@ -188,9 +188,14 @@ export function useSettingsMutation(
 
     onSuccess: (_, changes) => {
       reloadSaved(changes);
-      showNotification(
-        notification.info("Settings saved", "Your changes have been saved"),
-      );
+      if (
+        typeof document === "undefined" ||
+        !document.documentElement.hasAttribute("data-bz-setup")
+      ) {
+        showNotification(
+          notification.info("Settings saved", "Your changes have been saved"),
+        );
+      }
     },
 
     onError: (error, changes) => {

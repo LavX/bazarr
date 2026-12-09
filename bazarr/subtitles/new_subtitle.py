@@ -284,7 +284,7 @@ def apply_subtitle_chmod(path):
 
 def write_new_subtitle(video_path, outputs, media_type, arr_instance_id=None, *, operation='edit',
                        publication_guard=None, also_check=(), also_refuse=None,
-                       replace=False, replaced=None):
+                       replace=False, replaced=None, source=None):
     """Write each ``(path, data)`` of ``outputs`` as a new file and publish it.
 
     ``data`` is the file's bytes, or the path of a file to copy. Raises
@@ -335,7 +335,10 @@ def write_new_subtitle(video_path, outputs, media_type, arr_instance_id=None, *,
                 # Only after the publication boundary has accepted the write:
                 # its rejection on the way out must not reach the media servers
                 # as a mutation, and it must be able to put the original back.
-                publication_callback(media_type, video_path, operation, arr_instance_id)(paths[0])
+                if source is None:
+                    publication_callback(media_type, video_path, operation, arr_instance_id)(paths[0])
+                else:
+                    publication_callback(media_type, video_path, operation, arr_instance_id, source=source)(paths[0])
             except BaseException:
                 # A pair is published whole or not at all, but only the files
                 # this call wrote are taken back: another program may have put

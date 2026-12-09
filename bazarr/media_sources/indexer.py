@@ -542,7 +542,7 @@ def _missing(item, listing, audio_language, target):
         item.failed_attempts, matches_audio=lambda language: language['language'] in audio_codes)
 
 
-def _embedded_listing(data):
+def _embedded_listing(data, hidden=()):
     if not settings.general.use_embedded_subs:
         return []
     ignored = {
@@ -550,11 +550,14 @@ def _embedded_listing(data):
         'vobsub': settings.general.ignore_vobsub_subs,
         'ass': settings.general.ignore_ass_subs,
     }
+    hidden_set = set(hidden or ())
     listing = []
     for language, forced, hi, codec, *title in embedded_subtitles_from_metadata(data):
         code = alpha2_from_alpha3(language)
         if code and not ignored.get(normalize_codec(codec)):
             code = normalize_subtitle_language_variant(code, forced=forced, hi=hi)
+            if code in hidden_set:
+                continue
             listing.append(embedded_entry(code, codec, *title))
     return listing
 
@@ -663,7 +666,10 @@ def index_item(item_id, target=None, ownership_index=None, *, keep_index_on_prob
                 return None
             if blob is None and current.ffprobe_cache != item.ffprobe_cache:
                 data = cached_metadata(current, stat)
-            listing = _embedded_listing(data) + external
+            from subtitles.embedded_hidden import hidden_languages
+
+            hidden = hidden_languages(connection, 'source', [item_id], None)
+            listing = _embedded_listing(data, hidden=hidden) + external
             values = {}
             audio_language = current.audio_language
             if blob is not None:
@@ -797,7 +803,14 @@ def recalculate_missing_subtitles(*, library_id=None, group_id=None, item_id=Non
             data = read_metadata(item.ffprobe_cache)
             embedded = []
             if settings.general.use_embedded_subs:
-                embedded = _embedded_listing(data) if data else partition_embedded_entries(item.subtitles)[0]
+                from subtitles.embedded_hidden import hidden_languages
+
+                hidden = hidden_languages(connection, 'source', [current_id], None)
+                if data:
+                    embedded = _embedded_listing(data, hidden=hidden)
+                else:
+                    embedded = [entry for entry in partition_embedded_entries(item.subtitles)[0]
+                                if entry[0] not in hidden]
             listing = embedded + external
             subtitles = str(listing)
             missing = str(_missing(item, listing, item.audio_language, connection))

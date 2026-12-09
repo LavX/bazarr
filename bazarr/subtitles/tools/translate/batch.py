@@ -431,6 +431,18 @@ def embedded_subtitle_tracks(video_path, media_type, arr_instance_id=None):
             video_path, media.file_size, arr_instance_id=arr_instance_id,
             sports_event_id=media.id
         )
+    elif media_type == "source":
+        from media_sources import analysis, repository
+
+        item = repository.get_item_by_path(video_path)
+        if not item:
+            return None
+        stat = analysis.local_stat(video_path)
+        data = analysis.cached_metadata(item, stat) if stat is not None else analysis.read_metadata(item.ffprobe_cache)
+        if not data or "subtitle" not in (analysis.streams(data) or {}):
+            if stat is not None:
+                probed, _blob = analysis.probe_item(item, stat)
+                data = probed or data
     elif media_type == "episode":
         db_path = path_mappings.path_replace_reverse_instance(
             video_path, arr_instance_id, "series")

@@ -124,3 +124,38 @@ def test_fresh_schema_matches_the_migration(tmp_path):
     finally:
         fresh.dispose()
         migrated.dispose()
+
+
+def _source_migration():
+    path = Path(__file__).parents[2] / "migrations/versions/9b2e4d1f6a80_embedded_track_hidden_source.py"
+    spec = importlib.util.spec_from_file_location("embedded_track_hidden_source_migration", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_sqlite_embedded_track_hidden_source_migration(tmp_path):
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'source_hidden.db'}")
+    try:
+        with engine.begin() as connection:
+            context = MigrationContext.configure(connection, opts={"render_as_batch": True})
+            base = _migration()
+            source_mig = _source_migration()
+            assert source_mig.down_revision == base.revision or source_mig.down_revision == "81f9c46a2b73"
+            with Operations.context(context):
+                base.upgrade()
+            with pytest.raises(sa.exc.IntegrityError):
+                with connection.begin_nested():
+                    _row(connection, media_type="source")
+            with Operations.context(context):
+                source_mig.upgrade()
+            _row(connection, media_type="source")
+            assert connection.execute(sa.text(f"SELECT count(*) FROM {TABLE}")).scalar() == 1
+            with Operations.context(context):
+                source_mig.downgrade()
+            assert connection.execute(sa.text(f"SELECT count(*) FROM {TABLE}")).scalar() == 0
+            with pytest.raises(sa.exc.IntegrityError):
+                with connection.begin_nested():
+                    _row(connection, media_type="source")
+    finally:
+        engine.dispose()

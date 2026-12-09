@@ -22,6 +22,7 @@ export const CONTENT_KIND_LABELS: Record<SourceContentKind, string> = {
 };
 
 const SCAN_STATUS: Record<string, { label: string; color: string }> = {
+  scanning: { label: "Scanning...", color: "blue" },
   ok: { label: "Scan complete", color: "green" },
   partial: { label: "Partial scan", color: "yellow" },
   root_missing: { label: "Folder unavailable", color: "yellow" },
@@ -50,7 +51,10 @@ export default function LibraryRows({
   return (
     <Stack gap="xs">
       {libraries.map((library) => {
-        const status = SCAN_STATUS[library.last_scan_status ?? ""];
+        const statusKey = library.scanning
+          ? "scanning"
+          : (library.last_scan_status ?? "");
+        const status = SCAN_STATUS[statusKey];
         const profile =
           library.profile_id === null
             ? "No profile"

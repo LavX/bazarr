@@ -16,7 +16,7 @@ from datetime import datetime
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import aliased
 
-from app.database import TableEmbeddedTrackHidden, TableEpisodes, TableMovies, TableSportsEvents
+from app.database import TableEmbeddedTrackHidden, TableEpisodes, TableMovies, TableSourceItems, TableSportsEvents
 from subtitles.indexer.utils import normalize_subtitle_language_variant
 from utilities.sql_limits import in_chunks
 
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 # the unique index is what makes hiding idempotent, and NULL never equals NULL.
 # 0 is not a real instance id, they are assigned from 1.
 UNOWNED = 0
-MEDIA_TYPES = ('movie', 'episode', 'sports')
+MEDIA_TYPES = ('movie', 'episode', 'sports', 'source')
 
 _LANGUAGE_CODE = re.compile(r'^[a-z]{2,3}$')
 
@@ -167,6 +167,12 @@ def media_owners(session, media_type, media_ids):
     The listing uses it to show only the records the indexer applies to each
     row (see ``applicable_owners``).
     """
+    if media_type == 'source':
+        owners = {}
+        for chunk in in_chunks([media_id for media_id in media_ids if media_id is not None]):
+            for row_id in session.execute(select(TableSourceItems.id).where(TableSourceItems.id.in_(chunk))).scalars().all():
+                owners[row_id] = None
+        return owners
     table = {'movie': TableMovies, 'episode': TableEpisodes, 'sports': TableSportsEvents}[media_type]
     owners = {}
     for chunk in in_chunks([media_id for media_id in media_ids if media_id is not None]):

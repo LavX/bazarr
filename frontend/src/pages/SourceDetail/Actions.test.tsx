@@ -196,10 +196,10 @@ async function openItem(user: User, item: SourceItem) {
 
 async function openMenu(user: User, item: SourceItem) {
   expect(
-    within(await screen.findByRole("row", { name: /pgs/ })).queryByLabelText(
+    within(await screen.findByRole("row", { name: /pgs/i })).getByLabelText(
       "Actions",
     ),
-  ).not.toBeInTheDocument();
+  ).toBeInTheDocument();
   const row = await screen.findByRole("row", {
     name: new RegExp(`${item.kind}\\.en\\.hi\\.srt`),
   });

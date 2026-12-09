@@ -310,13 +310,16 @@ class Subtitles(Resource):
         forced = True if args.get("forced") == "True" else False
         hi = True if args.get("hi") == "True" else False
 
-        if media_type == "source":
-            return _source_subtitle_action(args, subtitles_path, language, hi, forced, pin)
-
         if action == "extract" and subtitles_path:
             return "Extract to file works on an embedded track, which has no path.", 400
         if action == "ocr" and subtitles_path:
             return "OCR to text works on an embedded image-based track, which has no path.", 400
+        if media_type == "source" and not subtitles_path and action != "translate":
+            return _embedded_track_action(action, args, language, hi, forced, media_type, id,
+                                          arr_instance_id)
+        if media_type == "source":
+            return _source_subtitle_action(args, subtitles_path, language, hi, forced, pin)
+
         # Embedded track (empty path), anything but translate: Extract to file,
         # OCR to text, or a tool that runs on the extracted file next to the video.
         if not subtitles_path and action != "translate":
@@ -828,7 +831,7 @@ def _embedded_track_action(action, args, language, hi, forced, media_type, media
     from subtitles.tools.embedded_streams import OUTPUT_EXTENSIONS, bitmap_family, output_extensions
     from subtitles.tools.translate.batch import embedded_track_family
 
-    if media_type not in ("movie", "episode", "sports"):
+    if media_type not in ("movie", "episode", "sports", "source"):
         return "Invalid media type", 400
     if action == "ocr":
         return _embedded_ocr_action(args, language, hi, forced, media_type, media_id, arr_instance_id)

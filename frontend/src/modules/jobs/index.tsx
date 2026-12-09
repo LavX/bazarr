@@ -246,6 +246,12 @@ export function notifyJobOutcome(job: System.Jobs) {
   if (notified.has(key)) return;
   if (job.status === "completed") {
     if (job.stopped) return;
+    if (
+      typeof document !== "undefined" &&
+      document.documentElement.hasAttribute("data-bz-setup")
+    ) {
+      return;
+    }
     const action = runnable(job);
     if (!action) {
       // No feature owns this finish, so the only one who wants to hear about

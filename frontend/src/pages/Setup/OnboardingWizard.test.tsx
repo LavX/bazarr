@@ -151,9 +151,7 @@ describe("OnboardingWizardView", () => {
     expect(
       await screen.findByRole("heading", { name: /^media servers$/i }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/connect: media servers 1 of 1/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/connect: 1 of 2/i)).toBeInTheDocument();
     expect(
       screen.queryByRole("heading", { name: /^sonarr$/i }),
     ).not.toBeInTheDocument();
@@ -641,7 +639,7 @@ describe("OnboardingWizardView", () => {
     });
     await waitFor(() => expect(servers).toHaveFocus());
     expect(screen.getByTestId("step-announcement")).toHaveTextContent(
-      "Media servers. Connect, Media servers 1 of 1",
+      "Media servers. Connect, 1 of 2",
     );
   });
 

@@ -91,6 +91,51 @@ def _chunks(values, size=None):
 _library_locks = {}
 _library_locks_guard = threading.Lock()
 _scan_lock = threading.Lock()
+_active_scans_lock = threading.Lock()
+_active_source_scans = Counter()
+_active_library_scans = Counter()
+
+
+def scanning_ids():
+    """Currently executing source and library scan ids."""
+    with _active_scans_lock:
+        return (
+            {sid for sid, count in _active_source_scans.items() if count > 0},
+            {lid for lid, count in _active_library_scans.items() if count > 0},
+        )
+
+
+def _notify_scan_state():
+    try:
+        from app.event_handler import event_stream, socketio
+
+        if socketio.server is not None:
+            event_stream(type='source-item', payload=None)
+    except Exception:
+        logging.debug('BAZARR could not emit source scan state notification', exc_info=True)
+
+
+@contextmanager
+def _track_scan(*, source_id=None, library_id=None):
+    with _active_scans_lock:
+        if source_id is not None:
+            _active_source_scans[source_id] += 1
+        if library_id is not None:
+            _active_library_scans[library_id] += 1
+    _notify_scan_state()
+    try:
+        yield
+    finally:
+        with _active_scans_lock:
+            if source_id is not None:
+                _active_source_scans[source_id] -= 1
+                if _active_source_scans[source_id] <= 0:
+                    _active_source_scans.pop(source_id, None)
+            if library_id is not None:
+                _active_library_scans[library_id] -= 1
+                if _active_library_scans[library_id] <= 0:
+                    _active_library_scans.pop(library_id, None)
+        _notify_scan_state()
 
 
 def library_lock(library_id):
@@ -153,7 +198,7 @@ def _item_values(found, identified, keep_identity=False):
     return values
 
 
-def scan_library(source, library, *, cancel=None, session=None, shadow_context=None) -> LibraryScan:
+def scan_library(source, library, *, cancel=None, session=None, shadow_context=None, progress=None) -> LibraryScan:
     """Scan one library and record the outcome on it. Never raises for a readable or unreadable root. A library
     already being scanned is not scanned again: the answer says so and nothing is changed or recorded."""
     lock = library_lock(library.id)
@@ -173,8 +218,9 @@ def scan_library(source, library, *, cancel=None, session=None, shadow_context=N
                 return LibraryScan(library.id, status='unavailable', message='The library was removed before its scan.')
             if not current_source.enabled or not current_library.enabled:
                 return LibraryScan(library.id, status='disabled', message='The library was disabled before its scan.')
-            return _scan_library(current_source, current_library, cancel, session,
-                                 shadow_context or ShadowContext(session))
+            with _track_scan(library_id=current_library.id):
+                return _scan_library(current_source, current_library, cancel, session,
+                                     shadow_context or ShadowContext(session), progress=progress)
         finally:
             _scan_lock.release()
     finally:
@@ -385,7 +431,7 @@ def _check_scan_settings(destination, target, *, lock=False, foreign=()):
                               primary=snapshot is destination and destination.revision is not None)
 
 
-def _scan_library(source, library, cancel, session, shadow_context) -> LibraryScan:
+def _scan_library(source, library, cancel, session, shadow_context, *, progress=None) -> LibraryScan:
     result = LibraryScan(library_id=library.id)
     server = source.kind != 'folder'
     roots = repository.get_roots(library.id, session)
@@ -405,7 +451,8 @@ def _scan_library(source, library, cancel, session, shadow_context) -> LibrarySc
             return result
         scan = _ScanSettings(source, library, roots, saved.revision)
     try:
-        return _scan_library_snapshot(source, library, roots, scan, result, cancel, session, shadow_context)
+        return _scan_library_snapshot(source, library, roots, scan, result, cancel, session, shadow_context,
+                                      progress=progress)
     except _ServerScanChanged as error:
         if error.status == 'root_missing':
             result = LibraryScan(library.id, status=error.status, message=str(error))
@@ -435,7 +482,7 @@ def _scan_library(source, library, cancel, session, shadow_context) -> LibrarySc
     return result
 
 
-def _scan_library_snapshot(source, library, roots, scan, result, cancel, session, shadow_context):
+def _scan_library_snapshot(source, library, roots, scan, result, cancel, session, shadow_context, *, progress=None):
     server = scan is not None
     kind = get_kind(source.kind, session) if server else get_kind(source.kind)
     rows = repository.library_items(library.id, session)
@@ -463,6 +510,8 @@ def _scan_library_snapshot(source, library, roots, scan, result, cancel, session
     if problems:
         return refuse('error', ' '.join(problem.message for problem in problems) + ' Nothing was changed.')
 
+    if progress is not None:
+        progress('Scanning files...')
     listing = (kind.enumerate(source, library, cancel, roots=roots, revision=scan.revision) if server
                else kind.enumerate(source, library, cancel))
     discovered = list(listing)
@@ -615,16 +664,22 @@ def _scan_library_snapshot(source, library, roots, scan, result, cancel, session
             if root.local_path not in changed_roots or complete:
                 repository.record_root_device(root.id, root_snapshot[root.local_path].dev, session)
 
-    _identify_pending(source, kind, library, decisions, cancel, session, scan.write if scan else None)
+    if progress is not None:
+        progress('Identifying titles...')
+    _identify_pending(source, kind, library, decisions, cancel, session, scan.write if scan else None, inserted=inserted)
     _refresh_shadows(library.id, decisions, inserted, set(result.item_ids), session, shadow_context,
                      scan.write if scan else None)
 
     # The subtitle listing is rebuilt for every item on every scan, whether or not its video changed. One
     # ownership index serves the whole pass.
     ownership_index = SourceOutputOwnerIndex()
-    for item_id in result.item_ids:
+    total_items = len(result.item_ids)
+    step = max(1, total_items // 20) if total_items else 1
+    for idx, item_id in enumerate(result.item_ids, 1):
         if cancel is not None:
             cancel()
+        if progress is not None and (idx == 1 or idx == total_items or idx % step == 0):
+            progress(f'Indexing subtitles ({idx}/{total_items})...', idx, total_items)
         if server:
             index_item(item_id, session, ownership_index, write_transaction=write)
         else:
@@ -1300,7 +1355,7 @@ def _reparse_episode(row, session, write):
         _update_scanned_item(row, connection, reparse=True, only_automatic=True, **values)
 
 
-def _identify_pending(source, kind, library, decisions, cancel, session, write):
+def _identify_pending(source, kind, library, decisions, cancel, session, write, *, inserted=()):
     """Apply new hints and confirm pending filename identities after the scanner commits its writes."""
     write_direct = write or nullcontext
     write_transaction = write or source_transaction
@@ -1313,6 +1368,10 @@ def _identify_pending(source, kind, library, decisions, cancel, session, write):
         values = _identified(library, found)
         if values['identity_source'] != 'media_server' and library.content_kind != 'sports':
             values = {'external_id': found.hints.external_id} if found.hints.external_id else {}
+        if not values.get('poster') and not row.poster and values.get('tmdb_id') and library.content_kind == 'movie':
+            poster = identify.poster_for_tmdb('movie', values['tmdb_id'])
+            if poster:
+                values['poster'] = poster
         if row.kind == 'episode' and not _EPISODE_STATE_FIELDS.isdisjoint(values):
             current = repository.get_item(row.id, session)
             if current is not None and current.library_id == library.id and current.path == found.path:
@@ -1323,6 +1382,16 @@ def _identify_pending(source, kind, library, decisions, cancel, session, write):
                 _update_scanned_item(row, connection, only_automatic=True, **values)
 
     if library.content_kind == 'movie':
+        inserted_ids = {item_id for item_id, _ in inserted}
+        for row in repository.library_items(library.id, session):
+            if row.id in inserted_ids and row.tmdb_id and not row.poster and row.identity_source != 'user':
+                if cancel is not None:
+                    cancel()
+                poster = identify.poster_for_tmdb('movie', row.tmdb_id)
+                if poster:
+                    with write_direct(session) as connection:
+                        repository.update_item(row.id, connection, owner_library_id=library.id,
+                                               only_automatic=True, poster=poster)
         for row in repository.pending_movies(library.id, session):
             if cancel is not None:
                 cancel()
@@ -1373,6 +1442,12 @@ def _identify_pending(source, kind, library, decisions, cancel, session, write):
                 values.update(identify.confirm_title(values['parsed_title'], values['year'], 'show'))
         else:
             values = {}
+        if not values.get('poster') and not group.poster:
+            tmdb_id = values.get('tmdb_id') or group.tmdb_id
+            if tmdb_id:
+                poster = identify.poster_for_tmdb('show', tmdb_id)
+                if poster:
+                    values['poster'] = poster
         if hints and hints.external_id:
             values['external_id'] = hints.external_id
         changes = {key: value for key, value in values.items() if getattr(group, key) != value}
@@ -1467,7 +1542,7 @@ def _refresh_shadows(library_id, decisions, inserted, written_ids, session, cont
                 repository.update_item(item_id, connection, owner_library_id=library_id, **values)
 
 
-def run_scan(source_id, library_id=None, *, cancel=None, session=None):
+def run_scan(source_id, library_id=None, *, cancel=None, session=None, progress=None):
     """Scan the enabled libraries of a source, or one library. Returns the per-library results."""
     source = repository.get_source(source_id, session)
     if source is None:
@@ -1492,11 +1567,13 @@ def run_scan(source_id, library_id=None, *, cancel=None, session=None):
     status = 'ok'
     shadow_context = ShadowContext(session)
     try:
-        for library in libraries:
-            outcome = scan_library(source, library, cancel=cancel, session=session, shadow_context=shadow_context)
-            results.append(outcome)
-            if outcome.status != 'ok':
-                status = 'partial'
+        with _track_scan(source_id=source_id):
+            for library in libraries:
+                outcome = scan_library(source, library, cancel=cancel, session=session,
+                                       shadow_context=shadow_context, progress=progress)
+                results.append(outcome)
+                if outcome.status != 'ok':
+                    status = 'partial'
     except BaseException as error:
         # A stop is not a failure: what was read before it was kept.
         if whole:
@@ -1519,8 +1596,18 @@ def scan_media_source(source_id, library_id=None, job_id=None, *, retry_on_confi
         jobs_queue.update_job_progress(job_id=job_id, progress_value='max', progress_message=reason)
         return None
     jobs_queue.update_job_progress(job_id=job_id, progress_message='Scanning')
+
+    def _report_progress(message, value=None, maximum=None):
+        kwargs = {'job_id': job_id, 'progress_message': message}
+        if value is not None:
+            kwargs['progress_value'] = value
+        if maximum is not None:
+            kwargs['progress_max'] = maximum
+        jobs_queue.update_job_progress(**kwargs)
+
     try:
-        results = run_scan(source_id, library_id, cancel=lambda: jobs_queue.raise_if_cancelled(job_id))
+        results = run_scan(source_id, library_id, cancel=lambda: jobs_queue.raise_if_cancelled(job_id),
+                           progress=_report_progress)
     except LookupError as error:
         raise JobFailed(str(error)) from error
     if retry_on_configuration_change:

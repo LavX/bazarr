@@ -1,4 +1,4 @@
-import type { ArrSubtitleSettings } from "@/apis/raw/arrInstances";
+import type { ArrKind, ArrSubtitleSettings } from "@/apis/raw/arrInstances";
 
 // Per-instance subtitle setting overrides (#227). Each field maps to a key under
 // options.subtitle_settings[<section>]; a present key overrides the global value,
@@ -19,6 +19,7 @@ export interface OverrideField {
   label: string;
   description?: string;
   kind: OverrideKind;
+  kinds?: ArrKind[];
 }
 
 // The set mirrors the backend ALLOWED dict (arr_instances/subtitle_settings.py).
@@ -40,24 +41,28 @@ export const OVERRIDE_FIELDS: OverrideField[] = [
     key: "use_postprocessing_threshold",
     label: "Limit post-processing by score (series)",
     kind: "bool",
+    kinds: ["sonarr"],
   },
   {
     section: "general",
     key: "postprocessing_threshold",
     label: "Post-processing score threshold (series)",
     kind: "percent",
+    kinds: ["sonarr"],
   },
   {
     section: "general",
     key: "use_postprocessing_threshold_movie",
     label: "Limit post-processing by score (movies)",
     kind: "bool",
+    kinds: ["radarr", "sportarr"],
   },
   {
     section: "general",
     key: "postprocessing_threshold_movie",
     label: "Post-processing score threshold (movies)",
     kind: "percent",
+    kinds: ["radarr", "sportarr"],
   },
   {
     section: "general",
@@ -82,24 +87,28 @@ export const OVERRIDE_FIELDS: OverrideField[] = [
     key: "use_subsync_threshold",
     label: "Limit sync by score (series)",
     kind: "bool",
+    kinds: ["sonarr"],
   },
   {
     section: "subsync",
     key: "subsync_threshold",
     label: "Sync score threshold (series)",
     kind: "percent",
+    kinds: ["sonarr"],
   },
   {
     section: "subsync",
     key: "use_subsync_movie_threshold",
     label: "Limit sync by score (movies)",
     kind: "bool",
+    kinds: ["radarr", "sportarr"],
   },
   {
     section: "subsync",
     key: "subsync_movie_threshold",
     label: "Sync score threshold (movies)",
     kind: "percent",
+    kinds: ["radarr", "sportarr"],
   },
   {
     section: "subsync",
@@ -114,6 +123,14 @@ export const OVERRIDE_FIELDS: OverrideField[] = [
     kind: "offset",
   },
 ];
+
+export function overrideFieldsForKind(kind?: ArrKind): OverrideField[] {
+  return kind
+    ? OVERRIDE_FIELDS.filter(
+        (field) => !field.kinds || field.kinds.includes(kind),
+      )
+    : OVERRIDE_FIELDS;
+}
 
 export function isOverridden(
   blob: ArrSubtitleSettings,

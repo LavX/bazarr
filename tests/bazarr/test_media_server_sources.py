@@ -48,6 +48,11 @@ def saved(request, everything_uses_the_test_database, isolated_jobs, tmp_path, m
     monkeypatch.setattr(scanner, 'jobs_queue', isolated_jobs)
     monkeypatch.setattr(MediaServerInstanceRepository, 'snapshot_api_key', lambda self, row: 'fixture')
     monkeypatch.setattr(analysis.video_analyzer, 'parse_video_metadata', lambda *a, **k: {'ffprobe': {'audio': []}})
+    from discover import metadata as discover_metadata
+    monkeypatch.setattr(discover_metadata, 'movie_details',
+                        lambda *a, **k: {'data': {'status': 'available', 'item': None}})
+    monkeypatch.setattr(discover_metadata, 'show_details',
+                        lambda *a, **k: {'data': {'status': 'available', 'item': None}})
     monkeypatch.setattr(requests.Session, 'send', Mock(side_effect=AssertionError('Unexpected network request')))
 
     instance = str(uuid4())
@@ -321,7 +326,7 @@ def test_saved_connection_library_choices_and_root_edit_preview(saved, monkeypat
     choices = saved.client.get(f'{SOURCES}/server-libraries', headers=HEADERS,
                                query_string={'media_server_instance_id': saved.instance})
     assert choices.status_code == 200
-    assert [entry['content_kind'] for entry in choices.json['data']] == ['movie', 'series', None]
+    assert [entry['content_kind'] for entry in choices.json['data']] == ['movie', 'series', 'sports']
     assert choices.json['data'][0]['selected'] is (saved.kind == 'jellyfin')
     suggested = (str(saved.other / 'Movie') if saved.kind == 'emby' else None)
     assert choices.json['data'][0]['roots'] == [{'server_path': '/remote/Movie', 'local_path': suggested}]

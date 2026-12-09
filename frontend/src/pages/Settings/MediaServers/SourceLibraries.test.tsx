@@ -698,3 +698,35 @@ it.each([
     expect(new Set(fixture.reads)).toEqual(new Set(["source list"]));
   },
 );
+
+it("defaults Jellyfin sports libraries to the sports content kind", async () => {
+  const user = userEvent.setup();
+  setup("jellyfin");
+  server.use(
+    http.get(`${sourcesUrl}/server-libraries`, () =>
+      HttpResponse.json({
+        data: [
+          {
+            id: "sports-lib",
+            name: "Sports",
+            content_kind: "sports",
+            roots: [{ server_path: "/server/sports", local_path: null }],
+          },
+        ],
+      }),
+    ),
+  );
+  await screen.findByRole("region", { name: "Living room" });
+  await user.click(
+    screen.getByRole("button", { name: "Use as a library source" }),
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  const libraryInput = await dialog.findByRole("combobox", {
+    name: "Server library",
+  });
+  await user.click(libraryInput);
+  await user.click(await screen.findByRole("option", { name: "Sports" }));
+  expect(dialog.getByRole("combobox", { name: "Content kind" })).toHaveValue(
+    "Sports",
+  );
+});

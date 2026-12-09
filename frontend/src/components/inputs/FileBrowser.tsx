@@ -1,4 +1,4 @@
-import { FunctionComponent, useEffect, useMemo, useRef, useState } from "react";
+import { FunctionComponent, useMemo, useRef, useState } from "react";
 import {
   Autocomplete,
   AutocompleteProps,
@@ -52,7 +52,7 @@ export const FileBrowser: FunctionComponent<FileBrowserProps> = ({
 }) => {
   const [isShow, setIsShow] = useState(false);
   const [value, setValue] = useState(defaultValue ?? "");
-  const [path, setPath] = useState(() => extractPath(value));
+  const path = useMemo(() => extractPath(value), [value]);
 
   const { data: tree } = useFileSystem(type, path, isShow, instanceId);
 
@@ -71,18 +71,6 @@ export const FileBrowser: FunctionComponent<FileBrowserProps> = ({
     const idx = getLastSeparator(path.slice(0, -1));
     return path.slice(0, idx + 1);
   }, [path]);
-
-  useEffect(() => {
-    if (value === path) {
-      return;
-    }
-
-    const newPath = extractPath(value);
-    if (newPath !== path) {
-      setPath(newPath);
-      onChange && onChange(newPath);
-    }
-  }, [path, value, onChange]);
 
   const ref = useRef<HTMLInputElement>(null);
 
@@ -109,11 +97,9 @@ export const FileBrowser: FunctionComponent<FileBrowserProps> = ({
       maxDropdownHeight={240}
       filter={optionsFilter}
       onChange={(val) => {
-        if (val !== backKey) {
-          setValue(val);
-        } else {
-          setValue(parent);
-        }
+        const next = val !== backKey ? val : parent;
+        setValue(next);
+        onChange?.(next);
       }}
       onFocus={() => setIsShow(true)}
       onBlur={() => setIsShow(false)}

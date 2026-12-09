@@ -14,9 +14,14 @@ import os
 from flask_restx import Namespace, Resource, reqparse
 
 from app.config import settings
-from app.database import TableEpisodes, TableMovies, database, select
+from app.database import TableEpisodes, TableMovies, TableSourceItems, database, select
 from app.event_handler import event_stream
 from languages.get_languages import language_from_alpha2
+from media_sources import repository as source_repository
+from media_sources.context import resolve_item
+from media_sources.db import handle as source_session
+from media_sources.indexer import index_item
+from media_sources.subtitle_tools import SourceToolError, live_source, tool_item
 from subtitles.embedded_hidden import (MEDIA_TYPES, applicable_owners, episode_file_siblings, hide_track,
                                        language_key, list_hidden, media_owners, unhide_track)
 from utilities.path_mappings import path_mappings
@@ -36,12 +41,27 @@ class _Refused(Exception):
         self.status = status
 
 
-def _media(media_type, media_id, arr_instance_id):
+def _media(media_type, media_id, arr_instance_id, *, require_available=True):
     """(original_path, mapped_path, owner, stored_subtitles, event_ids) for the row.
 
     ``event_ids`` is what the page listens for: (radarrId,) for a movie,
-    (sonarrSeriesId, sonarrEpisodeId) for an episode, (local id,) for sports.
+    (sonarrSeriesId, sonarrEpisodeId) for an episode, (local id,) for sports,
+    (item id, group id) for a source item.
     """
+    if media_type == 'source':
+        if arr_instance_id is not None:
+            raise _Refused('Source items do not have an Arr instance', 400)
+        if require_available:
+            try:
+                source, item = tool_item(media_id, arr_instance_id)
+            except SourceToolError as exc:
+                raise _Refused(exc.message, exc.status)
+            return source.path, source.path, None, item.subtitles, (source.item_id, source.group_id)
+        item = source_repository.get_item(media_id)
+        if item is None:
+            raise _Refused('Source item not found', 404)
+        return item.path, item.path, None, item.subtitles, (item.id, item.group_id)
+
     if media_type == 'sports':
         from sportarr.errors import SportsNotFound
         from sportarr.identity import resolve_event_in_session
@@ -100,13 +120,19 @@ def _track_language(key):
 
 
 def _coverage_variant(media_type, key):
-    # Movie and episode Wanted read only the first modifier. Sports reads both flags.
-    if media_type != 'sports':
+    # Movie and episode Wanted read only the first modifier. Sports and sources read both flags.
+    if media_type not in ('sports', 'source'):
         key = ':'.join(key.split(':', 2)[:2])
     return _variant(key)
 
 
+def _session(media_type):
+    return source_session() if media_type == 'source' else database
+
+
 def _table(media_type):
+    if media_type == 'source':
+        return TableSourceItems
     if media_type == 'sports':
         from app.database import TableSportsEvents
         return TableSportsEvents
@@ -118,7 +144,7 @@ def _still_listed(media_type, media_id, key):
     or when the listing cannot be read: a hide must not stay behind unseen."""
     table = _table(media_type)
     try:
-        stored = database.execute(select(table.subtitles).where(table.id == media_id)).scalar()
+        stored = _session(media_type).execute(select(table.subtitles).where(table.id == media_id)).scalar()
     except Exception:
         logging.exception('BAZARR could not read back the subtitles of %s %s', media_type, media_id)
         return True
@@ -128,8 +154,8 @@ def _still_listed(media_type, media_id, key):
 def _outcome(media_type, media_id, key, previous_missing):
     """Report the changes in Wanted and the remaining state for this language."""
     table = _table(media_type)
-    row = database.execute(select(table.subtitles, table.missing_subtitles)
-                           .where(table.id == media_id)).first()
+    row = _session(media_type).execute(select(table.subtitles, table.missing_subtitles)
+                                       .where(table.id == media_id)).first()
     hidden = _track_language(key)
     base = hidden['code2']
     forced = hidden['forced']
@@ -184,6 +210,12 @@ def _reindex(media_type, media_id, original_path, mapped_path, owner, ids):
         store_subtitles(original_path, mapped_path, arr_instance_id=owner)
         event_stream(type='series', action='update', payload=ids[0])
         event_stream(type='episode-wanted', action='update', payload=ids[1])
+    elif media_type == 'source':
+        if index_item(media_id) is None:
+            raise _Refused('Could not re-read this source file right now', 409)
+        event_stream(type='source-item', payload=media_id)
+        if len(ids) > 1 and ids[1] is not None:
+            event_stream(type='source-group', payload=ids[1])
     else:
         from subtitles.indexer.sports import store_subtitles_sports
         try:
@@ -199,8 +231,8 @@ def _flag(value):
 
 class _Body:
     parser = reqparse.RequestParser()
-    parser.add_argument('media_type', type=str, required=True, help='movie, episode or sports')
-    parser.add_argument('media_id', type=int, required=True, help='Local id of the movie, episode or event')
+    parser.add_argument('media_type', type=str, required=True, help='movie, episode, sports or source')
+    parser.add_argument('media_id', type=int, required=True, help='Local id of the movie, episode, event or item')
     parser.add_argument('arr_instance_id', type=int, required=False, help='Owning instance id')
     parser.add_argument('language', type=str, required=True, help='Language code2')
     parser.add_argument('hi', type=str, required=False, help='HI track, "True" or "False"')
@@ -211,7 +243,7 @@ class _Body:
         args = cls.parser.parse_args()
         media_type = args.get('media_type')
         if media_type not in MEDIA_TYPES:
-            raise _Refused('media_type must be movie, episode or sports', 400)
+            raise _Refused('media_type must be movie, episode, sports or source', 400)
         media_id = args.get('media_id')
         if media_id is None or media_id <= 0:
             raise _Refused('media_id must be a positive local id', 400)
@@ -237,12 +269,13 @@ class EmbeddedHiddenTracks(Resource):
         args = self.get_parser.parse_args()
         media_type = args.get('media_type')
         if media_type not in MEDIA_TYPES:
-            return 'media_type must be movie, episode or sports', 400
+            return 'media_type must be movie, episode, sports or source', 400
         requested = [media_id for media_id in args.get('media_id[]') or [] if media_id and media_id > 0]
-        groups = (episode_file_siblings(database, requested) if media_type == 'episode'
+        session = _session(media_type)
+        groups = (episode_file_siblings(session, requested) if media_type == 'episode'
                   else {media_id: {media_id} for media_id in requested})
-        rows = list_hidden(database, media_type, sorted(set().union(*groups.values())) if groups else [])
-        owners = media_owners(database, media_type, requested)
+        rows = list_hidden(session, media_type, sorted(set().union(*groups.values())) if groups else [])
+        owners = media_owners(session, media_type, requested)
         data = []
         for media_id in requested:
             if media_id not in owners:
@@ -292,14 +325,15 @@ class EmbeddedHiddenTracks(Resource):
             if not os.path.exists(mapped):
                 return 'The video file cannot be read right now, so the track was not hidden.', 409
             table = _table(media_type)
-            previous_missing = database.execute(select(table.missing_subtitles)
-                                                .where(table.id == media_id)).scalar()
+            session = _session(media_type)
+            previous_missing = session.execute(select(table.missing_subtitles)
+                                               .where(table.id == media_id)).scalar()
             # Every codec the hide covers, for the disclosure. A stored entry
             # carries its codec as a fourth element once the indexer records
             # one; older three-element entries have none.
             codecs = sorted({entry[3] for entry in entries
                              if len(entry) > 3 and isinstance(entry[3], str) and entry[3]})
-            recorded = hide_track(database, media_type, media_id, owner, key, ', '.join(codecs) or None)
+            recorded = hide_track(session, media_type, media_id, owner, key, ', '.join(codecs) or None)
             failure = None
             try:
                 _reindex(media_type, media_id, original, mapped, owner, ids)
@@ -321,7 +355,7 @@ class EmbeddedHiddenTracks(Resource):
                 # next index.
                 if recorded:
                     try:
-                        unhide_track(database, media_type, [media_id], owner, key)
+                        unhide_track(session, media_type, [media_id], owner, key)
                     except Exception:
                         logging.exception('BAZARR could not take back a hide it could not apply')
                 if failure is not None:
@@ -345,14 +379,23 @@ class EmbeddedHiddenTracks(Resource):
         """Unhide an embedded track. The next index lists it again."""
         try:
             media_type, media_id, arr_instance_id, key = _Body.parse()
-            original, mapped, owner, _stored, ids = _media(media_type, media_id, arr_instance_id)
-            targets = (episode_file_siblings(database, [media_id])[media_id] if media_type == 'episode'
+            original, mapped, owner, _stored, ids = _media(media_type, media_id, arr_instance_id,
+                                                           require_available=False)
+            session = _session(media_type)
+            targets = (episode_file_siblings(session, [media_id])[media_id] if media_type == 'episode'
                        else {media_id})
-            unhide_track(database, media_type, sorted(targets), owner, key)
+            unhide_track(session, media_type, sorted(targets), owner, key)
             # A file that cannot be read now, or a re-index that fails, lists
             # the track at the next successful index. The record is gone
             # either way, so this is not an error for the request.
-            if os.path.exists(mapped):
+            can_reindex = os.path.exists(mapped)
+            if can_reindex and media_type == 'source':
+                try:
+                    source_ctx = resolve_item(media_id)
+                except Exception:
+                    source_ctx = None
+                can_reindex = source_ctx is not None and live_source(source_ctx) is not None
+            if can_reindex:
                 try:
                     _reindex(media_type, media_id, original, mapped, owner, ids)
                 except _Refused as refused:
