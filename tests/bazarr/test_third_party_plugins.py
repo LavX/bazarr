@@ -455,3 +455,63 @@ def test_active_community_plugin_cannot_be_overwritten_in_place_by_local_or_othe
     summary = service.local_install_consent(package)
     with pytest.raises(service.ProviderHubInstallError, match="another source; remove it first"):
         service.stage_install_local(package, consent_digest=summary["digest"])
+
+
+def test_detached_catalog_translator_reinstall_from_another_source_wipes_prior_store_data(isolated_hub, monkeypatch):
+    from provider_hub import kinds, service
+    from provider_hub.kinds import TRANSLATOR
+    from provider_hub.state import mutate_state
+
+    manifest, payloads = _translator_manifest(plugin_id="detached_tr", version="1.0.0")
+    new_manifest, new_payloads = _translator_manifest(plugin_id="detached_tr", version="2.0.0")
+    mutate_state(lambda state: state["installations"].update({
+        "detached_tr": {
+            "provider_id": "detached_tr",
+            "kind": "translator",
+            "name": "Detached Translator",
+            "state": "active",
+            "active_version": "1.0.0",
+            "trusted": False,
+            "origin": "catalog",
+            "source_id": None,
+            "source_bound": True,
+            "config": {"secret": "enc:old"},
+            "manifest": manifest,
+        },
+    }) or state["catalog_sources"].update({
+        "community_b": {
+            "id": "community_b",
+            "name": "Community B",
+            "type": "github",
+            "enabled": True,
+            "trusted": False,
+            "url": "https://github.com/example/community-b/blob/main/catalog.json",
+        }
+    }) or state["catalog_entries"].update({
+        "community_b:plugins:detached_tr:2.0.0": {
+            "source": "community_b",
+            "source_name": "Community B",
+            "provider_id": "detached_tr",
+            "name": new_manifest["name"],
+            "version": "2.0.0",
+            "trusted": False,
+            "manifest": new_manifest,
+            "catalog_list": "plugins",
+        }
+    }))
+
+    wiped = []
+    translator_kind = kinds.get_kind(TRANSLATOR)
+    orig_after_removed = translator_kind.after_removed
+    monkeypatch.setattr(
+        translator_kind,
+        "after_removed",
+        lambda pid, keep_data=False: (wiped.append((pid, keep_data)), orig_after_removed(pid, keep_data=keep_data))[1],
+    )
+    monkeypatch.setattr(service, "_fetch_github_bundle_file", lambda validated, path, **kw: new_payloads[path])
+
+    digest = service.install_consent("community_b", "detached_tr", "2.0.0", catalog_list="plugins")["digest"]
+    installed = service.install_catalog_entry("community_b", "detached_tr", "2.0.0", consent_digest=digest)
+    assert installed["active_version"] == "2.0.0"
+    assert installed["source_id"] == "community_b"
+    assert wiped == [("detached_tr", False)]

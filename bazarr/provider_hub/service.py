@@ -4402,13 +4402,19 @@ def _stage_validated(
         raise ProviderHubInstallError(f"{validated.provider_id} changed while the seed was being chosen")
     if isinstance(existing, dict) and existing.get("state") != "removed" and (
             existing.get("active_version") or existing.get("staged_version")):
-        existing_owner = (existing.get("source_id"), existing.get("origin") or "catalog")
-        if existing.get("source_bound") and existing_owner != (source_id, origin):
-            if existing.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID:
+        existing_source_id = existing.get("source_id")
+        existing_origin = existing.get("origin") or "catalog"
+        if existing.get("source_bound"):
+            if ((existing_source_id == OFFICIAL_CATALOG_SOURCE_ID or existing.get("demoted_commit"))
+                    and source_id != OFFICIAL_CATALOG_SOURCE_ID):
                 raise ProviderHubInstallError(RESERVED_ID_REASON)
-            raise ProviderHubInstallError(
-                f"{validated.provider_id} is already installed from another source; remove it first."
+            detached_catalog_reinstall = (
+                existing_source_id is None and existing_origin == "catalog" and origin == "catalog"
             )
+            if (existing_source_id, existing_origin) != (source_id, origin) and not detached_catalog_reinstall:
+                raise ProviderHubInstallError(
+                    f"{validated.provider_id} is already installed from another source; remove it first."
+                )
     if isinstance(existing, dict) and kind_of(existing) != validated.kind:
         # An installation's kind never changes: the id already belongs to a
         # plugin of another kind, and replacing it would hand that plugin's
@@ -6457,6 +6463,8 @@ def activate_release(
             except (OSError, datadir.DataFolderError):
                 logging.getLogger(__name__).warning("Could not delete the removed data of %s", provider_id,
                                                     exc_info=True)
+            if kind_of(installation) == TRANSLATOR:
+                get_kind(TRANSLATOR).after_removed(provider_id, keep_data=False)
         if isinstance(previous_manifest, dict):
             _archive_active_manifest(provider_id, previous_manifest)
         _archive_active_manifest(provider_id, manifest.raw)
