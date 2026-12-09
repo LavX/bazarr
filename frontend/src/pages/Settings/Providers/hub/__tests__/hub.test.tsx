@@ -849,4 +849,74 @@ describe("Settings > Providers (Provider Hub)", () => {
     await userEvent.type(branch, "feat/someone-else");
     expect(screen.getByText(warning)).toBeInTheDocument();
   });
+
+  it("hides remove menu for official provider sources and keeps custom source actions on provider-hub routes", async () => {
+    const deleted: string[] = [];
+    const confirmMessages: string[] = [];
+    const confirmSpy = vi
+      .spyOn(window, "confirm")
+      .mockImplementation((msg?: string) => {
+        confirmMessages.push(msg ?? "");
+        return true;
+      });
+    server.use(
+      http.get("/api/provider-hub/catalog", () =>
+        HttpResponse.json({
+          sources: [
+            {
+              id: "official",
+              name: "Official",
+              url: "https://github.com/LavX/bazarr-provider-catalog/blob/main/catalog.json",
+              official: true,
+              trusted: true,
+            },
+            {
+              id: "community",
+              name: "Community Providers",
+              url: "https://github.com/example/providers/blob/main/catalog.json",
+              official: false,
+              trusted: false,
+            },
+          ],
+          entries: [],
+        }),
+      ),
+      http.delete("/api/provider-hub/catalog/sources/:name", ({ params }) => {
+        deleted.push(String(params.name));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    try {
+      customRender(<SettingsProvidersView />);
+      await userEvent.click(screen.getByRole("tab", { name: /Marketplace/i }));
+      await userEvent.click(
+        await screen.findByRole("button", { name: /Manage sources/i }),
+      );
+      const drawer = await screen.findByRole("dialog", {
+        name: "Catalog sources",
+      });
+      await waitFor(() =>
+        expect(
+          within(drawer).getByText(/discover community-maintained providers/i),
+        ).toBeVisible(),
+      );
+      expect(
+        within(drawer).queryByRole("button", { name: "Actions for Official" }),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(
+        within(drawer).getByRole("button", {
+          name: "Actions for Community Providers",
+        }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Remove source" }),
+      );
+      expect(confirmMessages).toEqual(['Remove "Community Providers"?']);
+      await waitFor(() => expect(deleted).toEqual(["Community Providers"]));
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
 });

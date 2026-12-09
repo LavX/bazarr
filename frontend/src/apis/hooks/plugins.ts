@@ -194,16 +194,49 @@ export function usePluginUpdatesNeedingConsent(ids: string[]): Set<string> {
   return needing;
 }
 
-export function usePluginRefreshCatalog() {
+export function usePluginRefreshCatalog({
+  inlineErrors = false,
+}: { inlineErrors?: boolean } = {}) {
   const refresh = useRefreshAfterChange();
   const client = useQueryClient();
   return useMutation({
     mutationKey: [...pluginsKey, QueryKeys.Actions, "refresh-catalog"],
-    mutationFn: async () => {
+    mutationFn: inlineWhen(inlineErrors, async () => {
       const { job_id: jobId } = await api.plugins.refreshCatalog();
       await waitForJob(client, jobId);
-    },
+    }),
     onSettled: refresh,
+  });
+}
+
+export function usePluginAddCatalogSource() {
+  const refresh = useRefreshAfterChange();
+  return useMutation({
+    mutationKey: [...pluginsKey, QueryKeys.Actions, "add-source"],
+    mutationFn: (param: { name: string; url: string }) =>
+      api.plugins.addCatalogSource(param.name, param.url),
+    onSuccess: refresh,
+  });
+}
+
+export function usePluginRemoveCatalogSource() {
+  const refresh = useRefreshAfterChange();
+  return useMutation({
+    mutationKey: [...pluginsKey, QueryKeys.Actions, "remove-source"],
+    mutationFn: (name: string) => api.plugins.removeCatalogSource(name),
+    onSuccess: refresh,
+  });
+}
+
+export function usePluginPatchCatalogSource() {
+  const refresh = useRefreshAfterChange();
+  return useMutation({
+    mutationKey: [...pluginsKey, QueryKeys.Actions, "patch-source"],
+    mutationFn: (param: { name: string; dev_ref?: string | null }) =>
+      api.plugins.patchCatalogSource(param.name, {
+        dev_ref: param.dev_ref,
+      }),
+    onSuccess: refresh,
   });
 }
 

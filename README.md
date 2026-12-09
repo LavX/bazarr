@@ -344,7 +344,7 @@ A fresh install used to drop you on the General settings page with no direction.
 ### Plugin Hub and Subtitle Hub
 Bazarr+ turns subtitle providers, translators and auxiliary services into installable plugins. Subtitle providers live in **Subtitle Hub** (`/subtitle-hub`, with My Providers, Marketplace, Updates and Activity tabs), while translator engines and services are managed in the top-level **Plugin Hub** (`/plugin-hub`).
 
-Plugin Hub supports the official [LavX/bazarr-provider-catalog](https://github.com/LavX/bazarr-provider-catalog) source plus additional GitHub catalog sources for community plugins. The catalog repository includes SDK tooling for plugin authors.
+Subtitle Hub supports the official [LavX/bazarr-provider-catalog](https://github.com/LavX/bazarr-provider-catalog) source, and Plugin Hub supports the official [LavX/bazarr-plugin-catalog](https://github.com/LavX/bazarr-plugin-catalog) source, each alongside custom GitHub catalog sources for community addons. Each catalog repository includes SDK tooling for authors.
 
 - **Marketplace install flow and consent**: browse cards, filter by source, see trust labels, and review declared permissions, network endpoints, binaries, dependency closures and cost caps in a shared consent dialog (with password confirmation) before installing, updating or rolling back
 - **Hot attach and rollback for translators and services**: translator and service plugins attach, update, remove and roll back live without restarting Bazarr+. Subtitle provider changes stage cleanly across restart
@@ -595,6 +595,7 @@ docker compose up -d
 | `PGID` | `1000` | Group ID for file permissions |
 | `TZ` | `UTC` | Timezone (e.g., `Europe/Budapest`) |
 | `BAZARR_PROVIDER_HUB_CATALOG_URL` | unset | Reads the official provider catalog from a fork, such as `https://github.com/<owner>/bazarr-provider-catalog/blob/beta/catalog.json`, to try provider fixes before they reach the upstream catalog. The fork takes the official catalog's place, its trust follows the fork's own `main` and `beta`, and its `catalog.json` is read unsigned. Leave unset for the upstream catalog. |
+| `BAZARR_PLUGIN_HUB_CATALOG_URL` | unset | Reads the official plugin catalog from a fork, such as `https://github.com/<owner>/bazarr-plugin-catalog/blob/beta/catalog.json`, to try translator or service plugin changes before they reach the upstream catalog. The fork takes the official plugin catalog's place and its `catalog.json` is read unsigned. Leave unset for the upstream catalog. |
 
 For a root-started container, explicitly configured supplementary groups, such
 as Compose `group_add`, are retained when dropping to `PUID` and `PGID`. Group
@@ -797,6 +798,7 @@ Where Bazarr+ is heading. Plans shift, but the direction is steady.
 - [Share Bazarr+](docs/share-bazarr-plus.md): concise project copy, proof points, canonical links and current visual assets
 - [Fork Maintenance Guide](docs/FORK_MAINTENANCE.md): how upstream sync works
 - [Provider Catalog](https://github.com/LavX/bazarr-provider-catalog): the OpenSubtitles.org plugin and other catalog providers
+- [Plugin Catalog](https://github.com/LavX/bazarr-plugin-catalog): translator and managed service plugins
 - [AI Subtitle Translator](https://github.com/LavX/ai-subtitle-translator): underlying translation library docs
 - [Bazarr Wiki](https://wiki.bazarr.media): general upstream Bazarr documentation
 

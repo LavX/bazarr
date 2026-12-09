@@ -43,10 +43,12 @@ class FeedResponse:
 class SignedWorld:
     """The official repository as the host sees it: branch heads, files by commit, and the keys."""
 
-    def __init__(self, monkeypatch, tmp_path=None):
+    def __init__(self, monkeypatch, tmp_path=None, repo="LavX/bazarr-provider-catalog"):
         from provider_hub import catalog_feed, signing_roots
 
         self.keys = Keys()
+        self.repo = repo
+        self.raw_prefix = f"https://raw.githubusercontent.com/{repo}/"
         self.heads = {"main": HEAD, "beta": HEAD}
         self.files = {}
         self.requests = []
@@ -55,6 +57,7 @@ class SignedWorld:
         self.ancestors = set()
         self.now = datetime.now(timezone.utc).replace(microsecond=0)
         monkeypatch.setattr(signing_roots, "SIGNING_ROOTS", dict(self.keys.roots))
+        monkeypatch.setattr(signing_roots, "PLUGIN_SIGNING_ROOTS", dict(self.keys.roots))
         monkeypatch.setattr(catalog_feed, "current_time", lambda: self.now)
         monkeypatch.setattr("provider_hub.service.requests.get", self._get)
         self.monkeypatch = monkeypatch
@@ -102,10 +105,10 @@ class SignedWorld:
     def _get(self, url, timeout=None, **_kwargs):
         self.requests.append(url)
         if url.endswith("/info/refs?service=git-upload-pack"):
-            if "LavX/bazarr-provider-catalog" in url:
+            if self.repo in url:
                 return _AdvertisementResponse(_git_advertisement(
                     [(self.heads["main"], "refs/heads/main"), (self.heads["beta"], "refs/heads/beta")]))
-        compare = "https://api.github.com/repos/LavX/bazarr-provider-catalog/compare/"
+        compare = f"https://api.github.com/repos/{self.repo}/compare/"
         if url.startswith(compare):
             base, _, commit = url[len(compare):].partition("...")
             if commit == base:
@@ -117,8 +120,8 @@ class SignedWorld:
             else:
                 return FeedResponse(b"", 404)
             return FeedResponse(json.dumps({"status": status}).encode("utf-8"))
-        if url.startswith(OFFICIAL_RAW):
-            commit, _, path = url[len(OFFICIAL_RAW):].partition("/")
+        if url.startswith(self.raw_prefix):
+            commit, _, path = url[len(self.raw_prefix):].partition("/")
             content = self.files.get((commit, path))
             return FeedResponse(b"", 404) if content is None else FeedResponse(content)
         if self.community is not None:

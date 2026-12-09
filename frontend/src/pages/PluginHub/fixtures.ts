@@ -9,10 +9,11 @@ import type {
 const FUTURE = "2999-01-01T00:00:00Z";
 
 export const officialSource = {
-  id: "official",
+  id: "official_plugins",
   name: "Official",
   type: "github",
-  url: "https://github.com/LavX/bazarr-provider-catalog",
+  scope: "plugins" as const,
+  url: "https://github.com/LavX/bazarr-plugin-catalog",
   enabled: true,
   trusted: true,
   official: true,
@@ -43,7 +44,7 @@ export function entry(
   over: Partial<PluginCatalogEntry> = {},
 ): PluginCatalogEntry {
   return {
-    source: "official",
+    source: "official_plugins",
     source_name: "Official",
     provider_id: id,
     name: id,
@@ -164,7 +165,7 @@ export function installation(
     enabled: true,
     trusted: true,
     origin: "catalog",
-    source_id: "official",
+    source_id: "official_plugins",
     source_name: "Official",
     source_bound: true,
     manifest: { schema_version: 2, id, kind, name: id, ...extra },

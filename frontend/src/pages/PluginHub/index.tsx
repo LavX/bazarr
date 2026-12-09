@@ -281,7 +281,11 @@ const PluginHubView: FunctionComponent = () => {
   const installedSourceUsage = useMemo(() => {
     const usage: Record<string, number> = {};
     for (const item of installed) {
-      if (item.source_id) {
+      if (
+        item.source_id &&
+        item.state !== "removed" &&
+        inFilter(installationKind(item), "all")
+      ) {
         usage[item.source_id] = (usage[item.source_id] ?? 0) + 1;
       }
     }
@@ -685,6 +689,7 @@ const PluginHubView: FunctionComponent = () => {
         onClose={() => setSourcesOpened(false)}
         sources={catalog.data?.sources ?? []}
         installedSourceUsage={installedSourceUsage}
+        scope="plugins"
       />
     </Container>
   );

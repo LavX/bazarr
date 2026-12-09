@@ -12,15 +12,15 @@ def _verified_google_seed_release(*, staged: bool):
     from provider_hub import seed
     from provider_hub.kinds import TRANSLATOR, get_kind, kind_of
     from provider_hub.manifest import manifest_provider_id
-    from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, load_state_strict, provider_hub_dir
+    from provider_hub.state import OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, load_state_strict, provider_hub_dir
 
     state = load_state_strict()
-    official = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID) or {}
+    official = (state.get("catalog_sources") or {}).get(OFFICIAL_PLUGIN_CATALOG_SOURCE_ID) or {}
     row = (state.get("installations") or {}).get(seed.GOOGLE_PLUGIN_ID)
     if (official.get("dev_ref") or official.get("enabled") is False
             or not isinstance(row, dict) or row.get("state") != ("staged" if staged else "active")
             or kind_of(row) != TRANSLATOR or not get_kind(TRANSLATOR).is_enabled(row)
-            or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID or not row.get("trusted")
+            or row.get("source_id") != OFFICIAL_PLUGIN_CATALOG_SOURCE_ID or not row.get("trusted")
             or (row.get("origin") or "catalog") != "catalog"):
         return None
     version = row.get("staged_version" if staged else "active_version")
@@ -45,7 +45,7 @@ def may_select_google_default(store) -> bool:
     """Honor a prior seed selection, a user choice, and explicit removal or disabling."""
     from provider_hub.kinds import TRANSLATOR, kind_of
     from provider_hub.seed import GOOGLE_PLUGIN_ID
-    from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, TRANSLATOR_MIGRATION_SUPPRESSED, load_state_strict
+    from provider_hub.state import OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, TRANSLATOR_MIGRATION_SUPPRESSED, load_state_strict
 
     from .legacy_migration import google_default_settled
 
@@ -55,13 +55,13 @@ def may_select_google_default(store) -> bool:
     if (state.get(_GOOGLE_SEED_SELECTED) or GOOGLE_PLUGIN_ID in (state.get(TRANSLATOR_MIGRATION_SUPPRESSED) or {})
             or google_default_settled(store)):
         return False
-    source = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID) or {}
+    source = (state.get("catalog_sources") or {}).get(OFFICIAL_PLUGIN_CATALOG_SOURCE_ID) or {}
     if source.get("dev_ref") or source.get("enabled") is False:
         return False
     row = (state.get("installations") or {}).get(GOOGLE_PLUGIN_ID)
     if row and (row.get("state") == "removed" or row.get("enabled") is False
                 or row.get("blocked") or row.get("revoked") or not row.get("trusted")
-                or kind_of(row) != TRANSLATOR or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
+                or kind_of(row) != TRANSLATOR or row.get("source_id") != OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
                 or (row.get("origin") or "catalog") != "catalog"):
         return False
     instances = store.list_instances(GOOGLE_PLUGIN_ID)

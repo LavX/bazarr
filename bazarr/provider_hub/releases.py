@@ -237,9 +237,9 @@ def _has_signed_seed(row: dict[str, Any]) -> bool:
 
 
 def catalog_registration(data: dict[str, Any], source_id: str | None) -> str | None:
-    from .state import OFFICIAL_CATALOG_SOURCE_ID
+    from .state import is_official_catalog_source
 
-    if source_id == OFFICIAL_CATALOG_SOURCE_ID:
+    if is_official_catalog_source(source_id):
         return None
     source = (data.get("catalog_sources") or {}).get(source_id)
     return (source.get("registration") or _LEGACY_CATALOG_REGISTRATION) if isinstance(source, dict) else None
@@ -260,10 +260,10 @@ def is_unchecked_legacy_catalog(source: Any) -> bool:
 def legacy_restage_sources_current(data: dict[str, Any], previous_source: str | None,
                                    selected_source: str | None) -> bool:
     """Both registrations used by the historical writer remain, including the official source."""
-    from .state import OFFICIAL_CATALOG_SOURCE_ID
+    from .state import is_official_catalog_source
 
     return (catalog_registration(data, previous_source) == _LEGACY_CATALOG_REGISTRATION
-            and (selected_source == OFFICIAL_CATALOG_SOURCE_ID
+            and (is_official_catalog_source(selected_source)
                  or catalog_registration(data, selected_source) == _LEGACY_CATALOG_REGISTRATION))
 
 
@@ -328,11 +328,11 @@ def _legacy_catalog_attested(data, source_id, plugin_id, version, manifest) -> b
 def _legacy_catalog_registrations(data: dict[str, Any], plugin_id: str, row: dict[str, Any],
                                   active: _Slot | None, staged: _Slot | None) -> dict[str, str | None] | None:
     """Resolve each inline community release's binding before its first store write."""
-    from .state import OFFICIAL_CATALOG_SOURCE_ID
+    from .state import is_official_catalog_source
 
     source_id = row.get("source_id")
     if (row.get("origin") != "catalog" or not isinstance(source_id, str)
-            or source_id == OFFICIAL_CATALOG_SOURCE_ID or (active is None and staged is None)):
+            or is_official_catalog_source(source_id) or (active is None and staged is None)):
         return None
     registrations = {}
     for state, slot in ((ACTIVE, active), (STAGED, staged)):
@@ -495,6 +495,9 @@ def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument"
             by_plugin.setdefault(release["plugin_id"], {})[release["state"]] = release
         if release["state"] == STAGED:
             document.staged_releases[release["plugin_id"]] = release
+    from .kinds import SUBTITLE_PROVIDER, kind_of
+    from .state import OFFICIAL_CATALOG_SOURCE_ID, OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+
     for plugin_id, installation in installations.items():
         if not isinstance(installation, dict):
             continue
@@ -503,10 +506,33 @@ def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument"
             if installation.get("active_version") or installation.get("staged_version"):
                 document.inline_releases.add(plugin_id)
             continue
+        previous_source = installation.get("previous_source")
+        rebound_official = (
+            kind_of(installation) != SUBTITLE_PROVIDER
+            and installation.get("origin") != "local"
+            and installation.get("source_id") == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+        )
+        rebound_previous_official = (
+            kind_of(installation) != SUBTITLE_PROVIDER
+            and isinstance(previous_source, dict)
+            and previous_source.get("origin") != "local"
+            and previous_source.get("source_id") == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+        )
         document.release_slots[plugin_id] = {
-            state: SlotIdentity(release["id"], release["created_at"], release.get("source_id"),
-                                release.get("origin"), release.get("bundle_digest"),
-                                _field_value(release, _CATALOG_REGISTRATION))
+            state: SlotIdentity(
+                release["id"],
+                release["created_at"],
+                (
+                    OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+                    if (rebound_official or (state != STAGED and rebound_previous_official))
+                    and release.get("origin") != "local"
+                    and release.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID
+                    else release.get("source_id")
+                ),
+                release.get("origin"),
+                release.get("bundle_digest"),
+                _field_value(release, _CATALOG_REGISTRATION),
+            )
             for state, release in slots.items()
         }
         for state, keys in ((ACTIVE, _ACTIVE_KEYS), (STAGED, _STAGED_KEYS)):
@@ -514,7 +540,23 @@ def compose(data: dict[str, Any], rows: list[dict[str, Any]]) -> "StateDocument"
             if release is None:
                 continue
             if state == ACTIVE:
-                document.active_releases[plugin_id] = release
+                active_row = dict(release)
+                if (
+                    (rebound_official or rebound_previous_official)
+                    and active_row.get("origin") != "local"
+                    and active_row.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID
+                ):
+                    active_row["source_id"] = OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+                document.active_releases[plugin_id] = active_row
+            elif (
+                state == STAGED
+                and rebound_official
+                and release.get("origin") != "local"
+                and release.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID
+            ):
+                staged_row = dict(release)
+                staged_row["source_id"] = OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+                document.staged_releases[plugin_id] = staged_row
             installation[keys[0]] = release["version"]
             data_field = "active_data_key" if state == ACTIVE else "staged_data_key"
             if data_key := _data_key(release):
@@ -560,7 +602,7 @@ class Plan:
 
 def backfill_legacy_registrations(data: dict[str, Any], rows: list[dict[str, Any]]) -> Plan:
     """Record ownership once for releases already stored by pre-registration development hosts."""
-    from .state import OFFICIAL_CATALOG_SOURCE_ID
+    from .state import is_official_catalog_source
 
     plan = Plan()
     installations = data.get("installations")
@@ -570,7 +612,7 @@ def backfill_legacy_registrations(data: dict[str, Any], rows: list[dict[str, Any
     selected.update((row["plugin_id"], row) for row in rows if row["state"] == STAGED)
     for release in rows:
         plugin_id, source_id = release["plugin_id"], release.get("source_id")
-        if (release.get("origin") != "catalog" or not source_id or source_id == OFFICIAL_CATALOG_SOURCE_ID
+        if (release.get("origin") != "catalog" or not source_id or is_official_catalog_source(source_id)
                 or _field_value(release, _CATALOG_REGISTRATION) is not None):
             continue
         row = installations.get(plugin_id)
@@ -596,6 +638,22 @@ def backfill_legacy_registrations(data: dict[str, Any], rows: list[dict[str, Any
         fields.append(_CATALOG_REGISTRATION + registration)
         plan.updates.append((release["id"], {"fields": json.dumps(fields)}, None))
     return plan
+
+
+def _migrated_official_source(row: dict[str, Any], release: dict[str, Any] | None) -> str | None:
+    from .kinds import SUBTITLE_PROVIDER, kind_of
+    from .state import OFFICIAL_CATALOG_SOURCE_ID, OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+
+    if (
+        release is not None
+        and kind_of(row) != SUBTITLE_PROVIDER
+        and row.get("origin") != "local"
+        and row.get("source_id") == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+        and release.get("origin") != "local"
+        and release.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID
+    ):
+        return OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+    return None
 
 
 def _matches(release: dict[str, Any], slot: _Slot) -> bool:
@@ -741,7 +799,7 @@ def split(data: dict[str, Any], rows: list[dict[str, Any]], *, now: str | None =
                     retained = find(staged, (RETIRED,), for_install=for_install, release_id=rollback_id)
                     if retained is not None and (rollback_id is None or same_contents(retained)):
                         staged_release = retained
-            settle(staged, staged_release, STAGED, source_id=rebound_source)
+            settle(staged, staged_release, STAGED, source_id=rebound_source or _migrated_official_source(row, staged_release))
         if active is not None:
             if promote_rollback is not None:
                 active_release = find(active, (STAGED,), release_id=promote_rollback)
@@ -754,7 +812,7 @@ def split(data: dict[str, Any], rows: list[dict[str, Any]], *, now: str | None =
                 states = ((STAGED, ACTIVE, DRAINING, RETIRED) if getattr(data, "promoting_stage", None) == plugin_id
                           else (ACTIVE, STAGED, DRAINING, RETIRED))
                 active_release = find(active, states)
-            settle(active, active_release, ACTIVE)
+            settle(active, active_release, ACTIVE, source_id=_migrated_official_source(row, active_release))
         # What the slots no longer name.
         for release in existing:
             if release["id"] in claimed:

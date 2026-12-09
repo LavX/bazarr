@@ -17,10 +17,14 @@ def _entry(manifest, source="official"):
             "catalog_list": "plugins"}
 
 
-def _world(tmp_path, monkeypatch, manifests, installations=None):
-    entries = {f"official:plugins:{m['id']}:{m['version']}": _entry(m) for m in manifests}
+def _world(tmp_path, monkeypatch, manifests, installations=None, source="official"):
+    entries = {f"{source}:plugins:{m['id']}:{m['version']}": _entry(m, source=source) for m in manifests}
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(
-        tmp_path / "state.json", catalog_sources={"official": verified_official_source()},
+        tmp_path / "state.json",
+        catalog_sources={
+            "official": verified_official_source(),
+            "official_plugins": verified_official_source(id="official_plugins", scope="plugins"),
+        },
         catalog_entries=entries, installations=installations or {})))
 
 
@@ -518,7 +522,8 @@ def test_a_need_only_a_newer_release_of_an_installed_plugin_meets_asks_for_that_
     helper = _manifest("helper", "1.0.0")
     helper_next = _manifest("helper", "2.0.0", provides=["translit.v1"])
     user = _manifest("user", requires=["translit.v1"])
-    _world(tmp_path, monkeypatch, [user, helper_next], _installed(helper, source_id="official", source_bound=True))
+    _world(tmp_path, monkeypatch, [user, helper_next],
+           _installed(helper, source_id="official_plugins", source_bound=True), source="official_plugins")
 
     closure = _closure("user")
 
@@ -614,16 +619,19 @@ def test_the_update_hint_needs_a_real_newer_release_from_the_bound_source(tmp_pa
     installed = _manifest("helper", "2.0.0")
     # An older release that has the capability is not an update.
     older = _manifest("helper", "1.0.0", provides=["translit.v1"])
-    _world(tmp_path, monkeypatch, [user, older], _installed(installed, source_id="official", source_bound=True))
+    _world(tmp_path, monkeypatch, [user, older],
+           _installed(installed, source_id="official_plugins", source_bound=True), source="official_plugins")
     closure = _closure("user")
     assert closure.resolved and closure.external == ["translit.v1"]
 
     # Neither is a newer release the install is not bound to.
     newer = _manifest("helper", "3.0.0", provides=["translit.v1"])
-    _world(tmp_path, monkeypatch, [user, newer], _installed(installed, source_id="elsewhere", source_bound=True))
+    _world(tmp_path, monkeypatch, [user, newer],
+           _installed(installed, source_id="elsewhere", source_bound=True), source="official_plugins")
     assert _closure("user").resolved
 
-    _world(tmp_path, monkeypatch, [user, newer], _installed(installed, source_id="official", source_bound=True))
+    _world(tmp_path, monkeypatch, [user, newer],
+           _installed(installed, source_id="official_plugins", source_bound=True), source="official_plugins")
     assert "Update helper first" in _closure("user").refusal
 
 
@@ -707,15 +715,16 @@ def test_an_update_that_drops_a_capability_a_dependent_needs_is_neither_offered_
     dropped = _manifest("parent", "2.0.0")
     user = _manifest("user", requires=[PARENT_CAPABILITY])
     _world(tmp_path, monkeypatch, [dropped],
-           {**_installed(parent, source_id="official", source_bound=True), **_installed(user)})
+           {**_installed(parent, source_id="official_plugins", source_bound=True), **_installed(user)},
+           source="official_plugins")
 
     assert service._latest_catalog_manifest(
-        load_state(), "parent", "1.0.0", "official", "plugins", installed_kind="test_service") is None
+        load_state(), "parent", "1.0.0", "official_plugins", "plugins", installed_kind="test_service") is None
     assert service.check_updates()["details"]["updates_available"] == 0
     refused = service.apply_update("parent")
     assert refused["last_error"] == "parent 2.0.0 no longer provides demo_parent.backend.v1, which user relies on."
     with pytest.raises(service.ProviderHubInstallError, match="which user relies on"):
-        service.stage_install(dropped, source_id="official", catalog_list="plugins")
+        service.stage_install(dropped, source_id="official_plugins", catalog_list="plugins")
 
 
 def test_an_update_that_drops_a_capability_is_refused_in_the_write_when_a_dependent_lands_meanwhile(
@@ -1334,9 +1343,11 @@ def staging(tmp_path, monkeypatch):
     return service
 
 
-def _removed_with_data_kept(service, tmp_path, monkeypatch, source="official", **row):
+def _removed_with_data_kept(service, tmp_path, monkeypatch, source="official_plugins", **row):
     plugin = _manifest("keeper")
-    _world(tmp_path, monkeypatch, [plugin], _installed(plugin, source_id=source, source_bound=True, **row))
+    catalog_source = source if source in ("official", "official_plugins") else "official_plugins"
+    _world(tmp_path, monkeypatch, [plugin], _installed(plugin, source_id=source, source_bound=True, **row),
+           source=catalog_source)
     assert service.remove_installation("keeper", keep_data=True) is True
     return plugin
 
@@ -1352,13 +1363,13 @@ def test_reinstalling_before_the_restart_from_another_source_does_not_take_the_k
     assert load_state()["kept_data"]["keeper"]["source_id"] == "elsewhere"
     assert load_state()["installations"]["keeper"]["config"]["api_key"] == "enc:abc"
 
-    staging.stage_install(plugin, source_id="official", catalog_list="plugins")
+    staging.stage_install(plugin, source_id="official_plugins", catalog_list="plugins")
 
     assert keeping_kind.discarded == ["keeper"] and keeping_kind.reclaimed == []
     assert "keeper" not in load_state()["kept_data"]
     # Its saved settings and keys are not the new package's: nothing was copied from the old row.
     row = load_state()["installations"]["keeper"]
-    assert row["config"] == {} and row["source_id"] == "official"
+    assert row["config"] == {} and row["source_id"] == "official_plugins"
     # The kind made the plugin ready, as it does for any fresh install.
     assert ("installed", "keeper") in keeping_kind.calls
 
@@ -1370,7 +1381,7 @@ def test_reinstalling_before_the_restart_from_the_same_source_takes_it_back(
     plugin = _removed_with_data_kept(staging, tmp_path, monkeypatch, config={"base_url": "https://x.test"})
     assert load_state()["installations"]["keeper"]["state"] == "removed"
 
-    staging.stage_install(plugin, source_id="official", catalog_list="plugins")
+    staging.stage_install(plugin, source_id="official_plugins", catalog_list="plugins")
 
     assert keeping_kind.discarded == [] and keeping_kind.reclaimed == ["keeper"]
     assert load_state()["installations"]["keeper"]["config"] == {"base_url": "https://x.test"}
@@ -1383,7 +1394,8 @@ def test_a_failed_or_stopped_install_hands_back_the_kept_data_it_had_taken_and_d
     parent = _manifest("parent", provides=[PARENT_CAPABILITY])
     addon = _manifest("addon", extends={"id": "parent", "capability": PARENT_CAPABILITY})
     _world(tmp_path, monkeypatch, [parent, addon], _installed(
-        parent, source_id="official", source_bound=True, config={"api_key": "enc:abc"}))
+        parent, source_id="official_plugins", source_bound=True, config={"api_key": "enc:abc"}),
+           source="official_plugins")
     assert staging.remove_installation("parent", keep_data=True) is True
     # Gone at the restart, as a removal is: the data is what is left.
     from provider_hub.state import mutate_state
@@ -1393,7 +1405,7 @@ def test_a_failed_or_stopped_install_hands_back_the_kept_data_it_had_taken_and_d
 
     # The add-on's install stages its parent first, taking over what was kept, and then fails.
     before = load_state()["kept_data"]["parent"]
-    members = staging._stage_closure_members(_closure("addon"), "official")
+    members = staging._stage_closure_members(_closure("addon"), "official_plugins")
     assert list(members) == ["parent"] and keeping_kind.reclaimed == ["parent"]
     assert load_state()["installations"]["parent"]["config"] == {"api_key": "enc:abc"}
     staging._discard_staged_members(members, "addon")
@@ -1539,7 +1551,8 @@ def test_kept_settings_and_secrets_survive_every_way_an_install_can_fail(
     addon = _manifest("addon", extends={"id": "parent", "capability": PARENT_CAPABILITY})
     secrets = {"base_url": "https://x.test", "api_key": "enc:abc"}  # pragma: allowlist secret
     _world(tmp_path, monkeypatch, [parent, addon], _installed(
-        parent, source_id="official", source_bound=True, config=dict(secrets)))
+        parent, source_id="official_plugins", source_bound=True, config=dict(secrets)),
+           source="official_plugins")
     assert staging.remove_installation("parent", keep_data=True) is True
     mutate_state(lambda state: state["installations"].pop("parent"))  # the restart
     recorded = load_state()["kept_data"]["parent"]
@@ -1552,13 +1565,13 @@ def test_kept_settings_and_secrets_survive_every_way_an_install_can_fail(
     if path == "the install itself fails":
         monkeypatch.setattr(staging, "_fetch_bundle", download_fails)
         with pytest.raises(staging.ProviderHubInstallError):
-            staging.stage_install(parent, source_id="official", catalog_list="plugins")
+            staging.stage_install(parent, source_id="official_plugins", catalog_list="plugins")
     elif path == "a dependency fails to download":
         monkeypatch.setattr(staging, "_fetch_bundle", download_fails)
         with pytest.raises(staging.ProviderHubInstallError):
-            staging._stage_closure_members(_closure("addon"), "official")
+            staging._stage_closure_members(_closure("addon"), "official_plugins")
     else:
-        members = staging._stage_closure_members(_closure("addon"), "official")
+        members = staging._stage_closure_members(_closure("addon"), "official_plugins")
         assert keeping_kind.reclaimed == ["parent"]
         staging._discard_staged_members(members, "addon")
 
@@ -1674,12 +1687,13 @@ def test_required_settings_are_judged_after_the_kept_ones_come_back(tmp_path, mo
     from provider_hub.state import load_state, mutate_state
 
     plugin = _manifest("keeper")
-    _world(tmp_path, monkeypatch, [plugin], _installed(plugin, source_id="official", source_bound=True,
-                                                         config={"api_key": "enc:abc"}))
+    _world(tmp_path, monkeypatch, [plugin], _installed(plugin, source_id="official_plugins", source_bound=True,
+                                                         config={"api_key": "enc:abc"}),
+           source="official_plugins")
     assert staging.remove_installation("keeper", keep_data=True) is True
     mutate_state(lambda state: state["installations"].pop("keeper"))  # the restart
 
-    installation = staging.stage_install(plugin, source_id="official", catalog_list="plugins")
+    installation = staging.stage_install(plugin, source_id="official_plugins", catalog_list="plugins")
 
     # The restored key is on the row, so nothing is missing, and the answer carries the restored settings.
     assert seen == [[]]

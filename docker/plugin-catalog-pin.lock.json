@@ -1,0 +1,27 @@
+{
+  "branch": "main",
+  "commit": "268277e79f32ef5b37e0b51ae1863d22080952d2",
+  "files": {
+    "catalog.json": "b7f05e51cfc1a564cb145ac7ba67ff5701e51681f3b62c85c200352fcc8e78fb",
+    "plugins/ai_harness/README.md": "9769e5c4a344e0d6d701d6a2ea07313101bbc2cf5e9aaac293cda87c01b2fca0",
+    "plugins/ai_translator/ai_translator.py": "1d4573a365ea9800a668776dbfb899c0a0e60cc8bc88a620f7c24c55cc4a89b3",
+    "plugins/flaresolverr/README.md": "07241faa8b8267a3a16e1987b36bb854c6a76b79c9c9972c7db5cc66504e1744",
+    "plugins/google_translate/google_translate.py": "5237e530cabf55d54fe36565d4d44b2ae05009487d999cc3edc7987278188274",
+    "plugins/google_translate/wheels/beautifulsoup4-4.15.0-py3-none-any.whl": "d6f88de62e1d4e38ecb1077eb9724cd0eff29d2a08ca16a401e9b9e93f117cf9",
+    "plugins/google_translate/wheels/certifi-2026.10.23-py3-none-any.whl": "e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1",
+    "plugins/google_translate/wheels/charset_normalizer-3.5.2-py3-none-any.whl": "b6b751274acb69d77b3323d6b7dbaa3c7fdfc1eb829b7eb61d262f32e1af9685",
+    "plugins/google_translate/wheels/deep_translator-1.11.4-py3-none-any.whl": "d635df037e23fa35d12fd42dab72a0b55c9dd19e6292009ee7207e3f30b9e60a",
+    "plugins/google_translate/wheels/idna-3.20-py3-none-any.whl": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
+    "plugins/google_translate/wheels/requests-2.34.2-py3-none-any.whl": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
+    "plugins/google_translate/wheels/soupsieve-4.1.1-py3-none-any.whl": "8ff3422dab0b720fb667ee79864d80531a0e57994a13eb701697719ffcb751f6",
+    "plugins/google_translate/wheels/typing_extensions-4.16.0-py3-none-any.whl": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+    "plugins/google_translate/wheels/urllib3-2.8.0-py3-none-any.whl": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3"
+  },
+  "lock_version": 1,
+  "opaque_files": {
+    "keys/catalog-signing-keys.json": "ae18463ffa35c4a65ab17cdbcb4782217803477da9a538925a251e2382e17b81",
+    "signed/main/catalog.json": "3712622a7ee8857d33c64558d0ac6a10baa1a5d32fa62cd0909361551c7ce1ba",
+    "signed/main/catalog.json.sig": "ddd77ea068bc2fd8edc0b91f79d76d07a1abdcc1c36870717396b39d35082e8e"
+  },
+  "repo": "LavX/bazarr-plugin-catalog"
+}

@@ -30,22 +30,23 @@ def _translator_manifest(version):
                             settings_version=1, settings={"fields": []})
 
 
-def _entry(manifest):
-    return {"source": "official", "source_name": "Official", "provider_id": PLUGIN, "name": "Swap Hub",
-            "version": manifest["version"], "trusted": True, "manifest": manifest}
+def _entry(manifest, source="official"):
+    return {"source": source, "source_name": "Official", "provider_id": PLUGIN, "name": "Swap Hub",
+            "version": manifest["version"], "trusted": source in ("official", "official_plugins"),
+            "manifest": manifest}
 
 
-def _write_state(tmp_path, monkeypatch, installed_manifest, installed_kind, *entries):
+def _write_state(tmp_path, monkeypatch, installed_manifest, installed_kind, *entries, source="official"):
     row = {
         "provider_id": PLUGIN, "name": "Swap Hub", "active_version": "1.0.0", "active_path": "/old/bundle",
         "python_path": "/old/python", "state": "active", "pending_restart": False, "source_bound": True,
-        "source_id": "official", "manifest": installed_manifest,
+        "source_id": source, "manifest": installed_manifest,
     }
     if installed_kind:
         row["kind"] = installed_kind
     state_file = tmp_path / "state.json"
     state_file.write_text(json.dumps({
-        "catalog_entries": {f"official:{PLUGIN}:{e['version']}": e for e in entries},
+        "catalog_entries": {f"{source}:{PLUGIN}:{e['version']}": e for e in entries},
         "installations": {PLUGIN: row}, "jobs": [],
     }), encoding="utf-8")
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
@@ -61,9 +62,9 @@ def test_a_translator_release_is_offered_to_a_translator_installation_and_staged
     from provider_hub.state import load_state
 
     _write_state(tmp_path, monkeypatch, _translator_manifest("1.0.0"), "translator",
-                 _entry(_translator_manifest("2.0.0")))
+                 _entry(_translator_manifest("2.0.0"), source="official_plugins"), source="official_plugins")
     state = load_state()
-    state["catalog_sources"]["official"] = {"id": "official", "trusted": True}
+    state["catalog_sources"]["official_plugins"] = {"id": "official_plugins", "trusted": True}
     from provider_hub.state import save_state
     save_state(state)
     staged = []
@@ -72,12 +73,12 @@ def test_a_translator_release_is_offered_to_a_translator_installation_and_staged
                         {"state": "staged", "staged_version": manifest["version"]})
 
     assert _latest_catalog_manifest(
-        load_state(), PLUGIN, "1.0.0", "official", installed_kind="translator")["version"] == "2.0.0"
+        load_state(), PLUGIN, "1.0.0", "official_plugins", installed_kind="translator")["version"] == "2.0.0"
     assert check_updates()["details"]["updates_available"] == 1
     provider = apply_update(PLUGIN)
 
     assert provider["staged_version"] == "2.0.0"
-    assert staged == [("2.0.0", {"checkpoint": None, "source_id": "official", "activate_live": True})]
+    assert staged == [("2.0.0", {"checkpoint": None, "source_id": "official_plugins", "activate_live": True})]
 
 
 def test_a_candidate_of_another_kind_is_not_offered_to_a_subtitle_installation(tmp_path, monkeypatch):

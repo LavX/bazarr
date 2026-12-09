@@ -511,11 +511,11 @@ def test_official_installation_must_supply_its_own_manifest(monkeypatch):
             "endpoints": [ORIGINS["openrouter"]],
         }}},
     )
-    row = {"kind": "translator", "state": "active", "trusted": True, "source_id": "official",
+    row = {"kind": "translator", "state": "active", "trusted": True, "source_id": "official_plugins",
            "active_version": manifest["version"], "manifest": manifest}
     source = {"trusted": True}
     monkeypatch.setattr(state, "load_state_strict", lambda: {
-        "catalog_sources": {"official": source}, "installations": {"ai_translator": row},
+        "catalog_sources": {"official_plugins": source}, "installations": {"ai_translator": row},
     })
     assert migration._official_schema("openrouter") is not None
     source["trusted"] = False
@@ -760,7 +760,7 @@ def _development_translator_removal(hub_path, manifest, *, source_id, source_bou
         "staged_version": None, "staged_path": None, "staged_python_path": None,
         "staged_manifest": None, "last_error": None,
         "origin": "catalog", "source_id": source_id, "source_bound": source_bound,
-        "trusted": source_id == "official", "config": {},
+        "trusted": source_id in ("official", "official_plugins"), "config": {},
     }
     if delete_data is not None:
         row.update(delete_release_data=delete_data, data_worker_cleanup_pending=True, pending_restart=False)
@@ -837,7 +837,7 @@ def test_startup_recovers_removed_translator_with_an_old_hub_row(
 
 @pytest.mark.parametrize("before_cleanup", [False, True], ids=["after-boot", "before-boot"])
 @pytest.mark.parametrize(("source_id", "source_bound"),
-                         [("official", True), ("development", True), (None, True), ("official", False)],
+                         [("official_plugins", True), ("development", True), (None, True), ("official_plugins", False)],
                          ids=["same-owner", "different-owner", "unknown-owner", "unbound-source"])
 def test_explicit_reinstall_respects_development_removal_ownership(
         migration_store, boot, translator_hub, monkeypatch, before_cleanup, source_id, source_bound):
@@ -856,7 +856,7 @@ def test_explicit_reinstall_respects_development_removal_ownership(
     worker_data = _development_translator_removal(
         hub_path, manifest(), source_id=source_id, source_bound=source_bound,
         delete_data=None if source_bound else False)
-    same_owner = source_id == "official" and source_bound
+    same_owner = source_id == "official_plugins" and source_bound
     translator.register_when_enabled()
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda: False)
     if not before_cleanup:
@@ -865,7 +865,7 @@ def test_explicit_reinstall_respects_development_removal_ownership(
 
     if before_cleanup:
         with pytest.raises(service.ProviderHubInstallError, match="removal is still being cleaned up"):
-            service.stage_install(replacement, source_id="official")
+            service.stage_install(replacement, source_id="official_plugins")
         assert (worker_data / "fixture").is_file()
         assert store.get_connection(connection_id, fresh=True) is not None
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda: True)
@@ -873,7 +873,7 @@ def test_explicit_reinstall_respects_development_removal_ownership(
         start()
         kept = state.load_state_strict()["kept_data"]["ai_translator"]
         assert kept.get("source_id") == (source_id if source_bound else None)
-    row = service.stage_install(replacement, source_id="official")
+    row = service.stage_install(replacement, source_id="official_plugins")
     assert (row["state"], row["active_version"], row["enabled"]) == ("staged", None, True)
     store.session.remove()
     current, = store.list_instances("ai_translator")
@@ -899,8 +899,10 @@ def _replacement_translator(hub_path, monkeypatch):
 
     replacement = {**manifest(), "permissions": ["data_dir"]}
     state.mutate_state(lambda saved: saved["catalog_entries"].update({
-        "official:ai_translator": {"provider_id": "ai_translator", "version": replacement["version"],
-                                   "manifest": replacement, "source": "official", "trusted": True},
+        "official_plugins:ai_translator": {
+            "provider_id": "ai_translator", "version": replacement["version"],
+            "manifest": replacement, "source": "official_plugins", "trusted": True,
+        },
     }))
     hub = hub_path.parent
     bundle = hub / "bundles" / "ai_translator" / replacement["version"] / replacement["source"]["commit"]
@@ -1003,7 +1005,7 @@ def test_queued_delete_clears_translator_runtime_before_reinstall(
         assert detach.wait_idle(timeout=5)
         if held is not None:
             with pytest.raises(service.ProviderHubInstallError, match="removal is still being cleaned up"):
-                service.stage_install(replacement, source_id="official")
+                service.stage_install(replacement, source_id="official_plugins")
             assert not held.done()
             assert (temp / "fixture").is_file()
             held.cancel("test finished with old worker")
@@ -1019,9 +1021,9 @@ def test_queued_delete_clears_translator_runtime_before_reinstall(
             with monkeypatch.context() as patch:
                 patch.setattr(service, "_previous_workers_stopped", lambda: False)
                 with pytest.raises(service.ProviderHubInstallError, match="removal is still being cleaned up"):
-                    service.stage_install(replacement, source_id="official")
+                    service.stage_install(replacement, source_id="official_plugins")
                 assert (temp / "fixture").is_file()
-        assert service.stage_install(replacement, source_id="official")["state"] == "staged"
+        assert service.stage_install(replacement, source_id="official_plugins")["state"] == "staged"
         assert not temp.exists()
         assert not worker_data.exists()
         if layout == "release":
@@ -1040,8 +1042,8 @@ def test_queued_delete_clears_translator_runtime_before_reinstall(
 
 
 @pytest.mark.parametrize(("source_id", "source_bound", "removed", "old_keep"), [
-    ("official", True, False, None), ("development", True, False, None),
-    ("official", False, True, None), (None, True, True, None), ("official", False, True, False),
+    ("official_plugins", True, False, None), ("development", True, False, None),
+    ("official_plugins", False, True, None), (None, True, True, None), ("official_plugins", False, True, False),
 ], ids=["same-owner", "different-owner", "unbound-retry", "unknown-retry", "old-unbound-record"])
 def test_queued_keep_records_only_the_proven_translator_owner(
         migration_store, boot, translator_hub, monkeypatch, source_id, source_bound, removed, old_keep):
@@ -1072,10 +1074,10 @@ def test_queued_keep_records_only_the_proven_translator_owner(
     assert (worker_data / "fixture").exists()
     assert (temp / "fixture").exists()
     replacement, checked_data = _replacement_translator(hub_path, monkeypatch)
-    assert service.stage_install(replacement, source_id="official")["state"] == "staged"
+    assert service.stage_install(replacement, source_id="official_plugins")["state"] == "staged"
 
     store.session.remove()
-    same_owner = source_id == "official" and source_bound
+    same_owner = source_id == "official_plugins" and source_bound
     if same_owner:
         _assert_secret_matches(store, store.get_connection(connection_id), "api_keys", keys)
     else:

@@ -1,7 +1,7 @@
 /* eslint-disable camelcase -- transport names. */
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import queryClient from "@/apis/queries";
 import type {
   PluginCatalog,
@@ -284,7 +284,7 @@ describe("the Official mark", () => {
 
   it("is not given when the source that is named official is not the official one", async () => {
     current = catalog(
-      [{ ...aiTranslator, source: "official" }],
+      [{ ...aiTranslator, source: "official_plugins" }],
       [{ ...officialSource, official: false }, communitySource],
     );
     showPage();
@@ -392,7 +392,7 @@ describe("the official source's standing", () => {
   it("says when the catalog was checked and how it is signed", async () => {
     showPage();
     const band = await screen.findByRole("group", {
-      name: "Official catalog status",
+      name: "Official plugin catalog status",
     });
     expect(within(band).getByText("Checked 5m ago")).toBeVisible();
     expect(within(band).getByText("Signed catalog")).toBeVisible();
@@ -409,7 +409,7 @@ describe("the official source's standing", () => {
     );
     showPage();
     expect(
-      await screen.findByText("The official catalog has expired"),
+      await screen.findByText("The official plugin catalog has expired"),
     ).toBeVisible();
     expect(
       screen.getByText(/Plugins that are running are not touched/),
@@ -442,7 +442,7 @@ describe("installing and updating from a card", () => {
     await waitFor(() => expect(confirm).toBeEnabled());
     expect(calls.map((call) => call.path)).toEqual(["install-consent"]);
     expect(calls[0].body).toEqual({
-      source: "official",
+      source: "official_plugins",
       id: "ai_translator",
       version: "2.0.0",
     });
@@ -454,7 +454,7 @@ describe("installing and updating from a card", () => {
       ]),
     );
     expect(calls[1].body).toEqual({
-      source: "official",
+      source: "official_plugins",
       id: "ai_translator",
       version: "2.0.0",
       consent: "sha256:aaaa",
@@ -603,7 +603,7 @@ describe("a first install that failed", () => {
       expect(calls.map((call) => call.path)).toContain("install"),
     );
     expect(calls.at(-1)?.body).toEqual({
-      source: "official",
+      source: "official_plugins",
       id: "ai_translator",
       version: "2.0.0",
       consent: "sha256:aaaa",
@@ -893,26 +893,23 @@ describe("a plugin that is being removed while Bazarr+ runs", () => {
 describe("official catalog channel and sources controls", () => {
   it("switches between Stable and Beta and opens the Sources drawer", async () => {
     server.use(
-      http.patch(
-        "/api/provider-hub/catalog/sources/:name",
-        async ({ request }) => {
-          const body = (await request.json()) as { dev_ref?: string | null };
-          record("patch", "source", body);
-          current = {
-            ...current,
-            sources: current.sources.map((item) =>
-              item.id === "official"
-                ? {
-                    ...item,
-                    dev_ref: body.dev_ref ?? null,
-                    catalog_channel: body.dev_ref === "beta" ? "beta" : "main",
-                  }
-                : item,
-            ),
-          };
-          return HttpResponse.json(current.sources[0]);
-        },
-      ),
+      http.patch("/api/plugins/catalog/sources/:name", async ({ request }) => {
+        const body = (await request.json()) as { dev_ref?: string | null };
+        record("patch", "source", body);
+        current = {
+          ...current,
+          sources: current.sources.map((item) =>
+            item.id === "official_plugins"
+              ? {
+                  ...item,
+                  dev_ref: body.dev_ref ?? null,
+                  catalog_channel: body.dev_ref === "beta" ? "beta" : "main",
+                }
+              : item,
+          ),
+        };
+        return HttpResponse.json(current.sources[0]);
+      }),
     );
 
     showPage();
@@ -930,6 +927,112 @@ describe("official catalog channel and sources controls", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Sources" }));
     expect(await dialogNamed("Catalog sources")).toBeVisible();
+  });
+
+  it("scopes the Sources drawer to plugins, omits official remove actions, and excludes removed/provider installs from usage", async () => {
+    installed = [
+      installation(
+        "community_translator",
+        "translator",
+        {},
+        { source_id: "community", source_name: "Community", state: "active" },
+      ),
+      installation(
+        "removed_translator",
+        "translator",
+        {},
+        { source_id: "community", source_name: "Community", state: "removed" },
+      ),
+      installation(
+        "community_provider",
+        "subtitle_provider",
+        {},
+        { source_id: "community", source_name: "Community", state: "active" },
+      ),
+    ];
+    const confirmMessages: string[] = [];
+    const confirmSpy = vi
+      .spyOn(window, "confirm")
+      .mockImplementation((msg?: string) => {
+        confirmMessages.push(msg ?? "");
+        return true;
+      });
+    server.use(
+      http.post("/api/plugins/catalog/sources", async ({ request }) => {
+        record("post", "plugin-source", await request.json());
+        return HttpResponse.json({ id: "extra", name: "extra" });
+      }),
+      http.delete("/api/plugins/catalog/sources/:name", ({ params }) => {
+        record("delete", "plugin-source", params.name);
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.post("/api/plugins/catalog/refresh", () => {
+        record("post", "plugin-refresh");
+        return HttpResponse.json({ job_id: null }, { status: 202 });
+      }),
+    );
+
+    try {
+      showPage();
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Sources" }),
+      );
+      const drawer = await dialogNamed("Catalog sources");
+      expect(
+        within(drawer).getByText(/discover community-maintained plugins/i),
+      ).toBeVisible();
+      expect(
+        within(drawer).queryByRole("button", { name: "Actions for Official" }),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(
+        within(drawer).getByRole("button", { name: "Refresh all" }),
+      );
+      await waitFor(() =>
+        expect(calls).toContainEqual({
+          method: "post",
+          path: "plugin-refresh",
+          body: null,
+        }),
+      );
+
+      await userEvent.type(
+        within(drawer).getByLabelText("GitHub catalog URL"),
+        "https://github.com/example/plugin-repo/blob/main/catalog.json",
+      );
+      await userEvent.click(
+        within(drawer).getByRole("button", { name: "Add source" }),
+      );
+      await waitFor(() =>
+        expect(calls).toContainEqual({
+          method: "post",
+          path: "plugin-source",
+          body: {
+            name: "example/plugin-repo",
+            url: "https://github.com/example/plugin-repo/blob/main/catalog.json",
+          },
+        }),
+      );
+
+      await userEvent.click(
+        within(drawer).getByRole("button", { name: "Actions for Community" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Remove source" }),
+      );
+      expect(confirmMessages).toEqual([
+        'Remove "Community"? 1 installed plugin stays but will no longer receive updates from this source.',
+      ]);
+      await waitFor(() =>
+        expect(calls).toContainEqual({
+          method: "delete",
+          path: "plugin-source",
+          body: "Community",
+        }),
+      );
+    } finally {
+      confirmSpy.mockRestore();
+    }
   });
 
   it("links unavailable managed container services to the setup guide", async () => {

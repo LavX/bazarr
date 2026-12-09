@@ -78,13 +78,19 @@ from .bundle import BundleValidationError
 RAW_ORIGIN = "raw"
 PAGES_ORIGIN = "pages"
 
-# The one repository the mirror carries.
+# The official repositories carried by the GitHub Pages mirror.
 OFFICIAL_REPO = "LavX/bazarr-provider-catalog"
+OFFICIAL_PLUGIN_REPO = "LavX/bazarr-plugin-catalog"
 RAW_HOST = "raw.githubusercontent.com"
-# The Pages mirror of the official catalog repository. Project pages of its
+# The Pages mirror of each official catalog repository. Project pages of its
 # GitHub account are served from this host under the repository's name.
 PAGES_HOST = "lavx.github.io"
 PAGES_BASE_URL = f"https://{PAGES_HOST}/bazarr-provider-catalog"
+PLUGIN_PAGES_BASE_URL = f"https://{PAGES_HOST}/bazarr-plugin-catalog"
+OFFICIAL_MIRRORS: dict[str, tuple[str, str]] = {
+    OFFICIAL_REPO.lower(): (OFFICIAL_REPO, PAGES_BASE_URL),
+    OFFICIAL_PLUGIN_REPO.lower(): (OFFICIAL_PLUGIN_REPO, PLUGIN_PAGES_BASE_URL),
+}
 
 SURFACE_CATALOG = "catalog"
 SURFACE_BUNDLE = "bundle"
@@ -513,9 +519,24 @@ class PagesOrigin(Origin):
         return f"{self.base_url}/v1/{channel}/current"
 
 
+def pages_origin_for(repo: str) -> PagesOrigin | None:
+    """Return a PagesOrigin for an official mirror repository, or None."""
+    entry = OFFICIAL_MIRRORS.get(str(repo or "").lower())
+    if entry is None:
+        return None
+    canonical_repo, base_url = entry
+    return PagesOrigin(base_url=base_url, repo=canonical_repo)
+
+
 def default_origins() -> list[Origin]:
     """Raw first, the mirror second."""
     return [RawOrigin(), PagesOrigin()]
+
+
+def origins_for(repo: str) -> list[Origin]:
+    """Origins for ``repo``, pairing RawOrigin with its Pages mirror when mirrored."""
+    pages = pages_origin_for(repo)
+    return [RawOrigin(), pages] if pages is not None else [RawOrigin()]
 
 
 # -- state ------------------------------------------------------------------

@@ -61,7 +61,9 @@ def world(monkeypatch, schema_session):
 
     monkeypatch.setattr(settings.auth, "apikey", API_KEY)
     monkeypatch.setattr(runtime, "runtime_v2_enabled", lambda: True)
-    plugins = {PLUGIN: InstalledPlugin(PLUGIN, "AI Subtitle Translator", "2.2.0", True, _manifest(), "official")}
+    plugins = {
+        PLUGIN: InstalledPlugin(PLUGIN, "AI Subtitle Translator", "2.2.0", True, _manifest(), "official_plugins")
+    }
     store = TranslatorStore(schema_session, pointers=MemoryPointers(), plugin_active=lambda pid: pid in plugins)
     validations = []
     sources = []

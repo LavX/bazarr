@@ -4162,7 +4162,7 @@ def test_catalog_refresh_fetches_github_catalog_entries(tmp_path, monkeypatch):
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
 
     add_catalog_source("community", "https://github.com/example/providers/blob/main/catalog.json")
-    result = refresh_catalog()
+    result = refresh_catalog(source_ids={"official", "community"})
 
     assert result["sources"] == 2
     assert result["entries"] == 1
@@ -6158,7 +6158,7 @@ def test_refresh_catalog_records_summary(tmp_path, monkeypatch):
 
     monkeypatch.setattr("provider_hub.service.requests.get", fake_get)
 
-    refresh_catalog()
+    refresh_catalog(source_ids={"official"})
     job = list_jobs()[-1]
     assert job["action"] == "refresh_catalog"
     assert job["state"] == "completed"
@@ -9857,7 +9857,7 @@ def test_an_official_source_on_main_skips_an_unchanged_commit(tmp_path, monkeypa
     monkeypatch.setattr("provider_hub.service.utcnow_iso", lambda: _FROZEN_NOW)
 
     # The official skip's kept entry still counts toward the refresh summary.
-    assert refresh_catalog()["entries"] == 1
+    assert refresh_catalog(source_ids={"official"})["entries"] == 1
 
     assert calls == [_OFFICIAL_AD]
     official = load_state()["catalog_sources"]["official"]
@@ -9896,7 +9896,7 @@ def test_an_unchanged_refresh_with_a_trusted_install_costs_one_advertisement(
     }
     save_state(state)
 
-    refresh_catalog()
+    refresh_catalog(source_ids={"official"})
 
     # The skip means no raw fetch, and the installed-trust recheck reuses the
     # advertisement the resolve step already read: one request in total.
@@ -9945,7 +9945,7 @@ def test_a_community_advertisement_never_feeds_official_ancestry(tmp_path, monke
 
     # Each source's skip counts exactly its own kept entry, so the community
     # advertisement adds one to the official source's one.
-    assert refresh_catalog()["entries"] == 2
+    assert refresh_catalog(source_ids={"official", "zcommunity"})["entries"] == 2
 
     # Both sources skip on their stored commits, so the refresh reads each
     # advertisement once: no raw catalog fetch and no compare call, whose
@@ -9995,7 +9995,7 @@ def test_an_untrusted_official_commit_never_skips_the_published_ids_rebuild(
     official["provider_ids"] = ["examplehub"]
     save_state(state)
 
-    refresh_catalog()
+    refresh_catalog(source_ids={"official"})
 
     # The dev_ref is gone and main's head equals the stored commit, but the
     # stored verdict is untrusted, so the skip is refused: the catalog is
@@ -10469,7 +10469,7 @@ def test_a_forked_official_catalog_is_fetched_and_trusted_from_the_fork(tmp_path
         **_installed(from_elsewhere, trusted=True, source_bound=True, source_id="official"),
     })
 
-    refresh_catalog()
+    refresh_catalog(source_ids={"official"})
 
     state = load_state()
     official = state["catalog_sources"]["official"]
@@ -10512,7 +10512,7 @@ def test_a_forked_official_catalog_is_read_as_it_is_and_not_through_the_inherite
     monkeypatch.setattr("provider_hub.service.OFFICIAL_CATALOG_IS_FORK", True)
     world.requests.clear()
 
-    refresh_catalog()
+    refresh_catalog(source_ids={"official"})
 
     state = load_state()
     official = state["catalog_sources"]["official"]
@@ -10572,14 +10572,14 @@ def test_switching_to_a_synced_fork_rewrites_entry_repos_and_skips_upstream_floo
         entries=stale_upstream_entry,
     )
 
-    refresh_catalog()
+    refresh_catalog(source_ids={"official"})
 
     entry = next(item for item in load_state()["catalog_entries"].values() if item["provider_id"] == "examplehub")
     assert entry["manifest"]["source"]["repo"] == _FORK_CATALOG_REPO
     assert f"https://raw.githubusercontent.com/{_FORK_CATALOG_REPO}/{_BETA}/catalog.json" in calls
 
     calls.clear()
-    refresh_catalog()
+    refresh_catalog(source_ids={"official"})
     assert not any(url.endswith("/catalog.json") for url in calls)
 
     # A failed first refresh of a fork must not silently seed from the baked upstream floor.

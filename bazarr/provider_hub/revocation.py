@@ -221,23 +221,28 @@ def effective(*copies: Mapping[str, ChannelList]) -> dict[str, ChannelList]:
     return merged
 
 
-def stored_lists(state: Mapping[str, Any]) -> dict[str, ChannelList]:
-    """The lists this host accepted from fetched catalogs."""
+def stored_lists(state: Mapping[str, Any], source_id: str | None = None) -> dict[str, ChannelList]:
+    """The lists this host accepted from fetched catalogs for ``source_id``."""
     from .state import OFFICIAL_CATALOG_SOURCE_ID
 
-    official = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID)
-    return effective(from_source(official), read_mirror())
+    target_id = source_id or OFFICIAL_CATALOG_SOURCE_ID
+    official = (state.get("catalog_sources") or {}).get(target_id)
+    return effective(from_source(official), read_mirror(target_id))
 
 
 def runtime_entries(state: Mapping[str, Any] | None = None) -> tuple[Revocation, ...]:
-    """Apply the newest verified policy of each channel, including the image."""
+    """Apply the newest verified policy across both official catalogs, including the images."""
     from .floor import baked_revocation_lists
+    from .state import OFFICIAL_CATALOG_SOURCE_ID, OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, load_state
 
     if state is None:
-        from .state import load_state
-
         state = load_state()
-    return entries_of(effective(stored_lists(state), baked_revocation_lists()))
+    combined: dict[Revocation, None] = {}
+    for source_id in (OFFICIAL_CATALOG_SOURCE_ID, OFFICIAL_PLUGIN_CATALOG_SOURCE_ID):
+        per_source = effective(stored_lists(state, source_id), baked_revocation_lists(source_id))
+        for item in entries_of(per_source):
+            combined.setdefault(item)
+    return tuple(combined)
 
 
 def entries_of(lists: Mapping[str, ChannelList]) -> tuple[Revocation, ...]:
@@ -256,11 +261,32 @@ def mirror_path() -> Path:
     return catalog_feed.counter_file().with_name(MIRROR_FILE_NAME)
 
 
-_MIRROR_CACHE: tuple[tuple[str, int, int, int], dict[str, ChannelList]] | None = None
+_MIRROR_CACHE: tuple[tuple[str, int, int, int], dict[str, dict[str, ChannelList]]] | None = None
 
 
-def read_mirror() -> dict[str, ChannelList]:
-    """The lists mirrored outside the database. A missing or unreadable file holds nothing."""
+def _parse_mirror_document(document: Any) -> dict[str, dict[str, ChannelList]]:
+    from .state import OFFICIAL_CATALOG_SOURCE_ID
+
+    if not isinstance(document, Mapping):
+        return {}
+    by_source: dict[str, dict[str, ChannelList]] = {}
+    sources = document.get("sources")
+    if isinstance(sources, Mapping):
+        for sid, source_doc in sources.items():
+            if isinstance(sid, str):
+                parsed = _lists_from(source_doc)
+                if parsed:
+                    by_source[sid] = parsed
+    legacy = _lists_from(document)
+    if legacy:
+        by_source[OFFICIAL_CATALOG_SOURCE_ID] = effective(
+            by_source.get(OFFICIAL_CATALOG_SOURCE_ID) or {},
+            legacy,
+        )
+    return by_source
+
+
+def _read_all_mirrors() -> dict[str, dict[str, ChannelList]]:
     global _MIRROR_CACHE
     path = mirror_path()
     try:
@@ -270,7 +296,7 @@ def read_mirror() -> dict[str, ChannelList]:
     key = (str(path), info.st_mtime_ns, info.st_size, info.st_ino)
     cached = _MIRROR_CACHE
     if cached is not None and cached[0] == key:
-        return dict(cached[1])
+        return {sid: dict(lists) for sid, lists in cached[1].items()}
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -278,9 +304,17 @@ def read_mirror() -> dict[str, ChannelList]:
         _MIRROR_CACHE = (key, {})
         logger.warning("The mirrored revocation lists could not be read, so they are ignored")
         return {}
-    lists = _lists_from(document)
-    _MIRROR_CACHE = (key, lists)
-    return dict(lists)
+    by_source = _parse_mirror_document(document)
+    _MIRROR_CACHE = (key, by_source)
+    return {sid: dict(lists) for sid, lists in by_source.items()}
+
+
+def read_mirror(source_id: str | None = None) -> dict[str, ChannelList]:
+    """The lists mirrored outside the database for ``source_id``. A missing or unreadable file holds nothing."""
+    from .state import OFFICIAL_CATALOG_SOURCE_ID
+
+    target_id = source_id or OFFICIAL_CATALOG_SOURCE_ID
+    return dict(_read_all_mirrors().get(target_id) or {})
 
 
 def _sync_directory(directory: Path) -> None:
@@ -297,14 +331,22 @@ def _sync_directory(directory: Path) -> None:
         os.close(handle)
 
 
-def write_mirror(lists: Mapping[str, ChannelList]) -> None:
-    """Mirror verified lists, keeping per channel the one with the higher ``signed_version``.
+def _encode_lists(lists: Mapping[str, ChannelList]) -> dict[str, Any]:
+    return {
+        channel: {"signed_version": item.signed_version, "entries": [e.as_record() for e in item.entries]}
+        for channel, item in sorted(lists.items())
+    }
+
+
+def write_mirror(lists: Mapping[str, ChannelList], *, source_id: str | None = None) -> None:
+    """Mirror verified lists for ``source_id``, keeping per channel the one with the higher ``signed_version``.
 
     Written atomically under a lock, like the counter file. A failure is logged and goes no further: the
     database copy still holds the lists.
     """
-    from .state import process_lock
+    from .state import OFFICIAL_CATALOG_SOURCE_ID, process_lock
 
+    target_id = source_id or OFFICIAL_CATALOG_SOURCE_ID
     path = mirror_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -312,12 +354,15 @@ def write_mirror(lists: Mapping[str, ChannelList]) -> None:
             if not held:
                 logger.warning("The revocation list mirror was not written: its lock could not be taken")
                 return
-            merged = effective(read_mirror(), lists)
-            document = {
+            all_mirrors = _read_all_mirrors()
+            all_mirrors[target_id] = effective(all_mirrors.get(target_id) or {}, lists)
+            document: dict[str, Any] = {
                 "schema_version": _MIRROR_FILE_VERSION,
-                "channels": {
-                    channel: {"signed_version": item.signed_version, "entries": [e.as_record() for e in item.entries]}
-                    for channel, item in sorted(merged.items())
+                "channels": _encode_lists(all_mirrors.get(OFFICIAL_CATALOG_SOURCE_ID) or {}),
+                "sources": {
+                    sid: {"channels": _encode_lists(source_lists)}
+                    for sid, source_lists in sorted(all_mirrors.items())
+                    if source_lists
                 },
             }
             handle, temporary = tempfile.mkstemp(prefix=".feed-revocations-", dir=str(path.parent))

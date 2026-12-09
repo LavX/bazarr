@@ -21,24 +21,42 @@ from .kinds import SUBTITLE_PROVIDER, TRANSLATOR, kind_of
 
 logger = logging.getLogger(__name__)
 
+CATALOG_SCOPE_PROVIDERS = "providers"
+CATALOG_SCOPE_PLUGINS = "plugins"
+CATALOG_SCOPES = frozenset({CATALOG_SCOPE_PROVIDERS, CATALOG_SCOPE_PLUGINS})
+
 OFFICIAL_CATALOG_SOURCE_ID = "official"
 OFFICIAL_CATALOG_SOURCE_NAME = "Official Bazarr Provider Catalog"
 DEFAULT_OFFICIAL_CATALOG_URL = "https://github.com/LavX/bazarr-provider-catalog/blob/main/catalog.json"
-# A self-hosted build can point the official source at a fork of the catalog, for
-# example https://github.com/<owner>/bazarr-provider-catalog/blob/beta/catalog.json.
-# The fork then takes the official catalog's place: its plugins are trusted, may
+# A self-hosted build can point either official source at a fork of its catalog,
+# for example https://github.com/<owner>/bazarr-provider-catalog/blob/beta/catalog.json.
+# The fork then takes that official catalog's place: its entries are trusted, may
 # replace built-in providers, and their commits are checked against the fork's own
 # main and beta branches. A fork cannot sign its catalog with the upstream key, so
-# its catalog.json is read as it is and the signed feed is not used (see
-# OFFICIAL_CATALOG_IS_FORK).
+# its catalog.json is read as it is and the signed feed is not used.
 OFFICIAL_CATALOG_URL_ENV = "BAZARR_PROVIDER_HUB_CATALOG_URL"
+
+OFFICIAL_PLUGIN_CATALOG_SOURCE_ID = "official_plugins"
+OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME = "Official Bazarr Plugin Catalog"
+DEFAULT_OFFICIAL_PLUGIN_CATALOG_URL = "https://github.com/LavX/bazarr-plugin-catalog/blob/main/catalog.json"
+OFFICIAL_PLUGIN_CATALOG_URL_ENV = "BAZARR_PLUGIN_HUB_CATALOG_URL"
+
+OFFICIAL_CATALOG_SOURCE_IDS = frozenset({
+    OFFICIAL_CATALOG_SOURCE_ID,
+    OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
+})
 _CATALOG_FILE_NAME = "catalog.json"
 
 
-def _official_catalog_url(environ=os.environ) -> str:
-    url = (environ.get(OFFICIAL_CATALOG_URL_ENV) or "").strip()
+def _official_catalog_url(
+    environ=os.environ,
+    *,
+    env_var: str = OFFICIAL_CATALOG_URL_ENV,
+    default_url: str = DEFAULT_OFFICIAL_CATALOG_URL,
+) -> str:
+    url = (environ.get(env_var) or "").strip()
     if not url:
-        return DEFAULT_OFFICIAL_CATALOG_URL
+        return default_url
     parsed = urlparse(url)
     parts = [part for part in parsed.path.split("/") if part]
     if (
@@ -53,15 +71,15 @@ def _official_catalog_url(environ=os.environ) -> str:
         # A typo must not stop Bazarr+ from starting; the upstream catalog keeps serving.
         logger.error("%s must be a GitHub file URL such as "
                      "https://github.com/<owner>/<repo>/blob/<branch>/catalog.json; using %s",
-                     OFFICIAL_CATALOG_URL_ENV, DEFAULT_OFFICIAL_CATALOG_URL)
-        return DEFAULT_OFFICIAL_CATALOG_URL
+                     env_var, default_url)
+        return default_url
     if len(parts) != 5 or parts[4] != _CATALOG_FILE_NAME:
         # The catalog sits at the root of its repository, so anything longer is a branch with a "/" in its
         # name, which the URL cannot tell apart from a folder: only its first part would be read as the branch.
         logger.error("%s must name catalog.json at the root of a branch whose name has no \"/\"; to read a "
                      "branch such as feat/<name>, point it at main and pick the branch with Dev mode on the "
-                     "official catalog source; using %s", OFFICIAL_CATALOG_URL_ENV, DEFAULT_OFFICIAL_CATALOG_URL)
-        return DEFAULT_OFFICIAL_CATALOG_URL
+                     "official catalog source; using %s", env_var, default_url)
+        return default_url
     return url
 
 
@@ -70,14 +88,38 @@ def _catalog_repo(url: str) -> str:
     return f"{owner}/{repo}"
 
 
-OFFICIAL_CATALOG_URL = _official_catalog_url()
+OFFICIAL_CATALOG_URL = _official_catalog_url(
+    env_var=OFFICIAL_CATALOG_URL_ENV, default_url=DEFAULT_OFFICIAL_CATALOG_URL)
 OFFICIAL_CATALOG_REPO = _catalog_repo(OFFICIAL_CATALOG_URL)
-# Whether the official source reads a fork. The upstream signed feed answers for the
-# upstream catalog only: a fork carries the upstream's signed files as they were when
-# it last synced, and they would stand in for the fork's own catalog. The operator
-# chose the fork, so its catalog.json is read as it is, plugins included.
+# Whether the official provider source reads a fork.
 OFFICIAL_CATALOG_IS_FORK = (
     OFFICIAL_CATALOG_REPO.casefold() != _catalog_repo(DEFAULT_OFFICIAL_CATALOG_URL).casefold())
+
+OFFICIAL_PLUGIN_CATALOG_URL = _official_catalog_url(
+    env_var=OFFICIAL_PLUGIN_CATALOG_URL_ENV, default_url=DEFAULT_OFFICIAL_PLUGIN_CATALOG_URL)
+OFFICIAL_PLUGIN_CATALOG_REPO = _catalog_repo(OFFICIAL_PLUGIN_CATALOG_URL)
+OFFICIAL_PLUGIN_CATALOG_IS_FORK = (
+    OFFICIAL_PLUGIN_CATALOG_REPO.casefold() != _catalog_repo(DEFAULT_OFFICIAL_PLUGIN_CATALOG_URL).casefold())
+
+
+def is_official_catalog_source(source_id: Any) -> bool:
+    return isinstance(source_id, str) and source_id in OFFICIAL_CATALOG_SOURCE_IDS
+
+
+def official_catalog_source_id_for_kind(kind: str | None) -> str:
+    return OFFICIAL_CATALOG_SOURCE_ID if not kind or kind == SUBTITLE_PROVIDER else OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+
+
+def official_catalog_repo_for(source_id: Any) -> str:
+    if source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID:
+        return OFFICIAL_PLUGIN_CATALOG_REPO
+    return OFFICIAL_CATALOG_REPO
+
+
+def official_catalog_is_fork_for(source_id: Any) -> bool:
+    if source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID:
+        return OFFICIAL_PLUGIN_CATALOG_IS_FORK
+    return OFFICIAL_CATALOG_IS_FORK
 # Catalog entries read from the snapshot bundled in the image carry this origin.
 ORIGIN_BUNDLED = "bundled"
 # The trust reason of an official source whose catalog came from that snapshot.
@@ -118,7 +160,24 @@ def official_catalog_source() -> dict[str, Any]:
         "id": OFFICIAL_CATALOG_SOURCE_ID,
         "name": OFFICIAL_CATALOG_SOURCE_NAME,
         "type": "github",
+        "scope": CATALOG_SCOPE_PROVIDERS,
         "url": OFFICIAL_CATALOG_URL,
+        "enabled": True,
+        "official": True,
+        "trusted": True,
+        "dev_ref": None,
+        "last_checked_at": None,
+        "last_error": None,
+    }
+
+
+def official_plugin_catalog_source() -> dict[str, Any]:
+    return {
+        "id": OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
+        "name": OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME,
+        "type": "github",
+        "scope": CATALOG_SCOPE_PLUGINS,
+        "url": OFFICIAL_PLUGIN_CATALOG_URL,
         "enabled": True,
         "official": True,
         "trusted": True,
@@ -133,6 +192,8 @@ def spoofs_official_catalog_source(value: Any) -> bool:
     return normalized in {
         OFFICIAL_CATALOG_SOURCE_ID.casefold(),
         OFFICIAL_CATALOG_SOURCE_NAME.casefold(),
+        OFFICIAL_PLUGIN_CATALOG_SOURCE_ID.casefold(),
+        OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME.casefold(),
     }
 
 
@@ -148,7 +209,7 @@ def catalog_source_for_entry(
     source_name = entry.get("source_name")
     if isinstance(source_name, str):
         for key, source in sources.items():
-            if key == OFFICIAL_CATALOG_SOURCE_ID:
+            if key in OFFICIAL_CATALOG_SOURCE_IDS:
                 continue
             if isinstance(source, dict) and source.get("name") == source_name:
                 return source
@@ -166,6 +227,7 @@ def default_state() -> dict[str, Any]:
     return {
         "catalog_sources": {
             OFFICIAL_CATALOG_SOURCE_ID: official_catalog_source(),
+            OFFICIAL_PLUGIN_CATALOG_SOURCE_ID: official_plugin_catalog_source(),
         },
         "catalog_entries": {},
         "installations": {},
@@ -887,19 +949,26 @@ def _normalized_state(data: dict[str, Any]) -> dict[str, Any]:
         data["catalog_sources"] = sources
     if OFFICIAL_CATALOG_SOURCE_ID not in sources:
         sources[OFFICIAL_CATALOG_SOURCE_ID] = official_catalog_source()
+    if OFFICIAL_PLUGIN_CATALOG_SOURCE_ID not in sources:
+        sources[OFFICIAL_PLUGIN_CATALOG_SOURCE_ID] = official_plugin_catalog_source()
     for source_id, source in list(sources.items()):
         if not isinstance(source, dict):
             continue
-        is_official = source_id == OFFICIAL_CATALOG_SOURCE_ID
+        is_official = is_official_catalog_source(source_id)
         if is_official:
             # Trust is kept as the last refresh computed it from the commit it
             # resolved; only the record's identity is rebuilt here.
-            official = official_catalog_source()
+            factory = (
+                official_plugin_catalog_source
+                if source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+                else official_catalog_source
+            )
+            official = factory()
             official.update(
                 {
                     key: value
                     for key, value in source.items()
-                    if key not in ("official", "url", "type")
+                    if key not in ("official", "url", "type", "scope")
                 }
             )
             official["trusted"] = bool(official.get("trusted"))
@@ -909,12 +978,18 @@ def _normalized_state(data: dict[str, Any]) -> dict[str, Any]:
                 # The floor vouches for the release's own catalog only: a source
                 # on a dev_ref, or one the seed never marked, cannot hold it.
                 official["trusted"] = False
-            official["id"] = OFFICIAL_CATALOG_SOURCE_ID
-            official["name"] = OFFICIAL_CATALOG_SOURCE_NAME
+            official["id"] = source_id
+            official["name"] = (
+                OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME
+                if source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+                else OFFICIAL_CATALOG_SOURCE_NAME
+            )
             sources[source_id] = official
         else:
             source["official"] = False
             source["trusted"] = False
+            if source.get("scope") not in CATALOG_SCOPES:
+                source["scope"] = CATALOG_SCOPE_PROVIDERS
             if spoofs_official_catalog_source(source.get("id")) or spoofs_official_catalog_source(source.get("name")):
                 source["name"] = source_id
         if "dev_ref" not in source:
@@ -934,13 +1009,38 @@ def _normalized_state(data: dict[str, Any]) -> dict[str, Any]:
     installations = data.setdefault("installations", {})
     if isinstance(installations, dict):
         for installation in installations.values():
+            if not isinstance(installation, dict):
+                continue
             # Every row written before kinds existed is a subtitle provider.
-            if isinstance(installation, dict) and not installation.get("kind"):
+            if not installation.get("kind"):
                 installation["kind"] = SUBTITLE_PROVIDER
+            elif (
+                installation.get("kind") != SUBTITLE_PROVIDER
+                and installation.get("origin") != "local"
+                and installation.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID
+            ):
+                installation["source_id"] = OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+            previous = installation.get("previous_source")
+            if (
+                isinstance(previous, dict)
+                and installation.get("kind") != SUBTITLE_PROVIDER
+                and previous.get("origin") != "local"
+                and previous.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID
+            ):
+                previous["source_id"] = OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
     data.setdefault("jobs", [])
     data.setdefault("plugin_secret_paths", [])
-    if not isinstance(data.get("kept_data"), dict):
+    kept = data.get("kept_data")
+    if not isinstance(kept, dict):
         data["kept_data"] = {}
+    else:
+        for item in kept.values():
+            if (
+                isinstance(item, dict)
+                and item.get("kind") != SUBTITLE_PROVIDER
+                and item.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID
+            ):
+                item["source_id"] = OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
     if TRANSLATOR_MIGRATION_SUPPRESSED in data and not isinstance(data[TRANSLATOR_MIGRATION_SUPPRESSED], dict):
         data[TRANSLATOR_MIGRATION_SUPPRESSED] = {}
     data.setdefault("plugin_envs", {})

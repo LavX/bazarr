@@ -28,8 +28,8 @@ def _plugin(plugin_id=PLUGIN, version="1.0.0", **fields):
 
 def _entry(manifest, source="official"):
     return {"source": source, "source_name": source, "provider_id": manifest["id"], "name": manifest["name"],
-            "version": manifest["version"], "trusted": source == "official", "manifest": manifest,
-            "catalog_list": "plugins"}
+            "version": manifest["version"], "trusted": source in ("official", "official_plugins"),
+            "manifest": manifest, "catalog_list": "plugins"}
 
 
 def _row(manifest, enabled=True, **fields):
@@ -48,15 +48,23 @@ def _list(*items, version=100, channel="main", held=None):
     return {"channels": channels}
 
 
-def _stored_world(tmp_path, monkeypatch, manifests=(), installations=None, revocations=None):
+def _stored_world(tmp_path, monkeypatch, manifests=(), installations=None, revocations=None,
+                  source_id="official"):
     """A state document with a verified official source that carries ``revocations``."""
-    entries = {f"official:plugins:{m['id']}:{m['version']}": _entry(m) for m in manifests}
-    source = verified_official_source(catalog_signature="verified", catalog_channel="main",
-                                      catalog_signed_version=100, catalog_key_file_version=1)
+    entries = {f"{source_id}:plugins:{m['id']}:{m['version']}": _entry(m, source=source_id) for m in manifests}
+    if source_id == "official_plugins":
+        source = verified_official_source(
+            id="official_plugins", name="Official Bazarr Plugin Catalog",
+            url="https://github.com/LavX/bazarr-plugin-catalog/blob/main/catalog.json",
+            catalog_signature="verified", catalog_channel="main",
+            catalog_signed_version=100, catalog_key_file_version=1)
+    else:
+        source = verified_official_source(catalog_signature="verified", catalog_channel="main",
+                                          catalog_signed_version=100, catalog_key_file_version=1)
     if revocations is not None:
         source["catalog_revocations"] = revocations
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(
-        tmp_path / "state.json", catalog_sources={"official": source}, catalog_entries=entries,
+        tmp_path / "state.json", catalog_sources={source_id: source}, catalog_entries=entries,
         installations=installations or {})))
 
 
@@ -334,8 +342,9 @@ def test_a_revoked_release_is_never_offered_as_an_update_and_the_next_one_still_
     installed = _plugin(version="1.0.0")
     _stored_world(
         tmp_path, monkeypatch, [installed, _plugin(version="1.1.0"), _plugin(version="1.2.0")],
-        installations=_row(installed),
-        revocations=_list({"id": PLUGIN, "version": "1.2.0", "reason": REASON}))
+        installations=_row(installed, source_id="official_plugins"),
+        revocations=_list({"id": PLUGIN, "version": "1.2.0", "reason": REASON}),
+        source_id="official_plugins")
 
     assert service.offered_update_version(PLUGIN) == "1.1.0"
     message = service.check_updates()["message"]
@@ -349,8 +358,10 @@ def test_an_update_that_is_revoked_says_so_when_it_is_asked_for(tmp_path, monkey
     from provider_hub import service
 
     installed = _plugin(version="1.0.0")
-    _stored_world(tmp_path, monkeypatch, [installed, _plugin(version="1.1.0")], installations=_row(installed),
-                  revocations=_list({"id": PLUGIN, "version": "1.1.0", "reason": LONG_REASON}))
+    _stored_world(tmp_path, monkeypatch, [installed, _plugin(version="1.1.0")],
+                  installations=_row(installed, source_id="official_plugins"),
+                  revocations=_list({"id": PLUGIN, "version": "1.1.0", "reason": LONG_REASON}),
+                  source_id="official_plugins")
 
     assert service.offered_update_version(PLUGIN) is None
     result = service.apply_update(PLUGIN)
@@ -791,15 +802,20 @@ def test_a_refresh_whose_live_stop_could_not_run_asks_for_the_restart_instead(wo
     assert "Restart Bazarr+ to stop it" in row["revoked_reason"] and "blocked" not in row
 
 
-def test_a_verified_catalog_that_revokes_an_offered_update_still_offers_the_next_one(world):
+def test_a_verified_catalog_that_revokes_an_offered_update_still_offers_the_next_one(tmp_path, monkeypatch,
+                                                                                    service_kind):
     from provider_hub import service
 
-    _install_row(_plugin(version="1.0.0"))
-    _publish(world, revocations=[{"id": PLUGIN, "version": "1.0.0", "reason": REASON}])
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(tmp_path / "state.json")))
+    plugin_world = SignedWorld(monkeypatch, repo="LavX/bazarr-plugin-catalog")
+    plugin_world.ancestors.add("b" * 40)
+    _install_row(_plugin(version="1.0.0"), source_id="official_plugins")
+    _publish(plugin_world, revocations=[{"id": PLUGIN, "version": "1.0.0", "reason": REASON}])
 
-    _refresh()
+    service.refresh_catalog(source_ids={"official_plugins"})
 
-    marked = {entry["version"]: entry.get("blocked_reason") for entry in service.list_catalog()["entries"]}
+    marked = {entry["version"]: entry.get("blocked_reason")
+              for entry in service.list_catalog(scope="plugins")["entries"]}
     assert marked["1.0.0"] and marked["1.1.0"] is None
     assert service.offered_update_version(PLUGIN) == "1.1.0"
 
@@ -1160,8 +1176,10 @@ def test_an_update_staged_over_a_revoked_release_keeps_it_revoked_and_is_not_tol
     monkeypatch.setattr(kinds.get_kind(_plugin()["kind"]), "attach_policy", kinds.ATTACH_ON_RESTART)
 
     installed = _plugin(version="1.0.0")
-    _stored_world(tmp_path, monkeypatch, [installed, _plugin(version="1.1.0")], installations=_row(installed),
-                  revocations=_list({"id": PLUGIN, "version": "1.0.0", "reason": REASON}))
+    _stored_world(tmp_path, monkeypatch, [installed, _plugin(version="1.1.0")],
+                  installations=_row(installed, source_id="official_plugins"),
+                  revocations=_list({"id": PLUGIN, "version": "1.0.0", "reason": REASON}),
+                  source_id="official_plugins")
     service.enforce_activation_needs()
     assert _rows()[PLUGIN]["blocked"] is True
 
@@ -1328,14 +1346,17 @@ def test_a_whole_plugin_entry_says_remove_and_never_update(tmp_path, monkeypatch
     for owner in (_plugin("user", requires=[capability]),
                   _plugin("addon", extends={"id": "parent", "capability": capability})):
         # Nothing newer can be installed: the text does not send the person to an update.
-        _stored_world(tmp_path, monkeypatch, [owner], installations=_row(parent, **flagged))
+        _stored_world(tmp_path, monkeypatch, [owner], installations=_row(parent, source_id="official_plugins", **flagged),
+                      source_id="official_plugins")
         entry = next(e for e in _state()["catalog_entries"].values() if e["provider_id"] == owner["id"])
         refusal = service._closure_of(_state(), entry).refusal
         assert "revoked by the official catalog" in refusal and "Update" not in refusal
         assert "parent has no usable release here" in refusal
         # A newer release the catalog lists does.
         newer = _plugin("parent", "1.1.0", provides=[capability])
-        _stored_world(tmp_path, monkeypatch, [owner, newer], installations=_row(parent, **flagged))
+        _stored_world(tmp_path, monkeypatch, [owner, newer],
+                      installations=_row(parent, source_id="official_plugins", **flagged),
+                      source_id="official_plugins")
         entry = next(e for e in _state()["catalog_entries"].values() if e["provider_id"] == owner["id"])
         assert "Update" in service._closure_of(_state(), entry).refusal
 
@@ -1597,9 +1618,10 @@ def test_a_failed_update_of_a_revoked_running_release_keeps_the_restart_cue(
 
     installed = _plugin(version="1.0.0")
     _stored_world(tmp_path, monkeypatch, [installed, _plugin(version="1.1.0")], installations=_row(
-        installed, revoked=True, revoked_reason="Revoked. Restart Bazarr+ to stop it.",
+        installed, source_id="official_plugins", revoked=True, revoked_reason="Revoked. Restart Bazarr+ to stop it.",
         pending_restart=True, revoked_restart=True),
-        revocations=_list({"id": PLUGIN, "version": "1.0.0"}))
+        revocations=_list({"id": PLUGIN, "version": "1.0.0"}),
+        source_id="official_plugins")
 
     service.apply_update(PLUGIN)
 
@@ -1614,7 +1636,9 @@ def test_a_failed_update_of_a_release_nothing_revoked_still_clears_the_cue(tmp_p
     from provider_hub import service
 
     installed = _plugin(version="1.0.0")
-    _stored_world(tmp_path, monkeypatch, [installed, _plugin(version="1.1.0")], installations=_row(installed))
+    _stored_world(tmp_path, monkeypatch, [installed, _plugin(version="1.1.0")],
+                  installations=_row(installed, source_id="official_plugins"),
+                  source_id="official_plugins")
 
     service.apply_update(PLUGIN)
 

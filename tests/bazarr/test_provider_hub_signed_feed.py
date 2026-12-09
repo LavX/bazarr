@@ -1011,17 +1011,21 @@ def test_the_counter_file_is_read_merged_and_replaced_under_one_lock(tmp_path, m
             held.pop()
             events.append("unlock")
 
-    real_read = catalog_feed.read_counter_file
+    real_read_all = catalog_feed._read_all_counter_files
     real_replace = catalog_feed.os.replace
     monkeypatch.setattr(catalog_feed, "process_lock", lock)
-    monkeypatch.setattr(catalog_feed, "read_counter_file", lambda: events.append(("read", bool(held))) or real_read())
+    monkeypatch.setattr(
+        catalog_feed,
+        "_read_all_counter_files",
+        lambda uncached=False: events.append(("read", bool(held))) or real_read_all(),
+    )
     monkeypatch.setattr(catalog_feed.os, "replace",
                         lambda source, target: events.append(("replace", bool(held))) or real_replace(source, target))
 
     catalog_feed.write_counter_file({"main": ChannelRecord(9, 1)})
 
     assert events == ["lock", ("read", True), ("replace", True), "unlock"]
-    assert real_read() == {"main": ChannelRecord(9, 1)}
+    assert catalog_feed.read_counter_file() == {"main": ChannelRecord(9, 1)}
 
 
 def test_a_counter_file_whose_lock_cannot_be_taken_is_not_written(tmp_path, monkeypatch, caplog):

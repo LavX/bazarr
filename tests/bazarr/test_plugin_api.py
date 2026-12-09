@@ -79,9 +79,17 @@ def test_plugins_listing_covers_every_kind_and_filters_by_kind(client):
 def test_catalog_kind_filter_reads_the_kind_in_a_stored_entry_manifest(client, tmp_path):
     # The source counts as checked, so the listing does not try to refresh it.
     write_state(tmp_path / "state.json",
-                catalog_sources={"official": verified_official_source(last_checked_at="2026-01-01T00:00:00Z")},
-                catalog_entries={"official:exampleservice:1.0.0": {
-                    "source": "official", "source_name": "Official Bazarr Provider Catalog",
+                catalog_sources={
+                    "official_plugins": verified_official_source(
+                        id="official_plugins",
+                        name="Official Bazarr Plugin Catalog",
+                        scope="plugins",
+                        url="https://github.com/LavX/bazarr-plugin-catalog/blob/main/catalog.json",
+                        last_checked_at="2026-01-01T00:00:00Z",
+                    ),
+                },
+                catalog_entries={"official_plugins:exampleservice:1.0.0": {
+                    "source": "official_plugins", "source_name": "Official Bazarr Plugin Catalog",
                     "provider_id": "exampleservice", "name": "Exampleservice", "version": "1.0.0",
                     "trusted": True, "manifest": service_manifest("exampleservice"),
                     "resolved_commit": "b" * 40}})

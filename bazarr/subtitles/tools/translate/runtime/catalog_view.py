@@ -60,7 +60,7 @@ def update_version(plugin_id: str) -> str | None:
 def describe_entry(entry: Mapping[str, Any]) -> dict[str, Any] | None:
     """One catalog entry as the page lists it, or None when its manifest cannot be read."""
     from provider_hub.plugin_manifest import parse_plugin_manifest
-    from provider_hub.service import OFFICIAL_CATALOG_SOURCE_ID
+    from provider_hub.state import OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
 
     try:
         manifest = parse_plugin_manifest(dict(entry["manifest"]))
@@ -83,7 +83,7 @@ def describe_entry(entry: Mapping[str, Any]) -> dict[str, Any] | None:
         # The official engine is the one the official source lists under its id: another source's entry with the
         # same id is not it, however it is named.
         "official": (manifest.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID
-                     and entry.get("source") == OFFICIAL_CATALOG_SOURCE_ID),
+                     and entry.get("source") == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID),
         # No field asks for a key, so it needs no account and has no bill to cap.
         "free": not any(is_secret_field(field) for field in every_field),
         "destinations": destinations,

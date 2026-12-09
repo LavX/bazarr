@@ -19,7 +19,7 @@ import {
 export { isAwaitingRestart, isRemoving };
 
 /** The official source's id in Bazarr+'s own source records. */
-export const OFFICIAL_SOURCE_ID = "official";
+export const OFFICIAL_SOURCE_ID = "official_plugins";
 /** The one plugin that carries the Official mark, when it comes from the official source. */
 export const OFFICIAL_PLUGIN_ID = "ai_translator";
 

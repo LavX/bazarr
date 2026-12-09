@@ -217,7 +217,7 @@ def hub_calls(monkeypatch, tmp_path):
 
     calls = []
     monkeypatch.setattr(service, 'add_catalog_source',
-                        lambda name, url: calls.append((HUB_ADD_SOURCE, name)) or {'name': name})
+                        lambda name, url, **kwargs: calls.append((HUB_ADD_SOURCE, name)) or {'name': name})
     monkeypatch.setattr(service, 'update_catalog_source',
                         lambda name, **kwargs: calls.append((HUB_DEV_REF, name)) or {'id': name})
     monkeypatch.setattr(service, 'get_catalog_source', lambda name: {'id': name})

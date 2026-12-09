@@ -482,10 +482,10 @@ class TranslatorSettingsService:
         The same rule the catalog side applies to an engine on offer: a plugin that borrows the id from
         another source is not the official engine.
         """
-        from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID
+        from provider_hub.state import OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
 
         return (instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID and plugin is not None
-                and plugin.source_id == OFFICIAL_CATALOG_SOURCE_ID)
+                and plugin.source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID)
 
     def _legacy_view(self, instance, legacy) -> dict[str, Any]:
         """An engine Bazarr+ runs itself: its address, and whether a token is set, never the token."""

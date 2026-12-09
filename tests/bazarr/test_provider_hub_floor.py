@@ -119,6 +119,7 @@ def _legacy_catalog_host(monkeypatch):
     # test_provider_hub_signed_feed.py and test_provider_hub_signing.py.
     from provider_hub import signing_roots
     monkeypatch.setattr(signing_roots, "SIGNING_ROOTS", {})
+    monkeypatch.setattr(signing_roots, "PLUGIN_SIGNING_ROOTS", {})
 
 
 @pytest.fixture(autouse=True)
@@ -148,10 +149,23 @@ def _offline(monkeypatch, service):
     def refuse(*args, **kwargs):
         raise requests.ConnectionError("no route")
     monkeypatch.setattr(service, "_fetch_github_catalog", refuse)
+    monkeypatch.setattr(service.requests, "get", refuse)
 
 
 def _online(monkeypatch, service, catalog, commit):
-    monkeypatch.setattr(service, "_fetch_github_catalog", lambda *a, **k: (copy.deepcopy(catalog), commit))
+    def fetch(url, *args, **kwargs):
+        if "LavX/bazarr-plugin-catalog" in url:
+            raise requests.ConnectionError("no route")
+        return copy.deepcopy(catalog), commit
+
+    monkeypatch.setattr(service, "_fetch_github_catalog", fetch)
+    monkeypatch.setattr(
+        service.requests,
+        "get",
+        lambda url, *a, **k: (_ for _ in ()).throw(requests.ConnectionError("no route"))
+        if "LavX/bazarr-plugin-catalog" in url
+        else None,
+    )
 
 
 def _official(state):
@@ -176,6 +190,8 @@ def _unsigned_origin(monkeypatch, commit, catalog):
     from test_provider_hub import _AdvertisementResponse, _git_advertisement
 
     def get(url, timeout=None, **_kwargs):
+        if "LavX/bazarr-plugin-catalog" in url:
+            return FeedResponse(b"", 404)
         if url.endswith("/info/refs?service=git-upload-pack"):
             return _AdvertisementResponse(_git_advertisement(
                 [(commit, "refs/heads/main"), (commit, "refs/heads/beta")]))
@@ -2428,7 +2444,7 @@ def test_ai_translator_seed_activates_at_boot_without_overriding_selection(
     tmp_path, monkeypatch, keys, register_seed_translator, hub, google_startup,
 ):
     from provider_hub import seed
-    from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, TRANSLATOR_MIGRATION_SUPPRESSED, mutate_state
+    from provider_hub.state import OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, TRANSLATOR_MIGRATION_SUPPRESSED, mutate_state
     from subtitles.tools.translate.runtime import startup
 
     root, _pip_calls = _build_dual_translator_snapshot(tmp_path, monkeypatch, keys, offline=False)
@@ -2454,9 +2470,9 @@ def test_ai_translator_seed_activates_at_boot_without_overriding_selection(
     assert not startup.start_ai_translator_from_seed()
     mutate_state(lambda state: (state.get(TRANSLATOR_MIGRATION_SUPPRESSED) or {}).pop(seed.AI_TRANSLATOR_PLUGIN_ID, None))
 
-    mutate_state(lambda state: state["catalog_sources"][OFFICIAL_CATALOG_SOURCE_ID].update({"dev_ref": "beta"}))
+    mutate_state(lambda state: state["catalog_sources"][OFFICIAL_PLUGIN_CATALOG_SOURCE_ID].update({"dev_ref": "beta"}))
     assert not startup.start_ai_translator_from_seed()
-    mutate_state(lambda state: state["catalog_sources"][OFFICIAL_CATALOG_SOURCE_ID].pop("dev_ref", None))
+    mutate_state(lambda state: state["catalog_sources"][OFFICIAL_PLUGIN_CATALOG_SOURCE_ID].pop("dev_ref", None))
 
     mutate_state(lambda state: state["installations"][seed.AI_TRANSLATOR_PLUGIN_ID].update({"enabled": False}))
     assert not startup.start_ai_translator_from_seed()

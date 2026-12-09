@@ -67,7 +67,7 @@ def world(tmp_path, monkeypatch, migration_store):
         monkeypatch.setattr(database, name, lambda *_: None)
     monkeypatch.setattr(runtime, "_runtime_tables_exist", lambda: True)
     monkeypatch.setattr(runtime, "run_startup_tasks", lambda: True)
-    feed = SignedWorld(monkeypatch)
+    feed = SignedWorld(monkeypatch, repo="LavX/bazarr-plugin-catalog")
     pip_commands, network_attempts = _deny_network(tmp_path, monkeypatch)
     monkeypatch.setattr(service, "_fetch_github_bundle_file", lambda *a, **kw: pytest.fail("bundle download at boot"))
     now = [10_000]
@@ -102,7 +102,7 @@ def world(tmp_path, monkeypatch, migration_store):
         feed.ancestors.add(feed.heads["main"])
         feed.heads["main"] = commit
         feed.publish(commit=commit, plugins=[manifest], source_commit=commit, version=sequence)
-        service.refresh_catalog(source_ids={"official"})
+        service.refresh_catalog(source_ids={"official_plugins"})
         offer = cached_install.candidate(state.load_state_strict())
         assert offer is not None
         return offer, payloads
@@ -182,7 +182,7 @@ def test_cached_candidate_requires_verified_source_and_exact_entry(world):
     good = state.load_state_strict()
     for field in ("catalog_signed_commit", "catalog_key_file_version", "catalog_expires_at", "signature_verified"):
         damaged = deepcopy(good)
-        del damaged["catalog_sources"]["official"][field]
+        del damaged["catalog_sources"]["official_plugins"][field]
         assert cached_install.candidate(damaged) is None
     wrong_entry = deepcopy(good)
     next(iter(wrong_entry["catalog_entries"].values()))["resolved_commit"] = "0" * 40
@@ -493,7 +493,7 @@ def test_staged_recovery_requires_live_consent_and_ownership(world, monkeypatch,
     gemini = world.rows()[1]["gemini"]
     assert review(world, gemini, offer).status_code == 204
     if interruption == "ordinary":
-        service.install_catalog_entry("official", PLUGIN, offer.entry["version"], entry_key=offer.key,
+        service.install_catalog_entry("official_plugins", PLUGIN, offer.entry["version"], entry_key=offer.key,
                                       consent_digest=offer.digest)
     else:
         with monkeypatch.context() as staged:

@@ -62,10 +62,10 @@ class _Kind:
         self.reclaimed.append(plugin_id)
 
 
-def _removal(service, kind_hooks, plugin_id, keep, **row):
+def _removal(service, kind_hooks, plugin_id, keep, source_id="official_plugins", **row):
     from provider_hub.state import mutate_state
 
-    installation = {"provider_id": plugin_id, "kind": "translator", "source_id": "official", "origin": "catalog",
+    installation = {"provider_id": plugin_id, "kind": "translator", "source_id": source_id, "origin": "catalog",
                     "source_bound": True, "state": "active", "active_version": "1.0.0", **row}
     mutate_state(lambda state: state["installations"].update({plugin_id: installation}))
 
@@ -86,15 +86,15 @@ def _stage_row(plugin_id, **row):
 
 @pytest.mark.parametrize(("plugin_kind", "incoming_kind", "source", "reclaims"), [
     pytest.param("subtitle_provider", "subtitle_provider", "official", True, id="provider-same-owner"),
-    pytest.param("translator", "translator", "official", True, id="translator-same-owner"),
-    pytest.param("service", "service", "official", True, id="service-same-owner"),
+    pytest.param("translator", "translator", "official_plugins", True, id="translator-same-owner"),
+    pytest.param("service", "service", "official_plugins", True, id="service-same-owner"),
     pytest.param("subtitle_provider", "subtitle_provider", "community", False, id="provider-other-source"),
     pytest.param("subtitle_provider", "subtitle_provider", None, False, id="provider-upload"),
     pytest.param("translator", "subtitle_provider", None, False, id="translator-provider-upload"),
     pytest.param("service", "subtitle_provider", None, False, id="service-provider-upload"),
-    pytest.param("subtitle_provider", "service", "official", False, id="provider-to-service"),
-    pytest.param("translator", "service", "official", False, id="translator-to-service"),
-    pytest.param("service", "translator", "official", False, id="service-to-translator"),
+    pytest.param("subtitle_provider", "service", "official_plugins", False, id="provider-to-service"),
+    pytest.param("translator", "service", "official_plugins", False, id="translator-to-service"),
+    pytest.param("service", "translator", "official_plugins", False, id="service-to-translator"),
 ])
 def test_kept_data_goes_back_only_to_the_same_plugin_from_the_same_source_and_kind(
         hub_store, hub_engine, monkeypatch, tmp_path, plugin_kind, incoming_kind, source, reclaims):
@@ -149,11 +149,12 @@ def test_kept_data_goes_back_only_to_the_same_plugin_from_the_same_source_and_ki
     (active / "saved.txt").write_text("saved state")
     retained = datadir.plugin_root(tmp_path, "engine") / "kept"
     marker = retained / "saved.txt"
+    owner_source = "official" if plugin_kind == "subtitle_provider" else "official_plugins"
     owner = {
-        "source_id": "official", "origin": "catalog", "kind": plugin_kind, "config": {"region": "eu"},
+        "source_id": owner_source, "origin": "catalog", "kind": plugin_kind, "config": {"region": "eu"},
     }
     mutate_state(lambda state: state["installations"].update(engine=_installation(
-        "engine", kind=plugin_kind, source_id="official", origin="catalog", manifest=manifest,
+        "engine", kind=plugin_kind, source_id=owner_source, origin="catalog", manifest=manifest,
         active_data_key=active.name, config={"region": "eu"})))
 
     assert service.remove_installation("engine", keep_data=True) is True
@@ -223,10 +224,12 @@ class FixtureTranslator(TranslatorPlugin):
         result = service.stage_install_local(_provider_zip(incoming, files))
     else:
         # Seed the cached catalog entry as a refresh leaves it and serve its bundle files offline.
-        trusted = source == "official"
-        catalog_source = verified_official_source() if trusted else {
-            "id": source, "name": "Community", "type": "github", "enabled": True, "trusted": False,
-        }
+        trusted = source in ("official", "official_plugins")
+        catalog_source = (
+            verified_official_source(id=source, scope="plugins" if source == "official_plugins" else "providers")
+            if trusted
+            else {"id": source, "name": "Community", "type": "github", "enabled": True, "trusted": False}
+        )
         source_name = catalog_source["name"]
         entry = {"source": source, "source_name": source_name, "provider_id": "engine", "name": incoming["name"],
                  "version": version, "trusted": trusted, "manifest": incoming, "catalog_list": "plugins"}
@@ -282,7 +285,7 @@ def test_a_plugins_saved_settings_come_back_with_its_kept_data_once(hub_store, h
     _removal(service, kind, "engine", True, config={"base_url": "https://x.test", "api_key": "enc:abc"})
     _stage_row("engine")
 
-    assert service.claim_kept_data("engine", "official", "translator", "catalog") is True
+    assert service.claim_kept_data("engine", "official_plugins", "translator", "catalog") is True
 
     state = load_state()
     assert state["installations"]["engine"]["config"] == {"base_url": "https://x.test", "api_key": "enc:abc"}
@@ -321,5 +324,5 @@ def test_a_removal_that_deletes_the_data_forgets_what_was_kept_and_a_kind_with_n
     _removal(service, kind, "service", True, kind="service")
     assert "service" not in load_state()["kept_data"]
     # Nothing was kept for it, so a first install has nothing to discard either.
-    assert service.claim_kept_data("service", "official", "service") is False
+    assert service.claim_kept_data("service", "official_plugins", "service") is False
     assert kind.discarded == []

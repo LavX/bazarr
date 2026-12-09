@@ -52,8 +52,12 @@ from .bundle import BundleValidationError
 from .state import (
     OFFICIAL_CATALOG_REPO,
     OFFICIAL_CATALOG_SOURCE_ID,
+    OFFICIAL_PLUGIN_CATALOG_REPO,
+    OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
     ORIGIN_BUNDLED,
     RELEASE_FLOOR_TRUST_REASON,
+    is_official_catalog_source,
+    official_catalog_repo_for,
 )
 
 logger = logging.getLogger(__name__)
@@ -61,6 +65,8 @@ logger = logging.getLogger(__name__)
 # Points the reader at another directory (tests, a repacked image). An empty
 # value turns the floor off.
 FLOOR_DIR_ENV = "BAZARR_CATALOG_FLOOR"
+PLUGIN_FLOOR_DIR_ENV = "BAZARR_PLUGIN_CATALOG_FLOOR"
+_OFFICIAL_REPOS = {OFFICIAL_CATALOG_REPO, OFFICIAL_PLUGIN_CATALOG_REPO}
 CATALOG_FILE = "catalog.json"
 META_FILE = "floor.json"
 SUPPORTED_LOCK_VERSION = 1
@@ -82,8 +88,14 @@ class FloorIntegrityError(FloorError, BundleValidationError):
     """A snapshot file does not hash to the value floor.json records for it."""
 
 
-def floor_root() -> Path | None:
-    """The snapshot directory, or None when the floor is switched off."""
+def floor_root(source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> Path | None:
+    """The snapshot directory for ``source_id``, or None when that floor is switched off."""
+    if source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID:
+        override = os.environ.get(PLUGIN_FLOOR_DIR_ENV)
+        if override is not None:
+            return Path(override) if override else None
+        # <app root>/bazarr/provider_hub/floor.py -> <app root>/plugin_catalog_floor
+        return Path(__file__).resolve().parents[2] / "plugin_catalog_floor"
     override = os.environ.get(FLOOR_DIR_ENV)
     if override is not None:
         return Path(override) if override else None
@@ -179,7 +191,13 @@ class Floor:
         return data
 
 
-def _parse_meta(raw: bytes) -> tuple[str, str, str, dict[str, str]]:
+def _source_id_for_repo(repo: str) -> str:
+    if repo.casefold() == OFFICIAL_PLUGIN_CATALOG_REPO.casefold():
+        return OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+    return OFFICIAL_CATALOG_SOURCE_ID
+
+
+def _parse_meta(raw: bytes, *, expected_source_id: str | None = None) -> tuple[str, str, str, dict[str, str]]:
     try:
         meta = json.loads(raw)
     except ValueError as error:
@@ -189,7 +207,9 @@ def _parse_meta(raw: bytes) -> tuple[str, str, str, dict[str, str]]:
     if meta.get("lock_version") != SUPPORTED_LOCK_VERSION:
         raise FloorError("floor.json has an unsupported lock_version")
     repo, branch, commit = meta.get("repo"), meta.get("branch"), meta.get("commit")
-    if repo != OFFICIAL_CATALOG_REPO:
+    if not isinstance(repo, str) or repo not in _OFFICIAL_REPOS:
+        raise FloorError("floor.json names a repository other than the official catalog")
+    if expected_source_id is not None and repo != official_catalog_repo_for(expected_source_id):
         raise FloorError("floor.json names a repository other than the official catalog")
     if not isinstance(branch, str) or not branch:
         raise FloorError("floor.json has no branch")
@@ -208,10 +228,10 @@ def _parse_meta(raw: bytes) -> tuple[str, str, str, dict[str, str]]:
 
 
 _cache_lock = threading.Lock()
-_cache: tuple[tuple[Any, ...], Floor] | None = None
+_cache: dict[str, tuple[tuple[Any, ...], Floor]] = {}
 
 
-def _meta_signature(root: Path) -> tuple[Any, ...]:
+def _meta_signature(root: Path, source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> tuple[Any, ...]:
     def identity(path: str) -> tuple[int, ...] | None:
         try:
             info = (root / path).lstat()
@@ -227,8 +247,8 @@ def _meta_signature(root: Path) -> tuple[Any, ...]:
     for channel in (catalog_feed.CHANNEL_MAIN, catalog_feed.CHANNEL_BETA):
         paths.extend((catalog_feed.SIGNED_CATALOG_PATH.format(channel=channel),
                       catalog_feed.SIGNED_ENVELOPE_PATH.format(channel=channel)))
-    roots = tuple(sorted(catalog_feed.trusted_roots().items()))
-    return str(root), roots, tuple(identity(path) for path in paths)
+    roots = tuple(sorted(catalog_feed.trusted_roots(source_id).items()))
+    return str(root), source_id, roots, tuple(identity(path) for path in paths)
 
 
 def _checked_read(root: Path, files: dict[str, str], path: str) -> bytes | None:
@@ -242,36 +262,42 @@ def _checked_read(root: Path, files: dict[str, str], path: str) -> bytes | None:
     return data
 
 
-def _verified_signed_feed(root: Path, branch: str, commit: str, files: dict[str, str]) -> bytes | None:
+def _verified_signed_feed(
+    root: Path, branch: str, commit: str, files: dict[str, str], source_id: str = OFFICIAL_CATALOG_SOURCE_ID,
+) -> bytes | None:
     """The signed catalog's bytes when the snapshot carries a signed feed that verifies, else None.
 
     The check is the baked one: signature, key chain, revocations and channel against the roots this
     release ships. Anything short of that, and a feed built from another commit than the snapshot's
-    files, leaves the snapshot seeding providers only. The reason is logged."""
+    files, leaves the snapshot seeding unsigned providers only (and no plugins). The reason is logged."""
     channel = catalog_feed.feed_channel(branch)
     if channel is None:
         return None
     body_path = catalog_feed.SIGNED_CATALOG_PATH.format(channel=channel)
     envelope_path = catalog_feed.SIGNED_ENVELOPE_PATH.format(channel=channel)
     if body_path not in files and envelope_path not in files:
-        logger.info("The bundled provider catalog carries no signed feed, so it seeds providers only")
+        logger.info("The bundled catalog carries no signed feed, so it seeds providers only")
         return None
+    fallback_note = ", so it seeds providers only" if source_id == OFFICIAL_CATALOG_SOURCE_ID else ""
     try:
         body = _checked_read(root, files, body_path)
         envelope = _checked_read(root, files, envelope_path)
         key_file = _checked_read(root, files, catalog_feed.KEY_FILE_PATH)
     except FloorError as error:
-        logger.warning("The bundled signed catalog is not used, so the bundled catalog seeds providers only: %s", error)
+        logger.warning("The bundled signed catalog is not used: %s%s", error, fallback_note)
         return None
     if body is None:
-        logger.warning("The bundled signed catalog is not used, so the bundled catalog seeds providers only: "
-                       "its signature is there but the catalog is not")
+        logger.warning(
+            "The bundled signed catalog is not used: its signature is there but the catalog is not%s",
+            fallback_note,
+        )
         return None
-    result = catalog_feed.verify_baked(body, envelope, key_file, channel=channel)
+    result = catalog_feed.verify_baked(body, envelope, key_file, channel=channel, source_id=source_id)
     if not result.ok:
         logger.warning(
-            "The bundled signed catalog is not used, so the bundled catalog seeds providers only: %s (%s)",
-            result.status.value, result.detail)
+            "The bundled signed catalog is not used: %s (%s)%s",
+            result.status.value, result.detail, fallback_note,
+        )
         return None
     try:
         document = json.loads(body)
@@ -279,22 +305,35 @@ def _verified_signed_feed(root: Path, branch: str, commit: str, files: dict[str,
         document = None
     source_commit = document.get("source_commit") if isinstance(document, dict) else None
     if source_commit != commit:
-        logger.warning("The bundled signed catalog is not used, so the bundled catalog seeds providers only: "
-                       "it was built from a different commit than the snapshot's files")
+        logger.warning(
+            "The bundled signed catalog is not used: it was built from a different commit than the snapshot's files%s",
+            fallback_note,
+        )
         return None
-    if not isinstance(document.get("providers"), list) or not document["providers"]:
-        logger.warning("The bundled signed catalog is not used, so the bundled catalog seeds providers only: "
-                       "it has no providers list")
+    providers = document.get("providers") if isinstance(document, dict) else None
+    plugins = document.get("plugins") if isinstance(document, dict) else None
+    if not isinstance(providers, list):
+        logger.warning("The bundled signed catalog is not used: it has no providers list%s", fallback_note)
+        return None
+    if source_id == OFFICIAL_CATALOG_SOURCE_ID and not providers:
+        logger.warning("The bundled signed catalog is not used: it has no providers list%s", fallback_note)
+        return None
+    if source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID and (not isinstance(plugins, list) or not plugins):
+        logger.warning("The bundled signed catalog is not used: it has no plugins list")
         return None
     try:
         revocation.parse(document.get(revocation.FIELD_NAME))
     except revocation.RevocationFormatError as error:
-        logger.warning("The bundled signed catalog is not used, so the bundled catalog seeds providers only: %s", error)
+        logger.warning("The bundled signed catalog is not used: %s%s", error, fallback_note)
         return None
     return body
 
 
-def load_floor(root: str | os.PathLike[str] | None = None) -> Floor | None:
+def load_floor(
+    root: str | os.PathLike[str] | None = None,
+    *,
+    source_id: str | None = None,
+) -> Floor | None:
     """The snapshot, or None when there is no snapshot directory to read.
 
     A directory that is there but does not check out raises FloorError. The
@@ -302,8 +341,8 @@ def load_floor(root: str | os.PathLike[str] | None = None) -> Floor | None:
     are the same. catalog.json and the signed feed (its files hashed, its
     signature verified in baked mode) are checked once, when the snapshot is
     loaded; every bundle file is hashed on each read."""
-    global _cache
-    resolved = Path(root) if root is not None else floor_root()
+    effective_source = source_id or OFFICIAL_CATALOG_SOURCE_ID
+    resolved = Path(root) if root is not None else floor_root(effective_source)
     if resolved is None:
         return None
     try:
@@ -312,14 +351,20 @@ def load_floor(root: str | os.PathLike[str] | None = None) -> Floor | None:
         return None
     if not resolved.is_dir():
         return None
+    cache_key = str(resolved)
+    repo, branch, commit, files = _parse_meta(
+        _read_regular_file(resolved, META_FILE),
+        expected_source_id=source_id,
+    )
+    detected_source = source_id or _source_id_for_repo(repo)
     try:
-        signature = _meta_signature(resolved)
+        signature = _meta_signature(resolved, detected_source)
     except OSError:
         raise FloorError("the snapshot has no floor.json") from None
     with _cache_lock:
-        if _cache is not None and _cache[0] == signature:
-            return _cache[1]
-    repo, branch, commit, files = _parse_meta(_read_regular_file(resolved, META_FILE))
+        cached = _cache.get(cache_key)
+        if cached is not None and cached[0] == signature:
+            return cached[1]
     catalog_bytes = _read_regular_file(resolved, CATALOG_FILE)
     if hashlib.sha256(catalog_bytes).hexdigest() != files[CATALOG_FILE]:
         raise FloorIntegrityError("catalog.json does not match floor.json")
@@ -328,21 +373,23 @@ def load_floor(root: str | os.PathLike[str] | None = None) -> Floor | None:
     except ValueError as error:
         raise FloorError("catalog.json is not valid JSON") from error
     providers = document.get("providers") if isinstance(document, dict) else None
-    if not isinstance(providers, list) or not providers:
+    if not isinstance(providers, list):
         raise FloorError("catalog.json has no providers list")
-    signed_bytes = _verified_signed_feed(resolved, branch, commit, files)
+    if detected_source == OFFICIAL_CATALOG_SOURCE_ID and not providers:
+        raise FloorError("catalog.json has no providers list")
+    signed_bytes = _verified_signed_feed(resolved, branch, commit, files, detected_source)
     floor = Floor(resolved, repo, branch, commit, files, catalog_bytes, signed_bytes)
     with _cache_lock:
-        _cache = (signature, floor)
+        _cache[cache_key] = (signature, floor)
     return floor
 
 
-def _usable_floor() -> Floor | None:
-    """The snapshot when it can be used, else None (and a logged reason)."""
+def _usable_floor(source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> Floor | None:
+    """The snapshot for ``source_id`` when it can be used, else None (and a logged reason)."""
     try:
-        return load_floor()
+        return load_floor(source_id=source_id)
     except FloorError as error:
-        logger.warning("The bundled provider catalog is not used: %s", error)
+        logger.warning("The bundled catalog for %s is not used: %s", source_id, error)
         return None
 
 
@@ -355,33 +402,35 @@ def seed_candidate(source: dict[str, Any], entries: dict[str, Any]) -> tuple[dic
     therefore never replaced by the older one baked into the image.
 
     The seed is the snapshot's signed catalog, providers and plugins, when it
-    verified (see the module note), and otherwise the providers of
-    ``catalog.json`` with any plugins list stripped: an unsigned list is never
-    seeded. The commit is the snapshot's, which is the commit the signed
-    catalog was built from.
+    verified (see the module note), and otherwise (for the provider catalog only)
+    the providers of ``catalog.json`` with any plugins list stripped: an unsigned
+    plugins list is never seeded.
     """
-    if source.get("id") != OFFICIAL_CATALOG_SOURCE_ID or source.get("dev_ref"):
+    source_id = source.get("id")
+    if not is_official_catalog_source(source_id) or source.get("dev_ref"):
         return None
     if source.get("resolved_commit") or source.get("last_checked_at"):
         return None
     for entry in entries.values():
-        if (isinstance(entry, dict) and entry.get("source") == OFFICIAL_CATALOG_SOURCE_ID
+        if (isinstance(entry, dict) and entry.get("source") == source_id
                 and entry.get("origin") != ORIGIN_BUNDLED):
             return None
-    floor = _usable_floor()
+    floor = _usable_floor(source_id)
     if floor is None:
         return None
     signed = floor.signed_catalog()
     if signed is not None:
         keys = ("schema_version", "name", "providers", "plugins")
         return {key: signed[key] for key in keys if key in signed}, floor.commit
+    if source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID:
+        return None
     document = floor.catalog()
     return {key: value for key, value in document.items() if key != "plugins"}, floor.commit
 
 
-def baked_revocation_lists() -> dict[str, revocation.ChannelList]:
-    """Read the image's verified policy without touching the fetched feed ledger."""
-    snapshot = _usable_floor()
+def baked_revocation_lists(source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> dict[str, revocation.ChannelList]:
+    """Read the image's verified policy for ``source_id`` without touching the fetched feed ledger."""
+    snapshot = _usable_floor(source_id)
     return snapshot.release_revocations if snapshot is not None else {}
 
 
@@ -390,7 +439,8 @@ def signed_context(source: dict[str, Any]) -> dict[str, Any] | None:
     marker = source.get("floor_seed")
     if not isinstance(marker, dict):
         return None
-    snapshot = _usable_floor()
+    source_id = source.get("id") if is_official_catalog_source(source.get("id")) else OFFICIAL_CATALOG_SOURCE_ID
+    snapshot = _usable_floor(source_id)
     if snapshot is None or marker.get("commit") != snapshot.commit:
         return None
     return snapshot.signed_catalog()
@@ -408,10 +458,11 @@ def mark_seeded(
     """Mark the official entries just built from the snapshot, and the source that holds them.
 
     ``entry_keys`` may hold keys of other sources refreshed in the same pass; only
-    the official source's entries are marked."""
+    the matching source's entries are marked."""
+    source_id = source.get("id") or OFFICIAL_CATALOG_SOURCE_ID
     for key in entry_keys:
         entry = entries.get(key)
-        if isinstance(entry, dict) and entry.get("source") == OFFICIAL_CATALOG_SOURCE_ID:
+        if isinstance(entry, dict) and entry.get("source") == source_id:
             entry["origin"] = ORIGIN_BUNDLED
     source["floor_seed"] = {"commit": commit, "seeded_at": now}
     source["catalog_status"] = CATALOG_STATUS_BUNDLED
@@ -426,16 +477,11 @@ def clear_seed(source: dict[str, Any]) -> None:
 def bundle_file(manifest: Any, relative_path: str) -> bytes | None:
     """The bytes of one bundle file from the snapshot, or None when the snapshot
     does not hold this manifest's file (another repository, another commit, a
-    file it never carried, or no usable snapshot).
-
-    A file the snapshot lists but cannot serve (missing, unreadable, too large
-    or not a regular file) is logged and answered with None too. A file whose
-    bytes no longer match floor.json raises FloorIntegrityError, which fails the
-    install like any other mismatching bundle file. The caller still checks the result against the
-    manifest's own pins."""
-    if getattr(manifest, "source_repo", None) != OFFICIAL_CATALOG_REPO:
+    file it never carried, or no usable snapshot)."""
+    source_repo = getattr(manifest, "source_repo", None)
+    if not isinstance(source_repo, str) or source_repo not in _OFFICIAL_REPOS:
         return None
-    floor = _usable_floor()
+    floor = _usable_floor(_source_id_for_repo(source_repo))
     if floor is None or manifest.source_commit != floor.commit:
         return None
     path = "/".join(part for part in (manifest.source_path, relative_path) if part)

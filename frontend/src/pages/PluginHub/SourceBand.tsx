@@ -2,8 +2,10 @@ import { FunctionComponent } from "react";
 import { Alert, Badge, Button, SegmentedControl } from "@mantine/core";
 import { faRotate, faSliders } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { useProviderHubPatchCatalogSource } from "@/apis/hooks";
-import { usePluginRefreshCatalog } from "@/apis/hooks/plugins";
+import {
+  usePluginPatchCatalogSource,
+  usePluginRefreshCatalog,
+} from "@/apis/hooks/plugins";
 import type { PluginCatalogSource } from "@/apis/raw/plugins";
 import { formatRelativeTime } from "@/components/hub/utils";
 import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
@@ -31,7 +33,7 @@ export const SourceBand: FunctionComponent<{
   onOpenSources?: () => void;
 }> = ({ source, onOpenSources }) => {
   const refresh = usePluginRefreshCatalog();
-  const patch = useProviderHubPatchCatalogSource();
+  const patch = usePluginPatchCatalogSource();
   const runGated = useGatedAction();
   if (!source) {
     return null;
@@ -61,8 +63,8 @@ export const SourceBand: FunctionComponent<{
     void runGated(
       () => patch.mutate({ name: source.id ?? source.name, dev_ref: devRef }),
       next === "beta"
-        ? "switch the official catalog to the beta channel"
-        : "switch the official catalog to the stable channel",
+        ? "switch the official plugin catalog to the beta channel"
+        : "switch the official plugin catalog to the stable channel",
     );
   };
   const signature =
@@ -78,7 +80,7 @@ export const SourceBand: FunctionComponent<{
           color="yellow"
           role="alert"
           mb="md"
-          title="The official catalog has expired"
+          title="The official plugin catalog has expired"
         >
           Nothing installs or updates from it until it refreshes. Plugins that
           are running are not touched.
@@ -98,7 +100,7 @@ export const SourceBand: FunctionComponent<{
       <div
         className={styles.band}
         role="group"
-        aria-label="Official catalog status"
+        aria-label="Official plugin catalog status"
       >
         <div className={styles.fact}>
           <span className={styles.factStrong}>{source.name}</span>
