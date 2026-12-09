@@ -1229,7 +1229,8 @@ class TranslatorSettingsService:
         # A probe that says the request never left Bazarr+ (too many other tests running, one that would not
         # start) is not a verdict on the back end: the same test may go through in a moment.
         return self._test_result(False, self._said(answer.get("message"), held) or self._unanswered(where),
-                                 outcome=(REFUSED if answer.get("cost_refused") is True else
+                                 outcome=(REFUSED if (answer.get("cost_refused") is True
+                                                      or answer.get("refused") is True) else
                                           NOT_READY if answer.get("sent") is False else FAILED))
 
     def _run_probe(self, request: ProbeRequest, claim: _Claim) -> Mapping[str, Any]:

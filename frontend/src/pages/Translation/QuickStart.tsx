@@ -265,7 +265,20 @@ const QuickStart: FunctionComponent<QuickStartProps> = ({
   const catalogKnown = state.available_engines !== undefined;
   const available = state.available_engines ?? [];
   const officialOffer = available.find((item) => item.official) ?? null;
-  const otherInstalled = engines.filter((item) => !item.official);
+  const offeredIds = new Set(available.map((item) => item.plugin_id));
+  const otherInstalled = engines.filter(
+    (item) =>
+      !item.official &&
+      !(
+        !item.plugin?.active &&
+        !item.awaiting_restart &&
+        !item.removing &&
+        !item.pluginDisabled &&
+        !item.legacy &&
+        !item.legacy_install &&
+        offeredIds.has(item.plugin_id)
+      ),
+  );
   const freeOffers = available.filter((item) => !item.official && item.free);
 
   return (

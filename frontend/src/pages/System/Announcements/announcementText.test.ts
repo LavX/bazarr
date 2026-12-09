@@ -78,6 +78,15 @@ describe("splitAnnouncementText", () => {
   it("returns an empty body for empty text", () => {
     expect(splitAnnouncementText("   ")).toEqual({ body: "" });
   });
+
+  it("splits a blank-line paragraph break into headline and body when lead has no punctuation", () => {
+    const notice =
+      "AI translation is paused\n\nWait for the old translator to finish, or stop and remove the sidecar container.";
+    expect(splitAnnouncementText(notice)).toEqual({
+      headline: "AI translation is paused",
+      body: "Wait for the old translator to finish, or stop and remove the sidecar container.",
+    });
+  });
 });
 
 describe("linkHost", () => {

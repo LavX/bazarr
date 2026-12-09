@@ -2599,3 +2599,93 @@ describe("Translation page, defaults and activity", () => {
     expect(within(history).getByText("Completed")).toBeVisible();
   });
 });
+
+describe("Translation page, uninstalled engine deduplication and secret hint refresh", () => {
+  it("renders Google Translate once when an uninstalled instance row coexists with its catalog offer", async () => {
+    state = {
+      enabled: true,
+      engine: null,
+      fallback_engine: null,
+      instances: [
+        engine({ configured: false, connections: [] }),
+        engine({
+          id: 2,
+          plugin_id: "google_translate",
+          name: "Google Translate",
+          official: false,
+          plugin: null,
+          configured: false,
+          connections: [],
+        }),
+      ],
+      available_engines: [
+        {
+          plugin_id: "google_translate",
+          name: "Google Translate",
+          version: "0.1.1",
+          source: "official",
+          free: true,
+          destinations: ["https://translate.googleapis.com"],
+        },
+      ],
+    };
+
+    const user = userEvent.setup();
+    customRender(<TranslationView />);
+    expect(
+      await screen.findByRole("button", { name: "Install Google Translate" }),
+    ).toBeVisible();
+    expect(screen.queryByText("Plugin not running")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Set it up by hand" }));
+    const group = await screen.findByRole("radiogroup", { name: "Engine" });
+    expect(within(group).getAllByText("Google Translate")).toHaveLength(1);
+    expect(
+      within(group).queryByText("Plugin not running"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("updates saved secret trailing characters in place immediately on connection save", async () => {
+    const initial = connection(1, {
+      backend_type: "openrouter",
+      model: "z-ai/glm-5.3-flash",
+      secrets: { api_key: { configured: true, last4: "f280", stale: false } },
+    });
+    const updated = connection(1, {
+      backend_type: "openrouter",
+      model: "z-ai/glm-5.3-flash",
+      revision: 2,
+      secrets: { api_key: { configured: true, last4: "9zxy", stale: false } },
+    });
+    let serverConnection = initial;
+    state = {
+      enabled: true,
+      engine: 1,
+      fallback_engine: null,
+      instances: [engine({ connections: [initial] })],
+    };
+    server.use(
+      http.get("/api/translation/state", () =>
+        HttpResponse.json({
+          ...state,
+          instances: [engine({ connections: [serverConnection] })],
+        }),
+      ),
+      http.patch("/api/translation/connections/:id", () => {
+        serverConnection = updated;
+        return HttpResponse.json({ connection: updated });
+      }),
+    );
+
+    const user = userEvent.setup();
+    await showPage();
+    expect(await screen.findByText("Key ending f280")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Edit OpenRouter/i }));
+    await user.type(
+      screen.getByLabelText("API key"),
+      "sk-or-v1-updated-key-value-9zxy",
+    );
+    await user.click(screen.getByRole("button", { name: "Save back end" }));
+    expect(await screen.findByText("Key ending 9zxy")).toBeVisible();
+  });
+});

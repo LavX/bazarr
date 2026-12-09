@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { ProviderHubJob } from "@/apis/raw/providerHub";
 import { ActivityRow } from "@/components/hub/ActivityRow";
@@ -28,5 +29,23 @@ describe("ActivityRow", () => {
     const recent = new Date(Date.now() - 30_000).toISOString();
     customRender(<ActivityRow job={makeJob({ updated_at: recent })} />);
     expect(screen.queryByText("-")).not.toBeInTheDocument();
+  });
+
+  it("expands detail rows when clicked", async () => {
+    const user = userEvent.setup();
+    customRender(
+      <ActivityRow
+        job={makeJob({
+          action: "install",
+          to_version: "2.3.0",
+          message: "Installed and activated v2.3.0",
+        })}
+      />,
+    );
+    expect(screen.queryByText("Target")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Demo Provider/i }));
+    expect(screen.getByText("Target")).toBeVisible();
+    expect(screen.getAllByText("Plugin: Demo Provider")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Copy details" })).toBeVisible();
   });
 });

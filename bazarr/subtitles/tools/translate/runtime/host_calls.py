@@ -83,6 +83,11 @@ class ProbeUsage:
     _reserved_once: bool = False
     _lock: Any = field(default_factory=Lock, repr=False)
 
+    @property
+    def reserved_once(self) -> bool:
+        """Whether this probe ever admitted at least one outbound reserve call."""
+        return bool(self._reserved_once)
+
     def reserve(self, worst: int) -> dict:
         with self._lock:
             if self.hold is not None or worst > self.maximum_micros - self.actual_micros:

@@ -165,6 +165,19 @@ const EnginePanel: FunctionComponent<EnginePanelProps> = ({
   const available = [...(state.available_engines ?? [])].sort(
     (a, b) => Number(b.official ?? false) - Number(a.official ?? false),
   );
+  const offeredIds = new Set(available.map((item) => item.plugin_id));
+  const visibleEngines = engines.filter(
+    (item) =>
+      !(
+        !item.plugin?.active &&
+        !item.awaiting_restart &&
+        !item.removing &&
+        !item.pluginDisabled &&
+        !item.legacy &&
+        !item.legacy_install &&
+        offeredIds.has(item.plugin_id)
+      ),
+  );
   // The choice shows at once; the saved one replaces it when the save comes back.
   const requested =
     "engine" in pointers.chosen
@@ -323,7 +336,7 @@ const EnginePanel: FunctionComponent<EnginePanelProps> = ({
         aria-labelledby={`${group}-title`}
       >
         {officialAvailable.map(installable)}
-        {engines.map(installed)}
+        {visibleEngines.map(installed)}
         {otherAvailable.map(installable)}
         <div className={styles.engineCard} data-checked={chosen === null}>
           <input

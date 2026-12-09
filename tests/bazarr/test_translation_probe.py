@@ -507,3 +507,88 @@ def test_a_request_timeout_before_usage_returns_a_clear_timeout_message(app_serv
     result = app_service.service.test_connection(app_service.connection_id)
     assert result["ok"] is False and result["outcome"] == "failed"
     assert "within 45 seconds" in result["message"]
+
+
+@pytest.mark.parametrize("configured_limit", [None, 8000, 0, 250])
+def test_openrouter_probe_clamps_max_tokens_to_probe_output_limit(monkeypatch, configured_limit):
+    from subtitles.tools.translate.runtime import probe, workers
+    from subtitles.tools.translate.runtime.settings_service import ProbeRequest
+
+    captured = []
+
+    class CapturePort:
+        def call(self, plugin_id, op, params, secrets, *, timeout, context=None):
+            captured.append(params)
+            return SimpleNamespace(result={"ok": True}, data=b"")
+
+    workers.bind(CapturePort())
+    monkeypatch.setattr(workers, "is_bound", lambda _port: True)
+    try:
+        values = {} if configured_limit is None else {"max_tokens": configured_limit}
+        request = ProbeRequest(
+            instance_id=1,
+            connection_id=2,
+            backend_type="openrouter",
+            model="z-ai/glm-5.3-flash",
+            values=values,
+            destinations=frozenset({"https://openrouter.ai"}),
+            input_token_limit=4096,
+            output_token_limit=512,
+            timeout_seconds=30.0,
+            secrets={"api_key": KEY},
+            plugin_id=PLUGIN,
+            engine_values={},
+            price_input_per_million=0.1,
+            price_output_per_million=0.5,
+        )
+        answer = probe.worker_probe(request)
+        assert answer["ok"] is True
+        expected = 250 if configured_limit == 250 else 512
+        assert captured[0]["config"]["connection"]["settings"]["max_tokens"] == expected
+    finally:
+        workers.unbind()
+
+
+def test_plugin_pre_send_budget_exhausted_refusal_settles_at_zero_spend(app_service, monkeypatch):
+    from app.database import TableTranslationUsage
+
+    service = app_service.service
+    service.update_connection(app_service.connection_id, {
+        "expected_revision": service._store.get_connection(app_service.connection_id, fresh=True).revision,
+        "values": {"price_input_per_million": 1.0, "price_output_per_million": 2.0},
+    })
+    workers.bind(FakePort({
+        "ok": False,
+        "code": "cancelled",
+        "reason": "budget_exhausted",
+        "message": "Cost budget exhausted: this request could cost up to $0.0296 and $0.0003 is left",
+        "tokens": 0,
+        "cost": 0.0,
+    }))
+    result = service.test_connection(app_service.connection_id)
+    assert result["ok"] is False
+    assert result["outcome"] == "refused"
+    assert "Cost budget exhausted" in result["message"]
+    rows = service._store.session.query(TableTranslationUsage).all()
+    assert [(row.state, row.actual_micros) for row in rows] == [("settled", 0)]
+
+
+def test_plugin_pre_send_auth_required_refusal_maps_to_refused_with_zero_spend(app_service):
+    from app.database import TableTranslationUsage
+
+    service = app_service.service
+    service.update_connection(app_service.connection_id, {
+        "expected_revision": service._store.get_connection(app_service.connection_id, fresh=True).revision,
+        "values": {"price_input_per_million": 1.0, "price_output_per_million": 2.0},
+    })
+    workers.bind(FakePort({
+        "ok": False,
+        "code": "auth_required",
+        "message": "Sign in before testing this connection.",
+    }))
+    result = service.test_connection(app_service.connection_id)
+    assert result["ok"] is False
+    assert result["outcome"] == "refused"
+    assert "Sign in" in result["message"]
+    rows = service._store.session.query(TableTranslationUsage).all()
+    assert [(row.state, row.actual_micros) for row in rows] == [("settled", 0)]

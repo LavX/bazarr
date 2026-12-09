@@ -10594,3 +10594,58 @@ def test_switching_to_a_synced_fork_rewrites_entry_repos_and_skips_upstream_floo
     failed_state = load_state()
     assert failed_state["catalog_entries"] == {}
     assert failed_state["catalog_sources"]["official"]["last_error"] is not None
+
+
+def test_provider_hub_jobs_set_completion_progress_messages(monkeypatch):
+    from provider_hub import jobs as hub_jobs
+
+    progress_updates = []
+    monkeypatch.setattr(
+        hub_jobs.jobs_queue,
+        "update_job_progress",
+        lambda **kw: progress_updates.append(kw),
+    )
+    monkeypatch.setattr(
+        hub_jobs.service,
+        "install_catalog_entry",
+        lambda *a, **kw: {"active_version": "2.3.0", "needs_restart": False},
+    )
+    hub_jobs.install_provider("official", "ai_translator", "2.3.0", name="AI Subtitle Translator", job_id=11)
+    assert progress_updates[-1] == {
+        "job_id": 11,
+        "progress_message": "Installed and activated v2.3.0",
+        "allow_cancelled": True,
+    }
+
+    progress_updates.clear()
+    monkeypatch.setattr(
+        hub_jobs.service,
+        "install_catalog_entry",
+        lambda *a, **kw: {"staged_version": "0.1.6", "needs_restart": True},
+    )
+    hub_jobs.install_provider("official", "supersubtitles", "0.1.6", name="SuperSubtitles", job_id=12)
+    assert progress_updates[-1] == {
+        "job_id": 12,
+        "progress_message": "Staged v0.1.6; restart Bazarr+ to apply",
+        "allow_cancelled": True,
+    }
+
+    progress_updates.clear()
+    monkeypatch.setattr(hub_jobs.service, "remove_installation", lambda *a, **kw: True)
+    monkeypatch.setattr(hub_jobs.service, "get_provider", lambda *_a, **_kw: None)
+    hub_jobs.uninstall_provider("supersubtitles", name="SuperSubtitles", job_id=13)
+    assert progress_updates[-1] == {
+        "job_id": 13,
+        "progress_message": "Removed",
+        "allow_cancelled": True,
+    }
+
+    progress_updates.clear()
+    monkeypatch.setattr(hub_jobs.service, "refresh_catalog", lambda *a, **kw: {"entries": 74})
+    monkeypatch.setattr(hub_jobs, "failed_catalog_sources", lambda: [])
+    hub_jobs.refresh_catalog(job_id=14)
+    assert progress_updates[-1] == {
+        "job_id": 14,
+        "progress_message": "Refreshed (74 entries)",
+        "allow_cancelled": True,
+    }

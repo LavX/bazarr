@@ -38,6 +38,36 @@ def _require_notice(state):
 def _clear_notice(state):
     state.pop("confirmed", None)
     state.pop("notice", None)
+    state.pop("saw_busy", None)
+
+
+_DEFAULT_SIDECAR_URL = "http://subtitle-translator:8765"
+
+
+def has_legacy_sidecar_config(section) -> bool:
+    """Whether legacy OpenRouter/sidecar settings indicate a real sidecar could exist."""
+    if getattr(section, "translator_type", None) == "openrouter":
+        return True
+    if str(getattr(section, "openrouter_api_key", "") or "").strip():
+        return True
+    if str(getattr(section, "openrouter_encryption_key", "") or "").strip():
+        return True
+    url = str(getattr(section, "openrouter_url", "") or "").strip().rstrip("/")
+    return bool(url and url != _DEFAULT_SIDECAR_URL)
+
+
+def has_pending_drain_receipt(session) -> bool:
+    """Return True when the database already holds an unresolved legacy drain notice."""
+    from app.database import TableTranslatorLegacyMigration
+
+    row = session.get(TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True)
+    if row is None or not row.receipt:
+        return False
+    try:
+        state = json.loads(row.receipt)
+    except Exception:
+        return False
+    return bool(state.get("notice") or state.get("saw_busy"))
 
 
 class LegacyDrain:
@@ -94,7 +124,7 @@ class LegacyDrain:
                 return None
             if activity is Activity.BUSY:
                 # Remember a busy answer before cancellation, outage or restart.
-                state = self._receipt(_require_notice)
+                state = self._receipt(lambda item: (_require_notice(item), item.__setitem__("saw_busy", True)))
                 if self._deadline is None:
                     self._deadline = now + DRAIN_SECONDS
                 self._sidecar.cancel_queued_before(datetime.fromisoformat(state["cutoff"]),
@@ -107,9 +137,14 @@ class LegacyDrain:
             elif activity is Activity.UNVERIFIED:
                 self._receipt(_require_notice)
                 return None
-            elif state.get("notice") or (self._section.translator_type == "openrouter" and not state.get("confirmed")):
+            elif (
+                (state.get("notice") and (state.get("saw_busy") or self._section.translator_type == "openrouter"))
+                or (self._section.translator_type == "openrouter" and not state.get("confirmed"))
+            ):
                 self._receipt(_require_notice)
                 return None
+            elif state.get("notice"):
+                self._receipt(_clear_notice)
 
             self._deadline = None
             if self._enabled():

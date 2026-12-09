@@ -59,10 +59,9 @@
 .headerLayout {
   height: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, min(720px, 54%)) minmax(
-      0,
-      1fr
-    );
+  grid-template-columns:
+    minmax(min(100%, 220px), 1fr) minmax(0, min(720px, 54%))
+    minmax(0, 1fr);
   align-items: center;
   gap: 24px;
   padding: 14px 26px;

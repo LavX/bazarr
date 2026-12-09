@@ -15,21 +15,38 @@ def prepare_database_and_plugins(app, *, legacy_drain_scheduler=None) -> bool:
     from app.database import fix_languages_profiles_with_duplicate_ids, migrate_db, upgrade_languages_profile_values
     from provider_hub.startup import start_after_migrations
 
-    drain_on = (legacy_drain_scheduler is not None and
-                getattr(settings.translator, "runtime_v2", False) is True)
-    if drain_on:
+    runtime_v2 = getattr(settings.translator, "runtime_v2", False) is True
+    drain_candidate = False
+    if legacy_drain_scheduler is not None and runtime_v2:
+        from subtitles.tools.translate.runtime.legacy_drain import has_legacy_sidecar_config
+
+        drain_candidate = has_legacy_sidecar_config(settings.translator)
+        if drain_candidate:
+            from subtitles.tools.translate.runtime.gate import HOLDS
+            from subtitles.tools.translate.runtime.store import OFFICIAL_ENGINE_PLUGIN_ID
+
+            HOLDS.pause_plugin_for_drain(OFFICIAL_ENGINE_PLUGIN_ID)
+    migrate_db(app)
+    if legacy_drain_scheduler is not None and runtime_v2:
+        from app.database import database
         from subtitles.tools.translate.runtime.gate import HOLDS
+        from subtitles.tools.translate.runtime.legacy_drain import (
+            has_pending_drain_receipt,
+            start_watching,
+        )
         from subtitles.tools.translate.runtime.store import OFFICIAL_ENGINE_PLUGIN_ID
 
-        HOLDS.pause_plugin_for_drain(OFFICIAL_ENGINE_PLUGIN_ID)
-    migrate_db(app)
-    if drain_on:
-        from subtitles.tools.translate.runtime.legacy_drain import start_watching
-
-        try:
-            start_watching(legacy_drain_scheduler)
-        except Exception:  # the AI engine remains held until its state can be verified
-            logger.error("Unable to schedule the legacy translator drain")
+        if not drain_candidate:
+            try:
+                drain_candidate = has_pending_drain_receipt(database)
+            except Exception:
+                logger.exception("Unable to inspect legacy translator drain state")
+        if drain_candidate:
+            HOLDS.pause_plugin_for_drain(OFFICIAL_ENGINE_PLUGIN_ID)
+            try:
+                start_watching(legacy_drain_scheduler)
+            except Exception:  # the AI engine remains held until its state can be verified
+                logger.error("Unable to schedule the legacy translator drain")
     try:
         # The first start after an upgrade has no translation runtime tables until now.
         if getattr(settings.translator, "runtime_v2", False) is True:

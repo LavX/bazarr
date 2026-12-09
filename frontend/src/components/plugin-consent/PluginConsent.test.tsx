@@ -665,7 +665,7 @@ describe("a subtitle provider through the flow", () => {
     );
   };
 
-  it("installs without the dialog when nothing but providers is in the set", async () => {
+  it("opens the dialog even when only providers are in the set, and installs on confirmation", async () => {
     server.use(
       http.get("/api/plugins/catalog/consent", () =>
         HttpResponse.json({
@@ -680,6 +680,13 @@ describe("a subtitle provider through the flow", () => {
     const user = userEvent.setup();
     customRender(<Flow />);
     await user.click(screen.getByRole("button", { name: "Install it" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(calls.map((call) => call.path)).not.toContain("install");
+    const agree = await within(dialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(agree).toBeEnabled());
+    await user.click(agree);
     await waitFor(() =>
       expect(calls.map((call) => call.path)).toContain("install"),
     );
@@ -689,7 +696,6 @@ describe("a subtitle provider through the flow", () => {
       version: "2.0.0",
       consent: "sha256:plain",
     });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("opens the dialog when the set adds a plugin of another kind", async () => {

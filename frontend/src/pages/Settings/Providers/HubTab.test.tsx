@@ -590,3 +590,34 @@ it("a leftover plugin descriptor never changes a built-in password in a shared s
   await saveCard(user, submitted);
   expect(submitted[0].get("settings-legendasdivx-password")).toBe("");
 });
+
+it("does not show the empty search provider hint under Embedded subtitles and metadata", async () => {
+  server.use(
+    http.get("/api/system/settings", () =>
+      HttpResponse.json({
+        general: {
+          theme: "auto",
+          enabled_providers: ["opensubtitlescom"],
+          enabled_integrations: [],
+        },
+      }),
+    ),
+  );
+  const router = createMemoryRouter(
+    [{ path: "/subtitle-hub", element: <SettingsProvidersView /> }],
+    { initialEntries: ["/subtitle-hub"] },
+  );
+  rawRender(
+    <AllProviders>
+      <RouterProvider router={router} />
+    </AllProviders>,
+  );
+
+  await screen.findByText("Embedded subtitles and metadata");
+  await screen.findByText(/opensubtitles/i);
+  expect(
+    screen.queryByText(
+      "Add your first search provider to start downloading subtitles.",
+    ),
+  ).not.toBeInTheDocument();
+});

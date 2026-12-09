@@ -753,6 +753,11 @@ describe("Settings > Providers (Provider Hub)", () => {
     await userEvent.click(
       within(panel).getByRole("button", { name: /^Install$/i }),
     );
+    const dialog = await screen.findByRole("dialog");
+    expect(installRequest).not.toHaveBeenCalled();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Install" }),
+    );
 
     await waitFor(() => {
       expect(installRequest).toHaveBeenCalledWith({

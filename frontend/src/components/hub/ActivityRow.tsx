@@ -1,5 +1,5 @@
 import { FunctionComponent, useState } from "react";
-import { Badge, Button, Collapse, CopyButton, Tooltip } from "@mantine/core";
+import { Badge, Button, CopyButton, Tooltip } from "@mantine/core";
 import {
   faChevronRight,
   faCopy,
@@ -129,7 +129,7 @@ export const ActivityRow: FunctionComponent<ActivityRowProps> = ({
           className={styles.activityRowChevron}
         />
       </div>
-      <Collapse expanded={open}>
+      {open && (
         <div className={styles.activityDetail}>
           <div className={styles.activityDetailRow}>
             <span className={styles.activityDetailLabel}>Status</span>
@@ -221,7 +221,7 @@ export const ActivityRow: FunctionComponent<ActivityRowProps> = ({
             </CopyButton>
           )}
         </div>
-      </Collapse>
+      )}
     </div>
   );
 };

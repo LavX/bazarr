@@ -50,6 +50,9 @@ class LegacySidecar:
             nonlocal answer
             try:
                 base = self._section.openrouter_url.strip().rstrip("/")
+                if not base:
+                    answer = Activity.UNREACHABLE
+                    return
                 parts = urlsplit(base)
                 if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment:
                     return
@@ -77,6 +80,9 @@ class LegacySidecar:
                             return data if isinstance(data, dict) else None
 
                     answer = operation(send)
+            except requests.ConnectTimeout:
+                # TCP connect timeout before any HTTP session was established means no sidecar answered.
+                answer = Activity.UNREACHABLE
             except requests.ConnectionError as error:
                 # A refused connection or failed name lookup is different from
                 # an HTTP error, TLS failure, dropped reply or stalled response.

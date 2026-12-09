@@ -196,7 +196,7 @@ describe("installing a schema 2 provider from the Subtitle Hub", () => {
     expect(installed()).toHaveLength(1);
   });
 
-  it("installs at once, with no dialog, when it needs no consent", async () => {
+  it("opens the consent dialog before installing a schema 2 provider", async () => {
     summary = noConsent;
     const user = userEvent.setup();
     customRender(
@@ -205,8 +205,15 @@ describe("installing a schema 2 provider from the Subtitle Hub", () => {
 
     await user.click(await screen.findByRole("button", { name: /^install$/i }));
 
+    const dialog = await screen.findByRole("dialog");
+    expect(installed()).toEqual([]);
+    const agree = await within(dialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(agree).toBeEnabled());
+    await user.click(agree);
+
     await waitFor(() => expect(installed()).toHaveLength(1));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(installed()[0].body).toMatchObject({
       source: "official",
       id: "plain",
@@ -214,7 +221,7 @@ describe("installing a schema 2 provider from the Subtitle Hub", () => {
     });
   });
 
-  it("keeps the direct install for a schema 1 provider and never asks for consent", async () => {
+  it("asks for confirmation before installing a schema 1 provider", async () => {
     const user = userEvent.setup();
     customRender(
       <MarketplacePanel catalog={catalog("legacy", 1)} providers={[]} />,
@@ -222,13 +229,16 @@ describe("installing a schema 2 provider from the Subtitle Hub", () => {
 
     await user.click(await screen.findByRole("button", { name: /^install$/i }));
 
+    const dialog = await screen.findByRole("dialog");
+    expect(installed()).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "Install" }));
+
     await waitFor(() => expect(installed()).toHaveLength(1));
     expect(installed()[0]).toEqual({
       path: "provider-install",
       body: { source: "official", provider_id: "legacy", version: "1.0.0" },
     });
     expect(calls.some((call) => call.path === "consent")).toBe(false);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 
@@ -249,7 +259,7 @@ const installedRow = (
   }) as unknown as ProviderHubInstallation;
 
 describe("updating an installed provider whose catalog entry is schema 2", () => {
-  it("applies an ordinary provider update when the server has no consent step for it", async () => {
+  it("opens the consent dialog on update when the replacement uses install consent", async () => {
     summary = noConsent;
     server.use(
       http.get("/api/plugins/updates/consent", () => {
@@ -267,6 +277,14 @@ describe("updating an installed provider whose catalog entry is schema 2", () =>
 
     await user.click(await screen.findByRole("button", { name: /^update$/i }));
 
+    const dialog = await screen.findByRole("dialog");
+    expect(installed()).toEqual([]);
+    const agree = await within(dialog).findByRole("button", {
+      name: "Update",
+    });
+    await waitFor(() => expect(agree).toBeEnabled());
+    await user.click(agree);
+
     await waitFor(() => expect(installed()).toHaveLength(1));
     expect(calls.some((call) => call.path === "update-consent")).toBe(true);
     expect(installed()[0].body).toMatchObject({
@@ -275,7 +293,6 @@ describe("updating an installed provider whose catalog entry is schema 2", () =>
       version: "1.0.0",
       consent: "sha256:plain-provider",
     });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("opens the update dialog when the server has a delta that needs consent", async () => {
@@ -430,8 +447,9 @@ describe("an update that goes out as an install of the new release", () => {
 
   it("says update, not install, when it fails", async () => {
     server.use(
-      http.post("/api/plugins/installations", () =>
-        HttpResponse.json("The bundle could not be fetched.", { status: 400 }),
+      http.post(
+        "/api/plugins/installations",
+        () => new HttpResponse(null, { status: 500 }),
       ),
     );
     const user = userEvent.setup();
@@ -443,11 +461,17 @@ describe("an update that goes out as an install of the new release", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: /^update$/i }));
+    const dialog = await screen.findByRole("dialog");
+    const agree = await within(dialog).findByRole("button", {
+      name: "Update",
+    });
+    await waitFor(() => expect(agree).toBeEnabled());
+    await user.click(agree);
 
     expect(
-      await screen.findByText("Provider plain was not updated"),
+      await within(dialog).findByText(/The update did not finish/),
     ).toBeVisible();
-    expect(screen.queryByText(/was not installed/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/install/i)).not.toBeInTheDocument();
   });
 
   it("asks for the password to update, not to install", async () => {
@@ -469,6 +493,12 @@ describe("an update that goes out as an install of the new release", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: /^update$/i }));
+    const consentDialog = await screen.findByRole("dialog");
+    const agree = await within(consentDialog).findByRole("button", {
+      name: "Update",
+    });
+    await waitFor(() => expect(agree).toBeEnabled());
+    await user.click(agree);
 
     const prompt = await screen.findByRole("dialog", {
       name: "Confirm your password",
@@ -493,6 +523,12 @@ describe("an update that goes out as an install of the new release", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: /^install$/i }));
+    const consentDialog = await screen.findByRole("dialog");
+    const agree = await within(consentDialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(agree).toBeEnabled());
+    await user.click(agree);
 
     expect(
       await screen.findByRole("dialog", { name: "Confirm your password" }),
@@ -529,6 +565,12 @@ describe("a second install while one is going ahead", () => {
       name: /^install$/i,
     });
     await user.click(buttons[0]);
+    const dialog = await screen.findByRole("dialog");
+    const agree = await within(dialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(agree).toBeEnabled());
+    await user.click(agree);
 
     await waitFor(() => expect(installed()).toHaveLength(1));
     const waiting = screen.getByTitle(
