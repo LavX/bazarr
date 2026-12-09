@@ -4402,10 +4402,13 @@ def _stage_validated(
         raise ProviderHubInstallError(f"{validated.provider_id} changed while the seed was being chosen")
     if isinstance(existing, dict) and existing.get("state") != "removed" and (
             existing.get("active_version") or existing.get("staged_version")):
-        if (existing.get("source_bound")
-                and existing.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID
-                and source_id != OFFICIAL_CATALOG_SOURCE_ID):
-            raise ProviderHubInstallError(RESERVED_ID_REASON)
+        existing_owner = (existing.get("source_id"), existing.get("origin") or "catalog")
+        if existing.get("source_bound") and existing_owner != (source_id, origin):
+            if existing.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID:
+                raise ProviderHubInstallError(RESERVED_ID_REASON)
+            raise ProviderHubInstallError(
+                f"{validated.provider_id} is already installed from another source; remove it first."
+            )
     if isinstance(existing, dict) and kind_of(existing) != validated.kind:
         # An installation's kind never changes: the id already belongs to a
         # plugin of another kind, and replacing it would hand that plugin's
@@ -4549,7 +4552,7 @@ def _stage_validated(
                 raise ProviderHubInstallError(f"{validated.provider_id} changed while the seed was being checked")
             if isinstance(current, dict) and (current.get("state") == "removed" or (
                     current.get("source_bound")
-                    and (current.get("source_id"), current.get("origin") or origin) != (source_id, origin))):
+                    and (current.get("source_id"), current.get("origin") or "catalog") != (source_id, origin))):
                 # The row of a plugin removed in this run (or bound to a different source/origin)
                 # keeps saved settings and keys only for the exact same owner, so a package from
                 # another source or local upload never inherits an unrelated plugin's secrets.
@@ -4558,7 +4561,7 @@ def _stage_validated(
                               and (active.source_id, active.origin) == (source_id, origin))
                 if active is None and not isinstance(state, releases.StateDocument):
                     same_owner = (current.get("source_id") == source_id
-                                  and (current.get("origin") or origin) == origin
+                                  and (current.get("origin") or "catalog") == origin
                                   and current.get("trust_note") != _SOURCE_REMOVED_NOTE)
                 if not same_owner:
                     current = {**current, "config": {}, "delete_release_data": True}
@@ -5150,7 +5153,7 @@ def _discard_staged_members(plugin_ids: list[str], root_id: str | None = None) -
 def _install_closure(state: dict[str, Any], entry: dict[str, Any]):
     """The closure an install of ``entry`` acts on, or ProviderHubInstallError when it has no plugin to install."""
     resolved = _closure_of(state, entry)
-    if not resolved.members:
+    if not resolved.resolved or not resolved.members:
         raise ProviderHubInstallError(resolved.refusal or "The plugins this one needs could not be resolved.")
     return resolved
 
@@ -5381,7 +5384,7 @@ def _inspect_local_package_dir(
     _verify_local_payload_files(validated, bundle_root)
     entry = _local_entry(validated)
     resolved = _closure_of(state, entry)
-    if not resolved.members:
+    if not resolved.resolved or not resolved.members:
         raise ProviderHubInstallError(resolved.refusal or "The plugins this one needs could not be resolved.")
     return validated, bundle_root, kind, entry, resolved
 

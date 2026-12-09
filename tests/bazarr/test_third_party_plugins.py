@@ -379,3 +379,79 @@ def test_plugins_local_routes_require_consent_and_subtitle_hub_rejects_plugins(t
 
     with pytest.raises(service.ProviderHubInstallError, match="only contain a subtitle provider"):
         service.stage_install_local(package, allow_non_provider=False)
+
+
+def test_local_subtitle_provider_registers_without_github_source(isolated_hub, monkeypatch):
+    from plugin_platform_helpers import provider_manifest_v2
+    from provider_hub import registry, service
+    from provider_hub.state import load_state
+
+    code = (
+        "from subliminal_patch.providers import Provider\n"
+        "class LocalSubProvider(Provider):\n"
+        "    languages = set()\n"
+        "    video_types = ()\n"
+        "    def initialize(self): pass\n"
+        "    def terminate(self): pass\n"
+        "    def query(self, *a, **k): return []\n"
+        "    def list_subtitles(self, video, languages): return []\n"
+        "    def download_subtitle(self, subtitle): pass\n"
+    ).encode("utf-8")
+    manifest = provider_manifest_v2("local_custom_sub", "1.0.0", file_payloads={"provider.py": code})
+    manifest.pop("source", None)
+    package = _make_zip(manifest, {"provider.py": code}, manifest_name="provider.json")
+
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled", lambda pid, en: True)
+    try:
+        installed = service.stage_install_local(package)
+        assert installed["origin"] == "local"
+        assert installed["active_version"] == "1.0.0"
+        state = load_state()
+        assert state["installations"]["local_custom_sub"]["origin"] == "local"
+        registered = registry.register_active_provider_classes()
+        assert "local_custom_sub" in registered
+    finally:
+        registry.unregister_provider_class("local_custom_sub")
+
+
+def test_local_zip_with_unresolved_dependencies_is_refused(isolated_hub):
+    from provider_hub import service
+
+    manifest, payloads = _translator_manifest(
+        plugin_id="needy_local",
+        omit_source=True,
+        capabilities={"extends": {"id": "missing_parent", "capability": "custom.v1"}},
+    )
+    package = _make_zip(manifest, payloads)
+
+    with pytest.raises(service.ProviderHubInstallError, match="missing_parent"):
+        service.local_install_consent(package)
+    with pytest.raises(service.ProviderHubInstallError, match="missing_parent"):
+        service.stage_install_local(package)
+
+
+def test_active_community_plugin_cannot_be_overwritten_in_place_by_local_or_other_source(isolated_hub):
+    from provider_hub import service
+    from provider_hub.state import mutate_state
+
+    manifest, payloads = _translator_manifest(plugin_id="shared_custom_id")
+    mutate_state(lambda state: state["installations"].update({
+        "shared_custom_id": {
+            "provider_id": "shared_custom_id",
+            "kind": "translator",
+            "name": "Shared Custom",
+            "state": "active",
+            "active_version": "1.0.0",
+            "trusted": False,
+            "origin": "catalog",
+            "source_id": "community_a",
+            "source_bound": True,
+            "manifest": manifest,
+        }
+    }))
+
+    local_manifest, local_payloads = _translator_manifest(plugin_id="shared_custom_id", omit_source=True)
+    package = _make_zip(local_manifest, local_payloads)
+    summary = service.local_install_consent(package)
+    with pytest.raises(service.ProviderHubInstallError, match="another source; remove it first"):
+        service.stage_install_local(package, consent_digest=summary["digest"])
