@@ -4400,21 +4400,6 @@ def _stage_validated(
     existing = (state.get("installations") or {}).get(validated.provider_id)
     if expected_installation is not _ANY_INSTALLATION and existing != expected_installation:
         raise ProviderHubInstallError(f"{validated.provider_id} changed while the seed was being chosen")
-    if isinstance(existing, dict) and existing.get("state") != "removed" and (
-            existing.get("active_version") or existing.get("staged_version")):
-        existing_source_id = existing.get("source_id")
-        existing_origin = existing.get("origin") or "catalog"
-        if existing.get("source_bound"):
-            if ((existing_source_id == OFFICIAL_CATALOG_SOURCE_ID or existing.get("demoted_commit"))
-                    and source_id != OFFICIAL_CATALOG_SOURCE_ID):
-                raise ProviderHubInstallError(RESERVED_ID_REASON)
-            detached_catalog_reinstall = (
-                existing_source_id is None and existing_origin == "catalog" and origin == "catalog"
-            )
-            if (existing_source_id, existing_origin) != (source_id, origin) and not detached_catalog_reinstall:
-                raise ProviderHubInstallError(
-                    f"{validated.provider_id} is already installed from another source; remove it first."
-                )
     if isinstance(existing, dict) and kind_of(existing) != validated.kind:
         # An installation's kind never changes: the id already belongs to a
         # plugin of another kind, and replacing it would hand that plugin's
@@ -4556,18 +4541,16 @@ def _stage_validated(
             current = installations.get(validated.provider_id)
             if expected_installation is not _ANY_INSTALLATION and current != expected_installation:
                 raise ProviderHubInstallError(f"{validated.provider_id} changed while the seed was being checked")
-            if isinstance(current, dict) and (current.get("state") == "removed" or (
-                    current.get("source_bound")
-                    and (current.get("source_id"), current.get("origin") or "catalog") != (source_id, origin))):
-                # The row of a plugin removed in this run (or bound to a different source/origin)
-                # keeps saved settings and keys only for the exact same owner, so a package from
-                # another source or local upload never inherits an unrelated plugin's secrets.
+            if is_fresh and isinstance(current, dict) and current.get("state") == "removed":
+                # The row of a plugin removed in this run still carries its saved settings and keys. They go to the
+                # same plugin from the same source and to nobody else, so a package from another source, or an
+                # upload over a catalog install, starts with none, before anything is copied from the row.
                 active = _release_slots(state, validated.provider_id).get(releases.ACTIVE)
                 same_owner = (_active_release_owned(state, current, active)
                               and (active.source_id, active.origin) == (source_id, origin))
                 if active is None and not isinstance(state, releases.StateDocument):
                     same_owner = (current.get("source_id") == source_id
-                                  and (current.get("origin") or "catalog") == origin
+                                  and (current.get("origin") or origin) == origin
                                   and current.get("trust_note") != _SOURCE_REMOVED_NOTE)
                 if not same_owner:
                     current = {**current, "config": {}, "delete_release_data": True}
@@ -6335,6 +6318,8 @@ def activate_release(
                 return Activation(provider_id, ACTIVATION_FAILED, target_version, previous_version, message)
             return Activation(provider_id, ACTIVATION_SKIPPED, target_version, previous_version)
 
+        cross_owner_promotion = False
+
         def promote(state: dict[str, Any], store=None) -> tuple[bool, str | None]:
             row = (state.get("installations") or {}).get(provider_id)
             if (rollback and isinstance(row, dict) and row.get("state") == "staged"
@@ -6390,6 +6375,18 @@ def activate_release(
                 row.pop("active_data_key", None)
             if target is not None:
                 row[releases.PROMOTE_STAGED_DATA] = row.get("staged_data_key")
+            prev_src = row.get("previous_source")
+            cross_owner = (
+                not rollback
+                and isinstance(prev_src, dict)
+                and bool(prev_src.get("source_bound"))
+                and (prev_src.get("source_id"), prev_src.get("origin") or "catalog")
+                != (row.get("source_id"), row.get("origin") or "catalog")
+            )
+            if cross_owner and not restored:
+                row["config"] = {}
+                nonlocal cross_owner_promotion
+                cross_owner_promotion = True
             _clear_staged_data(row)
             row.pop("delete_release_data", None)
             row.pop("data_worker_cleanup_pending", None)
@@ -6463,10 +6460,10 @@ def activate_release(
             except (OSError, datadir.DataFolderError):
                 logging.getLogger(__name__).warning("Could not delete the removed data of %s", provider_id,
                                                     exc_info=True)
-            if kind_of(installation) == TRANSLATOR:
-                translator_kind = get_kind(TRANSLATOR)
-                translator_kind.after_removed(provider_id, keep_data=False)
-                translator_kind.on_installed(provider_id)
+        if (installation.get("delete_release_data") or cross_owner_promotion) and kind_of(installation) == TRANSLATOR:
+            translator_kind = get_kind(TRANSLATOR)
+            translator_kind.after_removed(provider_id, keep_data=False)
+            translator_kind.on_installed(provider_id)
         if isinstance(previous_manifest, dict):
             _archive_active_manifest(provider_id, previous_manifest)
         _archive_active_manifest(provider_id, manifest.raw)

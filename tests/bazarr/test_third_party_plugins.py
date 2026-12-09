@@ -430,11 +430,13 @@ def test_local_zip_with_unresolved_dependencies_is_refused(isolated_hub):
         service.stage_install_local(package)
 
 
-def test_active_community_plugin_cannot_be_overwritten_in_place_by_local_or_other_source(isolated_hub):
-    from provider_hub import service
-    from provider_hub.state import mutate_state
+def test_cross_source_translator_overwrite_wipes_prior_store_config_and_recreates_instance(isolated_hub, monkeypatch):
+    from provider_hub import kinds, service
+    from provider_hub.kinds import TRANSLATOR
+    from provider_hub.state import load_state, mutate_state
 
-    manifest, payloads = _translator_manifest(plugin_id="shared_custom_id")
+    manifest, _ = _translator_manifest(plugin_id="shared_custom_id", version="1.0.0")
+    new_manifest, _ = _translator_manifest(plugin_id="shared_custom_id", version="2.0.0", omit_source=True)
     mutate_state(lambda state: state["installations"].update({
         "shared_custom_id": {
             "provider_id": "shared_custom_id",
@@ -446,15 +448,36 @@ def test_active_community_plugin_cannot_be_overwritten_in_place_by_local_or_othe
             "origin": "catalog",
             "source_id": "community_a",
             "source_bound": True,
+            "config": {"secret": "enc:prior-owner-secret"},
             "manifest": manifest,
         }
     }))
 
-    local_manifest, local_payloads = _translator_manifest(plugin_id="shared_custom_id", omit_source=True)
-    package = _make_zip(local_manifest, local_payloads)
+    wiped = []
+    ensured = []
+    translator_kind = kinds.get_kind(TRANSLATOR)
+    orig_after_removed = translator_kind.after_removed
+    orig_on_installed = translator_kind.on_installed
+    monkeypatch.setattr(
+        translator_kind,
+        "after_removed",
+        lambda pid, keep_data=False: (wiped.append((pid, keep_data)), orig_after_removed(pid, keep_data=keep_data))[1],
+    )
+    monkeypatch.setattr(
+        translator_kind,
+        "on_installed",
+        lambda pid: (ensured.append(pid), orig_on_installed(pid))[1],
+    )
+
+    package = _make_zip(new_manifest, _translator_files())
     summary = service.local_install_consent(package)
-    with pytest.raises(service.ProviderHubInstallError, match="another source; remove it first"):
-        service.stage_install_local(package, consent_digest=summary["digest"])
+    installed = service.stage_install_local(package, consent_digest=summary["digest"])
+    assert installed["origin"] == "local"
+    assert installed["source_id"] is None
+    assert installed["active_version"] == "2.0.0"
+    assert load_state()["installations"]["shared_custom_id"]["config"] == {}
+    assert wiped == [("shared_custom_id", False)]
+    assert ensured == ["shared_custom_id"]
 
 
 def test_detached_catalog_translator_reinstall_from_another_source_wipes_prior_store_data(isolated_hub, monkeypatch):
