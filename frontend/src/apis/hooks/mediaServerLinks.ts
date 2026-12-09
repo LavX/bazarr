@@ -8,6 +8,7 @@ import {
 import api from "@/apis/raw";
 import type {
   LinkMediaType,
+  LinkOrigin,
   MediaServerLinkAnswer,
   MediaServerLinkTarget,
 } from "@/apis/raw/mediaServerLinks";
@@ -42,10 +43,17 @@ export function useMediaServerLinkCandidates(
   mediaType: LinkMediaType,
   id: number,
   enabled: boolean,
+  origin?: LinkOrigin,
 ) {
   return useQuery({
-    queryKey: [...mediaServerLinksKey, "candidates", mediaType, id],
-    queryFn: () => api.mediaServerLinks.candidates(mediaType, id),
+    queryKey: [
+      ...mediaServerLinksKey,
+      "candidates",
+      origin ?? "arr",
+      mediaType,
+      id,
+    ],
+    queryFn: () => api.mediaServerLinks.candidates(mediaType, id, origin),
     enabled,
     staleTime: ANSWER_MS,
     retry: false,
@@ -53,8 +61,20 @@ export function useMediaServerLinkCandidates(
   });
 }
 
-function answerKey(instanceId: string, mediaType: LinkMediaType, id: number) {
-  return [...mediaServerLinksKey, "resolve", instanceId, mediaType, id];
+function answerKey(
+  instanceId: string,
+  mediaType: LinkMediaType,
+  id: number,
+  origin?: LinkOrigin,
+) {
+  return [
+    ...mediaServerLinksKey,
+    "resolve",
+    instanceId,
+    origin ?? "arr",
+    mediaType,
+    id,
+  ];
 }
 
 /**
@@ -70,14 +90,21 @@ export function useMediaServerLinkAnswers(
   mediaType: LinkMediaType,
   id: number,
   enabled: boolean,
+  origin?: LinkOrigin,
 ) {
   const client = useQueryClient();
   const answers = useQueries({
     queries: targets.map((target) => ({
-      queryKey: answerKey(target.instance_id, mediaType, id),
+      queryKey: answerKey(target.instance_id, mediaType, id, origin),
       // A row that goes away lets go of its lookups.
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api.mediaServerLinks.resolve(target.instance_id, mediaType, id, signal),
+        api.mediaServerLinks.resolve(
+          target.instance_id,
+          mediaType,
+          id,
+          signal,
+          origin,
+        ),
       enabled,
       staleTime: answerStaleTime,
       gcTime: ANSWER_MS,
@@ -91,7 +118,7 @@ export function useMediaServerLinkAnswers(
   useEffect(() => {
     if (waited.current && !enabled) {
       for (const target of targets) {
-        const queryKey = answerKey(target.instance_id, mediaType, id);
+        const queryKey = answerKey(target.instance_id, mediaType, id, origin);
         const query = client.getQueryCache().find({ queryKey, exact: true });
         if (query && !query.isActive()) {
           void client.cancelQueries({ queryKey, exact: true });

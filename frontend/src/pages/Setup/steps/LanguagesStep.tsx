@@ -1,6 +1,7 @@
 import { FC, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  Box,
   Button,
   Group,
   Loader,
@@ -298,22 +299,25 @@ const LanguagesStep: FC<WizardStepProps> = ({
           A language profile already exists, so setup keeps it as it is.
         </Alert>
       ) : (
-        <MultiSelect
-          label="Languages"
-          description="What languages do you want Bazarr to download subtitles in?"
-          // An empty selector that is fully interactive reads as broken, and
-          // Continue is disabled beside it with nothing to explain why. While
-          // the list is on its way it says so instead.
-          placeholder={
-            isLoading ? "Loading languages" : "Select one or more languages"
-          }
-          disabled={isLoading}
-          rightSection={isLoading ? <Loader size="xs" /> : undefined}
-          searchable
-          data={options}
-          value={selected}
-          onChange={changeSelection}
-        />
+        <Box pb={220}>
+          <MultiSelect
+            label="Languages"
+            description="What languages do you want Bazarr+ to download subtitles in?"
+            // An empty selector that is fully interactive reads as broken, and
+            // Continue is disabled beside it with nothing to explain why. While
+            // the list is on its way it says so instead.
+            placeholder={
+              isLoading ? "Loading languages" : "Select one or more languages"
+            }
+            disabled={isLoading}
+            rightSection={isLoading ? <Loader size="xs" /> : undefined}
+            maxDropdownHeight={200}
+            searchable
+            data={options}
+            value={selected}
+            onChange={changeSelection}
+          />
+        </Box>
       )}
       {/* Polite live region rather than role="status", which Orca never reads
           out (see OnboardingWizard.tsx). */}

@@ -15,13 +15,20 @@ def links_api(monkeypatch):
     from app.config import settings as app_settings
     from media_servers import links
     monkeypatch.setitem(app_settings.auth, 'apikey', 'synthetic-bazarr-key')
+    calls = []
     monkeypatch.setattr(links, 'destination_rows', lambda: [TARGET])
-    monkeypatch.setattr(links, 'candidate_rows', lambda media_type, local_id: None if local_id == 404 else [TARGET])
-    monkeypatch.setattr(links, 'resolve', lambda instance_id, media_type, local_id: None if local_id == 404 else {
-        'instance_id': instance_id, 'state': 'resolved', 'url': 'https://emby.example.com/web/index.html#!/item?id=1'})
+    monkeypatch.setattr(links, 'candidate_rows', lambda media_type, local_id, origin='arr': (
+        calls.append(('candidates', media_type, local_id, origin)), None if local_id == 404 else [TARGET])[1])
+    monkeypatch.setattr(links, 'resolve', lambda instance_id, media_type, local_id, origin='arr': (
+        calls.append(('resolve', instance_id, media_type, local_id, origin)),
+        None if local_id == 404 else {
+            'instance_id': instance_id, 'state': 'resolved',
+            'url': 'https://emby.example.com/web/index.html#!/item?id=1'})[1])
     app = Flask(__name__)
     app.register_blueprint(api_bp)
-    return app.test_client()
+    client = app.test_client()
+    client.link_calls = calls
+    return client
 
 
 @pytest.mark.parametrize('path', ['/destinations', '/candidates?media_type=movie&id=1',
@@ -60,3 +67,16 @@ def test_a_sports_recording_is_a_row_the_endpoints_accept(links_api):
     assert links_api.get(ROOT + '/candidates?media_type=sports&id=4', headers=HEADERS).status_code == 200
     assert links_api.get(ROOT + '/resolve?instance_id=emby-A&media_type=sports&id=4',
                          headers=HEADERS).status_code == 200
+
+
+def test_source_origin_is_forwarded_and_invalid_origin_is_refused(links_api):
+    assert links_api.get(ROOT + '/candidates?media_type=movie&id=12&origin=source', headers=HEADERS).status_code == 200
+    assert links_api.get(ROOT + '/resolve?instance_id=emby-A&media_type=series&id=8&origin=source',
+                         headers=HEADERS).status_code == 200
+    assert links_api.get(ROOT + '/candidates?media_type=movie&id=12&origin=bogus', headers=HEADERS).status_code == 400
+    assert links_api.get(ROOT + '/resolve?instance_id=emby-A&media_type=movie&id=12&origin=bogus',
+                         headers=HEADERS).status_code == 400
+    assert links_api.link_calls == [
+        ('candidates', 'movie', 12, 'source'),
+        ('resolve', 'emby-A', 'series', 8, 'source'),
+    ]

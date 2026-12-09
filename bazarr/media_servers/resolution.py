@@ -179,6 +179,8 @@ class LibraryRow:
     # path could not be mapped, which only rules out the path-keyed kinds.
     video_path: str | None
     arr_instance_id: int | None
+    source_instance_id: str | None = None
+    source_external_id: str | None = None
 
 
 # Which arr path mapping a row's stored path goes through.
@@ -197,7 +199,67 @@ def _visible_path(path, arr_instance_id, media_type):
         return None
 
 
-def media_metadata_for(media_type, local_id):
+def _source_metadata_for(media_type, local_id):
+    try:
+        from app.database import TableMediaSources, TableSourceGroups, TableSourceItems, select
+
+        with _reader() as session:
+            if media_type == 'series':
+                row = session.execute(
+                    select(TableSourceGroups.imdb_id, TableSourceGroups.tvdb_id, TableSourceGroups.title,
+                           TableSourceGroups.year, TableSourceGroups.external_id, TableSourceGroups.group_key,
+                           TableMediaSources.media_server_instance_id)
+                    .join(TableMediaSources, TableSourceGroups.source_id == TableMediaSources.id)
+                    .where(TableSourceGroups.id == local_id, TableSourceGroups.kind == 'show')
+                ).first()
+                if row is None:
+                    return None
+                child_path = session.execute(
+                    select(TableSourceItems.path).where(TableSourceItems.group_id == local_id).limit(1)
+                ).scalar()
+                import os
+                video_path = row.group_key if (row.group_key and os.path.isabs(row.group_key)) else child_path
+                metadata = MediaMetadata(imdb_id=row.imdb_id, tvdb_id=row.tvdb_id,
+                                         title=row.title, year=_year(row.year))
+                return LibraryRow(metadata, video_path, None, row.media_server_instance_id, row.external_id)
+
+            kind_map = {'movie': 'movie', 'episode': 'episode', 'sports': 'sports_event'}
+            item_kind = kind_map.get(media_type)
+            if item_kind is None:
+                return None
+            row = session.execute(
+                select(TableSourceItems.imdb_id, TableSourceItems.tmdb_id, TableSourceItems.tvdb_id,
+                       TableSourceItems.title, TableSourceItems.year, TableSourceItems.season,
+                       TableSourceItems.episode, TableSourceItems.path, TableSourceItems.external_id,
+                       TableSourceItems.group_id, TableMediaSources.media_server_instance_id)
+                .join(TableMediaSources, TableSourceItems.source_id == TableMediaSources.id)
+                .where(TableSourceItems.id == local_id, TableSourceItems.kind == item_kind)
+            ).first()
+            if row is None:
+                return None
+            if media_type == 'episode' and row.group_id is not None:
+                group = session.execute(
+                    select(TableSourceGroups.imdb_id, TableSourceGroups.tvdb_id, TableSourceGroups.title,
+                           TableSourceGroups.year).where(TableSourceGroups.id == row.group_id)
+                ).first()
+                metadata = MediaMetadata(
+                    imdb_id=(group.imdb_id if group else None) or row.imdb_id,
+                    tvdb_id=(group.tvdb_id if group else None) or row.tvdb_id,
+                    title=(group.title if group else None) or row.title,
+                    year=_year(group.year if group else row.year),
+                    season=row.season, episode=row.episode)
+            elif media_type == 'sports':
+                metadata = MediaMetadata(title=row.title, season=row.season, episode=row.episode)
+            else:
+                metadata = MediaMetadata(imdb_id=row.imdb_id, tmdb_id=row.tmdb_id,
+                                         title=row.title, year=_year(row.year))
+            return LibraryRow(metadata, row.path, None, row.media_server_instance_id, row.external_id)
+    except Exception:
+        logging.debug('BAZARR could not read a source row for a media server link', exc_info=True)
+        return None
+
+
+def media_metadata_for(media_type, local_id, origin='arr'):
     """What Bazarr stores about one library row, read by its own primary key.
 
     The link path starts from a row, not from a published file, so nothing is
@@ -208,6 +270,8 @@ def media_metadata_for(media_type, local_id):
     """
     if media_type not in _PATH_TYPES or type(local_id) is not int or local_id <= 0:
         return None
+    if origin == 'source':
+        return _source_metadata_for(media_type, local_id)
     try:
         from app.database import TableEpisodes, TableMovies, TableShows, TableSportsEvents, select
         with _reader() as session:

@@ -8,6 +8,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { isAxiosError } from "axios";
+import { useEmbeddedTrackVisibility } from "@/apis/hooks";
 import queryClient from "@/apis/queries";
 import { expireSourceSubtitleDocument } from "@/apis/queries/sourceSubtitleDocument";
 import api from "@/apis/raw";
@@ -24,6 +25,8 @@ import {
   buildSubtitleLanguageKey,
   canSynchronizeSubtitle,
   combineRequestForSubtitle,
+  embeddedTrackLabel,
+  embeddedTracksSharingKey,
   isCombinedOutputSubtitle,
   isSyncOutputSubtitle,
 } from "@/utilities/subtitles";
@@ -218,6 +221,7 @@ export function SourceSubtitleMenu({
   openEditor: OpenSourceEditor;
 }) {
   const modals = useModals();
+  const { hide } = useEmbeddedTrackVisibility();
   const write = useSourceWrite({ notifyError: true });
   const deleteAndExclude = useSourceWrite();
   const excludeRelease = useSourceReleaseExclusion(item);
@@ -225,13 +229,12 @@ export function SourceSubtitleMenu({
   const [opened, setOpened] = useState(false);
   const [fileError, setFileError] = useState<string>();
   const [checkingRebuild, setCheckingRebuild] = useState(false);
-  const history = useSourceHistory(item, opened);
-  const release = sourceReleaseForSubtitle(
-    history.data?.data ?? [],
-    item,
-    subtitle,
-  );
-  const combined = isCombinedOutputSubtitle(subtitle);
+  const isEmbedded = !subtitle.path;
+  const history = useSourceHistory(item, opened && !isEmbedded);
+  const release = isEmbedded
+    ? undefined
+    : sourceReleaseForSubtitle(history.data?.data ?? [], item, subtitle);
+  const combined = !isEmbedded && isCombinedOutputSubtitle(subtitle);
   const language = buildSubtitleLanguageKey(subtitle);
   const readFile = async (action: "view" | "edit" | "download") => {
     setFileError(undefined);
@@ -307,7 +310,20 @@ export function SourceSubtitleMenu({
       <SubtitleToolsMenu
         selections={[sourceSubtitleSelection(item, subtitle)]}
         menu={{ onChange: setOpened }}
+        embeddedTrack={
+          isEmbedded ? { codec: subtitle.codec ?? null } : undefined
+        }
+        trackLabel={embeddedTrackLabel(subtitle)}
+        coveredTracks={
+          isEmbedded
+            ? embeddedTracksSharingKey(subtitle, item.subtitles).map((track) =>
+                embeddedTrackLabel(track),
+              )
+            : undefined
+        }
         canSync={canSynchronizeSourceSubtitle(subtitle)}
+        canTranslate={!isEmbedded}
+        fileActions={!isEmbedded}
         isCombinedOutput={combined}
         onAction={(action) => {
           if (action === "view" || action === "edit" || action === "download") {
@@ -319,11 +335,21 @@ export function SourceSubtitleMenu({
             });
           } else if (action === "rebuild") {
             void rebuildFile();
+          } else if (action === "hide" && isEmbedded) {
+            hide.mutate({
+              // eslint-disable-next-line camelcase
+              media_type: "source",
+              // eslint-disable-next-line camelcase
+              media_id: item.id,
+              language: subtitle.code2,
+              hi: toPython(subtitle.hi),
+              forced: toPython(subtitle.forced),
+            });
           }
         }}
         extraActions={
           <>
-            {!combined && canCombine && (
+            {!isEmbedded && !combined && canCombine && (
               <Menu.Item
                 leftSection={<FontAwesomeIcon icon={faLayerGroup} />}
                 onClick={openCombine}

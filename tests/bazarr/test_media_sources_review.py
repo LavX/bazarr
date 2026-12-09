@@ -880,7 +880,8 @@ def test_deleting_many_items_goes_in_batches(movies, monkeypatch):
     real = movies.session.execute
     monkeypatch.setattr(movies.session, "execute", lambda *a, **k: statements.append(a[0]) or real(*a, **k))
     assert repository.delete_items(ids, movies.session) == 1200
-    assert len(statements) == 3 and repository.count_items(library_id=movies.library_id) == 0
+    item_deletes = [stmt for stmt in statements if getattr(stmt, "table", None) is repository.Items]
+    assert len(item_deletes) == 3 and repository.count_items(library_id=movies.library_id) == 0
 
 
 # The arr rows are read once per scan run, and re-validation reads them in batches

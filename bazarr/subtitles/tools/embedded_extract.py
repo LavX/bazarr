@@ -55,6 +55,12 @@ class ExtractionError(Exception):
     status = 400
 
 
+def _extraction_error(message, status=400):
+    error = ExtractionError(message)
+    error.status = status
+    return error
+
+
 class TrackNotFound(ExtractionError):
     status = 404
 
@@ -67,8 +73,8 @@ class NotExtractable(ExtractionError):
 class EmbeddedTrack:
     """One embedded track as the row shows it, with where its video is."""
 
-    media_type: str          # "movie", "episode" or "sports"
-    media_id: int            # radarrId, sonarrEpisodeId, or the local sports event id
+    media_type: str          # "movie", "episode", "sports" or "source"
+    media_id: int            # radarrId, sonarrEpisodeId, or local sports/source id
     arr_instance_id: int | None
     language: str            # alpha2, as the row's language key starts
     hi: bool
@@ -76,8 +82,9 @@ class EmbeddedTrack:
     video_path: str          # the local path, through the owner's mapping
     db_path: str             # the path as the row stores it
     local_id: int
-    series_id: int | None    # sonarrSeriesId of an episode
+    series_id: int | None    # sonarrSeriesId of an episode, or group_id of a source item
     title: str
+    source_context: object = None
 
     @property
     def language_code(self):
@@ -144,6 +151,19 @@ def resolve_track(media_type, media_id, arr_instance_id, language, hi=False, for
             "Movie not found", "Radarr movie")
         owner = row.arr_instance_id
         local_id, series_id, title = row.id, None, row.title
+    elif media_type == "source":
+        from media_sources.context import source_item_title
+        from media_sources.subtitle_tools import SourceToolError, tool_item
+
+        try:
+            source, _item = tool_item(media_id, arr_instance_id)
+        except SourceToolError as error:
+            raise TrackNotFound(str(error)) if error.status == 404 else _extraction_error(str(error), error.status)
+        return EmbeddedTrack(
+            media_type=media_type, media_id=source.item_id, arr_instance_id=None, language=language,
+            hi=bool(hi), forced=bool(forced), video_path=source.path, db_path=source.path,
+            local_id=source.item_id, series_id=source.group_id, title=source_item_title(source),
+            source_context=source)
     else:
         raise ExtractionError(f"Unknown media type: {media_type}")
     return EmbeddedTrack(
@@ -317,6 +337,20 @@ def _source_score(track):
     """The score of the track's own action 7 row, else the media type's maximum."""
     from subtitles.indexer.utils import embedded_history_language
 
+    if track.media_type == "source":
+        from media_sources import repository
+        from media_sources.db import handle
+
+        kind = track.source_context.kind if track.source_context is not None else "movie"
+        row_language = (track.language + (":hi" if track.hi else "") + (":forced" if track.forced else ""))
+        score = handle().execute(
+            select(repository.History.c.score)
+            .where(repository.History.c.item_id == track.local_id,
+                   repository.History.c.language == embedded_history_language(row_language),
+                   repository.History.c.action == 7)
+            .order_by(repository.History.c.timestamp.desc(), repository.History.c.id.desc())
+        ).scalar()
+        return score or MAX_SCORES["episode" if kind == "episode" else "movie"]
     if track.media_type == "sports":
         table, where = TableHistorySports, [TableHistorySports.event_id == track.local_id]
     elif track.media_type == "episode":
@@ -344,6 +378,19 @@ def log_extracted(track, subtitle_path, *, provider=PROVIDER, description=None, 
     description = description or f"{track.label} subtitles extracted from the video file."
     kind = "sports" if track.media_type == "sports" else track.media_type
     reverse = path_mappings.path_replace_reverse_instance
+    if track.media_type == "source":
+        from media_sources.db import source_transaction
+        from media_sources.history import history_log_source
+        from subtitles.processing import ProcessSubtitlesResult
+
+        result = ProcessSubtitlesResult(
+            message=description, reversed_path=track.db_path, downloaded_language_code2=track.language,
+            downloaded_provider=provider, score=score, forced=track.forced, subtitle_id=None,
+            reversed_subtitles_path=subtitle_path, hearing_impaired=track.hi)
+        with source_transaction() as connection:
+            history_log_source(EXTRACTED, track.source_context, result, fake_provider=provider, fake_score=score,
+                               target=connection)
+        return
     if track.media_type == "sports":
         from sportarr.subtitles import sports_history
 
@@ -375,6 +422,11 @@ def log_extracted(track, subtitle_path, *, provider=PROVIDER, description=None, 
 
 def reindex(track):
     """Index the media again and push the events the other writes push."""
+    if track.media_type == "source":
+        from media_sources.indexer import index_and_notify_item
+
+        index_and_notify_item(track.source_context)
+        return
     if track.media_type == "sports":
         from subtitles.indexer.sports import store_subtitles_sports
 
@@ -413,7 +465,8 @@ def publish_new_subtitle(track, outputs, *, provider=PROVIDER, description=None,
     paths = write_new_subtitle(track.video_path, outputs, track.media_type, track.arr_instance_id,
                                operation="extract", publication_guard=publication_guard,
                                also_check=twins(track.video_path, destinations),
-                               also_refuse=lambda: single_language_taken(track.video_path, extensions))
+                               also_refuse=lambda: single_language_taken(track.video_path, extensions),
+                               source=track.source_context)
     log_extracted(track, paths[0], provider=provider, description=description,
                   sports_context=sports_context)
     reindex(track)
@@ -440,6 +493,24 @@ def publication_scope(track, cancel=None):
     path becomes the one that operation resolved. The other media types need
     neither and get None for both.
     """
+    if track.media_type == "source":
+        from media_sources.indexer import SourcePublicationOwnerIndex
+        from media_sources.manual import manual_source_publication
+        from subtitles.tools.subsync_engines import SubtitleDestinationChanged
+
+        ownership_index = SourcePublicationOwnerIndex()
+
+        @contextmanager
+        def guard(output_path):
+            try:
+                with manual_source_publication(track.source_context, output_path, ownership_index,
+                                               reject_native_owner=True):
+                    yield
+            except SubtitleDestinationChanged as error:
+                raise _extraction_error(str(error), 409) from error
+
+        yield track, guard, None
+        return
     if track.media_type != "sports":
         yield track, None, None
         return
@@ -554,12 +625,21 @@ def run_tool_on_embedded_track(action, media_type, media_id, arr_instance_id, la
         return bool(_sync(track, subtitle_path, options or {}, job_id))
     from subtitles.tools.mods import apply_subtitle_mods
 
+    source_tool = None
+    if track.media_type == "source":
+        from media_sources import repository
+        from media_sources.subtitle_tools import SourceSubtitleTool, indexed_sidecar
+
+        item = repository.get_item(track.local_id)
+        sidecar = indexed_sidecar(track.source_context, item, path=subtitle_path)
+        source_tool = SourceSubtitleTool.capture(track.source_context, sidecar)
     try:
         output_path = apply_subtitle_mods(
             language=track.language, subtitle_path=subtitle_path, mods=[action], video_path=track.video_path,
             media_type=track.media_type,
-            media_id=track.local_id if track.media_type == "sports" else track.media_id,
-            job_id=job_id, arr_instance_id=track.arr_instance_id, never_replace=True)
+            media_id=track.local_id if track.media_type in ("sports", "source") else track.media_id,
+            job_id=job_id, arr_instance_id=track.arr_instance_id, never_replace=True,
+            source_tool=source_tool)
     except JobFailed as failure:
         if isinstance(failure.__cause__, SubtitleFileExists):
             raise JobFailed(_taken_by_another_file(failure.__cause__.path, subtitle_path)) from failure.__cause__
@@ -588,6 +668,24 @@ def carry_extraction_lineage(media_type, arr_instance_id, video_path, from_path,
     """
     # The bulk mods name movies "movies".
     media_type = {"movies": "movie", "series": "episode"}.get(media_type, media_type)
+    if media_type == "source":
+        from media_sources import repository
+        from media_sources.db import source_transaction
+
+        history = repository.History
+        with source_transaction() as connection:
+            row = connection.execute(
+                select(history.c.id, history.c.action, history.c.language, history.c.description)
+                .where(history.c.video_path == video_path, history.c.subtitles_path == from_path,
+                       history.c.action.in_(_FILE_WRITING_ACTIONS))
+                .order_by(history.c.timestamp.desc(), history.c.id.desc()).limit(1)
+            ).first()
+            if row is None or row.action != EXTRACTED:
+                return False
+            connection.execute(update(history).where(history.c.id == row.id).values(
+                subtitles_path=to_path, language=(row.language or "").split(":")[0], timestamp=datetime.now(),
+                description=f"{(row.description or '').rstrip('.')}, then {tool_label}."))
+        return True
     table = _HISTORY_TABLES.get(media_type)
     if table is None:
         return False
@@ -623,6 +721,17 @@ def _sync(track, subtitle_path, options, job_id):
         max_offset_seconds=options.get("max_offset_seconds"),
         no_fix_framerate=bool(options.get("no_fix_framerate")), gss=bool(options.get("gss")),
         output_mode=options.get("output_mode"), enabled_engines=options.get("enabled_engines"))
+    if track.media_type == "source":
+        from media_sources import repository
+        from media_sources.subtitle_tools import SourceSubtitleTool, indexed_sidecar
+
+        item = repository.get_item(track.local_id)
+        sidecar = indexed_sidecar(track.source_context, item, path=subtitle_path)
+        source_tool, reference = SourceSubtitleTool.capture_sync(track.source_context, item, sidecar,
+                                                               options.get("reference"))
+        return sync_subtitles(
+            video_path=track.video_path, reference=reference, return_job_id=False,
+            source=track.source_context, source_tool=source_tool, **arguments)
     if track.media_type == "sports":
         from sportarr.subtitles import sports_manual_operation
 

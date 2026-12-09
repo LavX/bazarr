@@ -20,6 +20,22 @@ from . import DiscoveredFile, IdentityHints, Listing, Problem, SourceHealth
 from .folder import FolderKind, is_storable, is_video_file
 
 _COLLECTION_KINDS = {'movies': 'movie', 'tvshows': 'series'}
+_SPORTS_NAME_RE = re.compile(r'\bsports?\b', re.IGNORECASE)
+
+
+def _inferred_content_kind(library_id, name, collection, options):
+    sports_ids = set(options.get('sports_library_ids') or ())
+    movie_ids = set(options.get('movie_library_ids') or ())
+    series_ids = set(options.get('series_library_ids') or ())
+    if library_id in sports_ids:
+        return 'sports'
+    if library_id in movie_ids and library_id not in series_ids:
+        return 'movie'
+    if library_id in series_ids and library_id not in movie_ids:
+        return 'series'
+    if name and _SPORTS_NAME_RE.search(name):
+        return 'sports'
+    return _COLLECTION_KINDS.get(collection)
 _ITEM_TYPES = {'movie': ('Movie',), 'series': ('Episode',), 'sports': ('Movie', 'Episode', 'Video')}
 
 
@@ -130,7 +146,8 @@ def library_choices(connection, *, target=None):
             if is_media_path(location) and is_storable(location) and not any(media_paths_equal(location, known) for known in root_paths):
                 root_paths.append(location)
         result[library_id] = {
-            'id': library_id, 'name': name, 'type': collection, 'content_kind': _COLLECTION_KINDS.get(collection),
+            'id': library_id, 'name': name, 'type': collection,
+            'content_kind': _inferred_content_kind(library_id, name, collection, options),
             'selected': library_id in selected,
             'roots': [{'server_path': path, 'local_path': _suggest_local_path(connection, path, library_id)}
                       for path in root_paths],

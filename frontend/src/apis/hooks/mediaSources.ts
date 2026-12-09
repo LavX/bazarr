@@ -34,8 +34,8 @@ export function serverSourceLibraryChoicesKey(instanceId: string) {
 
 const mediaSourcesQuery = {
   queryKey: mediaSourcesKey,
-  queryFn: ({ signal }: { signal: AbortSignal }) =>
-    withInlineErrors(() => api.mediaSources.list(signal)),
+  queryFn: () => withInlineErrors(() => api.mediaSources.list()),
+  staleTime: Infinity,
 };
 
 export function useMediaSources() {

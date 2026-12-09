@@ -1,6 +1,8 @@
-import { FC, ReactNode } from "react";
+import { createContext, FC, ReactNode, useContext } from "react";
 import { Text, Title } from "@mantine/core";
 import styles from "./StepLayout.module.scss";
+
+export const StepSkipContext = createContext<ReactNode>(null);
 
 /**
  * How a step uses the width it is given.
@@ -65,43 +67,49 @@ const StepLayout: FC<Props> = ({
   stickyActions = false,
   layout = "split",
   children,
-}) => (
-  <div
-    className={
-      layout === "wide"
-        ? styles.wide
-        : layout === "stacked" || !children
-          ? styles.stacked
-          : styles.layout
-    }
-  >
-    <div className={styles.intro}>
-      {/* Where the shell puts focus when the step changes, so it takes focus
-          from script and never from Tab. */}
-      <Title
-        order={titleOrder}
-        tabIndex={-1}
-        data-step-heading
-        className={styles.heading}
-      >
-        {title}
-      </Title>
-      {description && <Text c="dimmed">{description}</Text>}
-      {aside}
-    </div>
-    {children && <div className={styles.controls}>{children}</div>}
-    {actions && (
-      <div
-        className={
-          stickyActions
-            ? `${styles.actions} ${styles.actionsSticky}`
-            : styles.actions
-        }
-      >
-        {actions}
+}) => {
+  const skipControl = useContext(StepSkipContext);
+  return (
+    <div
+      className={
+        layout === "wide"
+          ? styles.wide
+          : layout === "stacked" || !children
+            ? styles.stacked
+            : styles.layout
+      }
+    >
+      <div className={styles.intro}>
+        {/* Where the shell puts focus when the step changes, so it takes focus
+            from script and never from Tab. */}
+        <Title
+          order={titleOrder}
+          tabIndex={-1}
+          data-step-heading
+          className={styles.heading}
+        >
+          {title}
+        </Title>
+        {description && <Text c="dimmed">{description}</Text>}
+        {aside}
       </div>
-    )}
-  </div>
-);
+      {children && <div className={styles.controls}>{children}</div>}
+      {actions && (
+        <div
+          className={
+            stickyActions
+              ? `${styles.actions} ${styles.actionsSticky}`
+              : styles.actions
+          }
+        >
+          {actions}
+          {stickyActions && skipControl && (
+            <div className={styles.stickySkip}>{skipControl}</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export default StepLayout;

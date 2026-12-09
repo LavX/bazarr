@@ -54,28 +54,30 @@ const ItemOverview: FunctionComponent<Props> = (props) => {
     const badges: (React.JSX.Element | null)[] = [];
 
     if (item) {
-      badges.push(
-        <ItemBadge
-          key="file-path"
-          icon={faFolder}
-          title="File Path"
-          styles={{
-            root: { overflow: "unset" },
-            label: { overflow: "hidden" },
-          }}
-        >
-          <Tooltip
-            label={item.path}
-            multiline
-            w={480}
-            maw="90vw"
-            style={{ overflowWrap: "anywhere" }}
-            events={{ hover: true, focus: false, touch: true }}
+      if (item.path) {
+        badges.push(
+          <ItemBadge
+            key="file-path"
+            icon={faFolder}
+            title="File Path"
+            styles={{
+              root: { overflow: "unset" },
+              label: { overflow: "hidden" },
+            }}
           >
-            <span>{basename(item.path)}</span>
-          </Tooltip>
-        </ItemBadge>,
-      );
+            <Tooltip
+              label={item.path}
+              multiline
+              w={480}
+              maw="90vw"
+              style={{ overflowWrap: "anywhere" }}
+              events={{ hover: true, focus: false, touch: true }}
+            >
+              <span>{basename(item.path)}</span>
+            </Tooltip>
+          </ItemBadge>,
+        );
+      }
 
       badges.push(
         ...(details?.map((val, idx) => (
@@ -163,9 +165,11 @@ const ItemOverview: FunctionComponent<Props> = (props) => {
             inner: { flexWrap: "nowrap" },
           }}
         >
-          <Grid.Col span={1} visibleFrom="sm">
-            <Image src={item?.poster} mx="auto" maw="250px"></Image>
-          </Grid.Col>
+          {item?.poster && (
+            <Grid.Col span={1} visibleFrom="sm">
+              <Image src={item.poster} mx="auto" maw="250px"></Image>
+            </Grid.Col>
+          )}
           <Grid.Col span={8} maw="100%" style={{ overflow: "hidden" }}>
             <Stack align="flex-start" gap="xs" mx={6}>
               <Group align="flex-start" wrap="nowrap" maw="100%">

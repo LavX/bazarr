@@ -554,7 +554,7 @@ const ArrStep: FC<ArrStepProps> = ({
         ))}
       {test.isError && (
         <Alert color="red" title="Test failed">
-          Could not reach the Bazarr API to run the connection test.
+          Could not reach the Bazarr+ API to run the connection test.
         </Alert>
       )}
     </Stack>
@@ -563,7 +563,7 @@ const ArrStep: FC<ArrStepProps> = ({
   return (
     <StepLayout
       title={meta.label}
-      description={`Connect ${meta.label} so Bazarr can find your ${meta.media}.`}
+      description={`Connect ${meta.label} so Bazarr+ can find your ${meta.media}.`}
       aside={verdict}
       actions={
         <Stack gap={6}>

@@ -19,7 +19,9 @@ const MEDIA_SERVER_ROW = /^(Plex|Jellyfin|Emby|Silo) Version/;
 
 async function openStatus(page: Page, bazarrVersion: string) {
   await page.goto(appPath("/system/status"));
-  await expect(page.getByText("Bazarr Version", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Bazarr+ Version", { exact: true }),
+  ).toBeVisible();
   // The rows below it render from the same answer as the version, so once the
   // version is on the page the rest of the block is too.
   // The version shares its cell with the What's new link.

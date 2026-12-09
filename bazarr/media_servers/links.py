@@ -178,17 +178,20 @@ def candidates(row, media_type, native):
     """
     if media_type == 'sports' and row.video_path is None:
         return []
+    source_instance_id = getattr(row, 'source_instance_id', None)
+    source_external_id = getattr(row, 'source_external_id', None)
     targets = []
     for snapshot, display_name in destinations(native):
         if media_type == 'sports' and not PINS_RECORDINGS[snapshot.kind]:
             continue
+        direct = bool(source_instance_id and source_external_id and snapshot.id == source_instance_id)
         mapped = None
         if snapshot.kind in LIBRARY_KEYS:
-            if not snapshot.libraries(media_type):
+            if not direct and not snapshot.libraries(media_type):
                 continue
         else:
             mapped = _mapped_path(snapshot, row)
-            if mapped is None:
+            if not direct and mapped is None:
                 continue
         targets.append(Target(snapshot, display_name, mapped))
     return targets
@@ -213,16 +216,22 @@ def destination_rows(native=None):
     return [_shown(snapshot, display_name) for snapshot, display_name in destinations(native or _native())]
 
 
-def candidate_rows(media_type, local_id, native=None):
+def _metadata(media_type, local_id, origin):
+    if origin == 'arr':
+        return media_metadata_for(media_type, local_id)
+    return media_metadata_for(media_type, local_id, origin=origin)
+
+
+def candidate_rows(media_type, local_id, native=None, origin='arr'):
     """The rows a menu draws for one library row, or None when there is no such row."""
-    row = media_metadata_for(media_type, local_id)
+    row = _metadata(media_type, local_id, origin)
     if row is None:
         return None
     return [_shown(target.snapshot, target.display_name)
             for target in candidates(row, media_type, native or _native())]
 
 
-def resolve(instance_id, media_type, local_id, native=None):
+def resolve(instance_id, media_type, local_id, native=None, origin='arr'):
     """One destination's answer for one row, or None when there is no such row.
 
     ``resolved`` carries the URL. ``not_found`` is a server that answered and
@@ -231,7 +240,7 @@ def resolve(instance_id, media_type, local_id, native=None):
     nothing may be sent to yet, and is the one answer never cached, so a
     server that comes back is asked again.
     """
-    row = media_metadata_for(media_type, local_id)
+    row = _metadata(media_type, local_id, origin)
     if row is None:
         return None
     native = native or _native()
@@ -247,7 +256,7 @@ def resolve(instance_id, media_type, local_id, native=None):
     # The file the answer depends on. Jellyfin maps no path, but it finds a
     # recording by its file name, so a replaced recording is asked again.
     path = target.mapped_path or (row.video_path if media_type == 'sports' else None)
-    key = f'{instance_id}:{target.cache_scope}:{target.snapshot.revision}:{media_type}:{local_id}:{path}'
+    key = f'{instance_id}:{target.cache_scope}:{target.snapshot.revision}:{origin}:{media_type}:{local_id}:{path}'
     answer = links_region.get_or_create(
         key, lambda: _answer(target, media_type, row, native, destination, lane),
         should_cache_fn=lambda answer: answer['state'] != 'unreachable')
@@ -316,7 +325,8 @@ def _answer(target, media_type, row, native, destination, lane):
         # it. The guard holds the lookup to that row, so a path mapped from
         # the one the menu read would be asked of the server as it is now.
         mapped = _mapped_path(current, row)
-        if mapped is None:
+        direct = bool(getattr(row, 'source_instance_id', None) == current.id and getattr(row, 'source_external_id', None))
+        if mapped is None and not direct:
             # The row as read no longer holds this file.
             return None
         return _lookup(replace(target, snapshot=current, mapped_path=mapped), media_type, row, guard)
@@ -405,17 +415,22 @@ def _lookup(target, media_type, row, ensure_current):
     refresh's do stay as well.
     """
     snapshot = target.snapshot
+    direct_id = (getattr(row, 'source_external_id', None)
+                 if getattr(row, 'source_instance_id', None) == snapshot.id else None)
     if snapshot.kind == 'emby':
         from emby.client import EmbyClient
         with EmbyClient(snapshot.url, snapshot.apikey, snapshot.verify_ssl, guard=ensure_current) as client:
             client.http.timeout = HTTP_TIMEOUT
-            item_id = client.locate(media_type, row.metadata, target.mapped_path, ensure_current=ensure_current)
+            item_id = direct_id or client.locate(media_type, row.metadata, target.mapped_path,
+                                                 ensure_current=ensure_current)
             if item_id is None:
                 return None
             ensure_current()
             server_id = _emby_server_id(snapshot, client, ensure_current, target.cache_scope)
             return emby_url(_browser_base(snapshot), item_id, server_id)
     if snapshot.kind == 'jellyfin':
+        if direct_id:
+            return jellyfin_url(_browser_base(snapshot), direct_id)
         from jellyfin.refresh import JellyfinRefreshClient
         with JellyfinRefreshClient(snapshot, guard=ensure_current) as client:
             client.client.timeout = HTTP_TIMEOUT

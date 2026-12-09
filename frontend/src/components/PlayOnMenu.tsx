@@ -21,6 +21,7 @@ import {
 } from "@/apis/hooks/mediaServerLinks";
 import type {
   LinkMediaType,
+  LinkOrigin,
   MediaServerLinkAnswer,
   MediaServerLinkTarget,
 } from "@/apis/raw/mediaServerLinks";
@@ -32,6 +33,7 @@ export const NO_CANDIDATE = "No media server covers this file's path";
 
 type Props = {
   mediaType: LinkMediaType;
+  origin?: LinkOrigin;
   id: number;
   /** What the control opens, the way a person reads it: a title, or S02E05. */
   itemLabel: string;
@@ -135,6 +137,7 @@ const PlayOnRow: FunctionComponent<{
 
 const PlayOnMenu: FunctionComponent<Props> = ({
   mediaType,
+  origin,
   id,
   itemLabel,
   variant,
@@ -146,10 +149,16 @@ const PlayOnMenu: FunctionComponent<Props> = ({
   // Whether the menu is open, kept as state as well so the trigger redraws:
   // an open menu hides the trigger's tooltip.
   const [menuOpen, setMenuOpen] = useState(false);
-  const candidates = useMediaServerLinkCandidates(mediaType, id, warm);
+  const candidates = useMediaServerLinkCandidates(mediaType, id, warm, origin);
   const targets = candidates.data ?? [];
   // A control that stops looking lets go of the lookups it still runs.
-  const answers = useMediaServerLinkAnswers(targets, mediaType, id, looking);
+  const answers = useMediaServerLinkAnswers(
+    targets,
+    mediaType,
+    id,
+    looking,
+    origin,
+  );
 
   // Opening the menu, a resting pointer, or focus on the single link asks
   // again wherever the last answer is stale: at once for a server that did

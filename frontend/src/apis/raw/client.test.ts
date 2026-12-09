@@ -572,3 +572,37 @@ describe("sign-in announcements around logout", () => {
     expect(sessionChanges).toEqual([true, false, true]);
   });
 });
+
+describe("canceled requests", () => {
+  afterEach(() => showNotification.mockClear());
+
+  it("rejects without rewriting the error message or toasting", async () => {
+    server.use(
+      http.get(
+        "/api/abort-probe",
+        () =>
+          new Promise(() => {
+            // Never resolves so the AbortController cancels it cleanly.
+          }),
+      ),
+    );
+    const controller = new AbortController();
+    const request = client.axios.get("abort-probe", {
+      signal: controller.signal,
+    });
+    controller.abort();
+
+    let caught: unknown;
+    try {
+      await request;
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeTruthy();
+    expect((caught as Error).message).not.toBe(
+      "You have disconnected from the server",
+    );
+    expect(showNotification).not.toHaveBeenCalled();
+  });
+});

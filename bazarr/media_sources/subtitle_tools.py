@@ -45,11 +45,12 @@ def _video_in_roots(source, target=None):
 
 def _native_managed(source, item, target=None):
     # An Arr sync can claim this path before the queued shadow refresh runs.
-    if item.arr_shadow:
+    # Size+mtime matches on distinct devices are duplicate copies, not shared files, so subtitle tools remain enabled.
+    if item.arr_shadow and item.shadow_rung != identity.RUNG_ATTRIBUTES:
         return True
     owners = identity.ArrOwners.load(target)
     return (owners.path_stage(source.path) is not None
-            or owners.stat_stage(source.path, identity.stat_file(source.path)) is not None)
+            or owners.stat_stage(source.path, identity.stat_file(source.path), attributes=False) is not None)
 
 
 def tool_item(item_id, arr_instance_id=None):

@@ -115,6 +115,21 @@ describe("standard job outcome notification", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps quiet on completion while the onboarding wizard is open", () => {
+    rawRender(<AllProviders>{null}</AllProviders>);
+    document.documentElement.setAttribute("data-bz-setup", "");
+    try {
+      act(() => {
+        notifyJobOutcome(
+          job({ origin: "user", progress_message: "Recalculating missing" }),
+        );
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      document.documentElement.removeAttribute("data-bz-setup");
+    }
+  });
+
   it("offers a completed job's action through the handler registered for its kind", async () => {
     const handler = vi.fn();
     const unregister = registerJobAction("example.view", handler);

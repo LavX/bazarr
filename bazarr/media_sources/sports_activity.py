@@ -1,5 +1,8 @@
 """Page Wanted, History and Excluded records across the two sports origins."""
 
+import os
+import re
+
 import sqlalchemy as sa
 
 from app.config import settings
@@ -17,6 +20,25 @@ from .wanted import wanted_list_items
 
 _KIND = 'sports_event'
 _METADATA = ('source_id', 'source_item_id', 'source_group_id', 'source_name', 'source_kind')
+_SPORT_RULES = (
+    (re.compile(r'\b(?:formula\s*1|f1|motogp|nascar|indycar|wrc|dtm)\b', re.IGNORECASE), 'Motorsport'),
+    (re.compile(r'\b(?:nhl|khl|iihf)\b', re.IGNORECASE), 'Ice Hockey'),
+    (re.compile(r'\b(?:nba|wnba|euroleague|fiba)\b', re.IGNORECASE), 'Basketball'),
+    (re.compile(r'\b(?:nfl|ncaa\s+football)\b', re.IGNORECASE), 'American Football'),
+    (re.compile(r'\b(?:ufc|bellator|pfl|cage\s+warriors)\b', re.IGNORECASE), 'MMA'),
+    (re.compile(r'\bmlb\b', re.IGNORECASE), 'Baseball'),
+    (re.compile(r'\b(?:premier\s+league|uefa|fifa|mls|bundesliga|la\s+liga|serie\s+a)\b', re.IGNORECASE), 'Football'),
+    (re.compile(r'\b(?:atp|wta|wimbledon|roland\s+garros|us\s+open)\b', re.IGNORECASE), 'Tennis'),
+)
+
+
+def _infer_sport(title):
+    if not title:
+        return None
+    for pattern, sport in _SPORT_RULES:
+        if pattern.search(title):
+            return sport
+    return None
 
 
 def _project(query, columns):
@@ -77,8 +99,9 @@ def list_leagues(session, args, scope, *, arr_instance_id, start, length):
             audio_names.setdefault(group_id, set()).update(
                 name for name in library.parse_stored_list(raw) if isinstance(name, str) and name)
         source_data = {row.id: {
-            'id': row.id, 'title': row.title, 'poster': row.poster, 'source_name': row.source_name,
-            'source_kind': row.source_kind, 'path': row.group_key if row.source_kind == 'folder' else None,
+            'id': row.id, 'title': row.title, 'poster': row.poster, 'sport': _infer_sport(row.title),
+            'source_name': row.source_name, 'source_kind': row.source_kind,
+            'path': row.group_key if os.path.isabs(row.group_key or '') else None,
             'monitored': bool(row.monitored), 'profileId': row.profile_id, 'tags': [],
             'audio_language': sorted(audio_names.get(row.id, ())),
             'eventCount': row.files or 0, 'eventFileCount': row.files or 0, 'missingLanguageCount': row.missing or 0,

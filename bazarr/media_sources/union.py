@@ -95,4 +95,7 @@ def union_page(session, arr, source, *, sort, start, length, offset_unbounded=Fa
         page = page.offset(start)
     if length > 0:
         page = page.limit(length)
-    return session.execute(page).all(), session.scalar(sa.select(sa.func.count()).select_from(rows))
+    fetched = session.execute(page).all()
+    if length <= 0 and not offset_unbounded and start == 0:
+        return fetched, len(fetched)
+    return fetched, session.scalar(sa.select(sa.func.count()).select_from(rows))

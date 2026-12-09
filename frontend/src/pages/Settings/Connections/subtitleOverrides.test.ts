@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isOverridden,
   OVERRIDE_FIELDS,
+  overrideFieldsForKind,
   setOverride,
 } from "./subtitleOverrides";
 
@@ -54,5 +55,28 @@ describe("OVERRIDE_FIELDS", () => {
     expect(general.map((f) => f.key)).toContain("subzero_mods");
     expect(subsync.map((f) => f.key)).toContain("use_subsync");
     expect(subsync.map((f) => f.key)).toContain("max_offset_seconds");
+  });
+
+  it("filters upgrade override thresholds by Arr kind", () => {
+    const radarrKeys = overrideFieldsForKind("radarr").map((f) => f.key);
+    const sonarrKeys = overrideFieldsForKind("sonarr").map((f) => f.key);
+    const sportarrKeys = overrideFieldsForKind("sportarr").map((f) => f.key);
+    expect(radarrKeys).toContain("use_postprocessing_threshold_movie");
+    expect(radarrKeys).toContain("postprocessing_threshold_movie");
+    expect(radarrKeys).toContain("use_subsync_movie_threshold");
+    expect(radarrKeys).toContain("subsync_movie_threshold");
+    expect(radarrKeys).not.toContain("use_postprocessing_threshold");
+    expect(radarrKeys).not.toContain("postprocessing_threshold");
+    expect(radarrKeys).not.toContain("use_subsync_threshold");
+    expect(radarrKeys).not.toContain("subsync_threshold");
+    expect(sonarrKeys).toContain("use_postprocessing_threshold");
+    expect(sonarrKeys).toContain("postprocessing_threshold");
+    expect(sonarrKeys).toContain("use_subsync_threshold");
+    expect(sonarrKeys).toContain("subsync_threshold");
+    expect(sonarrKeys).not.toContain("use_postprocessing_threshold_movie");
+    expect(sonarrKeys).not.toContain("postprocessing_threshold_movie");
+    expect(sonarrKeys).not.toContain("use_subsync_movie_threshold");
+    expect(sonarrKeys).not.toContain("subsync_movie_threshold");
+    expect(sportarrKeys).toEqual(radarrKeys);
   });
 });

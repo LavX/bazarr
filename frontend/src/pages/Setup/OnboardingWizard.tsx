@@ -29,6 +29,7 @@ import { useMediaServerDisconnectPending } from "./steps/mediaServer/operations"
 import { PHASE_LABELS, type StepOutcome, WIZARD_PHASES } from "./steps/types";
 import { clearPersistedConnectionTests } from "./connectionTests";
 import { settleSetupComplete } from "./setupCompleteCache";
+import { StepSkipContext } from "./StepLayout";
 import { buildSteps } from "./steps";
 import {
   OnboardingIntentProvider,
@@ -351,7 +352,7 @@ const OnboardingWizardBody: FunctionComponent = () => {
     : [];
   const showCount = intent !== null || current.phase === "start";
   const counter =
-    inSegment.length > 0
+    inSegment.length > 1
       ? `${current.segment} ${inSegment.findIndex((s) => s.key === current.key) + 1} of ${inSegment.length}`
       : `${inPhase.findIndex((s) => s.key === current.key) + 1} of ${inPhase.length}`;
   const progressText = `${PHASE_LABELS[current.phase]}${showCount ? `, ${counter}` : ""}`;
@@ -620,53 +621,68 @@ const OnboardingWizardBody: FunctionComponent = () => {
             {announcement}
           </VisuallyHidden>
 
-          <Paper ref={cardRef} className={styles.card}>
-            {/* Keyed by the step, so moving to another step starts its component
-              clean while a rebuild of the list around the current one does
-              not: the media server steps all share one component type now, and
-              without a key React would carry one server's form state into the
-              next server's screen. */}
-            <StepComponent
-              key={current.key}
-              onNext={movesFor(current.key, visit.current.id).next}
-              onWritten={() => {
-                if (!left.current) {
-                  markWritten(current.phase);
-                }
-              }}
-              // No Back while the step is finishing work either. Back moves the
-              // cursor itself, which unmounts the step before any history guard
-              // can see it, and an install that loses its screen still restarts
-              // Bazarr+ at a reader who is no longer there.
-              onBack={
-                index > 0 && !stepBusy
-                  ? movesFor(current.key, visit.current.id).back
-                  : undefined
-              }
-              draftId={current.draftId}
-              stepKey={current.key}
-            />
-          </Paper>
+          {(() => {
+            const skipButton =
+              current.optional && !stepBusy ? (
+                <Button
+                  variant="subtle"
+                  color="gray"
+                  onClick={() => {
+                    markSkipped(current.key);
+                    next();
+                  }}
+                >
+                  {current.skipLabel ?? "Do this later"}
+                </Button>
+              ) : null;
+            const inlineStickySkip = current.key === "providers";
+            return (
+              <>
+                <Paper ref={cardRef} className={styles.card}>
+                  {/* Keyed by the step, so moving to another step starts its
+                    component clean while a rebuild of the list around the
+                    current one does not: the media server steps all share one
+                    component type now, and without a key React would carry one
+                    server's form state into the next server's screen. */}
+                  <StepSkipContext.Provider
+                    value={inlineStickySkip ? skipButton : null}
+                  >
+                    <StepComponent
+                      key={current.key}
+                      onNext={movesFor(current.key, visit.current.id).next}
+                      onWritten={() => {
+                        if (!left.current) {
+                          markWritten(current.phase);
+                        }
+                      }}
+                      // No Back while the step is finishing work either. Back moves the
+                      // cursor itself, which unmounts the step before any history guard
+                      // can see it, and an install that loses its screen still restarts
+                      // Bazarr+ at a reader who is no longer there.
+                      onBack={
+                        index > 0 && !stepBusy
+                          ? movesFor(current.key, visit.current.id).back
+                          : undefined
+                      }
+                      draftId={current.draftId}
+                      stepKey={current.key}
+                    />
+                  </StepSkipContext.Provider>
+                </Paper>
 
-          {current.optional && !stepBusy ? (
-            <div className={styles.stepSkip}>
-              <Button
-                variant="subtle"
-                color="gray"
-                onClick={() => {
-                  markSkipped(current.key);
-                  next();
-                }}
-              >
-                {current.skipLabel ?? "Do this later"}
-              </Button>
-            </div>
-          ) : (
-            !current.optional &&
-            current.requiredReason && (
-              <Text className={styles.stepNote}>{current.requiredReason}</Text>
-            )
-          )}
+                {skipButton && !inlineStickySkip ? (
+                  <div className={styles.stepSkip}>{skipButton}</div>
+                ) : (
+                  !current.optional &&
+                  current.requiredReason && (
+                    <Text className={styles.stepNote}>
+                      {current.requiredReason}
+                    </Text>
+                  )
+                )}
+              </>
+            );
+          })()}
         </main>
       </div>
     </Box>

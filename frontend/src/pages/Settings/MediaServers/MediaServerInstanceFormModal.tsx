@@ -96,10 +96,10 @@ export default function MediaServerInstanceFormModal({
           : keyMode === "replace" && value.trim())
           ? `An enabled instance needs ${credential === "Plex token" ? "a Plex token" : "an API key"}`
           : null,
-      // Only a kind that resolves by path needs one. Jellyfin and Plex resolve
-      // the item themselves and have never had mappings to configure.
+      // Silo requires a mapping per watched folder; Emby allows saving without
+      // refresh mappings so it can still be registered and used as a library source.
       mappings: (value, values) =>
-        mapped && values.enabled && value.length === 0
+        kind === "silo" && values.enabled && value.length === 0
           ? "An enabled instance needs at least one path mapping"
           : null,
     },
@@ -315,8 +315,8 @@ export default function MediaServerInstanceFormModal({
             </Alert>
           )}
           <Text size="sm" c="dimmed">
-            Test{kind === "emby" ? " uses" : " and Load libraries use"} the
-            current fields, including unsaved changes.
+            Test and Load libraries use the current fields, including unsaved
+            changes.
           </Text>
           <Divider label="What this instance refreshes" />
           <Switch
@@ -360,7 +360,7 @@ export default function MediaServerInstanceFormModal({
             </>
           )}
           {mapped && <Divider label="Path mappings" />}
-          {kind === "silo" && (
+          {(kind === "silo" || kind === "emby") && (
             <>
               <Group>
                 <Button
@@ -374,24 +374,39 @@ export default function MediaServerInstanceFormModal({
                 </Button>
               </Group>
               {libraries.isPending && (
-                <Text size="sm">Loading Silo libraries...</Text>
+                <Text size="sm">Loading {name} libraries...</Text>
               )}
               {libraries.isError && (
                 <Alert color="red">
-                  Could not load Silo libraries. Check the connection and
+                  Could not load {name} libraries. Check the connection and
                   library access. Saved mappings are preserved.
                 </Alert>
               )}
               {libraries.isSuccess && libraries.data.length === 0 && (
                 <Alert color="gray">
                   No supported libraries found. Enable a movie or series library
-                  in Silo and check the API key's access.
+                  in {name} and check the API key's access.
                 </Alert>
               )}
+              {kind === "emby" &&
+                libraries.isSuccess &&
+                libraries.data.length > 0 && (
+                  <Alert color="gray">
+                    Loaded libraries:{" "}
+                    {libraries.data
+                      .map((lib) =>
+                        lib.paths.length > 0
+                          ? `${lib.name} (${lib.paths.join(", ")})`
+                          : lib.name,
+                      )
+                      .join(", ")}
+                  </Alert>
+                )}
               {libraries.isIdle && (
                 <Text size="sm" c="dimmed">
-                  Load libraries to add mappings or choose an available Silo
-                  library.
+                  {kind === "emby"
+                    ? "Load libraries to inspect available Emby folders for optional refresh mappings, or configure library sources after saving."
+                    : "Load libraries to add mappings or choose an available Silo library."}
                 </Text>
               )}
             </>

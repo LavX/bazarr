@@ -5,6 +5,7 @@ import client from "./client";
 import { MEDIA_SERVER_KINDS, MediaServerKind } from "./mediaServers";
 
 export type LinkMediaType = "movie" | "series" | "episode" | "sports";
+export type LinkOrigin = "arr" | "source";
 
 /** A destination a link can open, and the name its row shows. */
 export type MediaServerLinkTarget = {
@@ -55,9 +56,13 @@ class MediaServerLinksApi extends BaseApi {
     return safeTargets(await this.get("/destinations"));
   }
 
-  async candidates(mediaType: LinkMediaType, id: number) {
+  async candidates(mediaType: LinkMediaType, id: number, origin?: LinkOrigin) {
     return safeTargets(
-      await this.get("/candidates", { media_type: mediaType, id }),
+      await this.get("/candidates", {
+        media_type: mediaType,
+        id,
+        ...(origin ? { origin } : {}),
+      }),
     );
   }
 
@@ -69,11 +74,17 @@ class MediaServerLinksApi extends BaseApi {
     mediaType: LinkMediaType,
     id: number,
     signal?: AbortSignal,
+    origin?: LinkOrigin,
   ): Promise<MediaServerLinkAnswer> {
     const { data } = await client.axios.get<MediaServerLinkAnswer>(
       `${this.prefix}/resolve`,
       {
-        params: { instance_id: instanceId, media_type: mediaType, id },
+        params: {
+          instance_id: instanceId,
+          media_type: mediaType,
+          id,
+          ...(origin ? { origin } : {}),
+        },
         signal,
       },
     );

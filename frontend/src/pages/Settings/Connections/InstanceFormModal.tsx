@@ -682,7 +682,7 @@ const InstanceFormModal: FunctionComponent<Props> = ({
                 ? "Newly synced leagues use this profile. Existing leagues keep their profiles."
                 : `Assigned to ${meta.media} this instance adds from now on. A matching ` +
                   `${meta.label} tag still wins over this, and this wins over the global ` +
-                  `default set in Settings, Languages. ${meta.media} already in the ` +
+                  `default set in Settings, Languages. ${meta.listLabel} already in the ` +
                   `database keep the profile they have.`
             }
             data={profileOptions}
@@ -729,6 +729,7 @@ const InstanceFormModal: FunctionComponent<Props> = ({
           <Divider label="Subtitle settings (optional)" labelPosition="left" />
 
           <SubtitleSettingsOverrides
+            kind={form.values.kind}
             value={form.values.subtitleSettings}
             onChange={(next) => form.setFieldValue("subtitleSettings", next)}
           />

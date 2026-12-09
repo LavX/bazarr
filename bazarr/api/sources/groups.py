@@ -1,5 +1,7 @@
 # coding=utf-8
 
+import os
+
 from flask import request
 from flask_restx import Namespace, Resource
 import sqlalchemy as sa
@@ -15,11 +17,28 @@ from ..utils import authenticate
 api_ns_sources_groups = Namespace("sources_groups", description="Groups of media source items")
 
 
+def _group_path(row):
+    if row.group_key and os.path.isabs(row.group_key):
+        return row.group_key
+    if (row.group_key or '').startswith('server:'):
+        paths = [
+            p for p in handle().execute(
+                sa.select(repository.Items.c.path).where(repository.group_item_scope(row.id))
+            ).scalars().all()
+            if isinstance(p, str) and os.path.isabs(p)
+        ]
+        if paths:
+            parents = [os.path.dirname(p) for p in paths]
+            common = parents[0] if len(parents) == 1 else os.path.commonpath(parents)
+            if os.path.isabs(common) and os.path.dirname(common) != common:
+                return common
+    return None
+
+
 def group_to_dict(row):
     library = repository.get_library(row.library_id)
     if library is not None and library.source_id != row.source_id:
         library = None
-    source = repository.get_source(row.source_id)
     return {
         'id': row.id, 'source_id': row.source_id, 'library_id': row.library_id, 'kind': row.kind,
         'title': row.title, 'parsed_title': row.parsed_title, 'year': row.year, 'poster': row.poster,
@@ -29,7 +48,7 @@ def group_to_dict(row):
         'identify_pending': bool(row.identify_pending),
         'profile_id': row.profile_id, 'monitored': bool(row.monitored), 'resolution_note': row.resolution_note,
         'effective_profile_id': effective_profile_id(row, library=library),
-        'path': row.group_key if source is not None and source.kind == 'folder' else None,
+        'path': _group_path(row),
     }
 
 

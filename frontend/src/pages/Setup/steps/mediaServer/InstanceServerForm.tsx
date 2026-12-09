@@ -419,7 +419,7 @@ const InstanceServerForm: FC<Props> = ({
     <StepLayout
       title={draft.name.trim() || name}
       titleOrder={3}
-      description={`Connect ${name} so Bazarr can refresh it after it downloads subtitles.`}
+      description={`Connect ${name} so Bazarr+ can refresh it after it downloads subtitles.`}
       aside={status}
       actions={
         <StepActions

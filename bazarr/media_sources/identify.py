@@ -173,6 +173,21 @@ def candidate_identity(candidate, kind, *, user=False):
             'poster': candidate.get('poster_url')}
 
 
+def poster_for_tmdb(kind, tmdb_id):
+    """Best-effort TMDB poster URL lookup when a media-server hint supplied tmdb_id without poster."""
+    if not tmdb_id:
+        return None
+    lookup = metadata.movie_details if kind == 'movie' else metadata.show_details
+    try:
+        details = lookup(str(tmdb_id))['data']
+    except Exception:
+        return None
+    item = details.get('item') if isinstance(details, dict) else None
+    if _answered(details) and isinstance(item, dict):
+        return item.get('poster_url')
+    return None
+
+
 def confirm_title(title, year, kind):
     """Return the changes after checking the parsed title. An outage leaves the parse intact."""
     normalized = _normalized(title)

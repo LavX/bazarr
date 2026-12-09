@@ -33,7 +33,7 @@ def toolbox(world, isolated_jobs, monkeypatch):
     from app.config import settings
     from media_sources import analysis
     from subtitles import sync
-    from subtitles.tools import mods, subsyncer
+    from subtitles.tools import embedded_extract, embedded_ocr, mods, subsyncer
     from subtitles.tools.translate.services import google_translator
 
     monkeypatch.setitem(settings.auth, 'apikey', HEADERS['X-API-KEY'])
@@ -49,7 +49,7 @@ def toolbox(world, isolated_jobs, monkeypatch):
     monkeypatch.setattr(settings.translator, 'translator_type', 'google_translate')
     monkeypatch.setattr(settings.translator, 'translator_info', False)
     monkeypatch.setattr(subtitles, 'translation_available', lambda **kwargs: SimpleNamespace(available=True))
-    for module in (sync, mods, subsyncer, google_translator, content):
+    for module in (sync, mods, subsyncer, google_translator, content, subtitles, embedded_extract, embedded_ocr):
         if hasattr(module, 'jobs_queue'):
             monkeypatch.setattr(module, 'jobs_queue', isolated_jobs)
     transport = Mock()
@@ -1079,3 +1079,113 @@ def test_source_translation_revalidates_input_before_worker_send(toolbox, monkey
     assert not (folder / target_name).exists()
     assert not (moved / target_name).exists()
     assert toolbox.db.execute(sa.select(repository.History)).all() == []
+
+
+def test_distinct_device_attribute_match_allows_source_tools_while_inode_or_path_blocks(toolbox, monkeypatch):
+    from app.config import settings
+    from media_sources import identity, repository
+
+    monkeypatch.setattr(settings.general, 'use_radarr', True)
+    context = pipeline._movie(toolbox.world)
+    path, _ = _sidecars(toolbox, context)
+    other_path = str(Path(context.path).parent / 'remote-mount' / Path(context.path).name)
+    toolbox.db.execute(pipeline._legacy_owner_insert(toolbox.world, 'radarr', other_path))
+
+    source_stat = identity.stat_file(context.path)
+    other_stat = identity.FileStat(f'{source_stat.dev}-remote', '999999', source_stat.size, source_stat.mtime_ns)
+    monkeypatch.setattr(identity, 'stat_file', lambda p: other_stat if p == other_path else identity.FileStat(
+        source_stat.dev, source_stat.ino, source_stat.size, source_stat.mtime_ns))
+
+    owners = identity.ArrOwners.load(toolbox.db)
+    assert owners.stat_stage(context.path, source_stat) is not None
+    assert owners.stat_stage(context.path, source_stat, attributes=False) is None
+
+    # Distinct-device size+mtime match with arr_shadow=0 allows tools/translation.
+    assert _request(toolbox, context, path, 'remove_tags').status_code == 202
+    # Same even if scanner recorded an attribute-only shadow row.
+    repository.update_item(context.item_id, toolbox.db, arr_shadow=1, shadow_rung=identity.RUNG_ATTRIBUTES)
+    assert _request(toolbox, context, path, 'remove_tags').status_code == 202
+    # Real path/inode ownership still rejects with 409.
+    repository.update_item(context.item_id, toolbox.db, arr_shadow=1, shadow_rung=identity.RUNG_INODE)
+    rejected = _request(toolbox, context, path, 'remove_tags')
+    assert rejected.status_code == 409 and 'Arr owner' in rejected.get_data(as_text=True)
+
+
+def test_source_embedded_extract_ocr_and_hide_routes(toolbox, monkeypatch):
+    from media_sources import analysis, indexer, repository
+    from subtitles.tools import embedded_ocr
+    from subtitles.tools.ocr import tesseract
+    from subtitles.tools.translate import batch as translate_batch
+
+    context = pipeline._movie(toolbox.world)
+    meta = {
+        'ffprobe': {
+            'audio': [],
+            'subtitle': [
+                {'language': 'eng', 'format': 'SubRip', 'forced': False, 'hearing_impaired': False},
+                {'language': 'hun', 'format': 'PGS', 'forced': False, 'hearing_impaired': False},
+            ],
+        },
+        'source_file': analysis.local_content_stamp(context.path),
+    }
+    monkeypatch.setattr(analysis.video_analyzer, 'parse_video_metadata', lambda *args, **kwargs: meta)
+    monkeypatch.setattr(translate_batch, 'with_stream_codecs', lambda _path, tracks: tracks)
+
+    # Index item so embedded rows (en text + hu pgs) appear on the source item.
+    blob = analysis.stamp_index(meta, meta['source_file'])
+    repository.update_item(context.item_id, toolbox.db, ffprobe_cache=blob)
+    assert indexer.index_item(context.item_id) is not None
+
+    # 1. Extract embedded text track -> writes .en.srt and logs history action 8.
+    monkeypatch.setattr(translate_batch, 'extract_embedded_subtitle', lambda *a, **kw: str(
+        Path(context.path).with_suffix('.extracted.tmp.srt')))
+    tmp_srt = Path(context.path).with_suffix('.extracted.tmp.srt')
+    tmp_srt.write_text(SRT)
+    resp = toolbox.client.patch('/api/subtitles', headers=HEADERS, json={
+        'type': 'source', 'id': context.item_id, 'action': 'extract',
+        'language': 'en', 'hi': 'False', 'forced': 'False', 'codec': 'subrip',
+    })
+    _run(toolbox, resp)
+    extracted = Path(context.path).with_suffix('.en.srt')
+    assert extracted.exists() and 'Original cue' in extracted.read_text()
+
+    # 2. OCR embedded PGS track -> writes .hu.srt.
+    monkeypatch.setattr(tesseract, 'ocr_available', lambda: True)
+    monkeypatch.setattr(embedded_ocr, 'ocr_track', lambda track, codec, **kw: (
+        Path(context.path).with_suffix('.hu.srt').write_text('1\n00:00:00,000 --> 00:00:01,000\nSzia\n')
+        and None or (str(Path(context.path).with_suffix('.hu.srt')), SimpleNamespace(cues=1, dropped=0, engine='tesseract'))
+    ))
+    ocr_resp = toolbox.client.patch('/api/subtitles', headers=HEADERS, json={
+        'type': 'source', 'id': context.item_id, 'action': 'ocr',
+        'language': 'hu', 'hi': 'False', 'forced': 'False', 'codec': 'pgs',
+    })
+    _run(toolbox, ocr_resp)
+
+    # 3. Hide and unhide embedded track on source item.
+    hide_resp = toolbox.client.post('/api/subtitles/embedded-hidden', headers=HEADERS, json={
+        'media_type': 'source', 'media_id': context.item_id, 'language': 'hu', 'hi': 'False', 'forced': 'False',
+    })
+    assert hide_resp.status_code == 200, hide_resp.get_data(as_text=True)
+    listed = toolbox.client.get('/api/subtitles/embedded-hidden', headers=HEADERS,
+                                query_string={'media_type': 'source', 'media_id[]': context.item_id})
+    assert listed.status_code == 200 and len(listed.json['data']) == 1
+    item_after_hide = repository.get_item(context.item_id)
+    after_hide_entries = ast.literal_eval(item_after_hide.subtitles or '[]')
+    assert not any(e[0] == 'hu' and e[1] is None for e in after_hide_entries)
+    assert any(e[0] == 'hu' and e[1] == str(Path(context.path).with_suffix('.hu.srt')) for e in after_hide_entries)
+
+    unhide_resp = toolbox.client.delete('/api/subtitles/embedded-hidden', headers=HEADERS, json={
+        'media_type': 'source', 'media_id': context.item_id, 'language': 'hu', 'hi': 'False', 'forced': 'False',
+    })
+    assert unhide_resp.status_code == 204
+    listed_after = toolbox.client.get('/api/subtitles/embedded-hidden', headers=HEADERS,
+                                      query_string={'media_type': 'source', 'media_id[]': context.item_id})
+    assert listed_after.status_code == 200 and listed_after.json['data'] == []
+
+    # 4. Hide again then delete item -> forget_hidden removes the orphan record.
+    assert toolbox.client.post('/api/subtitles/embedded-hidden', headers=HEADERS, json={
+        'media_type': 'source', 'media_id': context.item_id, 'language': 'hu', 'hi': 'False', 'forced': 'False',
+    }).status_code == 200
+    repository.delete_items([context.item_id], toolbox.db)
+    from app.database import TableEmbeddedTrackHidden
+    assert toolbox.db.execute(sa.select(TableEmbeddedTrackHidden)).all() == []

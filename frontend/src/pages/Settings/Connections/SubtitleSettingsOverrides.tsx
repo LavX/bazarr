@@ -14,7 +14,7 @@ import {
 } from "@mantine/core";
 import { faCircleInfo } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import type { ArrSubtitleSettings } from "@/apis/raw/arrInstances";
+import type { ArrKind, ArrSubtitleSettings } from "@/apis/raw/arrInstances";
 import { SUBTITLE_TOOL_ACTIONS } from "@/constants/batch";
 import {
   syncEngineOptions,
@@ -22,9 +22,9 @@ import {
 } from "@/pages/Settings/Subtitles/options";
 import {
   isOverridden,
-  OVERRIDE_FIELDS,
   overrideDefault,
   OverrideField,
+  overrideFieldsForKind,
   OverrideSection,
   setOverride,
 } from "./subtitleOverrides";
@@ -179,15 +179,18 @@ const OverrideRow: FunctionComponent<RowProps> = ({
 };
 
 interface Props {
+  kind?: ArrKind;
   value: ArrSubtitleSettings;
   onChange: (next: ArrSubtitleSettings) => void;
 }
 
 const SubtitleSettingsOverrides: FunctionComponent<Props> = ({
+  kind,
   value,
   onChange,
 }) => {
   const sections: OverrideSection[] = ["general", "subsync"];
+  const fields = overrideFieldsForKind(kind);
   return (
     <Stack gap="sm">
       <Alert
@@ -201,16 +204,16 @@ const SubtitleSettingsOverrides: FunctionComponent<Props> = ({
       {sections.map((section) => (
         <Stack key={section} gap="xs">
           <Divider label={SECTION_LABELS[section]} labelPosition="left" />
-          {OVERRIDE_FIELDS.filter((field) => field.section === section).map(
-            (field) => (
+          {fields
+            .filter((field) => field.section === section)
+            .map((field) => (
               <OverrideRow
                 key={field.key}
                 field={field}
                 blob={value}
                 onChange={onChange}
               />
-            ),
-          )}
+            ))}
         </Stack>
       ))}
     </Stack>

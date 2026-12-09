@@ -689,7 +689,7 @@ class TableEmbeddedTrackHidden(Base):
     __table_args__ = (
         Index('ux_embedded_track_hidden_item',
               'media_type', 'media_id', 'arr_instance_id', 'language', unique=True),
-        CheckConstraint("media_type IN ('movie', 'episode', 'sports')",
+        CheckConstraint("media_type IN ('movie', 'episode', 'sports', 'source')",
                         name='ck_embedded_track_hidden_media_type'),
     )
 

@@ -151,7 +151,7 @@ export interface UpgradableResponse {
   sportsKeys?: UpgradableSportsKey[];
 }
 
-export type HiddenTrackMediaType = "movie" | "episode" | "sports";
+export type HiddenTrackMediaType = "movie" | "episode" | "sports" | "source";
 
 export interface EmbeddedHiddenTrack {
   media_type: HiddenTrackMediaType;
@@ -351,7 +351,10 @@ class SubtitlesApi extends BaseApi {
   async extractEmbedded(
     form: FormType.ModifySubtitle,
   ): Promise<EmbeddedExtractResult> {
-    const response = await this.patch<EmbeddedExtractResult>("", form, {
+    const payload = { ...form };
+    delete payload.validateSource;
+    delete payload.sourceLanguage;
+    const response = await this.patch<EmbeddedExtractResult>("", payload, {
       action: "extract",
     });
     return response.data;
@@ -361,7 +364,10 @@ class SubtitlesApi extends BaseApi {
   async ocrEmbedded(
     form: FormType.ModifySubtitle,
   ): Promise<EmbeddedExtractResult> {
-    const response = await this.patch<EmbeddedExtractResult>("", form, {
+    const payload = { ...form };
+    delete payload.validateSource;
+    delete payload.sourceLanguage;
+    const response = await this.patch<EmbeddedExtractResult>("", payload, {
       action: "ocr",
     });
     return response.data;
