@@ -1,10 +1,9 @@
 import { ReactElement, useCallback, useRef, useState } from "react";
 import { showNotification } from "@mantine/notifications";
 import { isAxiosError } from "axios";
-import { usePluginApplyUpdate, usePluginInstall } from "@/apis/hooks/plugins";
+import { usePluginApplyUpdate } from "@/apis/hooks/plugins";
 import api from "@/apis/raw";
 import { withInlineErrors } from "@/apis/raw/inlineWrites";
-import { SUBTITLE_PROVIDER_KIND } from "@/apis/raw/plugins";
 import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
 import { notification } from "@/modules/notification";
 import { PluginCostCaps } from "./InstallSummary";
@@ -22,8 +21,10 @@ export interface PluginConsentFlow {
   begin: (target: PluginConsentTarget) => Promise<void>;
   /** The dialog. Render it once, anywhere under the providers. */
   dialog: ReactElement;
-  /** The plugin whose install or update is going ahead without the dialog, if one is. */
+  /** The plugin whose install, update, or consent dialog is active. */
   updating: string | null;
+  /** The plugin id that currently owns the flow (dialog open or request in flight). */
+  activePluginId: string | null;
   /**
    * Whether the flow is in the middle of something a page must not be left during: a request going
    * ahead, or the dialog open, from the first press until it is confirmed, cancelled or refused and
@@ -53,7 +54,6 @@ export function usePluginConsentFlow({
   const running = useRef(false);
   const runGated = useGatedAction();
   const applyUpdate = usePluginApplyUpdate({ inlineErrors: true });
-  const install = usePluginInstall({ inlineErrors: true });
 
   /** One request behind the password gate, asked again once if the server wanted a fresh confirmation. */
   const gated = useCallback(
@@ -79,42 +79,7 @@ export function usePluginConsentFlow({
       setUpdating(next.pluginId);
       const label = next.name ?? next.pluginId;
       try {
-        if (next.action === "rollback") {
-          setTarget(next);
-          return;
-        }
-        if (next.action === "install") {
-          if (next.kind === SUBTITLE_PROVIDER_KIND) {
-            const summary = await withInlineErrors(() =>
-              api.plugins.installConsent(
-                next.source,
-                next.pluginId,
-                next.version,
-              ),
-            ).catch(() => null);
-            if (
-              summary &&
-              !summary.needs_consent &&
-              summary.members.every(
-                (member) => member.kind === SUBTITLE_PROVIDER_KIND,
-              )
-            ) {
-              const confirmed = await gated(
-                () =>
-                  install.mutateAsync({
-                    source: next.source,
-                    id: next.pluginId,
-                    version: next.version,
-                    consent: summary.digest,
-                  }),
-                `${wordingOf(next)} ${label}`,
-              );
-              if (confirmed) {
-                onDone?.(next);
-              }
-              return;
-            }
-          }
+        if (next.action === "rollback" || next.action === "install") {
           setTarget(next);
           return;
         }
@@ -162,7 +127,7 @@ export function usePluginConsentFlow({
         setUpdating(null);
       }
     },
-    [applyUpdate, gated, install, onDone, onUpdateWithoutPreview],
+    [applyUpdate, gated, onDone, onUpdateWithoutPreview],
   );
 
   const dialog = (
@@ -178,6 +143,7 @@ export function usePluginConsentFlow({
     begin,
     dialog,
     updating,
+    activePluginId: updating ?? target?.pluginId ?? null,
     busy: updating !== null || target !== null,
   };
 }

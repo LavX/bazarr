@@ -140,19 +140,34 @@ def queue_catalog_refresh():
     return _enqueue("Refreshing provider catalog", "refresh_catalog", {})
 
 
+def _finish_progress(job_id, message):
+    """Replace the last intermediate step text with a clear completion message."""
+    if job_id is None:
+        return
+    jobs_queue.update_job_progress(job_id=job_id, progress_message=message, allow_cancelled=True)
+
+
 def install_provider(source_id, provider_id, version, name=None, job_id=None, entry_key=None, consent=None,
                      catalog_registration=None):
     label = name or provider_id
     try:
-        return service.install_catalog_entry(source_id, provider_id, version,
-                                             checkpoint=_checkpoint(job_id), entry_key=entry_key,
-                                             consent_digest=consent,
-                                             **({"expected_registration": catalog_registration}
-                                                if catalog_registration is not None else {}))
+        result = service.install_catalog_entry(source_id, provider_id, version,
+                                               checkpoint=_checkpoint(job_id), entry_key=entry_key,
+                                               consent_digest=consent,
+                                               **({"expected_registration": catalog_registration}
+                                                  if catalog_registration is not None else {}))
     except service.ProviderHubStopped as stopped:
         raise JobCancelled(str(stopped)) from stopped
     except Exception as error:
         raise JobFailed(f"Could not install {label}: {reason_of(error)}") from error
+    if isinstance(result, dict) and result.get("needs_restart"):
+        staged_ver = result.get("staged_version") or version
+        _finish_progress(job_id, f"Staged v{staged_ver}; restart Bazarr+ to apply")
+    elif isinstance(result, dict) and result.get("active_version"):
+        _finish_progress(job_id, f"Installed and activated v{result['active_version']}")
+    else:
+        _finish_progress(job_id, "Installed")
+    return result
 
 
 def install_local_provider(package_path, filename=None, job_id=None):
@@ -170,6 +185,14 @@ def install_local_provider(package_path, filename=None, job_id=None):
         name = installation.get("name") or installation.get("provider_id")
     if name:
         jobs_queue.update_job_name(job_id=job_id, new_job_name=f"Installing provider {name}")
+    if isinstance(installation, dict) and installation.get("needs_restart"):
+        staged_ver = installation.get("staged_version")
+        suffix = f" v{staged_ver}" if staged_ver else ""
+        _finish_progress(job_id, f"Staged{suffix}; restart Bazarr+ to apply")
+    elif isinstance(installation, dict) and installation.get("active_version"):
+        _finish_progress(job_id, f"Installed and activated v{installation['active_version']}")
+    else:
+        _finish_progress(job_id, "Installed")
     return installation
 
 
@@ -183,16 +206,23 @@ def uninstall_provider(provider_id, name=None, keep_data=True, job_id=None):
         raise JobFailed(f"Could not uninstall {label}: {reason_of(error)}") from error
     if not removed:
         raise JobFailed(f"Could not uninstall {label}: it is not installed")
+    current = service.get_provider(provider_id)
+    if isinstance(current, dict) and current.get("needs_restart"):
+        _finish_progress(job_id, "Staged removal; restart Bazarr+ to apply")
+    else:
+        _finish_progress(job_id, "Removed")
 
 
 def repair_provider(provider_id, name=None, job_id=None):
     label = name or provider_id
     try:
-        return service.repair_installation_environment(provider_id, checkpoint=_checkpoint(job_id))
+        result = service.repair_installation_environment(provider_id, checkpoint=_checkpoint(job_id))
     except service.ProviderHubStopped as stopped:
         raise JobCancelled(str(stopped)) from stopped
     except Exception as error:
         raise JobFailed(f"Could not repair {label}: {reason_of(error)}") from error
+    _finish_progress(job_id, f"Repaired {label}")
+    return result
 
 
 def update_provider(provider_id, name=None, job_id=None, consent=None, catalog_binding=None):
@@ -218,6 +248,12 @@ def update_provider(provider_id, name=None, job_id=None, consent=None, catalog_b
         raise JobFailed(f"Could not update {label}: it is not installed")
     if result.get("last_error"):
         raise JobFailed(f"Could not update {label}: {result['last_error']}")
+    if result.get("needs_restart") and result.get("staged_version"):
+        _finish_progress(job_id, f"Staged update v{result['staged_version']}; restart Bazarr+ to apply")
+    elif result.get("active_version"):
+        _finish_progress(job_id, f"Updated to v{result['active_version']}")
+    else:
+        _finish_progress(job_id, "Updated")
     return result
 
 
@@ -245,4 +281,8 @@ def refresh_catalog(job_id=None):
     failed = failed_catalog_sources()
     if failed:
         raise JobFailed(f"Could not refresh the provider catalog from {', '.join(failed)}")
+    if isinstance(result, dict) and "entries" in result:
+        _finish_progress(job_id, f"Refreshed ({result['entries']} entries)")
+    else:
+        _finish_progress(job_id, "Catalog refreshed")
     return result

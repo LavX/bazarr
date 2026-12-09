@@ -1139,3 +1139,22 @@ def test_a_flag_that_is_not_a_boolean_is_refused(world):
     created = _new_connection(world, values={"api_key": "k"}).json["connection"]
     assert world.call("patch", f"connections/{created['id']}", {"enabled": "no"}).status_code == 400
     assert world.call("patch", f"engines/{world.instance.id}", {"enabled": 0}).status_code == 400
+
+
+def test_secret_trims_surrounding_whitespace_and_updates_last4_on_create_and_update(world):
+    first = "sk-or-v1-first-secret-1111"  # pragma: allowlist secret
+    second = "sk-or-v1-second-secret-98ab"  # pragma: allowlist secret
+    created = world.call("post", f"engines/{world.instance.id}/connections", {
+        "backend_type": "openrouter",
+        "values": {"api_key": f"  {first}\n"},
+    })
+    assert created.status_code == 201, created.json
+    conn = created.json["connection"]
+    assert conn["secrets"]["api_key"]["last4"] == "1111"
+
+    updated = world.call("patch", f"connections/{conn['id']}", {
+        "expected_revision": conn["revision"],
+        "values": {"api_key": f"\t{second}  "},
+    })
+    assert updated.status_code == 200, updated.json
+    assert updated.json["connection"]["secrets"]["api_key"]["last4"] == "98ab"

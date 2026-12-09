@@ -334,6 +334,7 @@ const IntegrationsSection: FunctionComponent = () => (
     </Accordion>
     <ProviderView
       addLabel="Add integration"
+      emptyHint={null}
       availableOptions={IntegrationList.filter((item) => item.key !== "omdb")}
       excludedKeys={["omdb"]}
       settingsKey="settings-general-enabled_integrations"

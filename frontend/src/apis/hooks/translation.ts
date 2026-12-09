@@ -13,10 +13,12 @@ import api from "@/apis/raw";
 import { withInlineErrors } from "@/apis/raw/inlineWrites";
 import type {
   HarnessName,
+  TranslationConnection,
   TranslationConnectionBody,
   TranslationLimitsBody,
   TranslationRefusal,
   TranslationSaveBody,
+  TranslationState,
   TranslationStatsTimeFrame,
 } from "@/types/translation";
 
@@ -178,7 +180,36 @@ export function useSaveEngine() {
   });
 }
 
+function patchConnectionInState(
+  state: TranslationState | undefined,
+  connection: TranslationConnection | undefined,
+): TranslationState | undefined {
+  if (!state || !connection) {
+    return state;
+  }
+  return {
+    ...state,
+    instances: state.instances.map((engine) => {
+      if (engine.id !== connection.instance_id) {
+        return engine;
+      }
+      const existing = engine.connections.some(
+        (item) => item.id === connection.id,
+      );
+      return {
+        ...engine,
+        connections: existing
+          ? engine.connections.map((item) =>
+              item.id === connection.id ? connection : item,
+            )
+          : [...engine.connections, connection],
+      };
+    }),
+  };
+}
+
 export function useCreateConnection() {
+  const client = useQueryClient();
   const refresh = useRefresh();
   return useMutation({
     mutationFn: ({
@@ -191,7 +222,12 @@ export function useCreateConnection() {
       withInlineErrors(() =>
         api.translation.createConnection(instanceId, body),
       ),
-    onSuccess: refresh,
+    onSuccess: (data) => {
+      client.setQueryData<TranslationState>(stateKey, (current) =>
+        patchConnectionInState(current, data?.connection),
+      );
+      return refresh();
+    },
   });
 }
 
@@ -283,6 +319,7 @@ export function useStartEngine() {
 }
 
 export function useUpdateConnection() {
+  const client = useQueryClient();
   const refresh = useRefresh();
   const onStale = useRefreshOnStale();
   return useMutation({
@@ -293,7 +330,12 @@ export function useUpdateConnection() {
       id: number;
       body: TranslationConnectionBody;
     }) => withInlineErrors(() => api.translation.updateConnection(id, body)),
-    onSuccess: refresh,
+    onSuccess: (data) => {
+      client.setQueryData<TranslationState>(stateKey, (current) =>
+        patchConnectionInState(current, data?.connection),
+      );
+      return refresh();
+    },
     onError: onStale,
   });
 }

@@ -677,3 +677,76 @@ def test_notice_action_requires_auth_and_current_generation(drain_db, sidecar, m
     assert not holds.paused(1, "ai_translator")
     monkeypatch.setattr(settings.translator, "runtime_v2", False)
     assert client.post(endpoint, data={"notice": notice}, headers=headers).status_code == 404
+
+
+def test_clean_install_does_not_arm_legacy_sidecar_pause(tmp_path, monkeypatch):
+    from app import config, database, startup
+    from provider_hub import startup as hub_startup
+    from subtitles.tools.translate import runtime
+    from subtitles.tools.translate.runtime import legacy_drain, legacy_migration
+    from subtitles.tools.translate.runtime import startup as seed_startup
+    from subtitles.tools.translate.runtime import worker_binding
+
+    engine, cleanup = make_engine("sqlite", tmp_path)
+    session = scoped_session(sessionmaker(bind=engine, autoflush=False, expire_on_commit=False))
+    holds = gate.HOLDS
+    try:
+        database.Base.metadata.create_all(engine)
+        monkeypatch.setattr(database, "database", session)
+        monkeypatch.setattr(database, "migrate_db", lambda _app: None)
+        monkeypatch.setattr(database, "upgrade_languages_profile_values", lambda: None)
+        monkeypatch.setattr(database, "fix_languages_profiles_with_duplicate_ids", lambda: None)
+        monkeypatch.setattr(hub_startup, "start_after_migrations", lambda: True)
+        monkeypatch.setattr("provider_hub.service.resume_rollback_activations", lambda: None)
+        monkeypatch.setattr(seed_startup, "pending_google_seed_release", lambda: None)
+        monkeypatch.setattr(seed_startup, "start_google_from_seed", lambda **_kw: False)
+        monkeypatch.setattr(seed_startup, "start_ai_translator_from_seed", lambda: False)
+        monkeypatch.setattr(legacy_migration, "start_legacy_migration", lambda **_kw: None)
+        monkeypatch.setattr(runtime, "run_startup_tasks", lambda: None)
+        monkeypatch.setattr(worker_binding, "sweep_removed_plugins", lambda: None)
+        monkeypatch.setattr(legacy_drain, "_controller", None)
+        monkeypatch.setattr(config.settings, "translator", SimpleNamespace(
+            runtime_v2=True,
+            translator_type="google_translate",
+            openrouter_url="http://subtitle-translator:8765",
+            openrouter_api_key="",
+            openrouter_encryption_key="",
+        ))
+        scheduled = []
+        scheduler = SimpleNamespace(add_job=lambda *a, **kw: scheduled.append((a, kw)))
+        holds.resume_plugin_after_drain("ai_translator")
+        assert startup.prepare_database_and_plugins(object(), legacy_drain_scheduler=scheduler) is True
+        assert not holds.paused(1, "ai_translator")
+        assert scheduled == []
+    finally:
+        holds.resume_plugin_after_drain("ai_translator")
+        session.remove()
+        cleanup()
+
+
+def test_check_legacy_translator_clears_stale_unreachable_pause_without_openrouter_or_busy(drain_db, sidecar):
+    sidecar.available = True
+    sidecar.status = 500
+    drain, holds = make_drain(drain_db, sidecar, kind="google_translate")
+    drain.check()
+    assert holds.paused(1, "ai_translator")
+    assert drain.notice() is not None
+
+    sidecar.status = 200
+    sidecar.available = False
+    assert drain.check() is None
+    assert drain.notice() is None
+    assert not holds.paused(1, "ai_translator")
+
+
+def test_connect_timeout_and_empty_url_classify_as_unreachable(drain_db, sidecar):
+    from subtitles.tools.translate.runtime.legacy_sidecar import Activity, LegacySidecar
+
+    sidecar.error = requests.ConnectTimeout("timed out")
+    section = SimpleNamespace(translator_type="google_translate", openrouter_url=sidecar.url,
+                              openrouter_encryption_key="")
+    assert LegacySidecar(section).activity(5) is Activity.UNREACHABLE
+
+    empty_section = SimpleNamespace(translator_type="google_translate", openrouter_url="   ",
+                                    openrouter_encryption_key="")
+    assert LegacySidecar(empty_section).activity(5) is Activity.UNREACHABLE

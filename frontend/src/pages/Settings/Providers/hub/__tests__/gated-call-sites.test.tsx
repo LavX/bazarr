@@ -116,6 +116,11 @@ describe("MarketplacePanel and the password confirmation", () => {
     customRender(<MarketplacePanel catalog={catalog} providers={[]} />);
 
     await user.click(await screen.findByRole("button", { name: /^install$/i }));
+    const confirmDialog = await screen.findByRole("dialog");
+    expect(installs).toEqual([]);
+    await user.click(
+      within(confirmDialog).getByRole("button", { name: "Install" }),
+    );
 
     expect(installs).toEqual([]);
     expect(

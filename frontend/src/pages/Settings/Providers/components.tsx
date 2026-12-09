@@ -94,6 +94,7 @@ type SettingsKey =
 
 interface ProviderViewProps {
   addLabel?: string;
+  emptyHint?: string | null;
   excludedKeys?: readonly string[];
   availableOptions: Readonly<ProviderInfo[]>;
   settingsKey: SettingsKey;
@@ -479,6 +480,7 @@ const SortableProviderTile: FunctionComponent<SortableProviderTileProps> = ({
 
 export const ProviderView: FunctionComponent<ProviderViewProps> = ({
   addLabel,
+  emptyHint,
   excludedKeys,
   availableOptions,
   settingsKey,
@@ -614,11 +616,14 @@ export const ProviderView: FunctionComponent<ProviderViewProps> = ({
               </span>
               <span>{addLabel ?? "Add search provider"}</span>
             </UnstyledButton>
-            {sortedItems.length === 0 && (
-              <p className={styles.providerEmptyHint}>
-                Add your first search provider to start downloading subtitles.
-              </p>
-            )}
+            {providers !== undefined &&
+              sortedItems.length === 0 &&
+              emptyHint !== null && (
+                <p className={styles.providerEmptyHint}>
+                  {emptyHint ??
+                    "Add your first search provider to start downloading subtitles."}
+                </p>
+              )}
           </div>
         </SortableContext>
       </DndContext>

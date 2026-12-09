@@ -66,6 +66,19 @@ export function splitAnnouncementText(text: string): AnnouncementParts {
     return { body: "" };
   }
 
+  const paragraphBreak = /\r?\n\s*\r?\n/.exec(trimmed);
+  if (paragraphBreak) {
+    const firstParagraph = trimmed.slice(0, paragraphBreak.index).trim();
+    if (firstParagraph && firstParagraph.length <= MAX_HEADLINE) {
+      const rest = trimmed
+        .slice(paragraphBreak.index + paragraphBreak[0].length)
+        .trim();
+      if (!/[.!?]$/.test(firstParagraph)) {
+        return { body: rest, headline: firstParagraph };
+      }
+    }
+  }
+
   const lead = /^([\s\S]*?[.!?])(?:\s|$)/.exec(trimmed);
   const headline = lead ? lead[1] : trimmed;
   if (headline.length > MAX_HEADLINE) {

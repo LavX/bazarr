@@ -4,8 +4,10 @@ import {
   Chip,
   FileButton,
   Group,
+  Modal,
   SegmentedControl,
   Stack,
+  Text,
 } from "@mantine/core";
 import { showNotification } from "@mantine/notifications";
 import {
@@ -114,6 +116,8 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
   // The card whose schema 2 install or update is being started, so only that card shows progress and the
   // others wait for it, as the flow takes one request at a time.
   const [starting, setStarting] = useState<string | null>(null);
+  const [schema1Target, setSchema1Target] =
+    useState<ProviderHubCatalogEntry | null>(null);
 
   const sources = catalog?.sources ?? [];
 
@@ -295,17 +299,9 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
         })();
         return;
       }
-      void runGated(
-        () =>
-          install.mutate({
-            source,
-            provider_id: entry.provider_id,
-            version: entry.version,
-          }),
-        "install this provider",
-      );
+      setSchema1Target(entry);
     },
-    [consent, install, installedFor, runGated],
+    [consent, installedFor],
   );
 
   // The record Bazarr+ keeps of the entry's source, which says what the check of its signature came to.
@@ -337,12 +333,14 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
         onInstall={handleInstall}
         installBlocked={
           (starting !== null || consent.busy) &&
-          starting !== cardKey(entry.source, entry.provider_id)
+          starting !== cardKey(entry.source, entry.provider_id) &&
+          consent.activePluginId !== entry.provider_id
             ? "Another plugin is being changed. Wait for it to finish."
             : undefined
         }
         isInstalling={
           starting === cardKey(entry.source, entry.provider_id) ||
+          consent.activePluginId === entry.provider_id ||
           (install.isPending &&
             install.variables !== undefined &&
             "source" in install.variables &&
@@ -370,6 +368,7 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
       installedFor,
       handleInstall,
       install,
+      consent.activePluginId,
       consent.busy,
       starting,
       testProvider,
@@ -517,6 +516,96 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
       )}
 
       {consent.dialog}
+
+      <Modal
+        opened={schema1Target !== null}
+        onClose={() => setSchema1Target(null)}
+        title={
+          schema1Target
+            ? `${installedFor(schema1Target)?.active_version ? "Update" : "Install"} ${schema1Target.name ?? schema1Target.provider_id}?`
+            : ""
+        }
+        centered
+      >
+        {schema1Target &&
+          (() => {
+            const manifestObj = parseManifest(schema1Target);
+            const deps = (
+              (manifestObj?.dependencies as Record<string, unknown> | undefined)
+                ?.requirements as
+                | Array<{ name?: string; version?: string }>
+                | undefined
+            )?.filter((item) => item?.name);
+            const isUpdate = Boolean(
+              installedFor(schema1Target)?.active_version,
+            );
+            const sourceRecord = sourceOf(schema1Target);
+            const sourceLabel =
+              sourceRecord?.name ??
+              schema1Target.source_name ??
+              schema1Target.source ??
+              "Catalog";
+            const trustLabel =
+              sourceRecord?.trusted || schema1Target.trusted
+                ? "Trusted source"
+                : "Community source (verify before installing)";
+            const targetSource = schema1Target.source;
+            return (
+              <Stack gap="md">
+                <Text size="sm">
+                  Bazarr+ will install{" "}
+                  <strong>
+                    {schema1Target.name ?? schema1Target.provider_id}
+                  </strong>{" "}
+                  v{schema1Target.version} from <strong>{sourceLabel}</strong> (
+                  {trustLabel}).
+                </Text>
+                <Text size="sm" c="dimmed">
+                  Subtitle provider code runs with network access to fetch
+                  subtitles from the configured provider site.
+                </Text>
+                {deps && deps.length > 0 && (
+                  <Text size="sm" c="dimmed">
+                    Python packages to install:{" "}
+                    {deps
+                      .map((item) =>
+                        item.version
+                          ? `${item.name} (${item.version})`
+                          : item.name,
+                      )
+                      .join(", ")}
+                  </Text>
+                )}
+                <Group justify="flex-end" gap="sm">
+                  <Button
+                    variant="default"
+                    onClick={() => setSchema1Target(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      const entryToInstall = schema1Target;
+                      setSchema1Target(null);
+                      if (!targetSource) return;
+                      void runGated(
+                        () =>
+                          install.mutate({
+                            source: targetSource,
+                            provider_id: entryToInstall.provider_id,
+                            version: entryToInstall.version,
+                          }),
+                        "install this provider",
+                      );
+                    }}
+                  >
+                    {isUpdate ? "Update" : "Install"}
+                  </Button>
+                </Group>
+              </Stack>
+            );
+          })()}
+      </Modal>
 
       <SourcesDrawer
         opened={drawerOpen}

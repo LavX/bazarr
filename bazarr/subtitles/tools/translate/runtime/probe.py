@@ -60,7 +60,7 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
     meter = ProbeUsage(worst_case_micros(request.input_token_limit, request.output_token_limit,
                                        request.price_input_per_million, request.price_output_per_million))
     config_values = dict(request.values)
-    if request.backend_type in ("openai_compatible", "anthropic"):
+    if request.backend_type in ("openai_compatible", "anthropic", "openrouter"):
         configured_limit = config_values.get("max_tokens")
         config_values["max_tokens"] = (min(request.output_token_limit, configured_limit)
                                        if type(configured_limit) is int and configured_limit > 0
@@ -111,6 +111,14 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
                 "message": "The connection test's cost budget does not cover this request."}
     if not isinstance(value, Mapping):
         value = {}
+    if (value.get("ok") is False and not meter.reserved_once and not meter.reported
+            and value.get("reason") == "budget_exhausted"):
+        message = value.get("message") if isinstance(value.get("message"), str) else ""
+        return {"ok": False, "sent": False, "cost_refused": True, "message": message}
+    if (value.get("ok") is False and not meter.reserved_once and not meter.reported
+            and value.get("code") == "auth_required"):
+        message = value.get("message") if isinstance(value.get("message"), str) else ""
+        return {"ok": False, "sent": False, "message": message}
     answer: dict[str, Any] = {"ok": value.get("ok") is True,
                               "message": value.get("message") if isinstance(value.get("message"), str) else ""}
     for key in _TOKEN_KEYS:
