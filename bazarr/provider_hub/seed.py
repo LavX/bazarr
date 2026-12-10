@@ -198,14 +198,16 @@ def _install_environment(
             )
             pip = [
                 sys.executable, "-I", "-m", "pip", "--python", str(python_executable(path)),
-                "--disable-pip-version-check", "install", "--no-compile", "--only-binary=:all:",
+                "--disable-pip-version-check", "install", "--no-compile",
                 "--require-hashes", "-r", str(requirements),
             ]
             if wheelhouse is not None:
                 # Bundled metadata was already checked for a complete closure.
-                pip.extend(("--no-index", "--no-deps", "--find-links", str(wheelhouse)))
-            elif offline:
-                pip.append("--no-index")
+                pip.extend(("--only-binary=:all:", "--no-index", "--no-deps", "--find-links", str(wheelhouse)))
+            else:
+                pip.append("--prefer-binary")
+                if offline:
+                    pip.append("--no-index")
             subprocess.run(
                 pip, check=True, env={"PATH": os.environ.get("PATH", ""), "PIP_CONFIG_FILE": os.devnull},
             )

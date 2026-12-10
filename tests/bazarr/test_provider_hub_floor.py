@@ -2422,9 +2422,10 @@ def test_ai_translator_seed_builds_online_without_bundled_wheels(
 
     root, pip_calls = _build_dual_translator_snapshot(tmp_path / "online", monkeypatch, keys, offline=False)
     assert len(pip_calls) == 2
-    assert any("--no-index" in cmd and "--find-links" in cmd for cmd in pip_calls)
-    assert any("--no-index" not in cmd and "--only-binary=:all:" in cmd and "--require-hashes" in cmd
-               for cmd in pip_calls)
+    assert any("--no-index" in cmd and "--find-links" in cmd and "--only-binary=:all:" in cmd
+               and "--require-hashes" in cmd for cmd in pip_calls)
+    assert any("--no-index" not in cmd and "--prefer-binary" in cmd and "--only-binary=:all:" not in cmd
+               and "--require-hashes" in cmd for cmd in pip_calls)
 
     seed.check_image_interpreter(root)
     google = seed.select_release(tmp_path / "hub", seed.GOOGLE_PLUGIN_ID)
