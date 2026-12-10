@@ -1,4 +1,11 @@
 import BaseApi from "./base";
+import client from "./client";
+
+export const sourceSearchRoute = {
+  show: "series",
+  movie: "movies",
+  league: "sports",
+} as const;
 
 /**
  * Whether a 2xx body is the settings object at all.
@@ -27,11 +34,36 @@ class SystemApi extends BaseApi {
   }
 
   async login(username: string, password: string) {
-    await this.post("/account", { username, password }, { action: "login" });
+    await this.post(
+      "/account",
+      { username, password },
+      { action: "login" },
+      { signingIn: true },
+    );
   }
 
   async logout() {
-    await this.post("/account", undefined, { action: "logout" });
+    await this.post(
+      "/account",
+      undefined,
+      { action: "logout" },
+      { signingOut: true },
+    );
+    // Recorded only once the server has accepted the logout. A refused logout
+    // (basic auth answers 406) leaves the session as it was.
+    client.markSignedOut();
+  }
+
+  // Verifies the password the way login does, for a short-lived confirmation
+  // that gated actions (plugin installs, the post-processing command, the
+  // login settings, a backup restore) require on top of being signed in.
+  // A wrong password and the throttle are answered inside the prompt itself,
+  // so the shared client is asked to stay quiet for them: one failure, one
+  // message, not a toast on top of the modal's inline one.
+  async confirmPassword(username: string, password: string) {
+    await this.post("/account/confirm", { username, password }, undefined, {
+      silentError: true,
+    });
   }
 
   async shutdown() {
@@ -68,16 +100,19 @@ class SystemApi extends BaseApi {
     await this.post("/settings", sanitized);
   }
 
-  async languages(history = false) {
+  async languages(history = false, includeSources = false) {
     const response = await this.get<Language.Server[]>("/languages", {
       history,
+      sources: includeSources ? 1 : undefined,
     });
     return response;
   }
 
-  async audioLanguages() {
-    const response =
-      await this.get<{ code2: string; name: string }[]>("/languages/audio");
+  async audioLanguages(includeSources = false) {
+    const response = await this.get<{ code2: string; name: string }[]>(
+      "/languages/audio",
+      { sources: includeSources ? 1 : undefined },
+    );
     return response;
   }
 
@@ -117,8 +152,13 @@ class SystemApi extends BaseApi {
     return response.data;
   }
 
+  /** Queue the health re-check. Answers at once with the job doing it. */
   async recheckHealth() {
-    await this.post("/health");
+    const response = await this.post<{
+      job_id: number | null;
+      session?: string;
+    }>("/health");
+    return response.data;
   }
 
   // One page of the log, newest first, with the total that matches.
@@ -139,6 +179,14 @@ class SystemApi extends BaseApi {
       status,
     });
     return response.data;
+  }
+
+  /**
+   * What a job published for the caller that queued it, such as the rows of a
+   * search. It is never part of the jobs list or its socket events.
+   */
+  async jobResult<T>(id: number, signal?: AbortSignal) {
+    return this.get<System.JobResult<T>>("/jobs/result", { id }, signal);
   }
 
   async deleteJobs(id: number) {
@@ -186,6 +234,12 @@ class SystemApi extends BaseApi {
     });
   }
 
+  async confirmLegacyTranslatorStopped(notice: string) {
+    await this.post<void>("/announcements/legacy-translator-stopped", {
+      notice,
+    });
+  }
+
   async tasks() {
     const response = await this.get<DataWrapper<System.Task[]>>("/tasks");
     return response.data;
@@ -207,8 +261,11 @@ class SystemApi extends BaseApi {
     return response.data;
   }
 
-  async search(query: string) {
-    const response = await this.get<ItemSearchResult[]>("/searches", { query });
+  async search(query: string, includeSources = false) {
+    const response = await this.get<ItemSearchResult[]>("/searches", {
+      query,
+      sources: includeSources ? 1 : undefined,
+    });
     return response;
   }
 }

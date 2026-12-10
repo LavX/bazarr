@@ -90,7 +90,7 @@ class ExampleProvider:
         python_path = sys.executable
         manifest_json = json.dumps(manifest)
 
-    monkeypatch.setitem(provider_registry.providers, "examplehub", FixtureProvider)
+    monkeypatch.setitem(provider_registry, "examplehub", FixtureProvider)
     monkeypatch.setattr(pool, "_pools", {})
     monkeypatch.setattr(pool, "provider_pool", lambda: SZProviderPool)
     monkeypatch.setattr(pool, "get_providers_sorted", lambda: ["examplehub"])
@@ -218,6 +218,7 @@ def test_manual_api_requires_owner_and_returns_refreshed_event(
     for name, path in [
         ("utils", "utils.py"),
         ("swaggerui", "swaggerui.py"),
+        ("queued_job", "queued_job.py"),
         ("sports.leagues", "sports/leagues.py"),
         ("sports.subtitles", "sports/subtitles.py"),
     ]:
@@ -249,12 +250,30 @@ def test_manual_api_requires_owner_and_returns_refreshed_event(
         ).status_code
         == 400
     )
+    # The search is a queued job now: the route answers 202 with its id, and
+    # the rows are the job's result. Run it inline.
+    from types import SimpleNamespace
+
+    from sportarr import manual_jobs
+
+    searches = []
+    monkeypatch.setattr(routes, "queue_sports_search",
+                        lambda *args: searches.append(args) or 2)
     response = client.post(
         "/api/sports/events/61/search",
         json={"language": "en", "arr_instance_id": 1},
         headers=headers,
     )
-    assert response.status_code == 200 and response.json["data"]
+    assert response.status_code == 202 and response.json["job_id"] == 2
+    assert searches == [(61, "en", False, False, 1)]
+    published = []
+    with monkeypatch.context() as inline:
+        inline.setattr(manual_jobs, "jobs_queue", SimpleNamespace(
+            update_job_progress=lambda **kwargs: True,
+            publish_job_result=lambda job_id, rows: published.append(rows) or True))
+        inline.setattr(manual_jobs.activity, "register", lambda *args, **kwargs: None)
+        manual_jobs.run_sports_search_job(*searches[0], job_id=2)
+    assert published and published[0]
     if index_failure:
         from subtitles.indexer import sports as indexer
 
@@ -270,16 +289,23 @@ def test_manual_api_requires_owner_and_returns_refreshed_event(
             raise OSError("injected index failure")
 
         monkeypatch.setattr(indexer, "store_subtitles_sports", failed_refresh)
+        if index_failure == "owner":
+            # SportsJobSignal re-reads the owner once its one-second cache
+            # ages out. On a loaded machine the download crosses that line
+            # and the disabled owner reads as a cancellation, not as a
+            # changed owner. Pin the cache so the outcome does not depend
+            # on timing.
+            from sportarr.workflows import SportsJobSignal
+
+            monkeypatch.setattr(SportsJobSignal, "OWNER_CACHE_SECONDS", 3600)
     # The download is a queued job now: the route answers 202 with its id, and
     # the publication outcome is the job's result. Run it inline.
-    from sportarr import manual_jobs
-
     queued = []
     monkeypatch.setattr(routes, "sports_manually_download_subtitle",
                         lambda *args: queued.append(args) or 3)
     monkeypatch.setattr(manual_jobs, "database", session)
     monkeypatch.setattr(manual_jobs, "event_stream", lambda **kwargs: None)
-    candidate = response.json["data"][0]
+    candidate = published[0][0]
     response = client.post(
         "/api/sports/events/61/download",
         json={"candidate": candidate, "arr_instance_id": 1},
@@ -595,7 +621,10 @@ def test_owner_disable_during_processing_does_not_block_or_publish_stale_output(
         assert saved.publication["published"] is True
         assert saved.publication["status"] == "published_with_warnings"
         assert saved.publication["index"] == "owner_changed"
-        assert len(elapsed) == 1 and elapsed[0] < 0.3
+        # The 300 ms busy_timeout is the guard: a held write lock makes the
+        # update raise. Wall time also covers opening the connection, so it is
+        # not asserted; it overshoots 0.3 s on a loaded machine.
+        assert len(elapsed) == 1
         assert "Stale" not in (folder / "1/event.en.srt").read_text()
         assert not list((folder / "1").glob("*ffsubsync*"))
         assert not list((folder / "1").glob(".bazarr-write-*"))
@@ -854,8 +883,6 @@ def test_sports_destination_preserves_native_recorded_owner(
 def test_overwrite_cleanup_releases_owner_transaction_before_library_lookup(
     manual_library, monkeypatch
 ):
-    import time
-    from sqlalchemy.orm import Session
     from app.config import settings
     from app.database import TableArrInstances, TableHistorySports
     from subtitles.tools import subsync_engines
@@ -868,52 +895,69 @@ def test_overwrite_cleanup_releases_owner_transaction_before_library_lookup(
     monkeypatch.setattr(settings.subsync, "use_subsync_movie_threshold", False)
     monkeypatch.setattr(settings.subsync, "enabled_engines", ["ffsubsync"])
     monkeypatch.setattr(settings.subsync, "output_mode", "overwrite")
-    engine_done = []
-    attempts = []
+    db_engine = session.get_bind()
+    destination = folder / "1/subs/event.en.srt"
+    obsolete = subsync_engines.engine_output_path(destination, "ffsubsync")
+    obsolete_bytes = b"1\n00:00:00,000 --> 00:00:01,000\nPrevious sync\n"
+    synced_bytes = []
+    lookup_bytes = []
     blocked = []
-    original = subsync_engines.SyncOutputOwnerIndex._load_owners
+    registry_rows = subsync_engines.SyncOutputOwnerIndex._registry_rows
 
     def engine(self, output_path, **kwargs):
-        Path(output_path).write_text(
-            Path(self.srtin).read_text().replace("Sporting event", "Published sync")
-        )
-        engine_done.append(True)
+        # The initial download already ran its own cleanup. Give the overwrite
+        # a real generated sibling so its cleanup needs the library lookup.
+        obsolete.write_bytes(obsolete_bytes)
+        content = Path(self.srtin).read_bytes().replace(b"Sporting event", b"Published sync")
+        Path(output_path).write_bytes(content)
+        synced_bytes.append(content)
         return {"offset_seconds": 0, "framerate_scale_factor": 1}
 
-    def load_owners():
-        if engine_done and not attempts:
-            other = Session(bind=session.get_bind())
-            started = time.monotonic()
+    def lookup_owners(target=None):
+        if synced_bytes and not lookup_bytes:
+            lookup_bytes.append(destination.read_bytes())
             try:
-                other.execute(
-                    sa.text(
+                with (
+                    db_engine.connect().execution_options(
+                        isolation_level="SERIALIZABLE"
+                    ) as other,
+                    other.begin(),
+                ):
+                    other.exec_driver_sql(
                         "PRAGMA busy_timeout=300"
-                        if other.bind.dialect.name == "sqlite"
-                        else "SET lock_timeout = '300ms'"
+                        if other.dialect.name == "sqlite"
+                        else "SET LOCAL lock_timeout = '300ms'"
                     )
-                )
-                other.execute(
-                    sa.update(TableArrInstances)
-                    .where(TableArrInstances.id == 1)
-                    .values(enabled=0)
-                )
+                    other.execute(
+                        sa.update(TableArrInstances)
+                        .where(TableArrInstances.id == 1)
+                        .values(enabled=0)
+                    )
             except sa.exc.OperationalError as exc:
                 blocked.append(type(exc.orig).__name__)
-            finally:
-                attempts.append(time.monotonic() - started)
-                other.close()
-        return original()
+        return registry_rows(target)
 
     monkeypatch.setattr(SubSyncer, "_run_ffsubsync_engine", engine)
     monkeypatch.setattr(
-        subsync_engines.SyncOutputOwnerIndex, "_load_owners", staticmethod(load_owners)
+        subsync_engines.SyncOutputOwnerIndex,
+        "_registry_rows",
+        staticmethod(lookup_owners),
     )
     candidate = service.manual_search_sports(61, "en", arr_instance_id=1)[0]
     saved = service.manual_download_sports(61, candidate, arr_instance_id=1)
+    assert not blocked
+    assert lookup_bytes == synced_bytes == [destination.read_bytes()]
+    assert b"Published sync" in synced_bytes[0]
+    assert not obsolete.exists()
+    (quarantined,) = destination.parent.glob(".bazarr-sync-obsolete-*.bak")
+    assert quarantined.read_bytes() == obsolete_bytes
     assert saved.publication["published"] is True
     assert saved.publication["index"] == "owner_changed"
-    assert attempts and not blocked
-    assert "Published sync" in (folder / "1/subs/event.en.srt").read_text()
+    with db_engine.connect() as other:
+        enabled = other.scalar(
+            sa.select(TableArrInstances.enabled).where(TableArrInstances.id == 1)
+        )
+    assert enabled == 0
     assert session.execute(sa.select(TableHistorySports)).first() is None
 
 

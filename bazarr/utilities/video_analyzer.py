@@ -119,6 +119,10 @@ def embedded_subs_reader(file, file_size, episode_file_id=None, movie_file_id=No
     sports = {'sports_event_id': sports_event_id} if sports_event_id is not None else {}
     data = parse_video_metadata(file, file_size, episode_file_id, movie_file_id, use_cache=use_cache,
                                 arr_instance_id=arr_instance_id, **sports)
+    # None is a read that failed (no file, no parser binary, a probe error), not
+    # a file without tracks. Raise so the indexer keeps what it stored before.
+    if data is None:
+        raise OSError(f'Could not read the embedded subtitle tracks of {file}')
     return embedded_subtitles_from_metadata(data)
 
 
@@ -147,7 +151,11 @@ def embedded_subtitles_from_metadata(data):
             forced = detected_language.get("forced", False) or _title_is_forced(name)
             hearing_impaired = detected_language.get("hearing_impaired", False)
             codec = detected_language.get("format")  # or None
-            subtitles_list.append([language, forced, hearing_impaired, codec])
+            title = (detected_language.get("name") or "").strip() or None
+            entry = [language, forced, hearing_impaired, codec]
+            if title:
+                entry.append(title)
+            subtitles_list.append(entry)
 
     return subtitles_list
 
@@ -202,11 +210,20 @@ def embedded_audio_reader(file, file_size, episode_file_id=None, movie_file_id=N
 
 
 def subtitles_sync_references(subtitles_path, sonarr_episode_id=None, radarr_movie_id=None, arr_instance_id=None,
-                             sports_event_id=None):
+                             sports_event_id=None, source_item=None):
     references_dict = {'audio_tracks': [], 'embedded_subtitles_tracks': [], 'external_subtitles_tracks': []}
     data = None
 
-    if sports_event_id:
+    if source_item is not None:
+        from media_sources.analysis import local_stat, probe_item
+
+        _, media_data = source_item
+        stat = local_stat(media_data.path)
+        if stat is not None:
+            data, _ = probe_item(media_data, stat)
+        # The file may have no probes yet. Its indexed sidecars are still references.
+        data = data or {'ffprobe': {'audio': []}}
+    elif sports_event_id:
         # Without this branch the manual sync dialog opened on a sports event
         # with an empty reference list, so the audio track and embedded
         # subtitle track pickers had nothing to offer. parse_video_metadata has
@@ -321,6 +338,24 @@ def subtitles_sync_references(subtitles_path, sonarr_episode_id=None, radarr_mov
                 )
 
                 track_id += 1
+
+        if source_item is not None:
+            from media_sources.subtitle_tools import SourceToolError, indexed_sidecar, indexed_subtitles
+
+            source, item = source_item
+            for code, path in indexed_subtitles(item):
+                if path == subtitles_path:
+                    continue
+                try:
+                    indexed_sidecar(source, item, path=path)
+                except SourceToolError:
+                    continue
+                language = languages_from_colon_seperated_string(code)
+                references_dict['external_subtitles_tracks'].append({
+                    'name': os.path.basename(path), 'path': path, 'language': language['language'],
+                    'forced': language['forced'], 'hearing_impaired': language['hi'],
+                })
+            return references_dict
 
         # The stored subtitle paths are arr-side, the reference handed back to
         # the sync engine has to be local, so both directions are needed. Named
@@ -487,6 +522,12 @@ def parse_video_metadata(file, file_size, episode_file_id=None, movie_file_id=No
     else:
         logging.error("BAZARR require ffmpeg/ffprobe or mediainfo, please install it and make sure to choose it in "
                       "Settings-->Subtitles.")
+        return None
+
+    # knowit answers {} when the selected provider cannot load. That is a read
+    # that failed, not a file without tracks, so it is neither cached nor returned.
+    if not data[embedded_subs_parser]:
+        logging.error(f"BAZARR {embedded_subs_parser} returned nothing for this video file {file}")  # noqa: G004
         return None
 
     # we write to db the result and return the newly cached ffprobe dict

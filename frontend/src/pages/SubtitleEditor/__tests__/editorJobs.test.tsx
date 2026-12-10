@@ -5,11 +5,18 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import queryClient from "@/apis/queries";
 import { QueryKeys } from "@/apis/queries/keys";
+import {
+  PICK_INSTALLATIONS,
+  PICK_STATE,
+  refreshPickInstallations,
+  stateLoaded,
+  translatorStatus,
+} from "@/components/forms/__tests__/pickFixtures";
 import EditorPage from "@/pages/SubtitleEditor/EditorPage";
 import TranslatePanel from "@/pages/SubtitleEditor/TranslatePanel";
 import WaveformTimeline from "@/pages/SubtitleEditor/WaveformTimeline";
 import { AllProviders } from "@/providers";
-import { act, customRender, rawRender, screen, waitFor } from "@/tests";
+import { act, customRender, rawRender, screen, waitFor, within } from "@/tests";
 import server from "@/tests/mocks/node";
 
 const wavesurfer = vi.hoisted(() => ({
@@ -103,7 +110,7 @@ beforeEach(() => {
 });
 
 function renderPanel(onApplyTranslation = vi.fn()) {
-  customRender(
+  return customRender(
     <TranslatePanel
       open
       cues={[
@@ -334,6 +341,72 @@ describe("TranslatePanel recovery and cancel", () => {
 
     await waitFor(() => expect(cancelled).toEqual(["7"]));
     expect(screen.getByRole("button", { name: "Translate" })).toBeVisible();
+  });
+});
+
+describe("TranslatePanel and the editors following one translation", () => {
+  function stops() {
+    const asked: Array<{ jobId: string | null; release: string | null }> = [];
+    server.use(
+      http.post("/api/translator/editor", () =>
+        HttpResponse.json({ jobId: 7 }, { status: 202 }),
+      ),
+      http.delete("/api/translator/editor", ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        asked.push({
+          jobId: params.get("jobId"),
+          release: params.get("release"),
+        });
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    return asked;
+  }
+
+  async function startTranslating() {
+    const user = userEvent.setup();
+    const translate = await screen.findByRole("button", { name: "Translate" });
+    await waitFor(() => expect(translate).toBeEnabled());
+    await user.click(translate);
+    await screen.findByRole("button", { name: "Cancel" });
+    return user;
+  }
+
+  it("lets go of the translation, without stopping it, when the editor closes", async () => {
+    const asked = stops();
+    const { unmount } = renderPanel();
+    await startTranslating();
+    expect(asked).toEqual([]);
+
+    unmount();
+
+    await waitFor(() =>
+      expect(asked).toEqual([{ jobId: "7", release: "true" }]),
+    );
+  });
+
+  it("does not release a translation it already stopped", async () => {
+    const asked = stops();
+    const { unmount } = renderPanel();
+    const user = await startTranslating();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(asked).toEqual([{ jobId: "7", release: null }]));
+
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(asked).toEqual([{ jobId: "7", release: null }]);
+  });
+
+  it("releases nothing when no translation was started", async () => {
+    const asked = stops();
+    const { unmount } = renderPanel();
+    await screen.findByRole("button", { name: "Translate" });
+
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(asked).toEqual([]);
   });
 });
 
@@ -1262,5 +1335,166 @@ describe("EditorPage single-line translate", () => {
     await waitFor(() => expect(aiBtn).toBeEnabled());
     expect(aiBtn).toHaveTextContent("AI");
     expect(queueRequests).toBe(1);
+  });
+});
+
+describe("TranslatePanel and the manual pick", () => {
+  const OPEN = { available: true, reason: "" };
+
+  function queued() {
+    const submitted: Array<Record<string, unknown>> = [];
+    server.use(
+      http.post("/api/translator/editor", async ({ request }) => {
+        submitted.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ jobId: 7 }, { status: 202 });
+      }),
+    );
+    return submitted;
+  }
+
+  it("offers the back ends that can take a job, and no others", async () => {
+    translatorStatus(true, OPEN);
+    renderPanel();
+
+    const pick = await screen.findByRole("combobox", {
+      name: "Translate with",
+    });
+    await stateLoaded();
+    await waitFor(() =>
+      expect(
+        within(pick)
+          .getAllByRole("option")
+          .map((item) => item.textContent),
+      ).toEqual([
+        "Automatic",
+        "OpenAI compatible, usable-model",
+        "Google Translate",
+      ]),
+    );
+  });
+
+  it("queues the picked back end with the lines", async () => {
+    translatorStatus(true, OPEN);
+    const submitted = queued();
+    renderPanel();
+    const user = userEvent.setup();
+
+    const pick = await screen.findByRole("combobox", {
+      name: "Translate with",
+    });
+    await stateLoaded();
+    await waitFor(() =>
+      expect(within(pick).getAllByRole("option")).toHaveLength(3),
+    );
+    await user.selectOptions(pick, "OpenAI compatible, usable-model");
+    expect(
+      screen.getByText("This one does the whole translation alone."),
+    ).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Translate" }));
+
+    await screen.findByRole("button", { name: "Cancel" });
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).toMatchObject({
+      targetLanguage: "Hungarian",
+      connectionId: PICK_STATE.instances[0].connections[0].id,
+    });
+  });
+
+  it("queues the picked engine, with no back end, when it has none", async () => {
+    translatorStatus(true, OPEN);
+    const submitted = queued();
+    renderPanel();
+    const user = userEvent.setup();
+
+    const pick = await screen.findByRole("combobox", {
+      name: "Translate with",
+    });
+    await stateLoaded();
+    await waitFor(() =>
+      expect(within(pick).getAllByRole("option")).toHaveLength(3),
+    );
+    await user.selectOptions(pick, "Google Translate");
+    await user.click(await screen.findByRole("button", { name: "Translate" }));
+
+    await screen.findByRole("button", { name: "Cancel" });
+    expect(submitted[0]).toMatchObject({ engineId: 2 });
+    expect(submitted[0]).not.toHaveProperty("connectionId");
+  });
+
+  it.each([false, true])(
+    "queues no manual pick for Automatic (engine removed: %s)",
+    async (removed) => {
+      translatorStatus(true, OPEN);
+      const submitted = queued();
+      renderPanel();
+      const user = userEvent.setup();
+
+      const picker = await screen.findByRole("combobox", {
+        name: "Translate with",
+      });
+      if (removed) {
+        await stateLoaded();
+        await user.selectOptions(
+          picker,
+          await within(picker).findByRole("option", {
+            name: "OpenAI compatible, usable-model",
+          }),
+        );
+        expect(picker).toHaveValue("connection:1");
+        await refreshPickInstallations(
+          PICK_INSTALLATIONS.filter(
+            (item) => item.provider_id !== "ai_translator",
+          ),
+        );
+        await waitFor(() => expect(picker).toHaveValue(""));
+      }
+      await user.click(
+        await screen.findByRole("button", { name: "Translate" }),
+      );
+
+      await screen.findByRole("button", { name: "Cancel" });
+      expect(submitted[0]).not.toHaveProperty("connectionId");
+      expect(submitted[0]).not.toHaveProperty("engineId");
+    },
+  );
+
+  it("lets a picked back end translate when the editor's gate is closed", async () => {
+    translatorStatus(true, {
+      available: false,
+      reason: "No translator is configured",
+    });
+    renderPanel();
+    const user = userEvent.setup();
+
+    expect(
+      await screen.findByText("No translator is configured"),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "Translate" }),
+    ).toBeDisabled();
+    const pick = await screen.findByRole("combobox", {
+      name: "Translate with",
+    });
+    await stateLoaded();
+    await waitFor(() =>
+      expect(within(pick).getAllByRole("option")).toHaveLength(3),
+    );
+    await user.selectOptions(pick, "OpenAI compatible, usable-model");
+
+    expect(screen.getByRole("button", { name: "Translate" })).toBeEnabled();
+    expect(
+      screen.queryByText("No translator is configured"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows no picker and never asks for the page's state while the new translator is off", async () => {
+    const asked = translatorStatus(false, OPEN);
+    renderPanel();
+
+    await screen.findByRole("button", { name: "Translate" });
+    expect(
+      screen.queryByRole("combobox", { name: "Translate with" }),
+    ).not.toBeInTheDocument();
+    expect(asked).toEqual([]);
   });
 });

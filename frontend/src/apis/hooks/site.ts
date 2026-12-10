@@ -1,4 +1,6 @@
-import { useSystemSettings, useSystemStatus } from ".";
+import { isArrMediaRouteEnabled, useArrInstances } from "./arrInstances";
+import { useSourceAvailability } from "./mediaSources";
+import { useSystemSettings, useSystemStatus } from "./system";
 
 export function useEnabledStatus() {
   const { data } = useSystemSettings();
@@ -7,6 +9,43 @@ export function useEnabledStatus() {
     sportarr: data?.general?.use_sportarr ?? false,
     sonarr: data?.general?.use_sonarr ?? false,
     radarr: data?.general?.use_radarr ?? false,
+  };
+}
+
+export function useMediaNavigation() {
+  const { data: settings } = useSystemSettings();
+  const general = settings?.general;
+  const { data: instances } = useArrInstances(
+    Boolean(
+      general?.use_sonarr || general?.use_radarr || general?.use_sportarr,
+    ),
+  );
+  const sonarr = isArrMediaRouteEnabled("sonarr", settings, instances);
+  const radarr = isArrMediaRouteEnabled("radarr", settings, instances);
+  const sportarr = isArrMediaRouteEnabled("sportarr", settings, instances);
+  const { availability } = useSourceAvailability();
+  const series = sonarr || availability?.series.browsable === true;
+  const movies = radarr || availability?.movie.browsable === true;
+  const sports = sportarr || availability?.sports.browsable === true;
+  const sonarrBadges = sonarr;
+  const radarrBadges = radarr;
+  return {
+    series,
+    movies,
+    sports,
+    folderSeries: availability?.series.browsable === true,
+    folderMovies: availability?.movie.browsable === true,
+    seriesActivity: series || availability?.series.retained === true,
+    movieActivity: movies || availability?.movie.retained === true,
+    sportsActivity: sports || availability?.sports.retained === true,
+    sonarr,
+    radarr,
+    sonarrBadges,
+    radarrBadges,
+    sportarrBadges: sportarr,
+    folderSeriesSearchable: availability?.series.searchable === true,
+    folderMoviesSearchable: availability?.movie.searchable === true,
+    folderSportsSearchable: availability?.sports.searchable === true,
   };
 }
 

@@ -1,0 +1,654 @@
+# coding=utf-8
+"""Manifest v2: the envelope every plugin kind shares.
+
+Schema 2 adds what the platform needs to decide whether, where and how a
+plugin can run, and what it depends on. Schema-1 provider manifests stay
+valid: they are lifted into the same envelope with the values they have
+always meant, a subtitle provider shipped as a Python bundle and run as a
+stdio worker on any platform.
+
+Only the envelope is checked here. The fields a kind adds (a provider's
+entry module and config schema, for example) are the kind's to validate.
+Keys this host does not know are kept in the manifest and ignored.
+
+The compatibility fields (``kind_api``, ``min_host_version``, ``platforms``,
+``python_tags`` and ``runtime``) are checked when the manifest is read. The
+listing, install and selection then check them against the running host
+(compatibility.py), so a plugin the host cannot run is refused with the reason.
+"""
+from __future__ import annotations
+
+import re
+
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any
+from urllib.parse import urlsplit
+
+from .manifest import ManifestValidationError
+
+PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+KIND_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+KIND_API_RE = re.compile(r"^bazarr\.[a-z][a-z0-9_]*\.v(?P<major>[1-9][0-9]*)$")
+CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.v[1-9][0-9]*$")
+SETTING_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+# A fixed origin a plugin's code contacts, written in full as scheme, host and
+# port (https://openrouter.ai:443) so that a change in any of the three is a
+# new origin. A destination the user types is a settings field instead.
+ENDPOINT_RE = re.compile(
+    r"^(?P<scheme>https|http)://"
+    r"(?P<host>(?=.{1,253}:)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})"
+    r":(?P<port>[1-9][0-9]{0,4})$"
+)
+# The image a managed container runs, named without a tag or a digest: an optional registry host
+# (with a dot or a port, or localhost) and a lowercase repository path, as Docker reads them.
+OCI_IMAGE_RE = re.compile(
+    r"(?:(?:localhost|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?=:))(?::[0-9]{1,5})?/)?"
+    r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*\Z"
+)
+# The digest of the multi-arch image index (the manifest list a registry serves for the image name),
+# not of one platform's manifest: the same pin then holds on every architecture. Only sha256.
+OCI_INDEX_DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}\Z")
+OCI_IMAGE_MAX_CHARS = 255
+ARCHIVE_FORMATS = frozenset({"tar.gz", "zip"})
+ARCHIVE_MAX_SIZE = 1024 * 1024 * 1024  # 1 GiB
+ARCHIVE_MAX_URL_CHARS = 2048
+ARCHIVE_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+MEMORY_REQUEST_MAX_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB
+SEMVER_RE = re.compile(
+    r"^v?(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)\.(?P<patch>0|[1-9][0-9]*)"
+    r"(?:-(?P<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    r"(?:\+(?P<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
+)
+
+ANY_PLATFORM = "any"
+PLATFORMS = frozenset({
+    ANY_PLATFORM,
+    "linux-x86_64",
+    "linux-aarch64",
+    "linux-armv7l",
+    "linux-i686",
+    "linux-musl-x86_64",
+    "linux-musl-aarch64",
+    "windows-x86_64",
+    "macos-x86_64",
+    "macos-arm64",
+})
+
+PYTHON_BUNDLE = "python"
+STDIO_WORKER = "worker"
+ARCHIVE = "archive"
+OCI = "oci"
+# The runtime pairs a manifest may declare. Whether this host runs a declared pair is
+# decided by AVAILABLE_RUNTIMES in compatibility.py.
+RUNTIME_COMBINATIONS = frozenset({
+    (PYTHON_BUNDLE, STDIO_WORKER),
+    (ARCHIVE, STDIO_WORKER),
+    (ARCHIVE, "daemon"),
+    (OCI, "daemon"),
+    ("none", "external"),
+})
+PERMISSIONS = frozenset({"network", "media_read", "data_dir", "binaries", "docker", "interactive_login"})
+# The keys a login declares, and the sign-in flows it may name: a device code the user enters on
+# another device, or a paste code the user copies back.
+LOGIN_KEYS = frozenset({"argv", "flow", "paths"})
+LOGIN_FLOWS = frozenset({"device_code", "paste_code"})
+SETTING_TYPES = frozenset({
+    "text", "secret", "number", "integer", "toggle", "choice",
+    "list", "key_list", "orderable_list", "options",
+})
+# The host owns these fields of a back end: it keeps them in columns of their own, outside the settings
+# JSON, and treats them as plain values. A manifest may declare one to label it or set its limits, but not
+# as a secret or an address, which would need the handling the host does not give them.
+BACKEND_HOST_FIELD_KEYS = frozenset({"model", "price_input_per_million", "price_output_per_million"})
+# The types a field may carry the ``secret`` flag on: the host draws exactly these as a masked secret. Any other
+# type marked secret would be drawn as a plain input, so a manifest that does that is refused.
+SECRET_FLAG_TYPES = frozenset({"text", "secret", "key_list"})
+HOST_CAPABILITY_PREFIX = "host."
+# CPython compatibility tags of the wheels an entry's closure ships (cp312,
+# cp313, cp314), or py3 when every wheel is pure Python.
+PYTHON_TAG_RE = re.compile(r"^(?:cp3[0-9]{1,2}|py3)$")
+
+
+@dataclass(frozen=True)
+class Extends:
+    plugin_id: str
+    capability: str
+
+
+@dataclass(frozen=True)
+class ArchiveAsset:
+    """One pinned prebuilt archive for a specific host platform."""
+
+    url: str
+    sha256: str
+    size: int
+    format: str
+    entrypoint: str
+
+
+@dataclass(frozen=True)
+class PluginManifest:
+    raw: dict[str, Any]
+    schema_version: int
+    plugin_id: str
+    kind: str
+    kind_api: str
+    name: str
+    version: str
+    min_host_version: str | None
+    platforms: tuple[str, ...]
+    artifact: str
+    process: str
+    permissions: tuple[str, ...]
+    requires: tuple[str, ...]
+    provides: tuple[str, ...]
+    extends: Extends | None
+    settings_version: int | None
+    settings_fields: tuple[dict[str, Any], ...]
+    endpoints: tuple[str, ...] = ()
+    python_tags: tuple[str, ...] = ()
+    # Per back-end type, for a plugin that serves several (settings.backend_types):
+    # (type id, origins) and (type id, fields), sorted by type id.
+    backend_endpoints: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    backend_fields: tuple[tuple[str, tuple[dict[str, Any], ...]], ...] = ()
+    # The validated login a back end declares (argv, flow and paths), or None when it declares none.
+    login: dict[str, Any] | None = None
+    # For an oci runtime only: the image name (no tag) and the digest of its multi-arch index.
+    oci_image: str | None = None
+    oci_index_digest: str | None = None
+    # For an archive runtime: sorted (platform, ArchiveAsset) pairs and optional disclosed memory budget.
+    archives: tuple[tuple[str, ArchiveAsset], ...] = ()
+    memory_request: int | None = None
+
+    def archive_for(self, plat: str) -> ArchiveAsset | None:
+        """Return the pinned archive asset for ``plat``, or None if not declared."""
+        for candidate, asset in self.archives:
+            if candidate == plat:
+                return asset
+        return None
+
+    @property
+    def oci_reference(self) -> str | None:
+        """The digest-pinned reference a daemon is asked to run, ``image@sha256:...``, or None."""
+        if self.oci_image is None or self.oci_index_digest is None:
+            return None
+        return f"{self.oci_image}@{self.oci_index_digest}"
+
+    @property
+    def kind_api_major(self) -> int:
+        return int(KIND_API_RE.match(self.kind_api).group("major"))
+
+    @property
+    def all_endpoints(self) -> tuple[str, ...]:
+        """Every fixed origin the plugin's code contacts: the top-level list and each back-end type's."""
+        origins = set(self.endpoints)
+        for _type, listed in self.backend_endpoints:
+            origins.update(listed)
+        return tuple(sorted(origins))
+
+
+def _text(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ManifestValidationError(f"{field} must be a non-empty string")
+    return value
+
+
+def _string_list(value: Any, field: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ManifestValidationError(f"{field} must be a list of strings")
+    if len(set(value)) != len(value):
+        raise ManifestValidationError(f"{field} must not repeat a value")
+    return list(value)
+
+
+def _capabilities(value: Any, field: str) -> tuple[str, ...]:
+    items = _string_list(value, field)
+    for item in items:
+        if not CAPABILITY_RE.match(item):
+            raise ManifestValidationError(
+                f"{field} entry {item!r} must look like name.v1 (lowercase words joined by dots, then a major)"
+            )
+    return tuple(items)
+
+
+def _validate_version_text(value: Any, field: str) -> str:
+    text = _text(value, field)
+    if not SEMVER_RE.match(text):
+        raise ManifestValidationError(f"{field} must be a semantic version such as 2.8.0")
+    return text
+
+
+def _platforms(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return (ANY_PLATFORM,)
+    items = _string_list(value, "platforms")
+    if not items:
+        raise ManifestValidationError("platforms must not be empty")
+    unknown = sorted(set(items) - PLATFORMS)
+    if unknown:
+        raise ManifestValidationError(f"platforms names an unknown platform: {', '.join(unknown)}")
+    if ANY_PLATFORM in items and len(items) > 1:
+        raise ManifestValidationError("platforms lists 'any' together with specific platforms")
+    return tuple(items)
+
+
+def _runtime(value: Any) -> tuple[str, str]:
+    if value is None:
+        return PYTHON_BUNDLE, STDIO_WORKER
+    if not isinstance(value, dict):
+        raise ManifestValidationError("runtime must be an object")
+    artifact = _text(value.get("artifact"), "runtime.artifact")
+    process = _text(value.get("process"), "runtime.process")
+    if (artifact, process) not in RUNTIME_COMBINATIONS:
+        raise ManifestValidationError(f"runtime {artifact} run as {process} is not a supported combination")
+    return artifact, process
+
+
+def _oci_pin(value: Any, artifact: str) -> tuple[str | None, str | None]:
+    """The image and index digest of an oci runtime, validated; (None, None) for any other artifact.
+
+    An image is pinned by the digest of its multi-arch index, never by a tag: a tag can be moved to
+    other content after the catalog was signed. The image name carries neither, so the two parts
+    cannot disagree.
+    """
+    if artifact != OCI:
+        return None, None
+    # _runtime has already shown that the runtime is an object when the artifact is oci.
+    image = value.get("image")
+    if not isinstance(image, str) or not image:
+        raise ManifestValidationError("runtime.image must name the image an oci runtime starts")
+    if "@" in image:
+        raise ManifestValidationError("runtime.image must not carry a digest: put it in runtime.index_digest")
+    last = image.rsplit("/", 1)[-1]
+    if ":" in last:
+        raise ManifestValidationError(
+            "runtime.image must not name a tag: a tag can move, so pin the image with runtime.index_digest")
+    if len(image) > OCI_IMAGE_MAX_CHARS or not OCI_IMAGE_RE.fullmatch(image):
+        raise ManifestValidationError("runtime.image must be an image name such as ghcr.io/owner/name")
+    digest = value.get("index_digest")
+    if not isinstance(digest, str) or not digest:
+        raise ManifestValidationError(
+            "runtime.index_digest is required for an oci runtime: the sha256 digest of the multi-arch image index")
+    if not OCI_INDEX_DIGEST_RE.fullmatch(digest):
+        raise ManifestValidationError(
+            "runtime.index_digest must be a sha256 digest written as sha256:<64 lowercase hex digits>")
+    return image, digest
+
+
+def _validate_archive_url(url: Any, plat: str) -> str:
+    if not isinstance(url, str) or not url.strip():
+        raise ManifestValidationError(f"runtime.archives.{plat}.url must be a non-empty https URL")
+    if len(url) > ARCHIVE_MAX_URL_CHARS or any(ch.isspace() or ord(ch) < 32 for ch in url):
+        raise ManifestValidationError(f"runtime.archives.{plat}.url must be a clean https URL")
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        raise ManifestValidationError(
+            f"runtime.archives.{plat}.url must use https with a host name and no credentials"
+        )
+    return url
+
+
+def _validate_archive_entrypoint(entrypoint: Any, plat: str) -> str:
+    if not isinstance(entrypoint, str) or not entrypoint.strip() or "\\" in entrypoint or "\x00" in entrypoint:
+        raise ManifestValidationError(f"runtime.archives.{plat}.entrypoint must be a relative POSIX path")
+    if entrypoint.startswith("/") or any(part in ("", ".", "..") for part in entrypoint.split("/")):
+        raise ManifestValidationError(f"runtime.archives.{plat}.entrypoint must be a relative POSIX path")
+    pure = PurePosixPath(entrypoint)
+    if pure.is_absolute() or ".." in pure.parts:
+        raise ManifestValidationError(f"runtime.archives.{plat}.entrypoint must be a relative POSIX path")
+    return pure.as_posix()
+
+
+def _archive_pins(
+    value: Any,
+    artifact: str,
+    process: str,
+    platforms: tuple[str, ...],
+) -> tuple[tuple[tuple[str, ArchiveAsset], ...], int | None]:
+    """Validate optional ``memory_request`` and, for ``(archive, daemon)``, per-platform ``archives``."""
+    memory_request: int | None = None
+    if isinstance(value, dict) and "memory_request" in value and value["memory_request"] is not None:
+        raw_mem = value["memory_request"]
+        if not isinstance(raw_mem, int) or isinstance(raw_mem, bool) or not 1 <= raw_mem <= MEMORY_REQUEST_MAX_BYTES:
+            raise ManifestValidationError(
+                f"runtime.memory_request must be an integer between 1 and {MEMORY_REQUEST_MAX_BYTES}"
+            )
+        memory_request = raw_mem
+    if artifact != ARCHIVE or process != "daemon":
+        return (), memory_request
+    raw_archives = value.get("archives") if isinstance(value, dict) else None
+    if not isinstance(raw_archives, dict) or not raw_archives:
+        raise ManifestValidationError("runtime.archives is required for an archive daemon plugin")
+    unknown_platforms = sorted(set(raw_archives) - PLATFORMS)
+    if unknown_platforms:
+        raise ManifestValidationError(
+            f"runtime.archives names an unknown platform: {', '.join(unknown_platforms)}"
+        )
+    if set(raw_archives) != set(platforms):
+        raise ManifestValidationError("runtime.archives must declare one asset for each platform in platforms")
+    assets: list[tuple[str, ArchiveAsset]] = []
+    for plat in sorted(raw_archives):
+        item = raw_archives[plat]
+        if not isinstance(item, dict):
+            raise ManifestValidationError(f"runtime.archives.{plat} must be an object")
+        url = _validate_archive_url(item.get("url"), plat)
+        sha256 = item.get("sha256")
+        if not isinstance(sha256, str) or not ARCHIVE_SHA256_RE.fullmatch(sha256):
+            raise ManifestValidationError(
+                f"runtime.archives.{plat}.sha256 must be 64 lowercase hex digits"
+            )
+        size = item.get("size")
+        if not isinstance(size, int) or isinstance(size, bool) or not 1 <= size <= ARCHIVE_MAX_SIZE:
+            raise ManifestValidationError(
+                f"runtime.archives.{plat}.size must be an integer between 1 and {ARCHIVE_MAX_SIZE}"
+            )
+        fmt = item.get("format")
+        if not isinstance(fmt, str) or fmt not in ARCHIVE_FORMATS:
+            raise ManifestValidationError(
+                f"runtime.archives.{plat}.format must be one of: {', '.join(sorted(ARCHIVE_FORMATS))}"
+            )
+        entrypoint = _validate_archive_entrypoint(item.get("entrypoint"), plat)
+        assets.append((plat, ArchiveAsset(url=url, sha256=sha256, size=size, format=fmt, entrypoint=entrypoint)))
+    return tuple(assets), memory_request
+
+
+def _check_runtime_needs(artifact: str, process: str, platforms: tuple[str, ...], permissions: tuple[str, ...]) -> None:
+    """Refuse a manifest that declares a runtime without what that runtime needs.
+
+    A platform archive carries a native build with a digest per platform, so the
+    manifest must name the platforms it is built for, and an archive daemon must
+    declare the binaries permission. A managed container needs Docker access,
+    which a plugin declares as the docker permission. Whether this host can
+    start the runtime is decided later, in compatibility.py.
+    """
+    if artifact == ARCHIVE and ANY_PLATFORM in platforms:
+        raise ManifestValidationError(
+            f"runtime {artifact} run as {process} ships a native build per platform, "
+            "so platforms must name the platforms it is built for, not any")
+    if artifact == ARCHIVE and process == "daemon" and "binaries" not in permissions:
+        raise ManifestValidationError(
+            f"runtime {artifact} run as {process} downloads and executes a native binary, "
+            "so permissions must include binaries")
+    if artifact == OCI and "docker" not in permissions:
+        raise ManifestValidationError(
+            f"runtime {artifact} run as {process} starts a managed container, so permissions must include docker")
+
+
+def _permissions(value: Any) -> tuple[str, ...]:
+    items = _string_list(value, "permissions")
+    unknown = sorted(set(items) - PERMISSIONS)
+    if unknown:
+        raise ManifestValidationError(f"permissions names an unknown permission: {', '.join(unknown)}")
+    return tuple(sorted(items))
+
+
+def _python_tags(value: Any) -> tuple[str, ...]:
+    items = _string_list(value, "python_tags")
+    for item in items:
+        if not PYTHON_TAG_RE.match(item):
+            raise ManifestValidationError(f"python_tags entry {item!r} must be a tag such as cp314 or py3")
+    return tuple(items)
+
+
+def _endpoints(value: Any) -> tuple[str, ...]:
+    items = _string_list(value, "endpoints")
+    for item in items:
+        match = ENDPOINT_RE.match(item)
+        if not match or int(match.group("port")) > 65535:
+            raise ManifestValidationError(
+                f"endpoints entry {item!r} must be an origin written as scheme://host:port, "
+                "such as https://openrouter.ai:443")
+    return tuple(sorted(items))
+
+
+def _extends(value: Any) -> Extends | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ManifestValidationError("extends must be an object with id and capability")
+    plugin_id = _text(value.get("id"), "extends.id")
+    if not PLUGIN_ID_RE.match(plugin_id):
+        raise ManifestValidationError("extends.id must be a plugin id")
+    capability = _text(value.get("capability"), "extends.capability")
+    if not CAPABILITY_RE.match(capability) or capability.startswith(HOST_CAPABILITY_PREFIX):
+        raise ManifestValidationError("extends.capability must be a plugin capability such as ai_translator.backend.v1")
+    return Extends(plugin_id=plugin_id, capability=capability)
+
+
+def _login_argv(value: Any) -> list[str]:
+    if (not isinstance(value, list) or not 1 <= len(value) <= 64
+            or not all(isinstance(arg, str) and arg and "\x00" not in arg for arg in value)):
+        raise ManifestValidationError("login.argv must be a list of 1 to 64 non-empty strings without NUL bytes")
+    return list(value)
+
+
+def _login_paths(value: Any) -> list[str]:
+    if not isinstance(value, list) or not value:
+        raise ManifestValidationError("login.paths must be a non-empty list of relative paths")
+    for path in value:
+        if (not isinstance(path, str) or path.startswith("/") or "\\" in path
+                or any(part in ("", "..") for part in path.split("/"))):
+            raise ManifestValidationError(
+                f"login.paths entry {path!r} must be a relative POSIX path with no empty or '..' segment")
+    return list(value)
+
+
+def _login(manifest: dict[str, Any], permissions: tuple[str, ...]) -> dict[str, Any] | None:
+    """The login a manifest declares, validated, or None when it declares none."""
+    if "login" not in manifest:
+        return None
+    login = manifest["login"]
+    if not isinstance(login, dict):
+        raise ManifestValidationError("login must be an object with argv, flow and paths")
+    unknown = sorted(str(key) for key in login if key not in LOGIN_KEYS)
+    if unknown:
+        raise ManifestValidationError(f"login names an unknown key: {', '.join(unknown)}")
+    if not LOGIN_KEYS <= set(login):
+        raise ManifestValidationError("login must name argv, flow and paths")
+    flow = login["flow"]
+    if not isinstance(flow, str) or flow not in LOGIN_FLOWS:
+        raise ManifestValidationError("login.flow must be one of device_code or paste_code")
+    argv = _login_argv(login["argv"])
+    paths = _login_paths(login["paths"])
+    if "interactive_login" not in permissions:
+        raise ManifestValidationError("login needs the interactive_login permission")
+    return {"argv": argv, "flow": flow, "paths": paths}
+
+
+def _field_list(fields: Any, where: str, *, host_keys: frozenset[str] = frozenset(),
+                allow_constraints: bool = False) -> tuple[dict[str, Any], ...]:
+    if not isinstance(fields, list):
+        raise ManifestValidationError(f"{where} must be a list")
+    seen = set()
+    for index, item in enumerate(fields):
+        if not isinstance(item, dict):
+            raise ManifestValidationError(f"{where}[{index}] must be an object")
+        key = item.get("key")
+        if not isinstance(key, str) or not SETTING_KEY_RE.match(key):
+            raise ManifestValidationError(f"{where}[{index}].key is invalid")
+        if key in seen:
+            raise ManifestValidationError(f"settings field {key} is declared twice")
+        seen.add(key)
+        if item.get("type") not in SETTING_TYPES:
+            raise ManifestValidationError(f"settings field {key} has an unsupported type")
+        if item.get("secret") is True and item.get("type") not in SECRET_FLAG_TYPES:
+            raise ManifestValidationError(
+                f"settings field {key} is marked secret, which only a text or key list field can be")
+        if key in host_keys and (item.get("type") == "secret" or item.get("secret") is True
+                                 or item.get("destination") is True):
+            raise ManifestValidationError(
+                f"settings field {key} is kept by the host as a plain value and cannot be a secret or an address")
+    declared = {item["key"]: item for item in fields}
+    for item in fields:
+        if "forbidden_if" not in item:
+            continue
+        name = f"{where}.{item['key']}.forbidden_if"
+        if not allow_constraints:
+            raise ManifestValidationError(f"{name} is only supported on translator connection fields")
+        condition = item["forbidden_if"]
+        if (item["type"] != "list" or item.get("secret") is True
+                or not isinstance(condition, dict) or set(condition) != {"key", "equals"}
+                or not isinstance(condition["key"], str) or not isinstance(condition["equals"], str)
+                or not condition["equals"].strip()):
+            raise ManifestValidationError(f"{name} needs a public list, key and nonempty equals")
+        required = item.get("required")
+        if (required is not None and required is not False) or item.get("default") not in (None, []):
+            raise ManifestValidationError(f"{name} needs an optional clearable list with no default entries")
+        minima = (item.get("min"), item.get("min_items"), item.get("minItems"))
+        max_items = item.get("max_items")
+        if (any(value is not None and (type(value) not in (int, float) or value != 0) for value in minima)
+                or (max_items is not None and (type(max_items) is not int or max_items < 0))):
+            raise ManifestValidationError(f"{name} needs a clearable list with limits that allow zero entries")
+        if ("const" in item or "enum" in item or item.get("items") not in (None, [])
+                or item.get("choices") not in (None, [])):
+            raise ManifestValidationError(f"{name} needs a clearable list without fixed values")
+        controller = declared.get(condition["key"], {})
+        choices = controller.get("choices")
+        if controller.get("type") != "choice" or not isinstance(choices, list):
+            raise ManifestValidationError(f"{name} must name a declared choice field")
+        values = set()
+        for choice in choices:
+            if isinstance(choice, dict):
+                title, sets = choice.get("label"), choice.get("sets")
+                if ((title is not None and not isinstance(title, str))
+                        or (sets is not None and not isinstance(sets, dict))):
+                    raise ManifestValidationError(f"{name} controller has an invalid choice")
+                choice = choice.get("value")
+            if not isinstance(choice, str) or not choice.strip() or choice in values:
+                raise ManifestValidationError(f"{name} controller needs distinct nonempty choice values")
+            values.add(choice)
+        if condition["equals"] not in values:
+            raise ManifestValidationError(f"{name} must name a declared choice value")
+    return tuple(dict(item) for item in fields)
+
+
+def _settings(manifest: dict[str, Any]) -> tuple[
+        int | None, tuple[dict[str, Any], ...],
+        tuple[tuple[str, tuple[str, ...]], ...], tuple[tuple[str, tuple[dict[str, Any], ...]], ...]]:
+    """settings_version, the plugin's fields, and, per back-end type, its origins and fields."""
+    settings = manifest.get("settings")
+    settings_version = manifest.get("settings_version")
+    if settings is None:
+        if settings_version is not None:
+            raise ManifestValidationError("settings_version is set but there are no settings")
+        return None, (), (), ()
+    if not isinstance(settings, dict):
+        raise ManifestValidationError("settings must be an object")
+    if isinstance(settings_version, bool) or not isinstance(settings_version, int) or settings_version < 1:
+        raise ManifestValidationError("settings_version must be a positive integer when settings are declared")
+    fields = _field_list(settings.get("fields"), "settings.fields")
+    backend_endpoints = []
+    backend_fields = []
+    types = settings.get("backend_types")
+    if types is not None:
+        if not isinstance(types, dict):
+            raise ManifestValidationError("settings.backend_types must be an object")
+        for type_id in sorted(types):
+            definition = types[type_id]
+            if not isinstance(type_id, str) or not SETTING_KEY_RE.match(type_id) or not isinstance(definition, dict):
+                raise ManifestValidationError(f"settings.backend_types.{type_id} must be an object under a type id")
+            backend_endpoints.append((type_id, _endpoints(definition.get("endpoints"))))
+            backend_fields.append((type_id, _field_list(
+                definition.get("fields") or [], f"settings.backend_types.{type_id}.fields",
+                host_keys=BACKEND_HOST_FIELD_KEYS, allow_constraints=manifest.get("kind") == "translator")))
+    return settings_version, fields, tuple(backend_endpoints), tuple(backend_fields)
+
+
+def parse_plugin_manifest(manifest: Any) -> PluginManifest:
+    """Validate the shared envelope of a schema 1 or 2 manifest."""
+    from .kinds import SUBTITLE_PROVIDER
+    from .kinds.subtitle_provider import LEGACY_PROVIDER_HUB_API, SUBTITLE_PROVIDER_KIND_API
+
+    if not isinstance(manifest, dict):
+        raise ManifestValidationError("manifest must be an object")
+    schema_version = manifest.get("schema_version")
+    if schema_version == 1:
+        api_version = manifest.get("api_version")
+        if api_version != LEGACY_PROVIDER_HUB_API:
+            raise ManifestValidationError(f"unsupported Provider Hub API version: {api_version}")
+        plugin_id = _text(manifest.get("provider_id"), "provider_id")
+        if not PLUGIN_ID_RE.match(plugin_id):
+            raise ManifestValidationError("provider_id must use lowercase provider id syntax")
+        return PluginManifest(
+            raw=dict(manifest),
+            schema_version=1,
+            plugin_id=plugin_id,
+            kind=SUBTITLE_PROVIDER,
+            kind_api=SUBTITLE_PROVIDER_KIND_API,
+            name=_text(manifest.get("name"), "name"),
+            version=_text(manifest.get("version"), "version"),
+            min_host_version=None,
+            platforms=(ANY_PLATFORM,),
+            artifact=PYTHON_BUNDLE,
+            process=STDIO_WORKER,
+            permissions=(),
+            requires=(),
+            provides=(),
+            extends=None,
+            settings_version=None,
+            settings_fields=(),
+        )
+    if schema_version != 2:
+        raise ManifestValidationError("schema_version must be 1 or 2")
+
+    plugin_id = _text(manifest.get("id"), "id")
+    if not PLUGIN_ID_RE.match(plugin_id):
+        raise ManifestValidationError("id must use lowercase plugin id syntax")
+    legacy_id = manifest.get("provider_id")
+    if legacy_id is not None and legacy_id != plugin_id:
+        raise ManifestValidationError("provider_id, when present, must equal id")
+    kind = _text(manifest.get("kind"), "kind")
+    if not KIND_RE.match(kind):
+        raise ManifestValidationError("kind must use lowercase kind syntax")
+    kind_api = _text(manifest.get("kind_api"), "kind_api")
+    if not KIND_API_RE.match(kind_api):
+        raise ManifestValidationError("kind_api must look like bazarr.<kind>.v<major>")
+    min_host_version = manifest.get("min_host_version")
+    if min_host_version is not None:
+        min_host_version = _validate_version_text(min_host_version, "min_host_version")
+    artifact, process = _runtime(manifest.get("runtime"))
+    settings_version, settings_fields, backend_endpoints, backend_fields = _settings(manifest)
+    provides = _capabilities(manifest.get("provides"), "provides")
+    if any(item.startswith(HOST_CAPABILITY_PREFIX) for item in provides):
+        raise ManifestValidationError("a plugin cannot provide a host capability")
+    extends = _extends(manifest.get("extends"))
+    if extends is not None and extends.plugin_id == plugin_id:
+        raise ManifestValidationError("a plugin cannot extend itself")
+    permissions = _permissions(manifest.get("permissions"))
+    platforms = _platforms(manifest.get("platforms"))
+    _check_runtime_needs(artifact, process, platforms, permissions)
+    oci_image, oci_index_digest = _oci_pin(manifest.get("runtime"), artifact)
+    archives, memory_request = _archive_pins(manifest.get("runtime"), artifact, process, platforms)
+    login = _login(manifest, permissions)
+    return PluginManifest(
+        raw=dict(manifest),
+        schema_version=2,
+        plugin_id=plugin_id,
+        kind=kind,
+        kind_api=kind_api,
+        name=_text(manifest.get("name"), "name"),
+        version=_text(manifest.get("version"), "version"),
+        min_host_version=min_host_version,
+        platforms=platforms,
+        artifact=artifact,
+        process=process,
+        permissions=permissions,
+        requires=_capabilities(manifest.get("requires"), "requires"),
+        provides=provides,
+        extends=extends,
+        settings_version=settings_version,
+        settings_fields=settings_fields,
+        endpoints=_endpoints(manifest.get("endpoints")),
+        python_tags=_python_tags(manifest.get("python_tags")),
+        backend_endpoints=backend_endpoints,
+        backend_fields=backend_fields,
+        login=login,
+        oci_image=oci_image,
+        oci_index_digest=oci_index_digest,
+        archives=archives,
+        memory_request=memory_request,
+    )

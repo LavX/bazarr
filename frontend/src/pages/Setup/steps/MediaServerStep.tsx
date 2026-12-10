@@ -1,6 +1,10 @@
-import { FC, useMemo } from "react";
-import { Button, Checkbox, Group, Text } from "@mantine/core";
-import { useSettingsMutation, useSystemSettings } from "@/apis/hooks";
+import { FC, useMemo, useState } from "react";
+import { Alert, Button, Checkbox, Group, Text } from "@mantine/core";
+import {
+  isSettingsFollowupError,
+  useSettingsMutation,
+  useSystemSettings,
+} from "@/apis/hooks";
 import { useMediaServerInstances } from "@/apis/hooks/mediaServers";
 import type {
   MediaServerInstance,
@@ -10,9 +14,11 @@ import { kindName } from "@/pages/Settings/MediaServers/kinds";
 import { readMediaServerTest } from "@/pages/Setup/connectionTests";
 import StepLayout from "@/pages/Setup/StepLayout";
 import { useOnboardingSelection } from "@/pages/Setup/useOnboardingSelection";
+import { useReportStepBusy } from "@/pages/Setup/useStepBusy";
 import ConnectedServerRow from "./mediaServer/ConnectedServerRow";
+import { useMediaServerDisconnectPending } from "./mediaServer/operations";
 import StepActions from "./mediaServer/StepActions";
-import type { WizardStepProps } from "./types";
+import { NOTHING_WRITTEN, type WizardStepProps } from "./types";
 import styles from "./MediaServerStep.module.scss";
 
 // The same four kinds, in the same order, as the Connections tabs.
@@ -46,17 +52,43 @@ const ORDER: MediaServerKind[] = ["plex", "jellyfin", "emby", "silo"];
  * because Bazarr+ finds and downloads subtitles with no media server at all.
  * Skipping is the shell's control.
  */
-const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
+const MediaServerStep: FC<WizardStepProps> = ({
+  onNext,
+  onBack,
+  onWritten,
+}) => {
   const { drafts, addDraft, removeKind, removeDraft } =
     useOnboardingSelection();
 
   const { data: settings, isPending: settingsPending } = useSystemSettings();
-  const settingsMutation = useSettingsMutation();
+  const settingsMutation = useSettingsMutation(false, { inlineErrors: true });
+  const disconnecting = useMediaServerDisconnectPending();
+  useReportStepBusy(settingsMutation.isPending);
+  // Which kind's switch write failed. The client keeps a restarting or
+  // unreachable Bazarr+ out of its toasts, so it is said here or not at all.
+  const [switchFailed, setSwitchFailed] = useState<MediaServerKind | null>(
+    null,
+  );
   // One query per kind, a fixed four, so no hook is called in a loop.
   const plex = useMediaServerInstances("plex");
   const jellyfin = useMediaServerInstances("jellyfin");
   const emby = useMediaServerInstances("emby");
   const silo = useMediaServerInstances("silo");
+
+  // Whether a kind's list has not answered yet. Pending data reads as an empty
+  // list, and an empty list reads as "nothing connected", so a card ticked in
+  // that window minted a draft for a kind that already had a row, which the
+  // arriving list then left standing. A failed load is not pending: the reader
+  // is not kept from a kind because the list could not be read.
+  const listing = useMemo<Record<MediaServerKind, boolean>>(
+    () => ({
+      plex: plex.isPending,
+      jellyfin: jellyfin.isPending,
+      emby: emby.isPending,
+      silo: silo.isPending,
+    }),
+    [plex.isPending, jellyfin.isPending, emby.isPending, silo.isPending],
+  );
 
   const connected = useMemo<Record<MediaServerKind, MediaServerInstance[]>>(
     () => ({
@@ -94,9 +126,28 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
     [connected],
   );
 
+  // A draft is pending until its create has landed. One that has written its
+  // row (savedInstanceId) is not: the row exists, whatever its master switch
+  // did, so unticking the card or ticking it again would orphan or duplicate
+  // it. Its step is still walked, which pendingTotal counts.
   const pendingOf = (kind: MediaServerKind) =>
     drafts.filter(
-      (draft) => draft.kind === kind && draft.instanceId === undefined,
+      (draft) =>
+        draft.kind === kind &&
+        draft.instanceId === undefined &&
+        draft.savedInstanceId === undefined,
+    );
+
+  // The rows drafts have written that the instance list does not show yet,
+  // because it has not refetched since the create. Once it does, the row is
+  // listed and counted there instead.
+  const writtenOf = (kind: MediaServerKind) =>
+    drafts.filter(
+      (draft) =>
+        draft.kind === kind &&
+        draft.instanceId === undefined &&
+        draft.savedInstanceId !== undefined &&
+        !connected[kind].some((row) => row.id === draft.savedInstanceId),
     );
 
   const toggle = (kind: MediaServerKind, checked: boolean) => {
@@ -164,12 +215,13 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
   return (
     <StepLayout
       title="Media servers"
-      description="Optionally connect a media server so Bazarr refreshes it after it downloads subtitles. Bazarr finds and downloads subtitles with no media server at all, so you can set one up later in Settings, Connections."
+      description="Optionally connect a media server so Bazarr+ refreshes it after it downloads subtitles. Bazarr+ finds and downloads subtitles with no media server at all, so you can set one up later in Settings, Connections."
       layout="wide"
       actions={
         <StepActions
-          onNext={onNext}
+          onNext={() => onNext(NOTHING_WRITTEN)}
           onBack={onBack}
+          continuePending={settingsMutation.isPending || disconnecting}
           continueLabel={
             pendingTotal > 0
               ? `Set up ${pendingTotal} ${pendingTotal === 1 ? "server" : "servers"}`
@@ -192,6 +244,7 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
           const live = kindOn ? enabledRows : [];
           const stalled = kindOn ? [] : enabledRows;
           const pending = pendingOf(kind);
+          const written = writtenOf(kind);
           // Plex is the kind whose card is not answered by "a Plex row
           // exists". A row somebody added by hand in Connections is not the
           // account, and this card is the only way to reach the account
@@ -204,14 +257,15 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
             kind === "plex" && !settingsPending
               ? enabledRows.some((row) => row.id === plexAccountRowId)
               : enabledRows.length > 0;
-          const checked = answered || pending.length > 0;
-          const locked = answered && pending.length === 0;
+          const checked = answered || written.length > 0 || pending.length > 0;
+          const locked =
+            (answered || written.length > 0) && pending.length === 0;
           const tested = live.filter(
             (row) => readMediaServerTest(kind, row.id) === "passed",
           ).length;
           const summary = summarise(
             tested,
-            live.length - tested,
+            live.length - tested + written.length,
             stalled.length,
             pending.length,
           );
@@ -234,10 +288,14 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
                 radius="md"
                 checked={checked}
                 // A connected server is undone by disconnecting it, not by
-                // unticking it: the row is already written.
-                disabled={locked}
+                // unticking it: the row is already written. Held as well while
+                // the kind's list is still on its way, since what is connected
+                // is not known yet.
+                disabled={locked || listing[kind]}
                 aria-label={kindName(kind)}
-                onClick={() => (locked ? undefined : toggle(kind, !checked))}
+                onClick={() =>
+                  locked || listing[kind] ? undefined : toggle(kind, !checked)
+                }
               >
                 <div className={styles.cardBody}>
                   <Checkbox.Indicator />
@@ -250,7 +308,9 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
                 </div>
               </Checkbox.Card>
 
-              {(rows.length > 0 || pending.length > 0) && (
+              {(rows.length > 0 ||
+                pending.length > 0 ||
+                written.length > 0) && (
                 <div className={styles.footer}>
                   {rows.map((instance) => (
                     <ConnectedServerRow
@@ -264,6 +324,7 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
                       ownershipPending={kind === "plex" && settingsPending}
                       kindEnabled={kindOn}
                       onDisconnected={forgetInstance}
+                      onWritten={onWritten}
                     />
                   ))}
                   {/* One pending server is undone by unticking the card, so it
@@ -303,11 +364,21 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
                         variant="light"
                         size="compact-sm"
                         loading={settingsMutation.isPending}
-                        onClick={() =>
-                          settingsMutation.mutate({
-                            [`settings-general-use_${kind}`]: true,
-                          })
-                        }
+                        onClick={() => {
+                          setSwitchFailed(null);
+                          settingsMutation.mutate(
+                            { [`settings-general-use_${kind}`]: true },
+                            {
+                              onSuccess: onWritten,
+                              onError: (error) => {
+                                if (isSettingsFollowupError(error)) {
+                                  onWritten?.();
+                                }
+                                setSwitchFailed(kind);
+                              },
+                            },
+                          );
+                        }}
                       >
                         Turn on {kindName(kind)} refreshes
                       </Button>
@@ -326,6 +397,16 @@ const MediaServerStep: FC<WizardStepProps> = ({ onNext, onBack }) => {
                       </Button>
                     )}
                   </div>
+                  {switchFailed === kind && stalled.length > 0 && (
+                    // An Alert like every other inline error: red-6 text on
+                    // white is 4.26:1, under the 4.5:1 14px text needs.
+                    <Alert
+                      color="red"
+                      title={`Could not turn on ${kindName(kind)} refreshes`}
+                    >
+                      Check that Bazarr+ is still running, then try again.
+                    </Alert>
+                  )}
                 </div>
               )}
             </div>

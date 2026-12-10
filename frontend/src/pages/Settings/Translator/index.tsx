@@ -18,6 +18,7 @@ import {
   faExclamationTriangle,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLegacyTranslationSaveGuard } from "@/apis/hooks/translation";
 import { useTestTranslator } from "@/apis/hooks/translator";
 import { TranslatorStatusPanelWithFormContext } from "@/components/TranslatorStatus";
 import {
@@ -203,6 +204,14 @@ const TestConnectionButton: FunctionComponent = () => {
             });
             return;
           }
+          if (data.keyHeldByService) {
+            notifications.show({
+              title: "API Key",
+              message: data.message ?? "",
+              color: "blue",
+            });
+            return;
+          }
           if (data.encryption) {
             const encOk = data.encryption.status === "ok";
             notifications.show({
@@ -229,10 +238,12 @@ const TestConnectionButton: FunctionComponent = () => {
             });
           }
         },
-        onError: () => {
+        onError: (error: unknown) => {
+          const reason = (error as { response?: { data?: { error?: string } } })
+            ?.response?.data?.error;
           notifications.show({
             title: "Connection Failed",
-            message: "Could not reach the translator service",
+            message: reason ?? "Could not reach the translator service",
             color: "red",
           });
         },
@@ -254,8 +265,9 @@ const TestConnectionButton: FunctionComponent = () => {
 };
 
 const SettingsTranslatorView: FunctionComponent = () => {
+  const { disabled, canSave } = useLegacyTranslationSaveGuard();
   return (
-    <Layout name="AI Translator">
+    <Layout name="AI Translator" saveDisabled={disabled} canSave={canSave}>
       {/* Zone 1: Translator Engine */}
       <Group justify="space-between" align="flex-start" mt="lg" wrap="wrap">
         <Stack gap="xs">
@@ -322,6 +334,35 @@ const SettingsTranslatorView: FunctionComponent = () => {
             </Tooltip>
           </Group>
           <Group gap="xs" align="center">
+            <MantineText size="sm" c="var(--bz-text-tertiary)">
+              Minimum wait before translating (minutes)
+            </MantineText>
+            <Number
+              settingKey="settings-translator-min_source_wait_minutes"
+              min={0}
+              max={10080}
+              step={1}
+              allowDecimal={false}
+              w={90}
+              size="xs"
+            />
+            <Tooltip
+              label="Waits until the source subtitle was downloaded or uploaded this long ago before translating it automatically. Only a sync keeps that time: an edit or a replacement of the file counts from the file time, and a file with no download or upload on record does too. 0 translates as soon as a source exists. Wanted scans never hold a hand upload back unless its file was changed afterwards, and sports processing ignores this setting."
+              multiline
+              w={280}
+              withArrow
+            >
+              <MantineText
+                size="xs"
+                c="var(--bz-text-tertiary)"
+                style={{ cursor: "help" }}
+                component="span"
+              >
+                <FontAwesomeIcon icon={faCircleInfo} />
+              </MantineText>
+            </Tooltip>
+          </Group>
+          <Group gap="xs" align="center">
             <Check
               label="Translation credit"
               settingKey="settings-translator-translator_info"
@@ -345,7 +386,7 @@ const SettingsTranslatorView: FunctionComponent = () => {
         </Group>
       </Group>
 
-      {/* Gemini config — unchanged */}
+      {/* Gemini config, unchanged */}
       <CollapseBox
         settingKey="settings-translator-translator_type"
         on={(val) => val === "gemini"}
@@ -384,7 +425,7 @@ const SettingsTranslatorView: FunctionComponent = () => {
         </Section>
       </CollapseBox>
 
-      {/* Lingarr config — unchanged */}
+      {/* Lingarr config, unchanged */}
       <CollapseBox
         settingKey="settings-translator-translator_type"
         on={(val) => val === "lingarr"}
@@ -406,7 +447,7 @@ const SettingsTranslatorView: FunctionComponent = () => {
         </Section>
       </CollapseBox>
 
-      {/* AI Subtitle Translator — Zones 2-4 */}
+      {/* AI Subtitle Translator: Zones 2-4 */}
       <CollapseBox
         settingKey="settings-translator-translator_type"
         on={(val) => val === "openrouter"}
@@ -478,8 +519,7 @@ const SettingsTranslatorView: FunctionComponent = () => {
               <AIModelSelector />
               <FreeModelWarning />
               <MantineText size="xs" c="var(--bz-text-tertiary)">
-                Models are fetched from the service. You can also type any model
-                ID from{" "}
+                Browse every model ID at{" "}
                 <Anchor
                   href="https://openrouter.ai/models"
                   target="_blank"

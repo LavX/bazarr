@@ -143,7 +143,7 @@ def test_repair_stop_reaps_probe_and_retries_unchanged_metadata(
     assert processes["cwd"] != str(path)
     # The metadata has already committed. A later identical pass must index it.
     events.sync_events(51, 1)
-    assert ["fr", None, None] in ast.literal_eval(row(session, 61).subtitles)
+    assert ["fr", None, None, "subrip"] in ast.literal_eval(row(session, 61).subtitles)
     assert pickle.loads(row(session, 61).ffprobe_cache)["sports_indexed"]
     assert row(session, 62).subtitles == "[]"
     print(
@@ -164,8 +164,32 @@ def test_analysis_deadline_reaps_a_real_blocked_tree(indexed_library, monkeypatc
 
     _, path = indexed_library
     marker, release = blocked_probe(path, monkeypatch)
-    monkeypatch.setattr(analysis, "ANALYSIS_TIMEOUT", 2)
-    started = time.monotonic()
+    monkeypatch.setattr(analysis, "ANALYSIS_TIMEOUT", 60)
+    # The deadline is armed before the worker process boots, so on a loaded
+    # machine a short fixed deadline can expire before the probe is ever
+    # reached. The analysis clock runs on real time until the executable has
+    # reached its blocking boundary, and from then on it reads past the
+    # deadline: the real worker, probe and descendant are blocked when the
+    # deadline fires, and the reaping is still timed on the real clock.
+    reached = []
+
+    class DeadlineClock:
+        sleep = staticmethod(time.sleep)
+
+        calls = []
+
+        @staticmethod
+        def monotonic():
+            # The first call arms the deadline and is never shifted, however
+            # early the probe got there. Only a later poll may read past it.
+            if not DeadlineClock.calls:
+                DeadlineClock.calls.append(True)
+                return time.monotonic()
+            if marker.exists() and not reached:
+                reached.append(time.monotonic())
+            return time.monotonic() + (analysis.ANALYSIS_TIMEOUT + 1 if reached else 0)
+
+    monkeypatch.setattr(analysis, "time", DeadlineClock)
     try:
         with pytest.raises(TimeoutError):
             analysis.parse_video_metadata(
@@ -173,7 +197,8 @@ def test_analysis_deadline_reaps_a_real_blocked_tree(indexed_library, monkeypatc
             )
     finally:
         release.touch()
-    assert time.monotonic() - started < 3
+    assert reached, "The actual executable must reach its blocking boundary"
+    assert time.monotonic() - reached[0] < 3
     assert marker.exists(), "The actual executable must reach its blocking boundary"
     processes = json.loads(marker.read_text())
     for pid in processes["probe"], processes["descendant"], processes["worker"]:
@@ -210,12 +235,12 @@ def test_cancel_between_files_leaves_rest_of_batch_pending(
     monkeypatch.setattr(module, "notify", lambda ids: cancel.set())
     with pytest.raises(ValueError):
         module.refresh_sports_files([61, 63], 1, cancel=cancel)
-    assert ["fr", None, None] in ast.literal_eval(row(session, 61).subtitles)
+    assert ["fr", None, None, "subrip"] in ast.literal_eval(row(session, 61).subtitles)
     assert row(session, 63).subtitles == "[]" and row(session, 63).ffprobe_cache is None
     assert row(session, 62).subtitles == "[]"
     monkeypatch.setattr(module, "notify", lambda ids: None)
     module.refresh_sports_files([61, 63], 1)
-    assert ["fr", None, None] in ast.literal_eval(row(session, 63).subtitles)
+    assert ["fr", None, None, "subrip"] in ast.literal_eval(row(session, 63).subtitles)
 
 
 def test_manager_replaces_owner_while_analysis_is_blocked(indexed_library, monkeypatch):
@@ -274,7 +299,7 @@ def test_manager_replaces_owner_while_analysis_is_blocked(indexed_library, monke
         ):
             assert not os.path.exists(f"/proc/{pid}")
         eventually(lambda: bool(ast.literal_eval(row(session, 61).subtitles)))
-        assert ["fr", None, None] in ast.literal_eval(row(session, 61).subtitles)
+        assert ["fr", None, None, "subrip"] in ast.literal_eval(row(session, 61).subtitles)
     finally:
         release.touch()
         manager.stop()

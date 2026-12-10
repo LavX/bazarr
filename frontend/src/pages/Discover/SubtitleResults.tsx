@@ -78,7 +78,7 @@ export default function SubtitleResults({
         ? "Full subtitles"
         : "Scope unknown";
   const identity = feedback
-    ? `${target} · ${context?.language} · ${scope} · ${feedback.row.provider} · ${feedback.row.release ?? "Release information unavailable"}`
+    ? `${target}, ${context?.language}, ${scope}, ${feedback.row.provider}, ${feedback.row.release ?? "Release information unavailable"}`
     : "";
   const isPreviewed = (id: string, searchId: string) =>
     state.preview?.row.id === id && state.preview.row.search_id === searchId;
@@ -132,7 +132,7 @@ export default function SubtitleResults({
                       <dd>
                         {row.language}
                         {row.language_variant
-                          ? ` · ${row.language_variant}`
+                          ? `, ${row.language_variant}`
                           : ""}
                       </dd>
                     </div>
@@ -166,9 +166,8 @@ export default function SubtitleResults({
                       <div>
                         <dt>Search context</dt>
                         <dd>
-                          Search context: {copyOwner(copy)} ·{" "}
-                          {copyRelease(copy)}
-                          {copyFacts(copy) ? ` · ${copyFacts(copy)}` : ""}
+                          Search context: {copyOwner(copy)}, {copyRelease(copy)}
+                          {copyFacts(copy) ? `, ${copyFacts(copy)}` : ""}
                         </dd>
                       </div>
                     )}

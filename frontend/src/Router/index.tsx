@@ -4,6 +4,7 @@ import {
   lazy,
   useContext,
   useMemo,
+  useState,
 } from "react";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 import {
@@ -13,14 +14,17 @@ import {
   faExclamationTriangle,
   faFileExcel,
   faFilm,
+  faLanguage,
   faLaptop,
   faPlay,
+  faPlug,
   faStore,
   faTowerBroadcast,
   faTrophy,
 } from "@fortawesome/free-solid-svg-icons";
 import { useBadges } from "@/apis/hooks";
-import { useEnabledStatus } from "@/apis/hooks/site";
+import { useMediaNavigation } from "@/apis/hooks/site";
+import { useTranslationRouteStatus } from "@/apis/hooks/translation";
 import App from "@/App";
 import { Lazy } from "@/components/async";
 import Authentication from "@/pages/Authentication";
@@ -36,6 +40,7 @@ import SeriesHistoryView from "@/pages/History/Series";
 import SportsHistoryView from "@/pages/History/Sports";
 import MovieView from "@/pages/Movies";
 import MovieDetailView from "@/pages/Movies/Details";
+import PluginHubView from "@/pages/PluginHub";
 import SeriesView from "@/pages/Series";
 import SettingsConnectionsView from "@/pages/Settings/Connections";
 import SettingsGeneralView from "@/pages/Settings/General";
@@ -44,9 +49,13 @@ import SettingsNotificationsView from "@/pages/Settings/Notifications";
 import SettingsProvidersView from "@/pages/Settings/Providers";
 import SettingsSchedulerView from "@/pages/Settings/Scheduler";
 import SettingsSubtitlesView from "@/pages/Settings/Subtitles";
-import SettingsTranslatorView from "@/pages/Settings/Translator";
 import SettingsUIView from "@/pages/Settings/UI";
 import OnboardingWizardView from "@/pages/Setup/OnboardingWizard";
+import {
+  SourceLeagueDetailView,
+  SourceMovieDetailView,
+  SourceSeriesDetailView,
+} from "@/pages/SourceDetail";
 import Sports from "@/pages/Sports";
 import SportsEvents from "@/pages/SportsEvents";
 import SystemAnnouncementsView from "@/pages/System/Announcements";
@@ -55,12 +64,18 @@ import SystemLogsView from "@/pages/System/Logs";
 import SystemProvidersView from "@/pages/System/Providers";
 import SystemReleasesView from "@/pages/System/Releases";
 import SystemTasksView from "@/pages/System/Tasks";
+import TranslationView from "@/pages/Translation";
 import WantedMoviesView from "@/pages/Wanted/Movies";
 import WantedSeriesView from "@/pages/Wanted/Series";
 import WantedSportsView from "@/pages/Wanted/Sports";
 import { Environment } from "@/utilities";
+import ArrMediaRoute from "./ArrMediaRoute";
 import Redirector from "./Redirector";
 import { RouterNames } from "./RouterNames";
+import TranslationGate from "./TranslationGate";
+import TranslationSettingsRoute, {
+  TranslationRedirect,
+} from "./TranslationSettingsRoute";
 import { CustomRouteObject } from "./type";
 
 const StatisticsView = lazy(() => import("@/pages/Statistics"));
@@ -70,9 +85,405 @@ const SubtitleEditorPage = lazy(
   () => import("@/pages/SubtitleEditor/EditorPage"),
 );
 
+const SeriesIndexRoute: FunctionComponent = () => {
+  const { folderSeries } = useMediaNavigation();
+  return (
+    <ArrMediaRoute kind="sonarr" sourceBrowsable={folderSeries}>
+      <SeriesView />
+    </ArrMediaRoute>
+  );
+};
+
+const MoviesIndexRoute: FunctionComponent = () => {
+  const { folderMovies } = useMediaNavigation();
+  return (
+    <ArrMediaRoute kind="radarr" sourceBrowsable={folderMovies}>
+      <MovieView />
+    </ArrMediaRoute>
+  );
+};
+
+const SeriesHistoryRoute: FunctionComponent = () => {
+  const { sonarr, seriesActivity } = useMediaNavigation();
+  return !sonarr && seriesActivity ? (
+    <SeriesHistoryView />
+  ) : (
+    <ArrMediaRoute kind="sonarr">
+      <SeriesHistoryView />
+    </ArrMediaRoute>
+  );
+};
+
+const MoviesHistoryRoute: FunctionComponent = () => {
+  const { radarr, movieActivity } = useMediaNavigation();
+  return !radarr && movieActivity ? (
+    <MoviesHistoryView />
+  ) : (
+    <ArrMediaRoute kind="radarr">
+      <MoviesHistoryView />
+    </ArrMediaRoute>
+  );
+};
+
+const WantedSeriesRoute: FunctionComponent = () => {
+  const { folderSeries } = useMediaNavigation();
+  return folderSeries ? (
+    <WantedSeriesView />
+  ) : (
+    <ArrMediaRoute kind="sonarr">
+      <WantedSeriesView />
+    </ArrMediaRoute>
+  );
+};
+
+const WantedMoviesRoute: FunctionComponent = () => {
+  const { folderMovies } = useMediaNavigation();
+  return folderMovies ? (
+    <WantedMoviesView />
+  ) : (
+    <ArrMediaRoute kind="radarr">
+      <WantedMoviesView />
+    </ArrMediaRoute>
+  );
+};
+
+const BlacklistSeriesRoute: FunctionComponent = () => {
+  const { seriesActivity } = useMediaNavigation();
+  return seriesActivity ? (
+    <BlacklistSeriesView />
+  ) : (
+    <ArrMediaRoute kind="sonarr">
+      <BlacklistSeriesView />
+    </ArrMediaRoute>
+  );
+};
+
+const BlacklistMoviesRoute: FunctionComponent = () => {
+  const { movieActivity } = useMediaNavigation();
+  return movieActivity ? (
+    <BlacklistMoviesView />
+  ) : (
+    <ArrMediaRoute kind="radarr">
+      <BlacklistMoviesView />
+    </ArrMediaRoute>
+  );
+};
+
+// Static route tree passed to createBrowserRouter so live badge, settings, or
+// navigation updates never tear down and rebuild the router instance.
+const STATIC_ROUTES: CustomRouteObject[] = [
+  {
+    path: "/",
+    element: <App></App>,
+    children: [
+      {
+        index: true,
+        element: <Redirector></Redirector>,
+      },
+      {
+        path: "discover",
+        element: <DiscoverView />,
+      },
+      {
+        path: "series",
+        children: [
+          {
+            index: true,
+            element: <SeriesIndexRoute />,
+          },
+          {
+            path: "source/:id",
+            element: <SourceSeriesDetailView />,
+          },
+          {
+            path: ":id",
+            element: (
+              <ArrMediaRoute kind="sonarr">
+                <Episodes />
+              </ArrMediaRoute>
+            ),
+          },
+        ],
+      },
+      {
+        path: "movies",
+        children: [
+          {
+            index: true,
+            element: <MoviesIndexRoute />,
+          },
+          {
+            path: "source/:id",
+            element: <SourceMovieDetailView />,
+          },
+          {
+            path: ":id",
+            element: (
+              <ArrMediaRoute kind="radarr">
+                <MovieDetailView />
+              </ArrMediaRoute>
+            ),
+          },
+        ],
+      },
+      {
+        path: "sports",
+        children: [
+          { index: true, element: <Sports /> },
+          { path: "source/:id", element: <SourceLeagueDetailView /> },
+          { path: ":id", element: <SportsEvents /> },
+        ],
+      },
+      {
+        path: "history",
+        children: [
+          {
+            path: "sports",
+            element: <SportsHistoryView></SportsHistoryView>,
+          },
+          {
+            path: "series",
+            element: <SeriesHistoryRoute />,
+          },
+          {
+            path: "movies",
+            element: <MoviesHistoryRoute />,
+          },
+          {
+            path: "stats",
+            element: <Navigate to="/system/statistics" replace />,
+          },
+        ],
+      },
+      {
+        path: "wanted",
+        children: [
+          {
+            path: "sports",
+            element: <WantedSportsView></WantedSportsView>,
+          },
+          {
+            path: "series",
+            element: <WantedSeriesRoute />,
+          },
+          {
+            path: "movies",
+            element: <WantedMoviesRoute />,
+          },
+        ],
+      },
+      {
+        path: "blacklist",
+        children: [
+          {
+            path: "sports",
+            element: <BlacklistSportsView></BlacklistSportsView>,
+          },
+          {
+            path: "series",
+            element: <BlacklistSeriesRoute />,
+          },
+          {
+            path: "movies",
+            element: <BlacklistMoviesRoute />,
+          },
+        ],
+      },
+      {
+        path: "subtitle-hub",
+        element: <SettingsProvidersView></SettingsProvidersView>,
+      },
+      {
+        path: "plugin-hub",
+        element: <PluginHubView></PluginHubView>,
+      },
+      {
+        path: "translation",
+        element: (
+          <TranslationGate>
+            <TranslationView />
+          </TranslationGate>
+        ),
+      },
+      {
+        path: "distribution-hub",
+        element: <DistributionHubView></DistributionHubView>,
+      },
+      {
+        path: "settings",
+        children: [
+          {
+            path: "discover",
+            element: (
+              <Navigate to="/subtitle-hub?tab=my-providers#metadata" replace />
+            ),
+          },
+          {
+            path: "connections",
+            element: <SettingsConnectionsView></SettingsConnectionsView>,
+          },
+          {
+            path: "sonarr",
+            element: <Navigate to="/settings/connections#sonarr" replace />,
+          },
+          {
+            path: "radarr",
+            element: <Navigate to="/settings/connections#radarr" replace />,
+          },
+          {
+            path: "plex",
+            element: <Navigate to="/settings/connections#plex" replace />,
+          },
+          {
+            path: "jellyfin",
+            element: <Navigate to="/settings/connections#jellyfin" replace />,
+          },
+          {
+            path: "instances",
+            element: <Navigate to="/settings/connections" replace />,
+          },
+          {
+            path: "languages",
+            element: <SettingsLanguagesView></SettingsLanguagesView>,
+          },
+          {
+            path: "subtitles",
+            element: <SettingsSubtitlesView></SettingsSubtitlesView>,
+          },
+          {
+            path: "translator",
+            element: <TranslationSettingsRoute />,
+          },
+          {
+            path: "translation",
+            element: <TranslationRedirect />,
+          },
+          {
+            path: "external",
+            element: <Navigate to="/distribution-hub" replace />,
+          },
+          {
+            path: "general",
+            element: <SettingsGeneralView></SettingsGeneralView>,
+          },
+          {
+            path: "notifications",
+            element: <SettingsNotificationsView></SettingsNotificationsView>,
+          },
+          {
+            path: "scheduler",
+            element: <SettingsSchedulerView></SettingsSchedulerView>,
+          },
+          {
+            path: "ui",
+            element: <SettingsUIView></SettingsUIView>,
+          },
+          {
+            path: "providers",
+            element: <Navigate to="/subtitle-hub" replace />,
+          },
+        ],
+      },
+      {
+        path: "system",
+        children: [
+          {
+            path: "statistics",
+            element: (
+              <Lazy>
+                <StatisticsView></StatisticsView>
+              </Lazy>
+            ),
+          },
+          {
+            path: "tasks",
+            element: <SystemTasksView></SystemTasksView>,
+          },
+          {
+            path: "logs",
+            element: <SystemLogsView></SystemLogsView>,
+          },
+          {
+            path: "providers",
+            element: <SystemProvidersView></SystemProvidersView>,
+          },
+          {
+            path: "backup",
+            element: <SystemBackupsView></SystemBackupsView>,
+          },
+          {
+            path: "status",
+            element: (
+              <Lazy>
+                <SystemStatusView></SystemStatusView>
+              </Lazy>
+            ),
+          },
+          {
+            path: "releases",
+            element: <SystemReleasesView></SystemReleasesView>,
+          },
+          {
+            path: "announcements",
+            element: <SystemAnnouncementsView></SystemAnnouncementsView>,
+          },
+        ],
+      },
+      {
+        path: "subtitles/preview/:mediaType/:mediaId/:language",
+        element: (
+          <Lazy>
+            <SubtitleEditor></SubtitleEditor>
+          </Lazy>
+        ),
+      },
+      {
+        path: "subtitles/edit/:mediaType/:mediaId/:language",
+        element: (
+          <Lazy>
+            <SubtitleEditorPage></SubtitleEditorPage>
+          </Lazy>
+        ),
+      },
+      {
+        path: "*",
+        element: <NotFound></NotFound>,
+      },
+    ],
+  },
+  {
+    path: RouterNames.Auth,
+    element: <Authentication></Authentication>,
+  },
+  {
+    path: "/setup",
+    element: <OnboardingWizardView></OnboardingWizardView>,
+  },
+  {
+    path: "/setup/:stepKey",
+    element: <OnboardingWizardView></OnboardingWizardView>,
+  },
+];
+
 export function useRoutes(): CustomRouteObject[] {
   const { data } = useBadges();
-  const { sonarr, radarr, sportarr } = useEnabledStatus();
+  const {
+    series,
+    movies,
+    sports,
+    seriesActivity,
+    movieActivity,
+    sportsActivity,
+    sonarrBadges,
+    radarrBadges,
+    sportarrBadges,
+    folderSeriesSearchable,
+    folderMoviesSearchable,
+    folderSportsSearchable,
+  } = useMediaNavigation();
+  const { runtime } = useTranslationRouteStatus();
+  const translationReady = runtime === "ready";
+  const showLegacyTranslator = runtime === "legacy";
 
   return useMemo(
     () => [
@@ -94,16 +505,24 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faPlay,
             name: "My series",
             path: "series",
-            badge: data?.sonarr_signalr,
-            hidden: !sonarr,
+            badge: sonarrBadges ? data?.sonarr_signalr : undefined,
+            hidden: !series,
             children: [
               {
                 index: true,
-                element: <SeriesView></SeriesView>,
+                element: <SeriesIndexRoute />,
+              },
+              {
+                path: "source/:id",
+                element: <SourceSeriesDetailView />,
               },
               {
                 path: ":id",
-                element: <Episodes></Episodes>,
+                element: (
+                  <ArrMediaRoute kind="sonarr">
+                    <Episodes />
+                  </ArrMediaRoute>
+                ),
               },
             ],
           },
@@ -111,16 +530,24 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faFilm,
             name: "My movies",
             path: "movies",
-            badge: data?.radarr_signalr,
-            hidden: !radarr,
+            badge: radarrBadges ? data?.radarr_signalr : undefined,
+            hidden: !movies,
             children: [
               {
                 index: true,
-                element: <MovieView></MovieView>,
+                element: <MoviesIndexRoute />,
+              },
+              {
+                path: "source/:id",
+                element: <SourceMovieDetailView />,
               },
               {
                 path: ":id",
-                element: <MovieDetailView></MovieDetailView>,
+                element: (
+                  <ArrMediaRoute kind="radarr">
+                    <MovieDetailView />
+                  </ArrMediaRoute>
+                ),
               },
             ],
           },
@@ -132,10 +559,11 @@ export function useRoutes(): CustomRouteObject[] {
             // badges on Series and Movies. The endpoint has reported it all
             // along and the nav never showed it, so there was no way to see at
             // a glance whether Bazarr was still connected to Sportarr.
-            badge: data?.sportarr_sse,
-            hidden: !sportarr,
+            badge: sportarrBadges ? data?.sportarr_sse : undefined,
+            hidden: !sports,
             children: [
               { index: true, element: <Sports /> },
+              { path: "source/:id", element: <SourceLeagueDetailView /> },
               { path: ":id", element: <SportsEvents /> },
             ],
           },
@@ -143,25 +571,25 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faClock,
             name: "History",
             path: "history",
-            hidden: !sonarr && !radarr && !sportarr,
+            hidden: !seriesActivity && !movieActivity && !sportsActivity,
             children: [
               {
                 path: "sports",
                 name: "Sports",
-                hidden: !sportarr,
+                hidden: !sportsActivity,
                 element: <SportsHistoryView></SportsHistoryView>,
               },
               {
                 path: "series",
                 name: "Episodes",
-                hidden: !sonarr,
-                element: <SeriesHistoryView></SeriesHistoryView>,
+                hidden: !seriesActivity,
+                element: <SeriesHistoryRoute />,
               },
               {
                 path: "movies",
                 name: "Movies",
-                hidden: !radarr,
-                element: <MoviesHistoryView></MoviesHistoryView>,
+                hidden: !movieActivity,
+                element: <MoviesHistoryRoute />,
               },
               {
                 // Statistics lived here through 2.6, so old bookmarks point at it.
@@ -175,28 +603,39 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faExclamationTriangle,
             name: "Missing",
             path: "wanted",
-            hidden: !sonarr && !radarr && !sportarr,
+            hidden: !seriesActivity && !movieActivity && !sportsActivity,
             children: [
               {
                 path: "sports",
                 name: "Sports",
-                hidden: !sportarr,
-                badge: data?.sports,
+                hidden: !sportsActivity,
+                badge:
+                  sportarrBadges || folderSportsSearchable
+                    ? data?.sports
+                    : undefined,
                 element: <WantedSportsView></WantedSportsView>,
               },
               {
                 name: "Episodes",
                 path: "series",
-                badge: data?.episodes,
-                hidden: !sonarr,
-                element: <WantedSeriesView></WantedSeriesView>,
+                badge: sonarrBadges
+                  ? data?.episodes
+                  : folderSeriesSearchable
+                    ? data?.source_episodes
+                    : undefined,
+                hidden: !seriesActivity,
+                element: <WantedSeriesRoute />,
               },
               {
                 name: "Movies",
                 path: "movies",
-                badge: data?.movies,
-                hidden: !radarr,
-                element: <WantedMoviesView></WantedMoviesView>,
+                badge: radarrBadges
+                  ? data?.movies
+                  : folderMoviesSearchable
+                    ? data?.source_movies
+                    : undefined,
+                hidden: !movieActivity,
+                element: <WantedMoviesRoute />,
               },
             ],
           },
@@ -204,25 +643,25 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faFileExcel,
             name: "Excluded",
             path: "blacklist",
-            hidden: !sonarr && !radarr && !sportarr,
+            hidden: !seriesActivity && !movieActivity && !sportsActivity,
             children: [
               {
                 path: "sports",
                 name: "Sports",
-                hidden: !sportarr,
+                hidden: !sportsActivity,
                 element: <BlacklistSportsView></BlacklistSportsView>,
               },
               {
                 path: "series",
                 name: "Episodes",
-                hidden: !sonarr,
-                element: <BlacklistSeriesView></BlacklistSeriesView>,
+                hidden: !seriesActivity,
+                element: <BlacklistSeriesRoute />,
               },
               {
                 path: "movies",
                 name: "Movies",
-                hidden: !radarr,
-                element: <BlacklistMoviesView></BlacklistMoviesView>,
+                hidden: !movieActivity,
+                element: <BlacklistMoviesRoute />,
               },
             ],
           },
@@ -231,6 +670,26 @@ export function useRoutes(): CustomRouteObject[] {
             name: "Subtitle Hub",
             path: "subtitle-hub",
             element: <SettingsProvidersView></SettingsProvidersView>,
+          },
+          {
+            icon: faPlug,
+            name: "Plugin Hub",
+            path: "plugin-hub",
+            element: <PluginHubView></PluginHubView>,
+          },
+          {
+            icon: faLanguage,
+            name: "Translation",
+            path: "translation",
+            // Out of the navigation while the runtime is off; the gate makes
+            // its address Not Found. See TranslationGate for why the route
+            // itself is always here.
+            hidden: !translationReady,
+            element: (
+              <TranslationGate>
+                <TranslationView />
+              </TranslationGate>
+            ),
           },
           {
             icon: faTowerBroadcast,
@@ -299,7 +758,14 @@ export function useRoutes(): CustomRouteObject[] {
               {
                 path: "translator",
                 name: "AI Translator",
-                element: <SettingsTranslatorView></SettingsTranslatorView>,
+                hidden: !showLegacyTranslator,
+                element: <TranslationSettingsRoute />,
+              },
+              {
+                // The page lived under Settings while it was being built.
+                path: "translation",
+                hidden: true,
+                element: <TranslationRedirect />,
               },
               {
                 path: "external",
@@ -443,6 +909,8 @@ export function useRoutes(): CustomRouteObject[] {
     [
       data?.episodes,
       data?.movies,
+      data?.source_episodes,
+      data?.source_movies,
       data?.sports,
       data?.providers,
       data?.sonarr_signalr,
@@ -450,9 +918,20 @@ export function useRoutes(): CustomRouteObject[] {
       data?.sportarr_sse,
       data?.announcements,
       data?.status,
-      radarr,
-      sonarr,
-      sportarr,
+      series,
+      movies,
+      sports,
+      seriesActivity,
+      movieActivity,
+      sportsActivity,
+      sonarrBadges,
+      radarrBadges,
+      sportarrBadges,
+      folderSeriesSearchable,
+      folderMoviesSearchable,
+      folderSportsSearchable,
+      translationReady,
+      showLegacyTranslator,
     ],
   );
 }
@@ -461,14 +940,10 @@ const RouterItemContext = createContext<CustomRouteObject[]>([]);
 
 export const Router: FunctionComponent = () => {
   const routes = useRoutes();
-
-  // TODO: Move this outside the function component scope
-  const router = useMemo(
-    () =>
-      createBrowserRouter(routes, {
-        basename: Environment.baseUrl,
-      }),
-    [routes],
+  const [router] = useState(() =>
+    createBrowserRouter(STATIC_ROUTES, {
+      basename: Environment.baseUrl,
+    }),
   );
 
   return (

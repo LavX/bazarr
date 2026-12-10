@@ -236,7 +236,7 @@ const ProviderConfigureStage: FC<ProviderConfigureStageProps> = ({
     refetch: refetchProviders,
   } = useProviderHubProviders();
   const { data: systemSettings } = useSystemSettings();
-  const settings = useSettingsMutation();
+  const settings = useSettingsMutation(false, { inlineErrors: true });
   // A save in flight owns this step until it answers: the shell's skip would
   // advance the wizard while the write is still going, and the mutation's own
   // onSuccess would then advance it a second time and report a failure to a
@@ -395,6 +395,12 @@ const ProviderConfigureStage: FC<ProviderConfigureStageProps> = ({
     const payload: LooseObject = {
       "settings-general-enabled_providers": enabled,
     };
+    const disabled = systemSettings?.general?.disabled_providers;
+    if (disabled !== undefined) {
+      payload["settings-general-disabled_providers"] = disabled.filter(
+        (id) => !enabled.includes(id),
+      );
+    }
 
     for (const provider of installed) {
       const providerId = provider.provider_id;

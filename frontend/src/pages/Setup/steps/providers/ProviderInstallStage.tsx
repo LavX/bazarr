@@ -20,6 +20,7 @@ import {
   faMagnifyingGlass,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useQueryClient } from "@tanstack/react-query";
 import { AxiosError } from "axios";
 import {
   useProviderHubCatalog,
@@ -29,13 +30,16 @@ import {
   useSystem,
   useSystemSettings,
 } from "@/apis/hooks";
+import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import type {
   ProviderHubCatalogEntry,
   ProviderHubManifest,
 } from "@/apis/raw/providerHub";
-import { parseManifest } from "@/pages/Settings/Providers/hub/utils";
+import { parseManifest } from "@/components/hub/utils";
+import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
 import StepLayout from "@/pages/Setup/StepLayout";
+import { NOTHING_WRITTEN, type StepOutcome } from "@/pages/Setup/steps/types";
 import { useReportStepBusy } from "@/pages/Setup/useStepBusy";
 import { isRecommendedProvider } from "./recommended";
 import { redirectToSetup } from "./redirect";
@@ -79,7 +83,7 @@ export interface ProviderInstallStageProps {
   // is where its only control gets its choices, so an install that cannot
   // reach it has nothing to select, "Install & restart" stays disabled, and
   // the rest of the wizard was unreachable. Not a way to decline the step.
-  onNext: () => void;
+  onNext: (outcome?: StepOutcome) => void;
   onBack?: () => void;
 }
 
@@ -121,6 +125,15 @@ function describeError(reason: unknown, fallback: string): string {
     return reason.message;
   }
   return fallback;
+}
+
+// Whether a failed restart request was refused by a running backend, rather
+// than cut off by the restart it asked for: a dropped connection has no
+// response, and a proxy in front of a restarting backend answers 502 to 504.
+function restartRefused(error: unknown): boolean {
+  const status =
+    error instanceof AxiosError ? error.response?.status : undefined;
+  return status !== undefined && (status < 502 || status > 504);
 }
 
 function describeInstallError(reason: unknown): string {
@@ -173,15 +186,49 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
     isFetching: catalogFetching,
     refetch: refetchCatalog,
   } = useProviderHubCatalog();
-  const install = useProviderHubInstall();
-  const refreshCatalog = useProviderHubRefreshCatalog();
-  const { restart } = useSystem();
-  const settingsMutation = useSettingsMutation();
+  // A failed install is listed with its reason in the outcomes.
+  const install = useProviderHubInstall({ inlineErrors: true });
+  // A failed refresh is said in the catalog alert, so the client's toast for
+  // it stays away.
+  const refreshCatalog = useProviderHubRefreshCatalog({ inlineErrors: true });
+  // Why the last Retry's refresh did not get through, said beside the
+  // catalog's own reason. It used to be dropped for a plain re-read.
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  // A refused restart is said on the step, so the client's toast stays away.
+  const { restart } = useSystem({ inlineErrors: true });
+  const settingsMutation = useSettingsMutation(false, { inlineErrors: true });
   const { data: systemSettings } = useSystemSettings();
+  const runGated = useGatedAction();
+  const client = useQueryClient();
+
+  // Whether what a run staged waits on a restart, from the one field the server sets on each entry. When
+  // the list cannot be read the answer is yes, as it was before the field: a restart that was not needed
+  // costs a minute, a missing one leaves providers that never load.
+  const stagedNeedRestart = useCallback(
+    async (ids: string[]) => {
+      try {
+        const list = await client.fetchQuery({
+          queryKey: [QueryKeys.ProviderHub],
+          queryFn: () => api.providerHub.providers(),
+          staleTime: 0,
+        });
+        return list.some(
+          (item) =>
+            ids.includes(item.provider_id) && item.needs_restart === true,
+        );
+      } catch {
+        return true;
+      }
+    },
+    [client],
+  );
 
   const [selected, setSelected] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [restarting, setRestarting] = useState(false);
+  // Why Bazarr+ refused the restart, when it did. The installs are staged and
+  // load on the next restart, whoever starts it.
+  const [restartError, setRestartError] = useState<string | null>(null);
   const [installing, setInstalling] = useState(false);
   // Which control started the run. Both install buttons used to read
   // `installing`, so pressing either spun both and neither said what it was
@@ -296,13 +343,18 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
   // many times the button is pressed. A refresh is what tries the source again,
   // and it invalidates the catalog itself on the way back.
   const handleCatalogRetry = useCallback(async () => {
+    setRefreshError(null);
     if (!catalogFailed) {
       try {
         await refreshCatalog.mutateAsync();
         return;
-      } catch {
-        // The refresh itself did not get through. Fall back to re-reading what
-        // the backend already has, which is what this button used to do.
+      } catch (reason) {
+        // The refresh itself did not get through. Say so, then fall back to
+        // re-reading what the backend already has, which is what this button
+        // used to do in silence.
+        setRefreshError(
+          describeError(reason, "Bazarr+ gave no reason for the refresh."),
+        );
       }
     }
     await refetchCatalog();
@@ -316,52 +368,94 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
     );
   }, []);
 
+  // Which restart attempt the poll works for, and whether that attempt's
+  // restart was accepted: answered, or cut off the way a restart cuts the
+  // connection. A health answer counts only for the current attempt once it
+  // was accepted. Clearing the interval on a refusal left a status request
+  // already on its way, and its answer, from a backend that had just refused
+  // and was still up, reloaded into setup as if the restart had happened.
+  const attemptRef = useRef(0);
+  const acceptedRef = useRef(false);
+
+  const stopHealthPoll = useCallback(() => {
+    if (pollRef.current !== null) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
+
   // Poll the backend until it answers, then hard-redirect into the wizard.
   const startHealthPoll = useCallback(() => {
     if (pollRef.current !== null) {
       return;
     }
+    const attempt = attemptRef.current;
     pollRef.current = setInterval(() => {
       void api.system
         .status()
         .then(() => {
-          if (pollRef.current !== null) {
-            clearInterval(pollRef.current);
-            pollRef.current = null;
+          if (attempt !== attemptRef.current || !acceptedRef.current) {
+            // A stale attempt, or a backend that has not taken the restart
+            // yet: it answering says nothing about a restart.
+            return;
           }
+          stopHealthPoll();
           redirectToSetup();
         })
         .catch(() => {
           // Backend still down; keep polling.
         });
     }, HEALTH_POLL_INTERVAL_MS);
-  }, []);
+  }, [stopHealthPoll]);
 
   useEffect(() => {
     return () => {
-      if (pollRef.current !== null) {
-        clearInterval(pollRef.current);
-        pollRef.current = null;
-      }
+      // Nothing that answers after the step has gone may move the page.
+      attemptRef.current += 1;
+      stopHealthPoll();
     };
-  }, []);
+  }, [stopHealthPoll]);
 
   const beginRestart = useCallback(() => {
     if (restartStartedRef.current) {
       return;
     }
     restartStartedRef.current = true;
+    attemptRef.current += 1;
+    acceptedRef.current = false;
     setCountdown(null);
+    setRestartError(null);
     setRestarting(true);
     onInstalledNeedsRestart();
+    // Some restart paths resolve before the connection drops, so the poll
+    // starts regardless, and first: a refusal below has a poll to stop.
+    startHealthPoll();
     restart(undefined, {
       onSuccess: () => {
+        acceptedRef.current = true;
         startHealthPoll();
       },
+      onError: (error) => {
+        // A dropped connection or a gateway error is the restart itself, so
+        // the poll goes on. An answer that is not one of those is a refusal:
+        // the backend is still up, the poll would find it at once and reload
+        // into setup as if the restart had happened.
+        if (!restartRefused(error)) {
+          acceptedRef.current = true;
+          return;
+        }
+        // Retires this attempt, so a status answer already on its way is
+        // ignored when it lands.
+        attemptRef.current += 1;
+        stopHealthPoll();
+        restartStartedRef.current = false;
+        setRestarting(false);
+        setRestartError(
+          describeError(error, "It answered without saying why."),
+        );
+      },
     });
-    // Some restart paths resolve before the connection drops; poll regardless.
-    startHealthPoll();
-  }, [onInstalledNeedsRestart, restart, startHealthPoll]);
+  }, [onInstalledNeedsRestart, restart, startHealthPoll, stopHealthPoll]);
 
   // Enables `ids` without dropping the providers already enabled, which on a
   // fresh install is nothing and on a second visit is whatever the reader had
@@ -379,11 +473,19 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
         );
         return;
       }
+      const disabled = systemSettings?.general?.disabled_providers;
       try {
         await settingsMutation.mutateAsync({
           "settings-general-enabled_providers": Array.from(
             new Set([...current, ...ids]),
           ),
+          ...(disabled !== undefined
+            ? {
+                "settings-general-disabled_providers": disabled.filter(
+                  (id) => !ids.includes(id),
+                ),
+              }
+            : {}),
         });
         setEnableError(null);
       } catch (reason) {
@@ -401,83 +503,113 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
       if (targets.length === 0) {
         return;
       }
-      setInstalling(true);
-      setEnableError(null);
-      // Installing the recommended set is 36 providers on a real catalog, and
-      // a single spinner over a run that long is indistinguishable from a
-      // frozen page. Each install is a backend job, and it settles when the
-      // jobs socket reports that job completed or failed in the [System, Jobs]
-      // cache (see useProviderHubInstall), so the bar moves with the jobs the
-      // drawer shows and the count is the truth rather than an animation.
-      setProgress({ done: 0, total: targets.length, latest: null });
-      const results = await Promise.allSettled(
-        targets.map((choice) =>
-          install.mutateAsync({ manifest: choice.manifest }).finally(() =>
-            setProgress((current) =>
-              current === null
-                ? current
-                : {
-                    ...current,
-                    done: current.done + 1,
-                    latest: choice.name,
-                  },
+      // The whole batch runs through the password confirmation gate, so the
+      // prompt appears once for the run rather than once per provider, and a
+      // cancelled prompt leaves nothing installing.
+      await runGated(async () => {
+        setInstalling(true);
+        setEnableError(null);
+        // Installing the recommended set is 36 providers on a real catalog, and
+        // a single spinner over a run that long is indistinguishable from a
+        // frozen page. Each install is a backend job, and it settles when the
+        // jobs socket reports that job completed or failed in the [System, Jobs]
+        // cache (see useProviderHubInstall), so the bar moves with the jobs the
+        // drawer shows and the count is the truth rather than an animation.
+        setProgress({ done: 0, total: targets.length, latest: null });
+        const results = await Promise.allSettled(
+          targets.map((choice) =>
+            install.mutateAsync({ manifest: choice.manifest }).finally(() =>
+              setProgress((current) =>
+                current === null
+                  ? current
+                  : {
+                      ...current,
+                      done: current.done + 1,
+                      latest: choice.name,
+                    },
+              ),
             ),
           ),
-        ),
-      );
-      setProgress(null);
-      const fresh: InstallOutcome[] = targets.map((choice, index) => {
-        const result = results[index];
-        return result.status === "fulfilled"
-          ? { providerId: choice.providerId, name: choice.name, staged: true }
-          : {
-              providerId: choice.providerId,
-              name: choice.name,
-              staged: false,
-              error: describeInstallError(result.reason),
-            };
-      });
+        );
+        setProgress(null);
+        const fresh: InstallOutcome[] = targets.map((choice, index) => {
+          const result = results[index];
+          return result.status === "fulfilled"
+            ? { providerId: choice.providerId, name: choice.name, staged: true }
+            : {
+                providerId: choice.providerId,
+                name: choice.name,
+                staged: false,
+                error: describeInstallError(result.reason),
+              };
+        });
 
-      const byId = new Map(
-        outcomesRef.current.map((outcome) => [outcome.providerId, outcome]),
-      );
-      for (const outcome of fresh) {
-        byId.set(outcome.providerId, outcome);
-      }
-      const merged = Array.from(byId.values());
-      outcomesRef.current = merged;
+        const byId = new Map(
+          outcomesRef.current.map((outcome) => [outcome.providerId, outcome]),
+        );
+        for (const outcome of fresh) {
+          byId.set(outcome.providerId, outcome);
+        }
+        const merged = Array.from(byId.values());
+        outcomesRef.current = merged;
 
-      // Before the restart, never after: the wizard leaves this page as soon as
-      // Bazarr+ answers again. Only the providers that actually staged are
-      // enabled, so a partial run enables exactly what installed.
-      const toEnable = merged
-        .filter(
-          (outcome) =>
-            outcome.staged && enableOnStageRef.current.has(outcome.providerId),
-        )
-        .map((outcome) => outcome.providerId);
-      if (toEnable.length > 0) {
-        await enableProviders(toEnable);
-      }
+        // Before the restart, never after: the wizard leaves this page as soon as
+        // Bazarr+ answers again. Only the providers that actually staged are
+        // enabled, so a partial run enables exactly what installed.
+        const toEnable = merged
+          .filter(
+            (outcome) =>
+              outcome.staged &&
+              enableOnStageRef.current.has(outcome.providerId),
+          )
+          .map((outcome) => outcome.providerId);
+        if (toEnable.length > 0) {
+          await enableProviders(toEnable);
+        }
 
-      setOutcomes(merged);
-      setInstalling(false);
-      setInstallSource(null);
+        // Asked while the step still counts as busy, so Back and the skip stay held until the answer is in.
+        const restartNeeded = merged.some((outcome) => outcome.staged)
+          ? await stagedNeedRestart(
+              merged
+                .filter((outcome) => outcome.staged)
+                .map((outcome) => outcome.providerId),
+            )
+          : false;
 
-      // Nothing staged means nothing new to load, so a restart would only cost
-      // the user a minute and tell them nothing. Leave the failures on screen.
-      if (merged.every((outcome) => !outcome.staged)) {
-        return;
-      }
-      if (merged.every((outcome) => outcome.staged)) {
-        // Nothing left to report, so go straight to the restart.
-        beginRestart();
-        return;
-      }
-      // Partial: the outcomes stay readable, then the restart happens anyway.
-      setCountdown(PARTIAL_RESTART_SECONDS);
+        setOutcomes(merged);
+        setInstalling(false);
+        setInstallSource(null);
+
+        // Nothing staged means nothing new to load, so a restart would only cost
+        // the user a minute and tell them nothing. Leave the failures on screen.
+        if (merged.every((outcome) => !outcome.staged)) {
+          return;
+        }
+        if (!restartNeeded) {
+          // The server says nothing here waits on a restart: the providers are already in place. A clean
+          // run goes on to configure them, and a partial one keeps its outcomes on screen to retry.
+          if (merged.every((outcome) => outcome.staged)) {
+            onUseInstalled();
+          }
+          return;
+        }
+        if (merged.every((outcome) => outcome.staged)) {
+          // Nothing left to report, so go straight to the restart.
+          beginRestart();
+          return;
+        }
+        // Partial: the outcomes stay readable, then the restart happens anyway.
+        setCountdown(PARTIAL_RESTART_SECONDS);
+      }, "install the selected providers");
     },
-    [beginRestart, enableProviders, install],
+    [
+      beginRestart,
+      enableProviders,
+      install,
+      onUseInstalled,
+      runGated,
+      stagedNeedRestart,
+    ],
   );
 
   useEffect(() => {
@@ -556,6 +688,20 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
   // failure to act on here: it names the one thing the button promised and
   // could not do, and where to do it instead. It is rendered in both of the
   // views a run can end on, because a clean run never shows the outcome list.
+  const restartFailure =
+    restartError === null ? null : (
+      <Alert color="red" title="Bazarr+ did not restart">
+        <Stack gap={4}>
+          <Text size="sm">{restartError}</Text>
+          <Text size="sm">
+            The installed providers are staged and load on the next restart.
+            Press Restart now to try again, or restart Bazarr+ from System,
+            Status.
+          </Text>
+        </Stack>
+      </Alert>
+    );
+
   const enableFailure =
     enableError === null ? null : (
       <Alert color="yellow" title="Installed, but not enabled">
@@ -607,6 +753,7 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
           <VisuallyHidden role="status">{announcement}</VisuallyHidden>
         </Stack>
 
+        {restartFailure}
         {enableFailure}
 
         <List spacing={4} center className={styles.outcomes}>
@@ -730,6 +877,11 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
                 : (sourceError ??
                   "Bazarr+ could not read the provider catalog and gave no reason.")}
             </Text>
+            {refreshError !== null && (
+              <Text size="sm">
+                The retry could not refresh the catalog either: {refreshError}
+              </Text>
+            )}
             <Group gap="sm">
               <Button
                 variant="default"
@@ -739,7 +891,10 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
                 Retry
               </Button>
               {!hasInstalled && (
-                <Button variant="subtle" onClick={onNext}>
+                <Button
+                  variant="subtle"
+                  onClick={() => onNext(NOTHING_WRITTEN)}
+                >
                   Continue without providers
                 </Button>
               )}
@@ -758,7 +913,7 @@ const ProviderInstallStage: FC<ProviderInstallStageProps> = ({
                 A catalog that failed to load has its own branch above, so this
                 one is only ever a catalog that answered with nothing. */}
             {!hasInstalled && (
-              <Button variant="default" onClick={onNext}>
+              <Button variant="default" onClick={() => onNext(NOTHING_WRITTEN)}>
                 Continue without providers
               </Button>
             )}

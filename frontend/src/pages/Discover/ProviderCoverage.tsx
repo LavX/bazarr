@@ -130,11 +130,11 @@ export default function ProviderCoverage({
       <summary id="discover-coverage">
         Search details{" "}
         <span className={styles.providerSummary}>
-          · {searched.length} searched
-          {unverified.length ? ` · ${unverified.length} unverified` : ""}
-          {skipped.length ? ` · ${skipped.length} skipped` : ""}
-          {outOfTime.length ? ` · ${outOfTime.length} out of time` : ""}
-          {unavailable.length ? ` · ${unavailable.length} unavailable` : ""}
+          {searched.length} searched
+          {unverified.length ? `, ${unverified.length} unverified` : ""}
+          {skipped.length ? `, ${skipped.length} skipped` : ""}
+          {outOfTime.length ? `, ${outOfTime.length} out of time` : ""}
+          {unavailable.length ? `, ${unavailable.length} unavailable` : ""}
         </span>
       </summary>
       {groups

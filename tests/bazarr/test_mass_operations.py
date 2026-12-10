@@ -256,6 +256,60 @@ class TestMassBatchOperationValidation:
         assert result['errors'] == []
 
 
+class TestMassSyncSkipsAreNotFailures:
+    """A sync that was left alone on purpose (a generated output, a forced file) is a skip.
+
+    It used to come back as False, which the batch counted as a failed item, so a batch of
+    nothing but skipped files was reported as a failure.
+    """
+
+    @staticmethod
+    def _item(index):
+        return {
+            'video_path': f'/video/{index}.mkv', 'srt_path': f'/subs/{index}.en.srt', 'srt_lang': 'en',
+            'forced': False, 'hi': False, 'sonarr_series_id': None, 'sonarr_episode_id': None,
+            'radarr_id': index, 'max_offset_seconds': None, 'no_fix_framerate': False, 'gss': False,
+            'metadata': MagicMock(),
+        }
+
+    def test_the_item_is_reported_skipped(self):
+        from subtitles.mass_operations import ITEM_SKIPPED, _process_subtitle_item
+        from subtitles.sync import SYNC_SKIPPED
+
+        with patch('subtitles.mass_operations.sync_subtitles', return_value=SYNC_SKIPPED):
+            assert _process_subtitle_item(self._item(1), 'sync', {}, 'job') is ITEM_SKIPPED
+        with patch('subtitles.mass_operations.sync_subtitles', return_value=False):
+            assert _process_subtitle_item(self._item(1), 'sync', {}, 'job') is False
+
+    @patch('subtitles.mass_operations._collect_subtitle_items')
+    @patch('subtitles.mass_operations.jobs_queue')
+    def test_a_batch_where_everything_was_skipped_completes_named_for_the_skips(self, mock_jobs_queue, mock_collect):
+        from subtitles.mass_operations import mass_batch_operation
+        from subtitles.sync import SYNC_SKIPPED
+
+        mock_collect.return_value = ([self._item(1), self._item(2)], 0)
+        with patch('subtitles.mass_operations.sync_subtitles', return_value=SYNC_SKIPPED):
+            result = mass_batch_operation(items=[{'type': 'movie', 'radarrId': 1}], action='sync', job_id=5)
+
+        assert result['queued'] == 0 and result['errors'] == []
+        names = [entry.kwargs['new_job_name'] for entry in mock_jobs_queue.update_job_name.call_args_list]
+        assert names[-1] == 'Mass sync complete: 0 done, 2 skipped'
+
+    @patch('subtitles.mass_operations._collect_subtitle_items')
+    @patch('subtitles.mass_operations.jobs_queue')
+    def test_a_sync_that_really_failed_still_fails_the_batch(self, mock_jobs_queue, mock_collect):
+        from app.jobs_queue import JobFailed
+        from subtitles.mass_operations import mass_batch_operation
+        from subtitles.sync import SYNC_SKIPPED
+
+        mock_collect.return_value = ([self._item(1), self._item(2)], 0)
+        with patch('subtitles.mass_operations.sync_subtitles', side_effect=[SYNC_SKIPPED, False]):
+            with pytest.raises(JobFailed) as failure:
+                mass_batch_operation(items=[{'type': 'movie', 'radarrId': 1}], action='sync', job_id=5)
+
+        assert '1 of 2 items failed (0 done, 1 skipped)' in str(failure.value)
+
+
 class TestMassBatchOperationTranslateGate:
     """A mass translate asks the translation gate before it queues anything.
 
@@ -2123,11 +2177,12 @@ class TestMassBatchOperationWithEmbeddedItems:
     reached os.path.basename and took the whole job down.
     """
 
+    @patch('subtitles.mass_operations._extract_translate_source', return_value='/extracted/test.en.srt')
     @patch('subtitles.mass_operations.jobs_queue')
     @patch('subtitles.mass_operations._process_subtitle_item', return_value=True)
     @patch('subtitles.mass_operations._collect_subtitle_items')
     def test_a_batch_of_embedded_items_runs_to_completion(
-            self, mock_collect, mock_process, mock_jq):
+            self, mock_collect, mock_process, mock_jq, mock_extract):
         from subtitles.mass_operations import mass_batch_operation
 
         mock_collect.return_value = ([
@@ -2142,12 +2197,111 @@ class TestMassBatchOperationWithEmbeddedItems:
 
         assert result['queued'] == 2
         assert mock_process.call_count == 2
+        assert mock_extract.call_count == 2
 
+    @patch('subtitles.mass_operations.jobs_queue')
+    @patch('subtitles.mass_operations._collect_subtitle_items')
+    def test_a_gate_that_closes_mid_batch_stops_extracting_embedded_tracks(
+            self, mock_collect, mock_jobs_queue, monkeypatch):
+        from concurrent.futures import Future
+        from types import SimpleNamespace
+
+        from app.jobs_queue import JobFailed
+        from subtitles import mass_operations
+        from subtitles.tools.translate import availability, batch, main
+
+        gate_open = True
+        extracted_after_close = []
+
+        def gate():
+            return availability.TranslationAvailability(
+                gate_open, '' if gate_open else 'Translation was switched off')
+
+        def extract(video_path, language, media_type, **kwargs):
+            if not gate_open:
+                extracted_after_close.append(video_path)
+            return video_path.replace('/video/', '/extracted/').replace('.mkv', '.en.srt')
+
+        def translate(**kwargs):
+            nonlocal gate_open
+            gate_open = False
+            return True
+
+        def submit(function, item):
+            future = Future()
+            try:
+                future.set_result(function(item))
+            except Exception as error:
+                future.set_exception(error)
+            return future
+
+        # Finish each submission inline so a refill after the first translation
+        # always observes the closed gate, without relying on thread timing.
+        executor = MagicMock()
+        executor.submit.side_effect = submit
+        monkeypatch.setattr(mass_operations, 'ThreadPoolExecutor', lambda **kwargs: executor)
+        monkeypatch.setattr(mass_operations, 'settings', SimpleNamespace(
+            general=SimpleNamespace(mass_embedded_extract_workers=1)))
+        monkeypatch.setattr(availability, 'translation_available', gate)
+        mock_extract = MagicMock(side_effect=extract)
+        mock_translate = MagicMock(side_effect=translate)
+        monkeypatch.setattr(batch, 'extract_embedded_subtitle', mock_extract)
+        monkeypatch.setattr(main, 'translate_subtitles_file', mock_translate)
+        mock_collect.return_value = ([
+            {'video_path': f'/video/ep{number}.mkv', 'srt_path': None, 'srt_lang': 'en',
+             'embedded': True, 'forced': False, 'hi': False, 'sonarr_series_id': 10,
+             'sonarr_episode_id': number, 'radarr_id': None, 'metadata': None}
+            for number in range(1, 4)
+        ], 0)
+
+        with pytest.raises(JobFailed, match='Translation was switched off') as failure:
+            mass_operations.mass_batch_operation(
+                items=[{'type': 'series', 'sonarrSeriesId': 10}], action='translate',
+                options={'from_lang': 'en', 'to_lang': 'hu'}, job_id='test')
+
+        mock_translate.assert_called_once()
+        assert mock_translate.call_args.kwargs['sonarr_episode_id'] == 1
+        assert '2 of 3 items failed (1 done, 0 skipped)' in str(failure.value)
+        assert 'ep2.mkv (en track) (Translation was switched off)' in str(failure.value)
+        assert 'ep3.mkv (en track) (Translation was switched off)' in str(failure.value)
+        assert not extracted_after_close, extracted_after_close
+
+    @patch('subtitles.tools.translate.batch.extract_embedded_subtitle',
+           return_value='/extracted/ep1.en.srt')
+    @patch('subtitles.tools.translate.main.translate_subtitles_file', return_value=True)
+    @patch('subtitles.mass_operations.jobs_queue')
+    @patch('subtitles.mass_operations._collect_subtitle_items')
+    def test_a_gate_that_reopens_before_consuming_an_embedded_item_extracts_inline(
+            self, mock_collect, mock_jobs_queue, mock_translate, mock_extract, monkeypatch):
+        from subtitles.mass_operations import mass_batch_operation
+        from subtitles.tools.translate.availability import TranslationAvailability
+
+        open_gate = TranslationAvailability(True, '')
+        answers = iter([
+            open_gate,
+            TranslationAvailability(False, 'Translation was switched off'),
+            open_gate,
+            open_gate,
+        ])
+        monkeypatch.setattr('subtitles.tools.translate.availability.translation_available',
+                            MagicMock(side_effect=lambda *a, **k: next(answers, open_gate)))
+        mock_collect.return_value = ([TestMassTranslateFromEmbeddedTracks()._embedded_item()], 0)
+
+        result = mass_batch_operation(
+            items=[{'type': 'episode', 'sonarrEpisodeId': 1}], action='translate',
+            options={'from_lang': 'en', 'to_lang': 'hu'}, job_id='test')
+
+        assert result == {'queued': 1, 'skipped': 0, 'errors': []}
+        mock_extract.assert_called_once_with('/video/ep1.mkv', 'en', 'episode',
+                                             hi=False, forced=False, arr_instance_id=None)
+        assert mock_translate.call_args.kwargs['source_srt_file'] == '/extracted/ep1.en.srt'
+
+    @patch('subtitles.mass_operations._extract_translate_source', return_value='/extracted/test.en.srt')
     @patch('subtitles.mass_operations.jobs_queue')
     @patch('subtitles.mass_operations._process_subtitle_item', return_value=True)
     @patch('subtitles.mass_operations._collect_subtitle_items')
     def test_the_progress_message_names_the_video_for_an_embedded_item(
-            self, mock_collect, mock_process, mock_jq):
+            self, mock_collect, mock_process, mock_jq, mock_extract):
         """There is no subtitle file to name, so the video plus the track's
         language is the only thing that identifies what is being worked on."""
         from subtitles.mass_operations import mass_batch_operation
@@ -2164,6 +2318,7 @@ class TestMassBatchOperationWithEmbeddedItems:
                     for c in mock_jq.update_job_progress.call_args_list]
         assert any('Show.S01E01.mkv' in m and 'en' in m for m in messages), messages
         assert not any('None' in m for m in messages), messages
+        assert mock_extract.call_count == 1
 
     @patch('subtitles.mass_operations.jobs_queue')
     @patch('subtitles.mass_operations._process_subtitle_item', return_value=True)
@@ -2182,11 +2337,12 @@ class TestMassBatchOperationWithEmbeddedItems:
                     for c in mock_jq.update_job_progress.call_args_list]
         assert any('ep1.en.srt' in m for m in messages), messages
 
+    @patch('subtitles.mass_operations._extract_translate_source', return_value='/extracted/test.en.srt')
     @patch('subtitles.mass_operations.jobs_queue')
     @patch('subtitles.mass_operations._process_subtitle_item', side_effect=RuntimeError('boom'))
     @patch('subtitles.mass_operations._collect_subtitle_items')
     def test_an_embedded_item_that_raises_is_counted_not_fatal(
-            self, mock_collect, mock_process, mock_jq):
+            self, mock_collect, mock_process, mock_jq, mock_extract):
         from subtitles.mass_operations import mass_batch_operation
 
         mock_collect.return_value = ([
@@ -2204,6 +2360,7 @@ class TestMassBatchOperationWithEmbeddedItems:
 
         # Every item still ran; the batch fails at the end with both named.
         assert mock_process.call_count == 2
+        assert mock_extract.call_count == 2
         assert '2 of 2 items failed' in str(raised.value)
         assert 'ep1.mkv (en track)' in str(raised.value)
         assert 'ep2.mkv (en track)' in str(raised.value)
@@ -2339,3 +2496,27 @@ class TestDuplicateEmbeddedTracks:
         kept = _drop_embedded_duplicates(subtitles, lambda lang, path: True)
 
         assert len(kept) == 2
+
+
+def test_the_failure_summary_counts_what_the_collection_left_out_in_its_total(monkeypatch):
+    """Three of the five selected items were left out while collecting, and one of the two that ran
+    failed: the summary is a share of five, not of two."""
+    from types import SimpleNamespace
+
+    from app.jobs_queue import JobFailed
+    from subtitles import mass_operations
+
+    monkeypatch.setattr(mass_operations, "jobs_queue", SimpleNamespace(
+        update_job_progress=lambda **kwargs: None, update_job_name=lambda **kwargs: None))
+    monkeypatch.setattr(mass_operations, "_collect_subtitle_items",
+                        lambda items, action, options: ([{"type": "movie", "radarrId": 1},
+                                                         {"type": "movie", "radarrId": 2}], 3))
+    outcomes = iter([True, False])
+    monkeypatch.setattr(mass_operations, "_process_subtitle_item",
+                        lambda item, action, options, job_id: next(outcomes))
+    monkeypatch.setattr(mass_operations, "_item_display_name", lambda item: f"movie {item['radarrId']}")
+
+    with pytest.raises(JobFailed) as raised:
+        mass_operations.mass_batch_operation([{"type": "movie", "radarrId": 1}], "sync", job_id=5)
+
+    assert "Mass sync: 1 of 5 items failed (1 done, 3 skipped)" in str(raised.value)

@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 import re
 import time
 import uuid
-from threading import Lock
+from threading import Lock, Thread
 
 from dogpile.cache.api import NO_VALUE
 from babelfish.exceptions import LanguageReverseError
@@ -24,6 +26,7 @@ from subliminal_patch.extensions import provider_registry
 from subliminal_patch.score import ComputeScore, MAX_SCORES
 
 from .handles import mint_result, renew_result, resolve_result
+from .library import CopyUnavailable, require_copy_revision, source_context_for_copy
 
 _IMDB = re.compile(r"tt[0-9]{7,10}\Z")
 _LANGUAGE = re.compile(r"[a-z]{2,3}(?:-[A-Za-z]{2,4})?\Z")
@@ -35,7 +38,10 @@ _COMPLETE = {"success", "empty"}
 # reader did not ask. "setup_required" belongs here because both ways to reach
 # it, missing configuration found before the search and ConfigurationError
 # raised instead of a listing, are the operator's to fix, not an upstream fault.
-_NOT_ATTEMPTED = {"skipped", "setup_required", "not_started"}
+# "saturated" is the same case one level up: every fanout slot was held by
+# other searches, so no request was made for this one. It keeps its own detail
+# and retry delay, only the verdict changes.
+_NOT_ATTEMPTED = {"skipped", "setup_required", "not_started", "saturated"}
 # ...but a provider that never started still leaves a hole where its answer
 # would have been, so it cannot count toward a search claiming complete
 # coverage the way a deliberate skip does. "setup_required" is the same kind of
@@ -43,8 +49,9 @@ _NOT_ATTEMPTED = {"skipped", "setup_required", "not_started"}
 # answer to give, while a provider missing its credentials has answers it was
 # never able to look for, and will have them the moment the operator fixes the
 # configuration. Claiming complete coverage there both overstates the search
-# and buys the finished snapshot the long cache lifetime.
-_NO_COVERAGE = {"not_started", "setup_required"}
+# and buys the finished snapshot the long cache lifetime. A saturated provider
+# was never asked either, so it leaves the same hole.
+_NO_COVERAGE = {"not_started", "setup_required", "saturated"}
 # Outcomes that must not put a provider on a Discover cooldown. A skip is a
 # decision about this target, and a call that never started is not evidence
 # about the provider, so neither earns a wait before asking again.
@@ -61,6 +68,7 @@ _THROTTLE_CAUSE = {
     "AuthenticationError": "authentication_required",
     "ConfigurationError": "setup_required",
     "ServiceUnavailable": "unreachable",
+    "ConnectionError": "unreachable",
     "IPAddressBlocked": "automated_requests_blocked",
     "ConnectTimeout": "timeout",
     "ReadTimeout": "timeout",
@@ -100,14 +108,24 @@ class SearchRequest:
     # The resolved copy carries the mapped path and content hash, so it stays
     # out of repr and never travels with the serialized context.
     copy: dict | None = field(default=None, repr=False)
+    # Retain the catalog identity before the local association adds an IMDb.
+    linked_show: dict | None = field(default=None, repr=False)
 
 
 class SearchAdmissionExpired(ValueError):
     """Authoritative metadata expired before provider work could start."""
 
 
+def _require_current_target(request):
+    facts = require_copy_revision(request.context)
+    if request.linked_show is not None:
+        linked_groups = _linked_show_groups(request.linked_show, request.context["imdb_id"])
+        _require_linked_copy(facts, request.context["tmdb_id"], linked_groups)
+
+
 def _admit_provider_search(request):
     from . import metadata
+    _require_current_target(request)
     try:
         metadata._require_dependency_validity(request.metadata_valid_until)
     except metadata.UpstreamFailure:
@@ -138,15 +156,19 @@ def validate_context(payload) -> SearchRequest:
     if mode not in ("title", "release"):
         raise ValueError("Choose an identified title or an advanced release-name search.")
     allowed = ({"mode", "query", "language", "refresh"} if mode == "release" else
-               {"mode", "media_type", "imdb_id", "language", "season", "episode", "title", "year", "refresh", "episode_identity", "manual_confirmed", "show_id", "copy_id"})
+               {"mode", "media_type", "imdb_id", "tmdb_id", "language", "season", "episode", "title", "year", "refresh", "episode_identity", "manual_confirmed", "show_id", "copy_id"})
     if set(payload) - allowed:
         raise ValueError("Unsupported search context. Choose a title and subtitle language.")
     media_type = payload.get("media_type")
     imdb_id = payload.get("imdb_id")
+    tmdb_id = payload.get("tmdb_id")
     language = payload.get("language")
     if mode == "title" and media_type not in ("movie", "episode"):
         raise ValueError("Choose a movie or an exact episode.")
-    if mode == "title" and (not isinstance(imdb_id, str) or not _IMDB.fullmatch(imdb_id.strip().lower())):
+    if tmdb_id is not None and (type(tmdb_id) is not int or not 0 < tmdb_id < 10**13 or not payload.get("copy_id")):
+        raise ValueError("Choose a library copy for this TMDB title.")
+    if mode == "title" and not (imdb_id is None and tmdb_id is not None) and (
+            not isinstance(imdb_id, str) or not _IMDB.fullmatch(imdb_id.strip().lower())):
         raise ValueError("Enter a valid IMDb ID, for example tt0133093.")
     if not isinstance(language, str) or not _LANGUAGE.fullmatch(language):
         raise ValueError("Choose one subtitle language.")
@@ -168,8 +190,10 @@ def validate_context(payload) -> SearchRequest:
         service._build_release_query_video(query.strip())
         return SearchRequest({"mode": "release", "query": query.strip(), "language": canonical,
                               "matching_mode": "release"}, refresh)
-    context = {"media_type": media_type, "imdb_id": imdb_id.strip().lower(),
+    context = {"media_type": media_type, "imdb_id": imdb_id.strip().lower() if imdb_id is not None else None,
                "language": canonical, "matching_mode": "title"}
+    if tmdb_id is not None:
+        context["tmdb_id"] = tmdb_id
     if media_type == "episode":
         for key, minimum in (("season", 0), ("episode", 1)):
             value = payload.get(key)
@@ -190,14 +214,16 @@ def validate_context(payload) -> SearchRequest:
             raise ValueError("Invalid title year.")
         context["year"] = year
     metadata_valid_until = None
+    linked_show = linked_groups = None
     if media_type == "episode":
-        metadata_valid_until = _reconcile_episode(payload, context)
+        metadata_valid_until, linked_show, linked_groups = _reconcile_episode(payload, context)
     elif any(key in payload for key in ("episode_identity", "manual_confirmed", "show_id")):
         raise ValueError("Movie searches cannot contain episode identity.")
-    return SearchRequest(context, refresh, metadata_valid_until, _reconcile_copy(payload, context))
+    facts = _reconcile_copy(payload, context, linked_groups)
+    return SearchRequest(context, refresh, metadata_valid_until, facts, linked_show)
 
 
-def _reconcile_copy(payload, context):
+def _reconcile_copy(payload, context, linked_groups):
     """Resolve an explicitly chosen library copy against the confirmed target.
 
     The client supplies one opaque identity and nothing else. The path, the
@@ -213,12 +239,28 @@ def _reconcile_copy(payload, context):
         return None
     if not isinstance(chosen, str) or len(chosen) > 64:
         raise ValueError("Choose a library copy from the offered list.")
+    if "tmdb_id" in context and context.get("show_id") not in (None, context["tmdb_id"]):
+        raise ValueError("Conflicting show identity. Choose the episode again.")
     facts = resolve_copy(chosen, context)
+    if linked_groups is not None:
+        _require_linked_copy(facts, context["tmdb_id"], linked_groups)
+    if "tmdb_id" in context:
+        if facts.get("source_id") is None:
+            context.pop("tmdb_id")
+        elif facts.get("tmdb_id") not in (None, context["tmdb_id"]):
+            raise ValueError("Choose a library copy that matches this TMDB title.")
+        elif facts.get("tmdb_id") is None:
+            context.pop("tmdb_id")
+        if context["imdb_id"] is None:
+            context["title"] = facts["title"]
+            if facts["year"] is not None and 1870 <= facts["year"] <= 2200:
+                context["year"] = facts["year"]
+            else:
+                context.pop("year", None)
     context["copy_id"] = facts["copy_id"]
     context["file_revision"] = facts["file_revision"]
     context["copy"] = copy_context(facts)
     return facts
-
 
 
 def _reconcile_episode(payload, context):
@@ -230,6 +272,7 @@ def _reconcile_episode(payload, context):
     identity = payload.get("episode_identity")
     show_id = payload.get("show_id")
     valid_until = None
+    linked_show = linked_groups = None
     if show_id is not None and not metadata._positive_id(show_id):
         raise ValueError("Invalid show identity.")
     if identity is not None:
@@ -254,25 +297,50 @@ def _reconcile_episode(payload, context):
             raise ValueError("Episode numbering is unverified. Confirm a manual episode to search.")
         if not manual and (context["season"], context["episode"]) != (canonical["target_season"], canonical["target_episode"]):
             raise ValueError("Conflicting target numbers. Choose the episode again.")
-        if (context["imdb_id"], context.get("title"), context.get("year")) != (
-                canonical["show_imdb_id"], canonical["show_title"], canonical["show_year"]):
-            raise ValueError("Conflicting series identity. Choose the show again.")
         context["episode_identity"] = copy.deepcopy(canonical)
         show_id = canonical["show_id"]
+        show = {"id": show_id, "source": "tmdb", "media_type": "show",
+                "imdb_id": canonical["show_imdb_id"], "tvdb_id": canonical.get("show_tvdb_id"),
+                "title": canonical["show_title"], "year": canonical["show_year"]}
+        show_error = "Conflicting series identity. Choose the show again."
     else:
         if not manual:
             raise ValueError("Confirm the series identity and manual episode numbers before searching.")
         if show_id is not None:
             response, valid_until = metadata._show_details_with_validity(str(show_id))
             show = response["data"].get("item")
-            if not show or valid_until is None or (context["imdb_id"], context.get("title"), context.get("year")) != (
-                    show["imdb_id"], show["title"], show["year"]):
-                raise ValueError("Confirm the show identity in details before entering a manual episode.")
+            show_error = "Confirm the show identity in details before entering a manual episode."
     if show_id is not None:
+        if not show or valid_until is None or (context.get("title"), context.get("year")) != (show["title"], show["year"]):
+            raise ValueError(show_error)
+        if context["imdb_id"] != show["imdb_id"]:
+            if not manual or show["imdb_id"] is not None or context.get("tmdb_id") != show_id:
+                raise ValueError(show_error)
+            linked_show = copy.deepcopy(show)
+            linked_groups = _linked_show_groups(linked_show, context["imdb_id"])
+            if not linked_groups:
+                raise ValueError(show_error)
         context["show_id"] = show_id
     if manual:
         context["manual_confirmed"] = True
-    return valid_until
+    return valid_until, linked_show, linked_groups
+
+
+def _linked_show_groups(show, imdb_id):
+    from .library import attach_local_copies
+
+    # Reuse the details association so conflicting or truncated evidence
+    # cannot authorize an IMDb that the canonical show alone did not supply.
+    linked = attach_local_copies([show])[0]
+    if linked["imdb_id"] != imdb_id:
+        return set()
+    return {(entry["source_id"], entry["local_id"]) for entry in linked["copies"] if entry.get("source_id") is not None}
+
+
+def _require_linked_copy(facts, tmdb_id, linked_groups):
+    if ((facts.get("source_id"), facts.get("series_local_id")) not in linked_groups
+            or facts.get("tmdb_id") != tmdb_id):
+        raise CopyUnavailable("Choose a library copy from the confirmed show.", "copy_missing")
 
 
 def _retry_delay(outcome):
@@ -311,6 +379,14 @@ def _pool_state(pool):
         return pool._discover_state
 
 
+def _missing_configuration(config, manifest, installation):
+    from provider_hub import capabilities
+
+    required = getattr(manifest, "config_schema", {}).get("required", [])
+    missing = {field for field in required if config.get(field) in (None, "")}
+    return bool(missing and missing - capabilities.ready_url_fields(installation, missing, settings))
+
+
 def _coverage(pool, state, *, has_file=False):
     # Registration performs catalog validation. Check the actual class too:
     # historical registration IDs can outlive a removed/rejected installation.
@@ -326,7 +402,7 @@ def _coverage(pool, state, *, has_file=False):
     from provider_hub import registry
     from subliminal_patch.provider_health import get_tracker
 
-    trusted = {item.provider_id for item in registry.active_installations() if item.trusted}
+    trusted = {item.provider_id: item for item in registry.active_installations() if item.trusted}
     discarded = get_tracker().currently_discarded() | set(pool.discarded_providers)
     now = time.time()
     planned, outcomes = [], {}
@@ -339,11 +415,7 @@ def _coverage(pool, state, *, has_file=False):
             status, reason = "setup_required", "provider_unavailable"
         elif not issubclass(cls, registry.HubProxyProvider) or name not in trusted:
             status, reason = "skipped", "not_catalog_provider"
-        elif any(
-                field not in pool.provider_configs.get(name, {})
-                or pool.provider_configs[name][field] is None
-                or pool.provider_configs[name][field] == ""
-                for field in getattr(getattr(cls, "manifest", None), "config_schema", {}).get("required", [])):
+        elif _missing_configuration(pool.provider_configs.get(name, {}), getattr(cls, "manifest", None), trusted[name]):
             status, reason = "setup_required", "missing_configuration"
         elif name in service._SKIP_FOR_VIRTUAL_VIDEO and not has_file:
             status, reason = "skipped", "requires_file"
@@ -426,8 +498,36 @@ def _copy_compatibility(video, sub, parsed):
     return result
 
 
-def _result(sub, video, context, search_id, checked_at, ttl, parsed=None):
-    result_id, expires = mint_result(sub, context, search_id, ttl)
+def _source_archive_context(context, facts):
+    if context.get("media_type") != "episode" or not facts or facts.get("source_id") is None:
+        return None
+    source_numbers = (facts.get("source_season"), facts.get("source_episode"))
+    target = (context["season"], context["episode"])
+    identity = None if context.get("manual_confirmed") else context.get("episode_identity")
+    if facts["identity_source"] == "user":
+        from media_sources.parse import parse_episode_file
+        group = facts.get("source_group_key")
+        parsed = parse_episode_file(facts["path"], group if group and os.path.isabs(group) else None)
+        filename_numbers = (parsed.season, parsed.episode)
+        if parsed.multi_episode or any(actual is not None and actual != expected
+                                       for actual, expected in zip(filename_numbers, source_numbers)):
+            # Search follows the saved correction. An archive name cannot say
+            # whether it follows that correction or the file's old numbering.
+            return {"season": None, "episode": None, "strict_numbering": True}
+    if identity and source_numbers == target == (identity["season"], identity["episode"]):
+        return None
+    # The provider still searches its canonical episode. A downloaded
+    # archive must select the numbering on the file the reader chose.
+    return {"season": source_numbers[0], "episode": source_numbers[1],
+            "absolute_episode": None, "strict_numbering": True}
+
+
+def _result(sub, video, context, search_id, checked_at, ttl, parsed=None, archive_context=None):
+    stored = sub
+    if archive_context and hasattr(sub, "_requested_archive_context"):
+        stored = copy.copy(sub)
+        stored._requested_archive_context = archive_context
+    result_id, expires = mint_result(stored, context, search_id, ttl)
     language = sub.language
     matches = None
     if context.get("mode") != "release":
@@ -464,7 +564,7 @@ def _result(sub, video, context, search_id, checked_at, ttl, parsed=None):
     }
 
 
-def search(request: SearchRequest, on_progress=None) -> dict:
+def search(request: SearchRequest, on_progress=None, *, observed: bool = True) -> dict:
     context, refresh = request.context, request.refresh
     pool = service._get_compat_pool(restore_available=True)
     state = _pool_state(pool)
@@ -515,6 +615,13 @@ def search(request: SearchRequest, on_progress=None) -> dict:
             # Only the explicitly chosen copy contributes a file name, size,
             # hash and release description. Confirmed identity is untouched.
             service.refine_video_with_copy(video, request.copy)
+            if request.copy.get("source_id") is not None:
+                video.source_context = source_context_for_copy(request.copy)
+            if context.get("tmdb_id"):
+                if context["media_type"] == "episode":
+                    video.series_tmdb_id = context["tmdb_id"]
+                else:
+                    video.tmdb_id = context["tmdb_id"]
 
         # Rows the fanout has already produced, published while the search is
         # still running so a reader can act on them without waiting for the
@@ -526,6 +633,7 @@ def search(request: SearchRequest, on_progress=None) -> dict:
         parsed = {}
         built = {}
         live_rows = []
+        archive_context = _source_archive_context(context, request.copy)
         # Building a row costs match evidence and a compatibility score. That
         # cost is paid once either way, but paying it here spends the fanout's
         # own wall clock, which the remaining providers are still living on.
@@ -540,8 +648,10 @@ def search(request: SearchRequest, on_progress=None) -> dict:
         # reader sees them, clicks Download and is told they expired. Renewal
         # at completion cannot close that window, since it refuses an entry
         # that is already gone and mints a replacement for the id the reader
-        # was offered. Covering the wall as well leaves exactly the TTL once
-        # the completed snapshot renews it, because renewal never shortens.
+        # was offered. Covering the wall as well is padding for the running
+        # search only: the completed snapshot renews each live handle to
+        # exactly one TTL from then, shortening it, so the padding does not
+        # outlive the search that needed it.
         live_ttl = ttl + service.search_wall_seconds()
 
         def report_progress():
@@ -576,7 +686,7 @@ def search(request: SearchRequest, on_progress=None) -> dict:
                 if live_budget <= 0:
                     return
                 started = time.monotonic()
-                row = _result(sub, video, context, search_id, checked, live_ttl, parsed)
+                row = _result(sub, video, context, search_id, checked, live_ttl, parsed, archive_context)
                 built[id(sub)] = (sub, row)
                 live_rows.append(row)
                 live_budget -= time.monotonic() - started
@@ -607,13 +717,15 @@ def search(request: SearchRequest, on_progress=None) -> dict:
         # This is admission to one provider operation. Cache-creator and
         # preparation waits precede it; admitted work may finish after expiry.
         _admit_provider_search(request)
-        # A Discover search never becomes a queue job, so it is observed here or
-        # it is invisible to a status reader while it is the running work.
-        with activity.observed_operation(
+        # A search run directly is observed here, or it is invisible to a
+        # status reader while it is the running work. One run by a queue job
+        # is observed through the job, which registers the same operation.
+        with (activity.observed_operation(
                 "discover_search", scope_kind="request", language=context["language"],
                 media_type=context.get("media_type"),
                 title=context.get("title") or context.get("query") or context.get("imdb_id"),
-                season=context.get("season"), episode=context.get("episode")):
+                season=context.get("season"), episode=context.get("episode"))
+                if observed else nullcontext()):
             subtitles = service.search_title(video, [language], pool, providers, on_outcome)
         rows = []
         for sub in subtitles:
@@ -627,10 +739,10 @@ def search(request: SearchRequest, on_progress=None) -> dict:
             # slow search with a short TTL files rows whose handles are gone
             # before anyone is served them.
             existing = built.get(id(sub))
-            renewed = (renew_result(existing[1]["id"], ttl)
+            renewed = (renew_result(existing[1]["id"], ttl, shorten=True)
                        if existing is not None and existing[0] is sub else None)
             rows.append({**existing[1], "expires_at": _iso(renewed)} if renewed is not None
-                        else _result(sub, video, context, search_id, checked, ttl, parsed))
+                        else _result(sub, video, context, search_id, checked, ttl, parsed, archive_context))
         # Failed refreshes retain usable rows only for providers that failed.
         # Successful empty searches replace their earlier results. A retained
         # handle is renewed like a live one: this snapshot offers it for its
@@ -674,6 +786,87 @@ def search(request: SearchRequest, on_progress=None) -> dict:
         key, create, expiration_time=0 if refresh else expiration,
     ))
     snapshot.pop("_eligibility", None)
-    if not created and snapshot["cache_status"] != "stale":
-        snapshot["cache_status"] = "cached"
+    if not created:
+        _require_current_target(request)
+        if snapshot["cache_status"] != "stale":
+            snapshot["cache_status"] = "cached"
     return snapshot
+
+
+def _job_label(context):
+    title = context.get("query") if context.get("mode") == "release" else (
+        context.get("title") or context.get("imdb_id"))
+    if context.get("media_type") == "episode" and context.get("season") is not None:
+        title = f"{title} S{context['season']:02d}E{context['episode']:02d}"
+    return " · ".join(str(part) for part in (title, context.get("language")) if part)
+
+
+def queue_search(request: SearchRequest) -> int:
+    """Queue an explicit search as a standard job and start it at once.
+
+    The caller has already validated the context, so what is left to fail is
+    the search itself, and the job says why. Someone pressing Search is
+    waiting, so the job does not queue behind library work. Asking again for
+    the same search while it runs follows the one that is running. The rows,
+    live while the providers answer and whole at the end, are the job's result.
+    The job is not retryable: the page that asked reads the rows, so a retry
+    from the drawer would run a search nobody reads.
+
+    :return: The job id.
+    """
+    from app.jobs_queue import USER_SEARCH_LANE, jobs_queue
+    job_id = jobs_queue.feed_jobs_pending_queue(
+        job_name=f"Searching subtitles for {_job_label(request.context)}", module=__name__,
+        func="run_search_job", kwargs={"request": request}, is_progress=True, progress_max=1,
+        retryable=False, return_existing=True, lane=USER_SEARCH_LANE)
+    Thread(target=jobs_queue.force_start_pending_job, args=(job_id, True), daemon=True).start()
+    return job_id
+
+
+def run_search_job(request: SearchRequest, job_id=None):
+    """The job body: run the search and publish what it knows as it goes.
+
+    While the providers answer, the job's result is the latest observation:
+    the providers heard from so far and the rows already built, whose handles
+    are already minted, so a reader can act on them before the slowest provider
+    answers. At the end it is the whole snapshot.
+    """
+    from app.jobs_queue import JobCancelled, JobFailed, jobs_queue
+
+    context = request.context
+    activity.register(activity.activity_id_for_job(job_id), operation="discover_search", scope_kind="request",
+                      language=context["language"], media_type=context.get("media_type"),
+                      title=context.get("title") or context.get("query") or context.get("imdb_id"),
+                      season=context.get("season"), episode=context.get("episode"))
+    jobs_queue.update_job_progress(job_id=job_id, progress_value=0, progress_max=1,
+                                   progress_message="Preparing the search")
+    jobs_queue.publish_job_result(job_id, {"phase": "preparing", "providers": []})
+
+    def observe(observation):
+        observation = copy.deepcopy(observation)
+        providers = observation.get("providers", [])
+        answered = sum(item["status"] != "pending" for item in providers)
+        jobs_queue.publish_job_result(job_id, observation)
+        try:
+            jobs_queue.update_job_progress(
+                job_id=job_id, progress_value=answered, progress_max=len(providers) or None,
+                progress_message=f"{answered} of {len(providers)} providers answered" if providers else "")
+        except JobCancelled:
+            # The fan-out is shared, cached work: it is left to finish and the
+            # job ends at the check below, instead of tearing it down from
+            # inside a callback.
+            pass
+
+    try:
+        snapshot = search(request, on_progress=observe, observed=False)
+    except SearchAdmissionExpired as error:
+        logging.warning("Discover search failed: reason=metadata_expired: %s", error)
+        raise JobFailed(str(error), reason="metadata_expired", retryable=False) from None
+    except CopyUnavailable as error:
+        raise JobFailed(str(error), reason="copy_unavailable", retryable=False) from None
+    # Raises JobCancelled if Stop was pressed at any point during the search.
+    jobs_queue.update_job_progress(job_id=job_id)
+    jobs_queue.publish_job_result(job_id, {"phase": "finished", "providers": snapshot["coverage"]["providers"],
+                                           "snapshot": snapshot})
+    jobs_queue.update_job_progress(job_id=job_id, progress_value="max", allow_cancelled=True,
+                                   progress_message="Search finished")

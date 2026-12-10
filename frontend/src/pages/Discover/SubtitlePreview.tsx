@@ -86,7 +86,7 @@ export default function SubtitlePreview({
             <FontAwesomeIcon icon={faClosedCaptioning} aria-hidden="true" />{" "}
             Text preview
           </Text>
-          <Text className={styles.previewSource}>{row.provider} · SRT</Text>
+          <Text className={styles.previewSource}>{row.provider}, SRT</Text>
         </div>
         <Group gap="xs" wrap="nowrap">
           {status === "ready" && (
@@ -111,8 +111,8 @@ export default function SubtitlePreview({
         </Group>
       </Group>
       <Text id="discover-preview-identity" className={styles.visuallyHidden}>
-        {target} · {row.release ?? "Release information unavailable"} ·{" "}
-        {row.language} · {row.provider}
+        {target}, {row.release ?? "Release information unavailable"},{" "}
+        {row.language}, {row.provider}
       </Text>
       <Text className={styles.previewRelease} title={row.release ?? undefined}>
         {row.release ?? target}

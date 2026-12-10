@@ -8,13 +8,14 @@ import rarfile
 
 from dogpile.cache.region import register_backend as register_cache_backend
 
-from app.config import settings, configure_captcha_func, remove_settings_section, write_config
+from app.config import (settings, configure_captcha_func, finish_backup_restore_startup, log_startup_notices,
+                        open_database_after_backup_restore, write_config)
 from app.get_args import args
 from app.logger import configure_logging
 from utilities.binaries import get_binary, BinaryNotFound
 from utilities.package import package_info_path, read_package_info
 from utilities.path_mappings import path_mappings
-from utilities.backup import restore_from_backup
+from utilities.backup import apply_pending_plugin_restore, restore_from_backup
 
 from app.database import init_db
 
@@ -56,10 +57,27 @@ configure_captcha_func()
 configure_logging(settings.general.debug or args.debug)
 import logging  # noqa: E402
 
+# numpy needs SSE4.2 and POPCNT. Say so in the log once, before anything imports it.
+from utilities.cpu_features import log_cpu_check  # noqa: E402
+log_cpu_check()
+
+# What reading the configuration changed in what was stored. It was found before there was a log to say it in.
+log_startup_notices()
+
+# Mark workers started during initialization as well as those started after it.
+try:
+    from provider_hub.sandbox import sweep as sandbox_sweep
+    sandbox_sweep.configure_owner(args.config_dir)
+except Exception:
+    logging.exception("BAZARR cannot mark this run's plugin workers")
+
 # restore backup if required. A restore that leaves the database unfit to run
 # on (pg_restore failing partway, or the restored configuration not going in)
 # stops the start from inside, and so does a dump parked by an earlier failure.
-restore_from_backup()
+if not restore_from_backup():
+    open_database_after_backup_restore()
+    apply_pending_plugin_restore()
+    finish_backup_restore_startup()
 
 
 # change default base_url to ''
@@ -124,102 +142,28 @@ settings['general'].pop('update_restart', None)
 write_config()
 
 
-# Remove deprecated providers from enabled providers in config.
-#
-# CRITICAL: register Provider Hub plugins into the registry BEFORE the strip
-# filter runs. Otherwise any plugin provider in enabled_providers gets
-# silently stripped on every startup (the registry only knows about built-in
-# providers at this point — plugins are registered lazily on the first
-# get_providers() call, which is too late).
-#
-# We must also flip any staged installations to "active" first. On a
-# plugin-update restart the new version is "staged" + pending_restart=True
-# at this point in startup, so active_installations() would exclude it,
-# register_active_provider_classes() would skip it, and the strip filter
-# would drop it from enabled_providers. main.py runs activate_staged_
-# installations() later, but that's already past this filter.
-from subliminal_patch.extensions import provider_registry  # noqa: E402
 # Register ISO 639-3 languages missing from babelfish's bundled snapshot (e.g. Montenegrin
 # "cnr") before any Language() is constructed below, so providers declaring them resolve.
 from languages.extra import register_extra_languages  # noqa: E402
 register_extra_languages()
-provider_hub_registration_ok = True
-# Auto-install official-catalog versions of enabled built-in providers so the
-# catalog becomes the canonical provider source. Staged here so the
-# activate_staged_installations() + register_active_provider_classes() calls
-# below bring them live and shadow the built-in in this same boot. Best-effort:
-# failures must never prevent startup.
-try:
-    from provider_hub.service import autoinstall_enabled_builtins
-    auto_staged = autoinstall_enabled_builtins()
-    if auto_staged:
-        logging.info("Provider Hub auto-installed from official catalog: %s", auto_staged)
-except Exception:  # pragma: no cover - hub failures must not prevent startup
-    logging.exception("Unable to auto-install Provider Hub providers on startup")
-try:
-    from provider_hub.service import activate_staged_installations
-    activated = activate_staged_installations()
-    if activated:
-        logging.info("Activated staged Provider Hub installations on startup: %s", activated)
-except Exception:  # pragma: no cover - hub failures must not prevent startup
-    logging.exception("Unable to activate staged Provider Hub installations on startup")
-try:
-    # A package uploaded for an install that never ran: its job did not
-    # survive the restart, so nothing will install or remove it now.
-    from provider_hub.service import discard_local_package_uploads
-    discard_local_package_uploads()
-except Exception:  # pragma: no cover - hub failures must not prevent startup
-    logging.exception("Unable to remove leftover Provider Hub package uploads on startup")
-try:
-    from provider_hub.registry import register_active_provider_classes
-    registered = register_active_provider_classes()
-    if registered:
-        logging.info("Registered Provider Hub plugins into provider registry: %s", registered)
-except Exception:  # pragma: no cover - hub failures must not prevent startup
-    provider_hub_registration_ok = False
-    logging.exception("Unable to register active Provider Hub providers on startup")
-existing_providers = provider_registry.names()
-enabled_providers = settings.general.enabled_providers
-if provider_hub_registration_ok:
-    settings.general.enabled_providers = [x for x in enabled_providers if x in existing_providers]
-
-    # Drop the config section a retired built-in provider left behind.
-    #
-    # A retired id has no provider class, no validators and no secret_store
-    # paths left, so its section is unreachable settings: the Settings card went
-    # with the provider and nothing reads the values. It is still serialized
-    # into config.yaml and into every /api/system/settings response though, and
-    # a credential written there by a build older than the secret store stays in
-    # clear text forever, because the encrypt-at-rest walk only visits
-    # registered paths. Unsetting the section is what closes that, and it is the
-    # same treatment app.config already gives series_scores / movie_scores.
-    #
-    # Skipped for any retired id a trusted catalog plugin has adopted: Provider
-    # Hub reads that plugin's credentials out of exactly this section, and the
-    # registration above is what puts the id back in existing_providers.
-    from provider_hub.migration import RETIRED_BUILT_IN_PROVIDER_IDS
-    stale_provider_sections = sorted(
-        provider_id for provider_id in RETIRED_BUILT_IN_PROVIDER_IDS
-        if provider_id not in existing_providers and hasattr(settings, provider_id)
-    )
-    for stale_provider_section in stale_provider_sections:
-        remove_settings_section(stale_provider_section)
-    if stale_provider_sections:
-        logging.info("Removed leftover config sections of retired providers: %s",
-                     ", ".join(stale_provider_sections))
-
-    write_config()
-else:
-    logging.warning("Skipping enabled_providers cleanup because Provider Hub registration failed")
 
 
-# Initialize provider_priorities if not exists
-if not hasattr(settings.general, 'provider_priorities') or not settings.general.provider_priorities:
-    settings.general.provider_priorities = {}
-    # Set default priorities based on current order in enabled_providers
-    for idx, provider in enumerate(settings.general.enabled_providers):
-        settings.general.provider_priorities[provider] = (idx + 1) * 10
-    write_config()
+try:
+    from provider_hub.datadir import cleanup_probe_workspaces
+    from provider_hub.state import provider_hub_dir
+
+    cleanup_probe_workspaces(provider_hub_dir())
+except (OSError, ValueError):  # pragma: no cover - temporary files must not prevent startup
+    logging.warning("Unable to clear abandoned Provider Hub probe folders", exc_info=True)
+
+try:
+    # The translator kind exists only while the translation runtime switch is on. Registered here, ahead of
+    # anything that stages or activates a plugin, and not when the kinds package loads, because reading the
+    # switch needs the translation modules, which cannot load that early.
+    from provider_hub.kinds.translator import register_when_enabled
+    register_when_enabled()
+except Exception:  # pragma: no cover - a dark feature must not prevent startup
+    logging.exception("Unable to register the translator plugin kind on startup")
 
 
 def init_binaries():
@@ -269,6 +213,26 @@ def init_binaries():
 
 
 init_db()
+try:
+    # The translator secrets live in the database, which is ready only now, and the jobs queue is in memory, so a
+    # translation the last run was in the middle of lost its place: the runtime registers the secrets for log
+    # scrubbing and marks those jobs to be retried, with their checkpoints kept. Nothing happens with the switch
+    # off. On the first start after an upgrade the runtime's tables are not there yet: main.py runs the same call
+    # once the migrations are done.
+    if getattr(settings.translator, "runtime_v2", False) is True:
+        from subtitles.tools.translate.runtime import run_startup_tasks
+        run_startup_tasks()
+except Exception:  # pragma: no cover - must not prevent startup
+    logging.exception("Unable to register the translator secrets and recover interrupted translations on startup")
+try:
+    # The dispatcher reaches translator plugins through the worker pool once it is bound to it. Nothing is
+    # bound, and nothing here is imported, with the switch off. The binding reads no table, so it does not wait
+    # for the migrations.
+    if getattr(settings.translator, "runtime_v2", False) is True:
+        from subtitles.tools.translate.runtime import worker_binding
+        worker_binding.bind_when_enabled()
+except Exception:  # pragma: no cover - a dark feature must not prevent startup
+    logging.exception("Unable to bind the translation runtime to its workers on startup")
 init_binaries()
 path_mappings.update()
 

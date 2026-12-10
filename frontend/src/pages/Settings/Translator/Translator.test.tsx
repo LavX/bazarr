@@ -1,14 +1,18 @@
 import { FunctionComponent } from "react";
 import { useForm } from "@mantine/form";
+import { notifications } from "@mantine/notifications";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TranslatorTestResponse } from "@/apis/hooks/translator";
 import {
   FormContext,
   type FormValues,
 } from "@/pages/Settings/utilities/FormValues";
 import { SettingsProvider } from "@/pages/Settings/utilities/SettingsProvider";
 import { customRender, screen } from "@/tests";
-import { TestConnectionButton } from "./index";
+import server from "@/tests/mocks/node";
+import SettingsTranslatorView, { TestConnectionButton } from "./index";
 import {
   aiTranslatorConcurrentOptions,
   aiTranslatorModelOptions,
@@ -83,9 +87,7 @@ describe("Translator options", () => {
 
 const mutate = vi.fn();
 
-// The rows below render the real button through the settings form it lives in,
-// with only the mutation swapped out: what is asserted is what the button
-// sends and when it can be pressed at all, never what the service answers.
+// Render the button through its settings form and control request outcomes.
 vi.mock("@/apis/hooks/translator", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/apis/hooks/translator")>()),
   useTestTranslator: () => ({ mutate, isPending: false }),
@@ -113,6 +115,89 @@ const TestButtonHarness: FunctionComponent<{ settings: LooseObject }> = ({
 describe("Translator Test Connection button", () => {
   beforeEach(() => {
     mutate.mockReset();
+    vi.spyOn(notifications, "show").mockClear();
+  });
+
+  it("shows the refusal reason once when the connection test fails", async () => {
+    mutate.mockImplementation(
+      (_params: unknown, options: { onError?: (error: unknown) => void }) => {
+        options.onError?.({ response: { data: { error: "reason text" } } });
+      },
+    );
+    customRender(
+      <TestButtonHarness
+        settings={{
+          translator: { ["openrouter_url"]: "http://localhost:8990" },
+        }}
+      />,
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /test connection/i }));
+
+    expect(notifications.show).toHaveBeenCalledTimes(1);
+    expect(notifications.show).toHaveBeenCalledWith({
+      title: "Connection Failed",
+      message: "reason text",
+      color: "red",
+    });
+  });
+
+  it("keeps the plain unreachable message for other statuses without an error body", async () => {
+    mutate.mockImplementation(
+      (_params: unknown, options: { onError?: (error: unknown) => void }) => {
+        options.onError?.({ response: { status: 502, data: "" } });
+      },
+    );
+    customRender(
+      <TestButtonHarness
+        settings={{
+          translator: { ["openrouter_url"]: "http://localhost:8990" },
+        }}
+      />,
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /test connection/i }));
+
+    expect(notifications.show).toHaveBeenCalledWith({
+      title: "Connection Failed",
+      message: "Could not reach the translator service",
+      color: "red",
+    });
+  });
+
+  it("explains a service-held API key without claiming it was validated", async () => {
+    mutate.mockImplementation(
+      (
+        _params: unknown,
+        options: {
+          onSuccess?: (data: TranslatorTestResponse) => void;
+        },
+      ) => {
+        options.onSuccess?.({ keyHeldByService: true, message: "held" });
+      },
+    );
+    customRender(
+      <TestButtonHarness
+        settings={{
+          translator: { ["openrouter_url"]: "http://localhost:8990" },
+        }}
+      />,
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /test connection/i }));
+
+    expect(notifications.show).toHaveBeenCalledTimes(1);
+    expect(notifications.show).toHaveBeenCalledWith({
+      title: "API Key",
+      message: "held",
+      color: "blue",
+    });
+    expect(notifications.show).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Connected" }),
+    );
   });
 
   it("tests an open gate with no Bazarr-side API key, because the sidecar can hold its own", async () => {
@@ -138,8 +223,8 @@ describe("Translator Test Connection button", () => {
     await user.click(button);
 
     // The call carries the configured service URL. The Bazarr-side key is
-    // passed through as the empty string the field holds, and the test
-    // endpoint treats an empty key as absent, so nothing here pins it.
+    // passed through as the empty string the field holds. This test does not
+    // assert that key; the endpoint answers an empty key with the held-key note.
     expect(mutate).toHaveBeenCalledTimes(1);
     expect(mutate.mock.calls[0][0]).toMatchObject({
       serviceUrl: "http://localhost:8990",
@@ -165,5 +250,46 @@ describe("Translator Test Connection button", () => {
     await user.click(button);
 
     expect(mutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("Translator minimum source wait field", () => {
+  it("renders the saved minimum wait in minutes", async () => {
+    // The page loads its own settings, so the saved value is served the way
+    // the settings query receives it. A body without the general section is
+    // refused by that query, so the general section is served as well.
+    server.use(
+      http.get("/api/system/settings", () =>
+        HttpResponse.json({
+          general: { theme: "auto" },
+          // eslint-disable-next-line camelcase -- the settings API names this field
+          translator: { min_source_wait_minutes: 45 },
+        }),
+      ),
+      http.get("/api/system/status", () => HttpResponse.json({ data: {} })),
+      http.get("/api/translator/status", () =>
+        HttpResponse.json({
+          service: "ai-subtitle-translator",
+          version: "1.3.4",
+          healthy: true,
+          config: { model: "gpt-x", apiKeyConfigured: true },
+          queue: {
+            maxConcurrent: 2,
+            processing: 1,
+            queued: 4,
+            completed: 20,
+            failed: 2,
+            total: 27,
+          },
+        }),
+      ),
+    );
+
+    customRender(<SettingsTranslatorView />);
+
+    expect(
+      await screen.findByText("Minimum wait before translating (minutes)"),
+    ).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("45")).toBeInTheDocument();
   });
 });

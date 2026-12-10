@@ -6,6 +6,7 @@ export interface ProviderHubCatalogSource {
   id?: string;
   name: string;
   type?: string;
+  scope?: "providers" | "plugins";
   url: string;
   enabled?: boolean;
   trusted: boolean;
@@ -16,6 +17,29 @@ export interface ProviderHubCatalogSource {
   official?: boolean;
   /** Why the source is trusted or not, for example "outside main and beta". */
   trust_reason?: string | null;
+  /**
+   * "bundled" while the catalog shown is the snapshot shipped in the release
+   * image, because the source has not refreshed successfully yet.
+   */
+  catalog_status?: string | null;
+  /**
+   * Where the catalog of the last refresh came from: "raw" for GitHub, or
+   * "pages" for the mirror that stands in when GitHub refuses. Absent for a
+   * source that never uses the mirror.
+   */
+  last_origin?: "raw" | "pages" | null;
+  /** Why the last refresh moved on from GitHub, when it did. */
+  last_failure?: ProviderHubCatalogFailure | null;
+}
+
+export interface ProviderHubCatalogFailure {
+  surface: string;
+  origin: string;
+  kind: string;
+  status?: number | null;
+  at?: string | null;
+  /** When GitHub says it will answer again, if it said. */
+  retry_at?: string | null;
 }
 
 export interface ProviderHubCatalogEntry {
@@ -30,6 +54,8 @@ export interface ProviderHubCatalogEntry {
   resolved_commit?: string | null;
   /** Set when this entry cannot be installed from its source, with the reason. */
   blocked_reason?: string | null;
+  /** "bundled" for an entry read from the snapshot in the release image. */
+  origin?: string | null;
 }
 
 export interface ProviderHubCatalog {
@@ -46,19 +72,61 @@ export interface ProviderHubRuntimeStatus {
   reported_at: string;
 }
 
+/** One host capability a plugin declares, and whether the host can supply it right now. */
+export interface ProviderHubCapabilityHealth {
+  /** The answer of the last check of the service. */
+  state: "ready" | "unreachable";
+  /** Why, in a word: ok, unreachable, timeout, tls, not_flaresolverr or invalid_address. */
+  code: string;
+  /** When it was checked, in seconds since the epoch. */
+  checked_at: number;
+  /** The version the service reported, when it answered. */
+  version?: string;
+}
+
+export interface ProviderHubCapability {
+  capability: string;
+  /**
+   * Where the answer comes from: an address the user typed (a setting or the environment), a service
+   * Bazarr+ runs itself, the host itself, or nowhere.
+   */
+  source: "setting" | "env" | "managed" | "host" | "none";
+  ready: boolean;
+  /** Why it is not ready, in a sentence. Empty when it is. */
+  reason: string;
+  /** True when someone else runs the service: an address the user typed. Absent otherwise. */
+  external?: boolean;
+  /** The last health check of an external service. Absent until it is tested or used. */
+  health?: ProviderHubCapabilityHealth;
+}
+
 export interface ProviderHubInstallation {
   provider_id: string;
   name?: string;
   active_version?: string | null;
   staged_version?: string | null;
+  /** The action that produced the staged release, when it is a rollback. */
+  staged_action?: "rollback" | null;
   state: string;
-  pending_restart?: boolean;
+  /**
+   * True while a change waits on a restart to take effect. The server works it out from the plugin's
+   * kind, so a kind that attaches live never sets it. Every restart prompt reads this and nothing else.
+   */
+  needs_restart?: boolean;
   trusted?: boolean;
   active_path?: string | null;
   staged_path?: string | null;
   python_path?: string | null;
   staged_python_path?: string | null;
   last_error?: string | null;
+  /** True when the plugin's Python environment is missing or fails its check. */
+  needs_repair?: boolean;
+  /** True when the official catalog revoked the active release. It does not start after a restart. */
+  revoked?: boolean;
+  /** Why the active release is revoked, and what to do. It stays when last_error is replaced. */
+  revoked_reason?: string | null;
+  /** Why the plugin is held back at boot, for a revoked release or one whose supplier is not running. */
+  blocked_reason?: string | null;
   runtime_status?: ProviderHubRuntimeStatus;
   installed_at?: string | null;
   activated_at?: string | null;
@@ -76,6 +144,8 @@ export interface ProviderHubInstallation {
   source_bound?: boolean;
   /** Why the install lost its trust or its source, and the way back. */
   trust_note?: string | null;
+  /** Absent for a plugin that declares no capability the host supplies. */
+  capabilities?: ProviderHubCapability[];
 }
 
 /**
@@ -188,6 +258,13 @@ class ProviderHubApi extends BaseApi {
   async uninstall(providerId: string) {
     const response = await this.delete<ProviderHubJobRef>(
       `/installations/${providerId}`,
+    );
+    return response.data;
+  }
+
+  async repair(providerId: string) {
+    const response = await this.postRaw<ProviderHubJobRef>(
+      `/installations/${providerId}/repair`,
     );
     return response.data;
   }

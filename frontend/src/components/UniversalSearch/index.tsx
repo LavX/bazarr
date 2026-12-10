@@ -22,6 +22,7 @@ import {
 } from "@/apis/hooks/discover";
 import { useSportsAvailability } from "@/apis/hooks/sports";
 import { useServerSearch } from "@/apis/hooks/system";
+import { sourceSearchRoute } from "@/apis/raw/system";
 import { useDiscover } from "@/contexts/Discover";
 import { useSearchSources } from "@/contexts/UniversalSearch";
 import MediaPoster from "@/pages/Discover/MediaPoster";
@@ -88,7 +89,8 @@ export default function UniversalSearch() {
         .filter(
           (item) =>
             item.id != null &&
-            (item.sonarrSeriesId != null ||
+            (item.origin === "source" ||
+              item.sonarrSeriesId != null ||
               item.radarrId != null ||
               (item.sportarrLeagueId != null &&
                 sports.enabled &&
@@ -314,13 +316,14 @@ export default function UniversalSearch() {
       imdbId: /^tt\d{7,10}$/.test(browsing.query.trim())
         ? browsing.query.trim()
         : "",
+      copyTmdbId: undefined,
       mediaType: shows ? "episode" : "movie",
       title: undefined,
       year: undefined,
       showId: undefined,
       showTvdbId: undefined,
       episodeIdentity: undefined,
-      manualEntry: true,
+      manualEntry: "numbers",
       manualConfirmed: false,
       season: "",
       episode: "",
@@ -466,15 +469,19 @@ export default function UniversalSearch() {
                 <Text className={styles.groupLabel}>In your library</Text>
                 {localMatches.map((item) => {
                   const kind =
-                    item.sportarrLeagueId != null
-                      ? "sports"
-                      : item.sonarrSeriesId != null
-                        ? "series"
-                        : "movies";
+                    item.origin === "source"
+                      ? sourceSearchRoute[item.source_kind]
+                      : item.sportarrLeagueId != null
+                        ? "sports"
+                        : item.sonarrSeriesId != null
+                          ? "series"
+                          : "movies";
                   const path =
-                    kind === "sports"
-                      ? `/sports/${item.id}?instance=${item.arr_instance_id}`
-                      : `/${kind}/${item.id}`;
+                    item.origin === "source"
+                      ? `/${kind}/source/${item.id}`
+                      : kind === "sports"
+                        ? `/sports/${item.id}?instance=${item.arr_instance_id}`
+                        : `/${kind}/${item.id}`;
                   return (
                     <Link
                       className={styles.quickMatch}
@@ -495,7 +502,7 @@ export default function UniversalSearch() {
                             ? "Series"
                             : "Movie"}
                         {item.arr_instance_id != null
-                          ? ` · Library ${item.arr_instance_id}`
+                          ? `, Library ${item.arr_instance_id}`
                           : ""}
                       </small>
                     </Link>
@@ -801,7 +808,8 @@ export default function UniversalSearch() {
                                 ? movie.id
                                 : undefined,
                             showTvdbId: undefined,
-                            manualEntry: movie.source !== "tmdb",
+                            manualEntry:
+                              movie.source === "tmdb" ? undefined : "numbers",
                             episodeIdentity: undefined,
                             manualConfirmed: false,
                             season: "",
@@ -817,11 +825,11 @@ export default function UniversalSearch() {
                       {movie.year ? ` (${movie.year})` : ""}
                     </Anchor>
                     <Text size="sm">
-                      {movie.media_type === "show" ? "Show" : "Movie"} ·{" "}
+                      {movie.media_type === "show" ? "Show" : "Movie"},{" "}
                       {movie.source === "local"
                         ? "Local library"
                         : movie.source.toUpperCase()}
-                      {movie.provenance === "cached" ? " · Cached" : ""}
+                      {movie.provenance === "cached" ? ", Cached" : ""}
                     </Text>
                   </Stack>
                 </div>

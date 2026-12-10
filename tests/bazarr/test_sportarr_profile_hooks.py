@@ -149,19 +149,39 @@ def transport(monkeypatch, engine, phase="complete", during=None):
             )
         payload = kwargs["json"]
         assert "arrMediaId" not in payload and "mediaType" not in payload
-        if "/jobs/" in url:
-            return SimpleNamespace(status_code=404)
+        if engine != "openrouter":
+            raise AssertionError(f"Unexpected POST for {engine}: {url}")
+        assert url.endswith("/api/v1/jobs/translate/content")
         if phase == "fail":
             return SimpleNamespace(status_code=400, text="fixture failure")
+        return SimpleNamespace(status_code=200, json=lambda: {"jobId": "fixture-job"})
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs))
+        if url.endswith("/health"):
+            return SimpleNamespace(status_code=404)
+        assert engine == "openrouter", f"Unexpected GET for {engine}: {url}"
+        assert url.endswith("/api/v1/jobs/fixture-job")
+        if phase == "fail":
+            status, error = "failed", "fixture failure"
+        elif phase == "partial":
+            status, error = "partial", "fixture partial failure"
+        else:
+            status, error = "completed", None
         return SimpleNamespace(
             status_code=200,
             json=lambda: {
-                "lines": [
-                    {"position": i, "line": "A végső kör."}
-                    for i in range(
-                        0 if phase == "empty" else 1 if phase == "partial" else 2
-                    )
-                ]
+                "status": status,
+                "progress": 100,
+                "error": error,
+                "result": {
+                    "lines": [
+                        {"position": i, "line": "A végső kör."}
+                        for i in range(
+                            0 if phase == "empty" else 1 if phase == "partial" else 2
+                        )
+                    ]
+                },
             },
         )
 
@@ -213,6 +233,7 @@ def transport(monkeypatch, engine, phase="complete", during=None):
         return SimpleNamespace(text=json.dumps(response), raise_for_status=lambda: None)
 
     monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", get)
     monkeypatch.setattr(requests, "request", gemini)
     monkeypatch.setattr(google_translator.GoogleTranslator, "translate", google)
     return calls
@@ -400,7 +421,12 @@ def test_google_mixed_whitespace_keeps_source_cue(profile_library, monkeypatch):
 
 
 def independent_update(lib, statement):
-    """A separate connection has a bounded wait, including SQLite AUTOCOMMIT."""
+    """A separate connection has a bounded wait, including SQLite AUTOCOMMIT.
+
+    The lock wait itself is the 80 ms pragma or setting below: a held lock fails the
+    statement quickly with OperationalError. The outer limit only catches a hang, so it
+    is generous enough that a starved worker thread on a busy machine is not mistaken for one.
+    """
     from concurrent.futures import ThreadPoolExecutor
 
     def execute():
@@ -412,7 +438,7 @@ def independent_update(lib, statement):
             connection.execute(statement)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        pool.submit(execute).result(timeout=2)
+        pool.submit(execute).result(timeout=30)
 
 
 def change_input(lib, change):

@@ -10,7 +10,7 @@ from subliminal.video import Episode, Movie, Video
 from subliminal_patch.core_persistent import list_all_subtitles_parallel
 
 from app.config import settings
-from app.get_providers import (CREDENTIAL_THROTTLE_REASONS, announce_provider_throttle,
+from app.get_providers import (announce_provider_throttle, is_credential_throttle_reason,
                                get_provider_language_hook,
                                get_providers_sorted, get_providers_auth,
                                provider_is_usable, provider_throttle)
@@ -41,7 +41,7 @@ _SHOOTER_HASH_RE = re.compile(r"^[0-9a-fA-F]{32}(?:;[0-9a-fA-F]{32}){3}$")
 
 
 def _record_throttle(name, exception, ids=None, language=None, sports_context=None, operation=None,
-                     announce=True):
+                     announce=True, provider_owner=None):
     """Record a provider failure without spending the fanout's wall clock.
 
     ``announce`` defaults the way provider_throttle's own does, so a caller
@@ -59,9 +59,10 @@ def _record_throttle(name, exception, ids=None, language=None, sports_context=No
     retry metadata discarded and a health failure counted against it, all for a
     failure we had already classified correctly.
     """
+    ownership = {} if provider_owner is None else {"provider_owner": provider_owner}
     return provider_throttle(name, exception, ids=ids, language=language,
                              sports_context=sports_context, wait=False,
-                             operation=operation, announce=announce)
+                             operation=operation, announce=announce, **ownership)
 
 
 def _throttle_recorder(generation):
@@ -85,9 +86,10 @@ def _throttle_recorder(generation):
     asks a bad provider once more, where the alternative keeps skipping one the
     user has just fixed.
     """
-    def record(name, exception, ids=None, language=None, sports_context=None, operation=None, announce=True):
+    def record(name, exception, ids=None, language=None, sports_context=None, operation=None, announce=True,
+               provider_owner=None):
         if generation != _pool_generation and (
-                exception.__class__.__name__ in CREDENTIAL_THROTTLE_REASONS):
+                is_credential_throttle_reason(exception.__class__.__name__)):
             logger.info("compat: not recording a %s backoff for %s, the configuration it "
                         "judged has already been replaced",
                         exception.__class__.__name__, name)
@@ -96,7 +98,8 @@ def _throttle_recorder(generation):
             # only what its own calls recorded.
             return False
         return _record_throttle(name, exception, ids=ids, language=language,
-                                sports_context=sports_context, operation=operation, announce=announce)
+                                sports_context=sports_context, operation=operation, announce=announce,
+                                provider_owner=provider_owner)
 
     return record
 
@@ -139,7 +142,7 @@ def _get_compat_pool(*, restore_available=False):
                 configs = get_providers_auth()
                 for name in missing:
                     try:
-                        _compat_pool.adopt_provider(name, configs.get(name, {}))
+                        _compat_pool.adopt_provider(name, configs)
                     except KeyError:
                         # Registration or the pool's adoption gate can change
                         # after the availability snapshot. Coverage reports it.
@@ -780,6 +783,13 @@ def _tmdb_lookup_by_imdb(video, media_type: str) -> bool:
             return False
         movie = (data.get("movie_results") or [None])[0]
         if movie:
+            # Providers with a TMDB id fallback (SubDL) only retry when the
+            # video carries the id, so keep the one this lookup resolved.
+            if not getattr(video, "tmdb_id", None) and movie.get("id"):
+                try:
+                    video.tmdb_id = int(movie["id"])
+                except (TypeError, ValueError):
+                    pass
             if not getattr(video, "title", None) and movie.get("title"):
                 video.title = movie["title"]
             if not getattr(video, "year", None) and movie.get("release_date"):
@@ -927,7 +937,7 @@ def _omdb_lookup_by_imdb(video) -> None:
 # Providers whose check() passes for a virtual video but that physically
 # cannot produce results without the file on disk. Skipping them at fanout
 # time frees a thread-pool slot and cuts wall time.
-_SKIP_FOR_VIRTUAL_VIDEO = frozenset({"embeddedsubtitles"})
+_SKIP_FOR_VIRTUAL_VIDEO = frozenset({"embeddedsubtitles", "autotranslate"})
 
 # Reserved provider name addressing locally-stored subtitles in the allow-list /
 # exclude knobs. Locals are not a pool provider, so they are governed by this

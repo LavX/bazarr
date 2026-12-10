@@ -38,8 +38,12 @@ import {
 } from "@/utilities/languages";
 import classes from "./ItemOverview.module.scss";
 
+export type OverviewItem = Omit<Item.Base, "audio_language"> & {
+  audio_language: (Language.Info | string | null)[];
+};
+
 interface Props {
-  item: Item.Base | null;
+  item: OverviewItem | null;
   details?: { icon: IconDefinition; text: string }[];
 }
 
@@ -50,28 +54,30 @@ const ItemOverview: FunctionComponent<Props> = (props) => {
     const badges: (React.JSX.Element | null)[] = [];
 
     if (item) {
-      badges.push(
-        <ItemBadge
-          key="file-path"
-          icon={faFolder}
-          title="File Path"
-          styles={{
-            root: { overflow: "unset" },
-            label: { overflow: "hidden" },
-          }}
-        >
-          <Tooltip
-            label={item.path}
-            multiline
-            w={480}
-            maw="90vw"
-            style={{ overflowWrap: "anywhere" }}
-            events={{ hover: true, focus: false, touch: true }}
+      if (item.path) {
+        badges.push(
+          <ItemBadge
+            key="file-path"
+            icon={faFolder}
+            title="File Path"
+            styles={{
+              root: { overflow: "unset" },
+              label: { overflow: "hidden" },
+            }}
           >
-            <span>{basename(item.path)}</span>
-          </Tooltip>
-        </ItemBadge>,
-      );
+            <Tooltip
+              label={item.path}
+              multiline
+              w={480}
+              maw="90vw"
+              style={{ overflowWrap: "anywhere" }}
+              events={{ hover: true, focus: false, touch: true }}
+            >
+              <span>{basename(item.path)}</span>
+            </Tooltip>
+          </ItemBadge>,
+        );
+      }
 
       badges.push(
         ...(details?.map((val, idx) => (
@@ -95,15 +101,20 @@ const ItemOverview: FunctionComponent<Props> = (props) => {
 
   const audioBadges = useMemo(
     () =>
-      (item?.audio_language ?? []).map((v, idx) => (
-        <ItemBadge
-          key={BuildKey(idx, "audio", v.code2)}
-          icon={faMusic}
-          title="Audio Language"
-        >
-          {normalizeAudioLanguage(v.name)}
-        </ItemBadge>
-      )),
+      (item?.audio_language ?? []).map((language, idx) => {
+        const name =
+          (typeof language === "string" ? language : language?.name)?.trim() ||
+          "Unknown";
+        return (
+          <ItemBadge
+            key={BuildKey(idx, "audio", name)}
+            icon={faMusic}
+            title="Audio Language"
+          >
+            {normalizeAudioLanguage(name)}
+          </ItemBadge>
+        );
+      }),
     [item?.audio_language],
   );
 
@@ -154,9 +165,11 @@ const ItemOverview: FunctionComponent<Props> = (props) => {
             inner: { flexWrap: "nowrap" },
           }}
         >
-          <Grid.Col span={1} visibleFrom="sm">
-            <Image src={item?.poster} mx="auto" maw="250px"></Image>
-          </Grid.Col>
+          {item?.poster && (
+            <Grid.Col span={1} visibleFrom="sm">
+              <Image src={item.poster} mx="auto" maw="250px"></Image>
+            </Grid.Col>
+          )}
           <Grid.Col span={8} maw="100%" style={{ overflow: "hidden" }}>
             <Stack align="flex-start" gap="xs" mx={6}>
               <Group align="flex-start" wrap="nowrap" maw="100%">

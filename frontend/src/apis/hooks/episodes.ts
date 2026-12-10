@@ -9,6 +9,7 @@ import { invalidateEpisodeHistory } from "@/apis/queries/episodeHistory";
 import { usePaginationQuery } from "@/apis/queries/hooks";
 import { episodesHistoryKey, QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
+import { useDeleteBlacklistMutation } from "./blacklistMutations";
 import { whenJobFinishes } from "./jobWatch";
 
 const cacheEpisodes = (client: QueryClient, episodes: Item.Episode[]) => {
@@ -41,19 +42,39 @@ export function useEpisodesBySeriesId(id: number) {
   return query;
 }
 
-export function useEpisodeWantedPagination(fetchAll = false) {
+export function useEpisodeWantedPagination(
+  fetchAll = false,
+  sourceKeys: MediaSourceKey[] = [],
+  includeSources = false,
+) {
   return usePaginationQuery(
-    [QueryKeys.Series, QueryKeys.Wanted],
-    (param) => api.episodes.wanted(param),
-    true,
+    [QueryKeys.Series, QueryKeys.Wanted, { sourceKeys, includeSources }],
+    (param) =>
+      api.episodes.wanted(
+        {
+          ...param,
+          sourceKeys: sourceKeys.length ? sourceKeys : undefined,
+        },
+        includeSources,
+      ),
+    false,
     fetchAll,
+    true,
+    false,
+    true,
   );
 }
 
-export function useEpisodeBlacklist() {
+export function useEpisodeBlacklist(scope: Blacklist.Scope = {}) {
   return useQuery({
-    queryKey: [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.Blacklist],
-    queryFn: () => api.episodes.blacklist(),
+    queryKey: [
+      QueryKeys.Series,
+      QueryKeys.Episodes,
+      QueryKeys.Blacklist,
+      scope,
+    ],
+    queryFn: ({ signal }) => api.episodes.blacklist(scope, signal),
+    placeholderData: undefined,
   });
 }
 
@@ -104,27 +125,36 @@ export function useEpisodeAddBlacklist() {
 }
 
 export function useEpisodeDeleteBlacklist() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationKey: [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.Blacklist],
-
-    mutationFn: (param: { all?: boolean; form?: FormType.DeleteBlacklist }) =>
-      api.episodes.deleteBlacklist(param.all, param.form),
-
-    onSuccess: () => {
-      void client.invalidateQueries({
-        queryKey: [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.Blacklist],
-      });
-    },
-  });
+  return useDeleteBlacklistMutation(
+    [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.Blacklist],
+    (removal) => api.episodes.deleteBlacklist(removal),
+  );
 }
 
-export function useEpisodeHistoryPagination(includeEmbedded = false) {
+export function useEpisodeHistoryPagination(
+  includeEmbedded = false,
+  options: History.PageOptions = {},
+  enabled = true,
+) {
   return usePaginationQuery(
-    [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.History, includeEmbedded],
+    [
+      QueryKeys.Series,
+      QueryKeys.Episodes,
+      QueryKeys.History,
+      includeEmbedded,
+      options,
+    ],
     (param) =>
-      api.episodes.history({ ...param, include_embedded: includeEmbedded }),
+      api.episodes.history({
+        ...param,
+        includeEmbedded,
+        ...options,
+      }),
     false,
+    false,
+    enabled,
+    false,
+    true,
   );
 }
 
@@ -159,4 +189,44 @@ export function useEpisodesHistory(seriesId?: number) {
     // Do not show the previous series' scores while navigating between shows.
     placeholderData: undefined,
   });
+}
+
+type ForcedSearchParam = {
+  seriesId: number;
+  episodeId: number;
+  arrInstanceId?: number;
+};
+
+/**
+ * Set and clear the duplicate-search flag on one episode. Both refresh the
+ * series pages, which read the flag off the episode.
+ */
+export function useEpisodeForcedSearch() {
+  const client = useQueryClient();
+
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: [QueryKeys.Series] });
+    void client.invalidateQueries({ queryKey: [QueryKeys.Episodes] });
+  };
+
+  const set = useMutation({
+    mutationKey: [QueryKeys.Series, QueryKeys.Episodes, "forced-search", "set"],
+    mutationFn: ({ seriesId, episodeId, arrInstanceId }: ForcedSearchParam) =>
+      api.episodes.setForcedSearch(seriesId, episodeId, arrInstanceId),
+    onSettled: refresh,
+  });
+
+  const clear = useMutation({
+    mutationKey: [
+      QueryKeys.Series,
+      QueryKeys.Episodes,
+      "forced-search",
+      "clear",
+    ],
+    mutationFn: ({ seriesId, episodeId, arrInstanceId }: ForcedSearchParam) =>
+      api.episodes.clearForcedSearch(seriesId, episodeId, arrInstanceId),
+    onSettled: refresh,
+  });
+
+  return { set, clear };
 }

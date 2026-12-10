@@ -43,13 +43,16 @@ MAX_REQUIREMENT_TOKENS = 200
 
 # Recorded acquisition events. 0 is a deletion, 5 a sync and 7 an embedded-state
 # observation; 6 conflates a full translation with a partial one and is proven
-# only by a live typed publication observation, never by the history row.
-ARRIVAL_ACTIONS = (1, 2, 3, 4)
+# only by a live typed publication observation, never by the history row. 8 is
+# a file extracted from an embedded track (or read from one with OCR): a new
+# subtitle file arrived.
+ARRIVAL_ACTIONS = (1, 2, 3, 4, 8)
 
-# The same events minus 4, an upload. An upload is a real arrival, so it belongs
-# above, but it is a subtitle the reader supplied rather than one this install
-# went and found, and counting it under "subtitles fetched" would credit the
-# install with work it did not do.
+# The same events minus 4, an upload, and 8, an extraction. Both are real
+# arrivals, so they belong above, but an upload is a subtitle the reader
+# supplied and an extraction copies one the video already carried, rather than
+# one this install went and found, and counting either under "subtitles
+# fetched" would credit the install with work it did not do.
 FETCHED_ACTIONS = (1, 2, 3)
 
 # Classify by the module and function a job actually runs. Matching words in a
@@ -558,6 +561,7 @@ def _library_component(instances):
     here to restate the shape of the library would cost more than it tells.
     """
     from app.database import TableEpisodes, TableHistory, TableHistoryMovie, TableMovies, TableShows
+    from .library import source_items, source_titles
 
     def count(table, where=None):
         statement = select(func.count()).select_from(table)
@@ -567,9 +571,12 @@ def _library_component(instances):
     # and fold a disabled Sonarr's shows into the total the reader is told they
     # have, so only live owners count.
     columns = [
-        count(TableShows, _owned(TableShows, "sonarr", instances)).label("series"),
-        count(TableMovies, _owned(TableMovies, "radarr", instances)).label("movies"),
-        count(TableEpisodes, _owned(TableEpisodes, "sonarr", instances)).label("episodes"),
+        (count(TableShows, _owned(TableShows, "sonarr", instances))
+         + source_titles("show", func.count()).scalar_subquery()).label("series"),
+        (count(TableMovies, _owned(TableMovies, "radarr", instances))
+         + source_titles("movie", func.count()).scalar_subquery()).label("movies"),
+        (count(TableEpisodes, _owned(TableEpisodes, "sonarr", instances))
+         + source_items("episode", func.count()).scalar_subquery()).label("episodes"),
         # What this Bazarr went and found. Upgrades and manual downloads count
         # because the install did the work; an upload does not, because the
         # reader did, and "subtitles fetched" would be crediting it wrongly.
@@ -1111,7 +1118,7 @@ def _first_run(instances):
 
 
 def _onboarding(instances):
-    from app.config import settings
+    from subtitles.tools.translate.availability import ai_translator_configured
     items = []
     if _first_run(instances):
         # The first-run guide is reachable from nowhere else once Discover is
@@ -1128,12 +1135,12 @@ def _onboarding(instances):
                       "summary": "No Sonarr or Radarr instance is connected yet. "
                                  "Discover works without one.",
                       "target": "/settings/connections"})
-    # The API key, not the service URL. openrouter_url defaults to a non-empty
-    # placeholder host, so keying off it meant this item could never appear on
-    # the install it exists for: the fresh one that has not set translation up.
-    # The key is also what the onboarding wizard's Finish step reads, so the
-    # two views agree about whether translation is configured.
-    if not (settings.translator.openrouter_api_key or "").strip():
+    # Whether an AI translator is set up, by the translation gate's own rule and
+    # not by any one setting. The service URL ships non-empty, so keying off it
+    # hid this item on the install it exists for, and the API key stays empty
+    # when the sidecar holds its own. The wizard's Finish step reads the same
+    # answer from the system status.
+    if not ai_translator_configured():
         items.append({"id": "translator",
                       "summary": "The optional AI translator is not configured.",
                       "target": "/settings/translator"})

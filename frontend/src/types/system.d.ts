@@ -5,6 +5,8 @@ declare namespace System {
     hash: string;
     dismissible: boolean;
     timestamp: string;
+    action?: "confirm_legacy_translator_stopped";
+    action_token?: string;
   }
 
   interface Task {
@@ -18,6 +20,8 @@ declare namespace System {
 
   interface Jobs {
     job_id: number;
+    /** The backend run that created the job. Ids restart with the backend, so a job is named by its id together with this. */
+    session?: string;
     job_name: string;
     status: "pending" | "running" | "completed" | "failed" | "cancelled";
     last_run_time: string;
@@ -30,6 +34,8 @@ declare namespace System {
     error?: JobError | null;
     /** What the user can do with a finished job, set by the job. */
     action?: JobAction | null;
+    /** Optional in-app route linking this job to a detailed view. */
+    link?: JobLink | null;
     /** The job ended at Stop instead of finishing, which its "cancelled" status also says. Kept for consumers that keyed on the flag while a stopped job still read as completed. */
     stopped?: boolean;
     /** Who started the job: "user" for one an authenticated request enqueued, "scheduled" for the scheduler's own work. Null when nothing knows. */
@@ -40,9 +46,24 @@ declare namespace System {
     retry_of?: number | null;
   }
 
+  /** A job's outcome with the result it published, from `/system/jobs/result`. */
+  interface JobResult<T = unknown> {
+    job_id: number;
+    session: string;
+    status: Jobs["status"];
+    error: JobError | null;
+    /** What the job published; partial while it runs. Null before it publishes. */
+    result: T | null;
+  }
+
   interface JobError {
     reason: string;
     message: string;
+  }
+
+  interface JobLink {
+    path: string;
+    label: string;
   }
 
   /**
@@ -115,6 +136,13 @@ declare namespace System {
      */
     translation_availability?: System.TranslationAvailability;
     /**
+     * True only when the v2 translation runtime is switched on and ready.
+     * Absent otherwise and on responses from before the field.
+     */
+    translation_runtime_v2?: boolean;
+    /** True only when the v2 runtime is switched on but cannot serve requests. */
+    translation_runtime_v2_unavailable?: boolean;
+    /**
      * The editor's own answer to the same question: it translates through the
      * AI Subtitle Translator service whatever the settings page has selected,
      * so this field answers for that engine and the editor's controls match
@@ -123,6 +151,84 @@ declare namespace System {
      * the field existed, so every reader must tolerate undefined.
      */
     editor_translation_availability?: System.TranslationAvailability;
+    /**
+     * Whether an AI translator (OpenRouter or Gemini) is the configured engine
+     * and the translation gate lets it run. Onboarding asks this instead of
+     * the gate's answer, which the shipped Google engine always passes.
+     * Absent on responses from before the field existed, so every reader must
+     * tolerate undefined.
+     */
+    ai_translator_configured?: boolean;
+    /**
+     * What confines plugin workers on this host. Absent on responses from
+     * before the field existed, so every reader must tolerate undefined.
+     */
+    sandbox?: System.SandboxStatus;
+    /**
+     * The name of the catalog source that may install plugins of every kind
+     * without the official catalog's checks. Null on a normal install, and
+     * absent on responses from before the field existed.
+     */
+    dev_plugin_source?: string | null;
+  }
+
+  interface SandboxStatus {
+    abi: number;
+    enforced: boolean;
+    /**
+     * Whether plugin workers actually run sandboxed. The host can be able to
+     * sandbox (enforced) while workers still start the old way.
+     */
+    workers_sandboxed: boolean;
+    filesystem: "enforced" | "declared";
+    network: "enforced" | "declared";
+    signal_scope: "enforced" | "declared";
+    capabilities: "dropped" | "declared";
+    label: string;
+    reason: string;
+    limitations: string[];
+    /**
+     * True while the host's one-time sandbox check is still running. The other
+     * fields then carry placeholders and the label says it is checking.
+     */
+    pending?: boolean;
+    /**
+     * What confines subtitle provider workers. Absent on responses from before
+     * the field existed.
+     */
+    providers?: ProviderSandboxStatus;
+  }
+
+  interface ProviderSandboxStatus {
+    /** The "Sandbox subtitle provider plugins" setting. */
+    enabled: boolean;
+    /**
+     * enforced: the filesystem ruleset applies in full. partial: it applies,
+     * and the notice names the gaps (an older Landlock ABI, or no way to keep
+     * a plugin off Bazarr+'s own port while authentication is off).
+     * unsandboxed: the kernel has no Landlock, or a client started without the
+     * ruleset (see notice). blocked: the host may enforce it, but its check
+     * failed or a start could not apply the ruleset, so providers are refused.
+     * off: switched off. pending: the host check is still running.
+     */
+    state:
+      | "enforced"
+      | "partial"
+      | "unsandboxed"
+      | "blocked"
+      | "off"
+      | "pending";
+    /**
+     * Why providers run without the sandbox, or what a partial one leaves
+     * open; null when nothing is wrong.
+     */
+    notice: string | null;
+    /** The providers recorded as started without the sandbox. */
+    unsandboxed: string[];
+    /** The providers whose start was refused. */
+    blocked?: string[];
+    /** What the provider profile leaves open on every kernel. */
+    limitations?: string[];
   }
 
   interface TranslationAvailability {
@@ -147,6 +253,42 @@ declare namespace System {
     name: string;
     status: string;
     retry: string;
+  }
+
+  interface FlareSolverrStatus {
+    /** The address providers fall back to, empty when none is configured. */
+    url: string;
+    source: "setting" | "env" | "none";
+    /** A FlareSolverr container that answered next to Bazarr, never used until accepted. */
+    detected: string | null;
+    /** True until the first check has finished; the answer then arrives on a later read. */
+    detecting: boolean;
+    /** Whether the sibling answered at all, even when it is the address in use. */
+    sibling_found: boolean;
+  }
+
+  /** What the Test of a typed FlareSolverr address found. */
+  interface FlareSolverrTestResult {
+    ok: boolean;
+    code:
+      | "ok"
+      | "not_flaresolverr"
+      | "unreachable"
+      | "timeout"
+      | "tls"
+      | "invalid_address";
+    /** A short sentence for the person. */
+    message: string;
+    /** The FlareSolverr version, when it answered and reported one. */
+    version: string | null;
+    /** Which address was tested: the typed one, or the one in use when the field was empty. */
+    source: "typed" | "setting" | "env" | "none";
+  }
+
+  interface ProviderSearchOutcome {
+    name: string;
+    status: "found" | "empty" | "failed" | "throttled" | "busy" | "excluded";
+    results: number;
   }
 
   type LogType = "INFO" | "WARNING" | "ERROR" | "DEBUG" | "CRITICAL";

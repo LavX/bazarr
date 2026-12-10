@@ -30,7 +30,7 @@ export default function JobsButton({
             queued.length ? `${queued.length} queued` : "",
           ]
             .filter(Boolean)
-            .join(" · ")
+            .join(", ")
         : "No jobs running";
   const label = unavailable
     ? "Unavailable"

@@ -17,15 +17,19 @@ from subtitles.tools.subsync_engines import SyncOutputOwnerIndex, subtitle_write
 from utilities.path_mappings import path_mappings
 from utilities.video_analyzer import embedded_subs_reader
 from app.event_handler import event_stream
+from subtitles.indexer.entries import embedded_entry, entry_codec
 from subtitles.indexer.utils import add_sync_engine_outputs, add_combined_outputs, guess_external_subtitles, \
-    get_external_subtitles_path, normalize_subtitle_language_variant, subtitle_language_with_sync_modifier, \
-    subtitle_language_with_combined_modifier
+    get_external_subtitles_path, normalize_subtitle_language_variant, \
+    embedded_codecs_by_language, embedded_history_language, note_uncounted_track, \
+    partition_embedded_entries, retract_embedded_history, \
+    subtitle_language_with_sync_modifier, subtitle_language_with_combined_modifier
 from subtitles.processing import ProcessSubtitlesResult
 from subtitles.utils import _get_scores
 from sonarr.history import history_log
 from app.jobs_queue import jobs_queue
 from subtitles.adaptive_searching import is_search_given_up
 from subtitles.mismatch import prune_mismatches_for_media
+from subtitles.embedded_hidden import hidden_languages
 from arr_instances.resolution import scoped
 
 gc.enable()
@@ -61,24 +65,43 @@ def store_subtitles(original_path, reversed_path, use_cache=True, arr_instance_i
     # Languages of embedded subtitle tracks detected on this pass. Used after
     # indexing to record a source-quality history entry (action=7) per language.
     embedded_languages = []
+    # Tracks the file holds but the indexer does not count (hidden, or skipped by
+    # an ignore switch), by the language their Embedded Source rows record, with
+    # their codecs; and the codecs the last stored listing counted per language.
+    uncounted_embedded = {}
+    previous_embedded = {}
+    # Set when the retraction below fails: the new listing is then not stored,
+    # so the next pass finds the track in the old one and retracts again.
+    retraction_failed = False
     if os.path.exists(reversed_path):
         if settings.general.use_embedded_subs:
             logging.debug("BAZARR is trying to index embedded subtitles.")
-            item = database.execute(
-                scoped(select(TableEpisodes.episode_file_id, TableEpisodes.file_size)
+            # Every row sharing this file, read once: the first gives the file
+            # details, and all of them get the listing written below.
+            sharing_file = database.execute(
+                scoped(select(TableEpisodes.id, TableEpisodes.episode_file_id, TableEpisodes.file_size,
+                              TableEpisodes.subtitles)
                        .where(TableEpisodes.path == original_path),
-                       TableEpisodes.arr_instance_id, owner_instance_id))\
-                .first()
+                       TableEpisodes.arr_instance_id, owner_instance_id)).all()
+            item = sharing_file[0] if sharing_file else None
             if not item:
                 logging.exception(f"BAZARR error when trying to select this episode from database: {reversed_path}")  # noqa: G004
             else:
+                # A track hidden on any row sharing the file is skipped for the file.
+                hidden = hidden_languages(database, 'episode', [row.id for row in sharing_file], owner_instance_id)
+                # What the last index counted, from every row sharing the file.
+                for row in sharing_file:
+                    for language, codecs in embedded_codecs_by_language(row.subtitles).items():
+                        previous_embedded.setdefault(language, set()).update(codecs)
                 try:
                     subtitle_languages = embedded_subs_reader(reversed_path,
                                                               file_size=item.file_size,
                                                               episode_file_id=item.episode_file_id,
                                                               use_cache=use_cache,
                                                               arr_instance_id=owner_instance_id)
-                    for subtitle_language, subtitle_forced, subtitle_hi, subtitle_codec in subtitle_languages:
+                    for subtitle_track in subtitle_languages:
+                        subtitle_language, subtitle_forced, subtitle_hi, subtitle_codec = subtitle_track[:4]
+                        subtitle_title = subtitle_track[4] if len(subtitle_track) > 4 else None
                         try:
                             # A track whose format the parser cannot name has no
                             # codec, so no ignore switch can match it: keep it.
@@ -87,6 +110,14 @@ def store_subtitles(original_path, reversed_path, use_cache=True, arr_instance_i
                                           (settings.general.ignore_vobsub_subs and codec == "vobsub") or
                                           (settings.general.ignore_ass_subs and codec == "ass")):
                                 logging.debug("BAZARR skipping %s sub for language: %s" % (subtitle_codec, alpha2_from_alpha3(subtitle_language)))  # noqa: G002
+                                if alpha2_from_alpha3(subtitle_language) is not None:
+                                    note_uncounted_track(
+                                        uncounted_embedded,
+                                        normalize_subtitle_language_variant(
+                                            alpha2_from_alpha3(subtitle_language),
+                                            forced=subtitle_forced,
+                                            hi=subtitle_hi),
+                                        codec)
                                 continue
 
                             if alpha2_from_alpha3(subtitle_language) is not None:
@@ -94,8 +125,12 @@ def store_subtitles(original_path, reversed_path, use_cache=True, arr_instance_i
                                     alpha2_from_alpha3(subtitle_language),
                                     forced=subtitle_forced,
                                     hi=subtitle_hi)
+                                if lang in hidden:
+                                    logging.debug("BAZARR skipping hidden embedded subtitles: %s", lang)
+                                    note_uncounted_track(uncounted_embedded, lang, codec, hidden=True)
+                                    continue
                                 logging.debug(f"BAZARR embedded subtitles detected: {lang}")  # noqa: G004
-                                actual_subtitles.append([lang, None, None])
+                                actual_subtitles.append(embedded_entry(lang, subtitle_codec, subtitle_title))
                                 embedded_languages.append(lang)
                         except Exception as error:
                             logging.debug("BAZARR unable to index this unrecognized language: %s (%s)", subtitle_language, error)
@@ -103,7 +138,27 @@ def store_subtitles(original_path, reversed_path, use_cache=True, arr_instance_i
                     logging.exception(
                         "BAZARR error when trying to analyze this %s file: %s" % (os.path.splitext(reversed_path)[1],  # noqa: G002
                                                                                   reversed_path))
-                    pass
+                    # Keep the tracks the last good read stored, so a failed
+                    # read does not make every embedded language wanted again.
+                    # They were recorded in history then, so not again now.
+                    actual_subtitles, dropped = partition_embedded_entries(item.subtitles, hidden)
+                    embedded_languages = []
+                    # The listing stored below drops the tracks now hidden or
+                    # skipped, so this is the only pass that can retract them.
+                    uncounted_embedded = {}
+                    for entry in dropped:
+                        note_uncounted_track(uncounted_embedded, entry[0], entry_codec(entry),
+                                             hidden=entry[0] in hidden)
+                # Before the new listing is stored, so a pass that fails here
+                # still finds the track in the old one and tries again. What the
+                # listing about to be stored holds counts, a failed read's too.
+                # A delete that fails (None) keeps the old listing for the next
+                # pass, since the one stored now would drop the track.
+                retraction_failed = retract_embedded_history(
+                    database, TableHistory, original_path, uncounted_embedded,
+                    [entry[0] for entry in actual_subtitles], previous_embedded, owner_instance_id) is None
+                if retraction_failed:
+                    embedded_languages = []
         destination = os.path.join(get_target_folder(reversed_path, create=False) or os.path.dirname(reversed_path),
                                    '.destination')
         with subtitle_write_locks(reversed_path, destination):
@@ -183,11 +238,16 @@ def store_subtitles(original_path, reversed_path, use_cache=True, arr_instance_i
                         actual_subtitles.append([language_str, _prr(subtitle_path),
                                                  subtitle_size])
 
-            database.execute(
-                scoped(update(TableEpisodes)
-                       .values(subtitles=str(actual_subtitles))
-                       .where(TableEpisodes.path == original_path),
-                       TableEpisodes.arr_instance_id, owner_instance_id))
+            if retraction_failed:
+                logging.warning("BAZARR keeping the stored subtitles listing of %s, because the embedded "
+                                "subtitle history could not be updated. It is tried again on the next index.",
+                                reversed_path)
+            else:
+                database.execute(
+                    scoped(update(TableEpisodes)
+                           .values(subtitles=str(actual_subtitles))
+                           .where(TableEpisodes.path == original_path),
+                           TableEpisodes.arr_instance_id, owner_instance_id))
         matching_episodes = database.execute(
             scoped(select(TableEpisodes.sonarrEpisodeId, TableEpisodes.sonarrSeriesId,
                           TableEpisodes.arr_instance_id)
@@ -197,7 +257,7 @@ def store_subtitles(original_path, reversed_path, use_cache=True, arr_instance_i
 
         for episode in matching_episodes:
             if episode:
-                logging.debug(f"BAZARR storing those languages to DB: {actual_subtitles}")  # noqa: G004
+                logging.debug(f"BAZARR subtitles found for this episode: {actual_subtitles}")  # noqa: G004
                 # Scope the missing-subtitle recompute to the owning instance so
                 # an upstream id shared across instances can't recompute the
                 # wrong row (no-op for the default/single-instance path).
@@ -238,19 +298,19 @@ def _log_embedded_history(series_id, episode_id, embedded_languages, reversed_pa
         _, score_out_of, _ = _get_scores('series')
 
         for lang in embedded_languages:
-            lang = normalize_subtitle_language_variant(lang)
-            # Reduce the (possibly multi-variant, e.g. "en:hi:forced") normalized
-            # value to the canonical hi-priority code that ProcessSubtitlesResult
-            # actually stores, and use it for BOTH the dedup lookup and the written
-            # row so a forced+hi track matches an existing "en:hi" entry instead of
-            # creating a duplicate with a divergent "en:forced" code.
-            parts = lang.split(':')
-            base = parts[0]
-            variants = set(parts[1:])
+            # Forced wins over HI in the recorded code (see
+            # embedded_history_language): a forced and HI track must not be
+            # recorded as plain HI. The same code serves the dedup lookup and the
+            # written row, so a re-index finds the row it wrote.
+            canonical = embedded_history_language(lang)
+            base, *variants = canonical.split(':')
             is_hi = 'hi' in variants
             is_forced = 'forced' in variants
-            canonical = base + (':hi' if is_hi else ':forced' if is_forced else '')
-            # Dedup: skip if we already logged action=7 for this episode+language.
+            # Dedup: skip if we already logged action=7 for this episode+language
+            # of this video file. The path is part of the key because the upgrade
+            # check matches an Embedded Source row to a download by video path: a
+            # video replaced at a new path needs a row of its own, and the old
+            # path's row says nothing about the new file.
             # Not atomic under AUTOCOMMIT. Concurrent indexing of the same episode
             # could produce duplicates, but this is rare in practice and consistent
             # with how other parts of Bazarr dedup history entries.
@@ -262,6 +322,7 @@ def _log_embedded_history(series_id, episode_id, embedded_languages, reversed_pa
                     select(TableHistory.id)
                     .where(TableHistory.sonarrEpisodeId == episode_id)
                     .where(TableHistory.language == canonical)
+                    .where(TableHistory.video_path == reversed_path)
                     .where(TableHistory.action == 7),
                     TableHistory.arr_instance_id, arr_instance_id)).first()
             if existing:
@@ -284,7 +345,111 @@ def _log_embedded_history(series_id, episode_id, embedded_languages, reversed_pa
         logging.exception("BAZARR error writing embedded subtitle history for episode %s", episode_id)
 
 
-def list_missing_subtitles(no=None, epno=None, arr_instance_id=None):
+def _audio_matches(item, audio_language):
+    return any(x['code2'] == item['language'] for x in get_audio_profile_languages(audio_language))
+
+
+def desired_subtitles_for_profile(profile_id, audio_language):
+    """The profile's languages that apply to an episode with this audio, as ``{language, forced, hi}`` dicts.
+
+    A language the audio rules exclude for this audio is left out, and so is one whose rule requires audio the
+    episode does not have.
+    """
+    desired_subtitles_temp = get_profiles_list(profile_id=profile_id)
+    desired_subtitles_result = []
+    if desired_subtitles_temp:
+        for language in desired_subtitles_temp['items']:
+            # .get, not [...]: the optional audio keys are added to
+            # existing items by a startup migration, so an item saved
+            # between two startups can lack them entirely and every
+            # indexing pass then died on a KeyError. Absent means the
+            # user set no audio restriction, which is "False": the
+            # language stays desired.
+            if language.get('audio_exclude') == "True":
+                if _audio_matches(language, audio_language):
+                    continue
+            if language.get('audio_only_include') == "True":
+                if not _audio_matches(language, audio_language):
+                    continue
+            desired_subtitles_result.append({'language': language['language'],
+                                            'forced': language['forced'],
+                                            'hi': language['hi']})
+    return desired_subtitles_result
+
+
+def stored_subtitles_list(subtitles_text, include_embedded):
+    """The stored subtitles of an episode as ``{language, forced, hi}`` dicts.
+
+    ``subtitles_text`` is the episode's ``subtitles`` column. With ``include_embedded`` False only the entries
+    that have a file path (the external subtitles) are read.
+    """
+    stored_result = []
+    if subtitles_text is not None:
+        if include_embedded:
+            actual_subtitles_temp = ast.literal_eval(subtitles_text)
+        else:
+            actual_subtitles_temp = [x for x in ast.literal_eval(subtitles_text) if x[1]]
+
+        for subtitles in actual_subtitles_temp:
+            subtitles = subtitles[0].split(':')
+            lang = subtitles[0]
+            forced = False
+            hi = False
+            # A combined artifact (e.g. en:combined-hu) is a bilingual
+            # stacked file, not a standalone subtitle of its base language,
+            # so it must not count toward fulfilling that language. Without
+            # this, removing the plain en while a combined remains left
+            # Bazarr believing en was satisfied and it stopped searching.
+            if any(p.startswith('combined-') for p in subtitles[1:]):
+                continue
+            if len(subtitles) > 1:
+                if subtitles[1] == 'forced':
+                    forced = True
+                    hi = False
+                elif subtitles[1] == 'hi':
+                    forced = False
+                    hi = True
+            stored_result.append({'language': lang,
+                                           'forced': str(forced),
+                                           'hi': str(hi)})
+    return stored_result
+
+
+def profile_cutoff_met(profile_id, audio_language, actual_subtitles):
+    """Whether the profile's cutoff is satisfied by ``actual_subtitles`` (see :func:`stored_subtitles_list`)."""
+    cutoff_met = False
+    cutoff_temp_list = get_profile_cutoff(profile_id=profile_id)
+
+    if cutoff_temp_list:
+        for cutoff_temp in cutoff_temp_list:
+            cutoff_language = {'language': cutoff_temp['language'],
+                               'forced': cutoff_temp['forced'],
+                               'hi': cutoff_temp['hi']}
+            # Same items, same missing keys, same default.
+            if cutoff_temp.get('audio_only_include') == 'True' and not _audio_matches(cutoff_temp, audio_language):
+                # We don't want subs in this language unless it matches
+                # the audio. Don't use it to meet the cutoff.
+                continue
+            elif cutoff_temp.get('audio_exclude') == 'True' and _audio_matches(cutoff_temp, audio_language):
+                # The cutoff is met through one of the audio tracks.
+                cutoff_met = True
+            elif cutoff_language in actual_subtitles:
+                cutoff_met = True
+            # HI is considered as good as normal
+            elif (cutoff_language and
+                  {'language': cutoff_language['language'],
+                   'forced': 'False',
+                   'hi': 'True'} in actual_subtitles):
+                cutoff_met = True
+    return cutoff_met
+
+
+def list_missing_subtitles(no=None, epno=None, arr_instance_id=None, cancel=None):
+    """Recalculate the missing subtitles of one episode, one series, or every episode.
+
+    ``cancel`` is called before each episode and raises when the job running this was stopped, so a
+    library-wide recalculation ends at Stop instead of running to the end.
+    """
     stmt = select(TableShows.sonarrSeriesId,
                   TableEpisodes.sonarrEpisodeId,
                   TableEpisodes.id,
@@ -310,89 +475,21 @@ def list_missing_subtitles(no=None, epno=None, arr_instance_id=None):
 
     use_embedded_subs = settings.general.use_embedded_subs
 
-    matches_audio = lambda language: any(x['code2'] == language['language'] for x in get_audio_profile_languages(  # noqa: E731
-                                episode_subtitles.audio_language))
-
     for episode_subtitles in episodes_subtitles:
+        if cancel is not None:
+            cancel()
         missing_subtitles_text = '[]'
         if episode_subtitles.profileId:
             # get desired subtitles
-            desired_subtitles_temp = get_profiles_list(profile_id=episode_subtitles.profileId)
-            desired_subtitles_list = []
-            if desired_subtitles_temp:
-                for language in desired_subtitles_temp['items']:
-                    # .get, not [...]: the optional audio keys are added to
-                    # existing items by a startup migration, so an item saved
-                    # between two startups can lack them entirely and every
-                    # indexing pass then died on a KeyError. Absent means the
-                    # user set no audio restriction, which is "False": the
-                    # language stays desired.
-                    if language.get('audio_exclude') == "True":
-                        if matches_audio(language):
-                            continue
-                    if language.get('audio_only_include') == "True":
-                        if not matches_audio(language):
-                            continue
-                    desired_subtitles_list.append({'language': language['language'],
-                                                   'forced': language['forced'],
-                                                   'hi': language['hi']})
+            desired_subtitles_list = desired_subtitles_for_profile(episode_subtitles.profileId,
+                                                                   episode_subtitles.audio_language)
 
             # get existing subtitles
-            actual_subtitles_list = []
-            if episode_subtitles.subtitles is not None:
-                if use_embedded_subs:
-                    actual_subtitles_temp = ast.literal_eval(episode_subtitles.subtitles)
-                else:
-                    actual_subtitles_temp = [x for x in ast.literal_eval(episode_subtitles.subtitles) if x[1]]
-
-                for subtitles in actual_subtitles_temp:
-                    subtitles = subtitles[0].split(':')
-                    lang = subtitles[0]
-                    forced = False
-                    hi = False
-                    # A combined artifact (e.g. en:combined-hu) is a bilingual
-                    # stacked file, not a standalone subtitle of its base language,
-                    # so it must not count toward fulfilling that language. Without
-                    # this, removing the plain en while a combined remains left
-                    # Bazarr believing en was satisfied and it stopped searching.
-                    if any(p.startswith('combined-') for p in subtitles[1:]):
-                        continue
-                    if len(subtitles) > 1:
-                        if subtitles[1] == 'forced':
-                            forced = True
-                            hi = False
-                        elif subtitles[1] == 'hi':
-                            forced = False
-                            hi = True
-                    actual_subtitles_list.append({'language': lang,
-                                                  'forced': str(forced),
-                                                  'hi': str(hi)})
+            actual_subtitles_list = stored_subtitles_list(episode_subtitles.subtitles, use_embedded_subs)
 
             # check if cutoff is reached and skip any further check
-            cutoff_met = False
-            cutoff_temp_list = get_profile_cutoff(profile_id=episode_subtitles.profileId)
-
-            if cutoff_temp_list:
-                for cutoff_temp in cutoff_temp_list:
-                    cutoff_language = {'language': cutoff_temp['language'],
-                                       'forced': cutoff_temp['forced'],
-                                       'hi': cutoff_temp['hi']}
-                    # Same items, same missing keys, same default.
-                    if cutoff_temp.get('audio_only_include') == 'True' and not matches_audio(cutoff_temp):
-                        # We don't want subs in this language unless it matches
-                        # the audio. Don't use it to meet the cutoff.
-                        continue
-                    elif cutoff_temp.get('audio_exclude') == 'True' and matches_audio(cutoff_temp):
-                        # The cutoff is met through one of the audio tracks.
-                        cutoff_met = True
-                    elif cutoff_language in actual_subtitles_list:
-                        cutoff_met = True
-                    # HI is considered as good as normal
-                    elif (cutoff_language and
-                          {'language': cutoff_language['language'],
-                           'forced': 'False',
-                           'hi': 'True'} in actual_subtitles_list):
-                        cutoff_met = True
+            cutoff_met = profile_cutoff_met(episode_subtitles.profileId, episode_subtitles.audio_language,
+                                            actual_subtitles_list)
 
             if cutoff_met:
                 missing_subtitles_text = str([])
@@ -488,7 +585,7 @@ def series_full_scan_subtitles(job_id=None, use_cache=None, wait_for_completion=
     gc.collect()
 
 
-def series_scan_subtitles(no, arr_instance_id=None):
+def series_scan_subtitles(no, arr_instance_id=None, cancel=None):
     episodes = database.execute(
         scoped(
             select(TableEpisodes.path, TableEpisodes.arr_instance_id)
@@ -499,6 +596,9 @@ def series_scan_subtitles(no, arr_instance_id=None):
 
     ownership_index = SyncOutputOwnerIndex()
     for episode in episodes:
+        # Raises when the job running this scan was stopped.
+        if cancel is not None:
+            cancel()
         store_subtitles(episode.path,
                         path_mappings.path_replace_instance(episode.path,
                                                             episode.arr_instance_id, 'series'),
@@ -517,7 +617,7 @@ def series_scan_disk(series_id, arr_instance_id=None, job_id=None):
                                                return_existing=True)
 
     from app.job_errors import reason_of
-    from app.jobs_queue import JobFailed
+    from app.jobs_queue import JobCancelled, JobFailed
 
     show = database.execute(
         scoped(select(TableShows.title).where(TableShows.sonarrSeriesId == series_id),
@@ -526,7 +626,12 @@ def series_scan_disk(series_id, arr_instance_id=None, job_id=None):
         raise JobFailed(f"Scanning disk failed: series {series_id} is no longer in the library")
     jobs_queue.update_job_name(job_id=job_id, new_job_name=f"Scanning disk for {show.title}")
     try:
-        series_scan_subtitles(series_id, arr_instance_id=arr_instance_id)
+        # The queue raises JobCancelled from a progress update once Stop was
+        # pressed, so the scan ends between two episodes instead of running on.
+        series_scan_subtitles(series_id, arr_instance_id=arr_instance_id,
+                              cancel=lambda: jobs_queue.update_job_progress(job_id=job_id))
+    except JobCancelled:
+        raise
     except Exception as error:
         raise JobFailed(f"Scanning disk for {show.title} failed: {reason_of(error)}") from error
     event_stream(type='series', payload=series_id)

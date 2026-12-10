@@ -43,6 +43,13 @@ last_episode_event_data = {}
 last_movie_event_data = {}
 
 
+def _release_database_session(context):
+    try:
+        database.remove()
+    except Exception:
+        logging.exception("BAZARR failed to release database session after %s", context)
+
+
 def _enabled_instances(kind):
     """Enabled instances of a kind, or [] if the registry can't be read yet."""
     try:
@@ -223,8 +230,7 @@ class _SignalrClientLifecycle:
         with self._lifecycle_lock:
             if not self._is_current(generation):
                 return None
-            self.configure()
-            return self.connection
+            return self.connection if self.configure() else None
 
     def _connect(self, generation, connection):
         logging.info('BAZARR trying to connect to %s SignalR feed...', self.arr_name)
@@ -252,6 +258,8 @@ class _SignalrClientLifecycle:
                 _stop_connection_quietly(connection)
                 if not self._keep_retrying(generation):
                     break
+                if self.arr_instance_id is not None:
+                    _release_database_session(f"{self.arr_name} SignalR connect retry")
                 time.sleep(5)
                 continue
             if _signalr_connection_active(connection):
@@ -287,6 +295,7 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
         self.apikey_sonarr = None
         self.connection = None
         self.connected = False
+        self._feed_lost = False
 
     def _support_state(self):
         # The scalar/default client keeps probing the shared get_sonarr_info
@@ -297,33 +306,38 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
         return _instance_sonarr_signalr_core_support_state(self.arr_instance_id)
 
     def start(self):
-        generation = self._begin_generation()
-        supports_signalr, sonarr_version = self._support_state()
-        if supports_signalr is None:
-            logging.warning(
-                'BAZARR cannot confirm Sonarr version yet. '
-                'Retrying before starting the Sonarr SignalR feed.'
-            )
-        while supports_signalr is None:
-            if not self._keep_retrying(generation):
-                return
-            time.sleep(5)
+        try:
+            generation = self._begin_generation()
             supports_signalr, sonarr_version = self._support_state()
+            if supports_signalr is None:
+                logging.warning(
+                    'BAZARR cannot confirm Sonarr version yet. '
+                    'Retrying before starting the Sonarr SignalR feed.'
+                )
+            while supports_signalr is None:
+                if not self._keep_retrying(generation):
+                    return
+                if self.arr_instance_id is not None:
+                    _release_database_session("Sonarr SignalR version probe")
+                time.sleep(5)
+                supports_signalr, sonarr_version = self._support_state()
 
-        if not supports_signalr:
-            logging.warning(
-                'BAZARR requires Sonarr v4 or newer for the SignalR feed. '
-                'Current Sonarr version is %s, Sonarr live updates are disabled.',
-                sonarr_version,
-            )
-            self.connected = False
-            event_stream(type='badges')
-            return
+            if not supports_signalr:
+                logging.warning(
+                    'BAZARR requires Sonarr v4 or newer for the SignalR feed. '
+                    'Current Sonarr version is %s, Sonarr live updates are disabled.',
+                    sonarr_version,
+                )
+                self.connected = False
+                event_stream(type='badges')
+                return
 
-        connection = self._configure_if_current(generation)
-        if connection is None:
-            return
-        self._connect(generation, connection)
+            connection = self._configure_if_current(generation)
+            if connection is None:
+                return
+            self._connect(generation, connection)
+        finally:
+            _release_database_session("Sonarr SignalR start")
 
     def restart(self):
         if self.connection:
@@ -343,6 +357,13 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
         self.connected = True
         event_stream(type='badges')
         logging.info('BAZARR SignalR client for Sonarr is connected and waiting for events.')
+        if self._feed_lost:
+            # A reconnect restores the live feed. An enabled instance's
+            # scheduled sync reconciles the changes it covers, unless its
+            # interval is set to Manually.
+            self._feed_lost = False
+            logging.info('BAZARR SignalR live feed for Sonarr resumed; skipping the full sync.')
+            return
         if settings.sonarr.series_sync_on_live:
             # Match the scheduler fan-out: unsuffixed job for the single default
             # instance, per-instance job id when fanned out.
@@ -357,9 +378,11 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
                                 '(not registered).', taskid)
 
     def on_reconnect_handler(self):
+        if self.connected:
+            self._feed_lost = True
         self.connected = False
         event_stream(type='badges')
-        logging.error('BAZARR SignalR client for Sonarr connection as been lost. Trying to reconnect...')
+        logging.error('BAZARR SignalR client for Sonarr connection has been lost. Trying to reconnect...')
 
     def configure(self):
         # None -> scalar config (the default instance), byte-identical. Otherwise
@@ -376,7 +399,7 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
                 logging.warning('BAZARR Sonarr instance %s is gone; not starting its '
                                 'SignalR feed.', self.arr_instance_id)
                 self.connected = False
-                return
+                return False
             base_url = client.base_url()
             self.apikey_sonarr = client.api_key
         # Tear down any prior connection before overwriting it so a stale
@@ -384,6 +407,8 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
         # connection directly: stop() would retire the start() calling us.
         if self.connection is not None:
             _stop_connection_quietly(self.connection)
+        # A new connection is a new feed, so its first connect runs the full sync.
+        self._feed_lost = False
         self.connection = build_signalr_connection(
             f"{base_url}/signalr/messages?access_token={self.apikey_sonarr}",
             HEADERS,
@@ -393,6 +418,7 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
         self.connection.on_close(lambda: logging.debug('BAZARR SignalR client for Sonarr is disconnected.'))
         self.connection.on_error(self.exception_handler)
         self.connection.on("receiveMessage", lambda data: feed_queue(data, self.arr_instance_id))
+        return True
 
 
 class RadarrSignalrClient(_SignalrClientLifecycle):
@@ -405,13 +431,17 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
         self.apikey_radarr = None
         self.connection = None
         self.connected = False
+        self._feed_lost = False
 
     def start(self):
-        generation = self._begin_generation()
-        connection = self._configure_if_current(generation)
-        if connection is None:
-            return
-        self._connect(generation, connection)
+        try:
+            generation = self._begin_generation()
+            connection = self._configure_if_current(generation)
+            if connection is None:
+                return
+            self._connect(generation, connection)
+        finally:
+            _release_database_session("Radarr SignalR start")
 
     def restart(self):
         if self.connection:
@@ -431,6 +461,13 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
         self.connected = True
         event_stream(type='badges')
         logging.info('BAZARR SignalR client for Radarr is connected and waiting for events.')
+        if self._feed_lost:
+            # A reconnect restores the live feed. An enabled instance's
+            # scheduled sync reconciles the changes it covers, unless its
+            # interval is set to Manually.
+            self._feed_lost = False
+            logging.info('BAZARR SignalR live feed for Radarr resumed; skipping the full sync.')
+            return
         if settings.radarr.movies_sync_on_live:
             taskid = "update_movies" if self.arr_instance_id is None else f"update_movies_{self.arr_instance_id}"
             try:
@@ -440,9 +477,11 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
                                 '(not registered).', taskid)
 
     def on_reconnect_handler(self):
+        if self.connected:
+            self._feed_lost = True
         self.connected = False
         event_stream(type='badges')
-        logging.error('BAZARR SignalR client for Radarr connection as been lost. Trying to reconnect...')
+        logging.error('BAZARR SignalR client for Radarr connection has been lost. Trying to reconnect...')
 
     def configure(self):
         if self.arr_instance_id is None:
@@ -454,11 +493,13 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
                 logging.warning('BAZARR Radarr instance %s is gone; not starting its '
                                 'SignalR feed.', self.arr_instance_id)
                 self.connected = False
-                return
+                return False
             base_url = client.base_url()
             self.apikey_radarr = client.api_key
         if self.connection is not None:
             _stop_connection_quietly(self.connection)
+        # A new connection is a new feed, so its first connect runs the full sync.
+        self._feed_lost = False
         self.connection = build_signalr_connection(
             f"{base_url}/signalr/messages?access_token={self.apikey_radarr}",
             HEADERS,
@@ -468,6 +509,7 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
         self.connection.on_close(lambda: logging.debug('BAZARR SignalR client for Radarr is disconnected.'))
         self.connection.on_error(self.exception_handler)
         self.connection.on("receiveMessage", lambda data: feed_queue(data, self.arr_instance_id))
+        return True
 
 
 def dispatcher(data):
@@ -666,7 +708,10 @@ def consume_queue(queue):
         except (KeyboardInterrupt, SystemExit):
             break
         else:
-            dispatcher(data)
+            try:
+                dispatcher(data)
+            finally:
+                _release_database_session("SignalR event")
         sleep(0.1)
 
 

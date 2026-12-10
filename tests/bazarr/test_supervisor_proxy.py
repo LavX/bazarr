@@ -1002,3 +1002,20 @@ def test_the_base_url_state_keeps_the_last_good_value(tmp_path):
     state.refresh()
     assert state.base() == ""
     assert state.base_url() == "/"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base_url,request_path", [
+    ("", "/api"),
+    ("/bazarr", "/bazarr/api"),
+])
+async def test_bare_api_path_is_proxied_across_methods_and_base_urls(monkeypatch, tmp_path, base_url, request_path):
+    _write_base_config(tmp_path, base_url)
+    monkeypatch.setattr(supervisor, "proxy_handler", _proxy_marker)
+    app = supervisor.create_app(str(tmp_path), _Backend())
+
+    for method in ("GET", "POST", "PUT", "DELETE", "PATCH"):
+        request = make_mocked_request(method, request_path, app=app)
+        match_info = await app.router.resolve(request)
+        response = await match_info.handler(request)
+        assert response.text == "proxied", f"{method} {request_path} was not proxied"

@@ -17,6 +17,7 @@ const labels: Record<string, string> = {
   wanted: "Wanted",
   blacklist: "Excluded",
   "distribution-hub": "Distribution Hub",
+  "plugin-hub": "Plugin Hub",
 };
 // FontAwesome glyphs do not paint the same share of their viewBox. These run
 // edge to edge, so at the rail's 16px icon box they stand 2px taller than the
@@ -29,6 +30,10 @@ function visible(route: CustomRouteObject) {
     !route.hidden &&
     Boolean(route.name && route.path && !route.path.includes(":"))
   );
+}
+
+function resolveChildPath(parent: string, childPath: string) {
+  return childPath.startsWith("/") ? childPath : pathJoin(parent, childPath);
 }
 
 export default function NavigationRail({
@@ -96,7 +101,13 @@ export default function NavigationRail({
             .join(", ") || `${badge} items`
       : undefined;
     const children: CustomRouteObject[] = route.children?.filter(visible) ?? [];
-    const isCurrent = pathname === path || pathname.startsWith(path + "/");
+    const isCurrent =
+      pathname === path ||
+      pathname.startsWith(path + "/") ||
+      children.some((child) => {
+        const childPath = resolveChildPath(path, child.path!);
+        return pathname === childPath || pathname.startsWith(childPath + "/");
+      });
     if (children.length && !route.element) {
       return (
         <Menu
@@ -129,7 +140,7 @@ export default function NavigationRail({
               <Menu.Item
                 key={child.path}
                 component={NavLink}
-                to={pathJoin(path, child.path!)}
+                to={resolveChildPath(path, child.path!)}
                 onClick={() => show(false)}
                 rightSection={
                   child.badge ? (

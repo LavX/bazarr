@@ -9,8 +9,10 @@ export enum QueryKeys {
   System = "system",
   Settings = "settings",
   Subtitles = "subtitles",
+  EmbeddedHidden = "embedded-hidden",
   Providers = "providers",
   ProviderHub = "provider-hub",
+  Plugins = "plugins",
   DistributionHub = "distribution-hub",
   ArrInstances = "arr-instances",
   Languages = "languages",
@@ -31,6 +33,7 @@ export enum QueryKeys {
   Plex = "plex",
   Seerr = "seerr",
   Translator = "translator",
+  Translation = "translation",
 }
 
 // Separate from the Series prefix: library-wide series events must not reload

@@ -21,6 +21,7 @@ import { useForm } from "@mantine/form";
 import { useDocumentTitle, useReducedMotion } from "@mantine/hooks";
 import { faFloppyDisk } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { isEqual } from "lodash";
 import {
   isMetadataFollowupError,
   isSettingsFollowupError,
@@ -28,7 +29,8 @@ import {
   useSystemSettings,
 } from "@/apis/hooks";
 import { useAppTitle } from "@/apis/hooks/site";
-import { LoadingProvider } from "@/contexts";
+import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
+import { LoadingProvider, PendingChangesProvider } from "@/contexts";
 import {
   FormContext,
   FormValues,
@@ -43,6 +45,8 @@ interface Props {
   name: string;
   children: ReactNode;
   fluid?: boolean;
+  saveDisabled?: boolean;
+  canSave?: () => boolean;
 }
 
 // A saved metadata field clears the form at once. The reload after a save
@@ -51,8 +55,29 @@ const isMetadataKey = (key: string) =>
   key.startsWith("settings-discover-") ||
   key === "settings-general-metadata_language";
 
+// The backend asks for a password confirmation on a save that changes any of
+// these keys: they run code, decide who may sign in, or decide whose address
+// the login throttle counts.
+const GATED_SETTINGS_KEYS = new Set([
+  "settings-general-postprocessing_cmd",
+  "settings-general-use_postprocessing",
+  "settings-auth-type",
+  "settings-auth-username",
+  "settings-auth-password",
+  "settings-general-trusted_proxy",
+]);
+
+const isGatedSettingsKey = (key: string) =>
+  GATED_SETTINGS_KEYS.has(key.toLowerCase());
+
 const Layout: FunctionComponent<Props> = (props) => {
-  const { children, fluid = false, name } = props;
+  const {
+    children,
+    fluid = false,
+    name,
+    saveDisabled = false,
+    canSave,
+  } = props;
 
   const { data: settings, isLoading, isRefetching } = useSystemSettings();
   const [metadataRefreshFailed, setMetadataRefreshFailed] = useState(false);
@@ -73,29 +98,61 @@ const Layout: FunctionComponent<Props> = (props) => {
     mutateAsync,
     isPending: isMutating,
   } = useSettingsMutation(metadataRefreshFailed && totalStagedCount === 0);
+  const runGated = useGatedAction();
   // A settings refetch has several causes: the refresh the app runs when the
   // socket first reports online, the one it runs again on every reconnect, and
   // the reload that follows a save. Only the save is meant to clear the form.
   // Resetting on every refetch threw away whatever the user had staged while a
   // response was in flight, took the Save control with it, and posted nothing.
   const savedRef = useRef(false);
+  const submittedSettingsRef = useRef<LooseObject>({});
+
+  const clearSubmittedFields = useCallback((submitted: LooseObject) => {
+    const { settings: currentSettings, hooks: currentHooks } =
+      formRef.current.values;
+    const remainingSettings: LooseObject = {};
+    const remainingHooks: typeof currentHooks = {};
+    let kept = false;
+    for (const [key, value] of Object.entries(currentSettings)) {
+      if (!(key in submitted) || !isEqual(value, submitted[key])) {
+        remainingSettings[key] = value;
+        if (currentHooks[key]) {
+          remainingHooks[key] = currentHooks[key];
+        }
+        kept = true;
+      }
+    }
+    if (!kept) {
+      formRef.current.reset();
+    } else {
+      formRef.current.setValues({
+        settings: remainingSettings,
+        hooks: remainingHooks,
+      });
+    }
+  }, []);
 
   const handleSaveError = useCallback(
-    (error: unknown, submitted: LooseObject) => {
+    (error: unknown, submitted: LooseObject, rawSubmitted: LooseObject) => {
       if (isMetadataFollowupError(error)) {
-        formRef.current.reset();
+        clearSubmittedFields(rawSubmitted);
         setMetadataRefreshFailed(true);
       } else if (isSettingsFollowupError(error)) {
-        // Written all the same, so the form is cleared as after a save: by the
-        // reload, or at once when the save carried a metadata field, which the
-        // reload leaves alone.
-        savedRef.current = true;
+        // Written all the same, so the submitted keys clear as after a save:
+        // by the reload, or at once when the save carried a metadata field,
+        // which clears immediately.
         if (Object.keys(submitted).some(isMetadataKey)) {
-          formRef.current.reset();
+          clearSubmittedFields(rawSubmitted);
+        } else {
+          submittedSettingsRef.current = {
+            ...submittedSettingsRef.current,
+            ...rawSubmitted,
+          };
+          savedRef.current = true;
         }
       }
     },
-    [],
+    [clearSubmittedFields],
   );
 
   useOnValueChange(isRefetching, (value) => {
@@ -103,55 +160,112 @@ const Layout: FunctionComponent<Props> = (props) => {
       return;
     }
 
+    const toClear = submittedSettingsRef.current;
+    submittedSettingsRef.current = {};
     savedRef.current = false;
 
-    if (!Object.keys(form.values.settings).some(isMetadataKey)) {
-      form.reset();
-    }
+    clearSubmittedFields(toClear);
   });
 
   const submit = useCallback(
     (values: FormValues) => {
+      if (canSave && !canSave()) return;
       const { settings, hooks } = values;
       if (Object.keys(settings).length > 0 || metadataRefreshFailed) {
+        const rawSubmitted = { ...settings };
         const settingsToSubmit = { ...settings };
         runHooks(hooks, settingsToSubmit);
         LOG("info", "submitting settings", Object.keys(settingsToSubmit));
-        mutate(settingsToSubmit, {
-          onSuccess: () => {
-            setMetadataRefreshFailed(false);
-            // The reload this save triggers is the refetch allowed to clear the
-            // form.
-            savedRef.current = true;
-            if (Object.keys(settingsToSubmit).some(isMetadataKey))
-              formRef.current.reset();
-          },
-          onError: (error) => handleSaveError(error, settingsToSubmit),
-        });
+        const save = () => {
+          if (canSave && !canSave()) return;
+          mutate(settingsToSubmit, {
+            onSuccess: () => {
+              setMetadataRefreshFailed(false);
+              // Clear only the keys and values this save submitted once the
+              // reload finishes, or at once for metadata saves.
+              if (Object.keys(settingsToSubmit).some(isMetadataKey)) {
+                clearSubmittedFields(rawSubmitted);
+              } else {
+                submittedSettingsRef.current = {
+                  ...submittedSettingsRef.current,
+                  ...rawSubmitted,
+                };
+                savedRef.current = true;
+              }
+            },
+            onError: (error) =>
+              handleSaveError(error, settingsToSubmit, rawSubmitted),
+          });
+        };
+        if (Object.keys(settingsToSubmit).some(isGatedSettingsKey)) {
+          void runGated(save, "save these settings");
+        } else {
+          save();
+        }
       }
     },
-    [mutate, metadataRefreshFailed, handleSaveError],
+    [
+      mutate,
+      metadataRefreshFailed,
+      clearSubmittedFields,
+      handleSaveError,
+      runGated,
+      canSave,
+    ],
   );
 
   const submitAndLeave = useCallback(async () => {
+    if (canSave && !canSave())
+      throw new Error("Settings cannot be saved while status is being checked");
     const { settings, hooks } = form.values;
     if (Object.keys(settings).length > 0 || metadataRefreshFailed) {
+      const rawSubmitted = { ...settings };
       const settingsToSubmit = { ...settings };
       runHooks(hooks, settingsToSubmit);
       LOG("info", "save & leave", Object.keys(settingsToSubmit));
-      try {
-        await mutateAsync(settingsToSubmit);
-        setMetadataRefreshFailed(false);
-        savedRef.current = true;
-      } catch (error) {
-        handleSaveError(error, settingsToSubmit);
-        // Written all the same: leaving loses nothing.
-        if (!isSettingsFollowupError(error)) {
-          throw error;
+      const save = async () => {
+        if (canSave && !canSave())
+          throw new Error(
+            "Settings cannot be saved while status is being checked",
+          );
+        try {
+          await mutateAsync(settingsToSubmit);
+          setMetadataRefreshFailed(false);
+          if (Object.keys(settingsToSubmit).some(isMetadataKey)) {
+            clearSubmittedFields(rawSubmitted);
+          } else {
+            submittedSettingsRef.current = {
+              ...submittedSettingsRef.current,
+              ...rawSubmitted,
+            };
+            savedRef.current = true;
+          }
+        } catch (error) {
+          handleSaveError(error, settingsToSubmit, rawSubmitted);
+          // Written all the same: leaving loses nothing.
+          if (!isSettingsFollowupError(error)) {
+            throw error;
+          }
         }
+      };
+      if (Object.keys(settingsToSubmit).some(isGatedSettingsKey)) {
+        // A cancelled prompt keeps the draft and the blocker in place.
+        if (!(await runGated(save, "save these settings"))) {
+          throw new Error("The password confirmation was cancelled");
+        }
+      } else {
+        await save();
       }
     }
-  }, [form.values, mutateAsync, metadataRefreshFailed, handleSaveError]);
+  }, [
+    form.values,
+    mutateAsync,
+    metadataRefreshFailed,
+    clearSubmittedFields,
+    handleSaveError,
+    runGated,
+    canSave,
+  ]);
 
   usePrompt(
     totalStagedCount > 0 || metadataRefreshFailed,
@@ -171,6 +285,7 @@ const Layout: FunctionComponent<Props> = (props) => {
   // a field, and the keyboard shortcut below.
   const commitAndSubmit = useCallback(
     (onlyWhenStaged = false) => {
+      if (canSave && !canSave()) return;
       const focused = document.activeElement;
       if (focused instanceof HTMLElement) {
         focused.blur();
@@ -191,7 +306,7 @@ const Layout: FunctionComponent<Props> = (props) => {
         formRef.current.onSubmit(submit)();
       }, 0);
     },
-    [submit],
+    [submit, canSave],
   );
 
   const onFormSubmit = useCallback(
@@ -223,29 +338,35 @@ const Layout: FunctionComponent<Props> = (props) => {
         <form onSubmit={onFormSubmit} style={{ position: "relative" }}>
           <LoadingOverlay visible={settings === undefined} />
           <FormContext.Provider value={form}>
-            <Container
-              data-testid="settings-layout-content"
-              fluid={fluid}
-              size="xl"
-              mx={0}
-              pb={80}
-              style={
-                fluid
-                  ? {
-                      maxWidth: "none",
-                      width: "100%",
-                    }
-                  : undefined
+            <PendingChangesProvider
+              value={
+                totalStagedCount > 0 ? true : metadataRefreshFailed && "refresh"
               }
             >
-              {metadataRefreshFailed && (
-                <Alert color="yellow" mb="md">
-                  Your previous settings were saved, but application refresh
-                  failed. Leaving keeps the saved settings.
-                </Alert>
-              )}
-              {children}
-            </Container>
+              <Container
+                data-testid="settings-layout-content"
+                fluid={fluid}
+                size="xl"
+                mx={0}
+                pb={80}
+                style={
+                  fluid
+                    ? {
+                        maxWidth: "none",
+                        width: "100%",
+                      }
+                    : undefined
+                }
+              >
+                {metadataRefreshFailed && (
+                  <Alert color="yellow" mb="md">
+                    Your previous settings were saved, but application refresh
+                    failed. Leaving keeps the saved settings.
+                  </Alert>
+                )}
+                {children}
+              </Container>
+            </PendingChangesProvider>
           </FormContext.Provider>
           {/* Floating save, sticky bottom, after form fields in DOM for correct tab order */}
           <Transition
@@ -289,6 +410,7 @@ const Layout: FunctionComponent<Props> = (props) => {
                     size="md"
                     leftSection={<FontAwesomeIcon icon={faFloppyDisk} />}
                     loading={isMutating}
+                    disabled={saveDisabled}
                     aria-label={
                       metadataRefreshFailed && totalStagedCount === 0
                         ? "Retry application refresh"

@@ -33,7 +33,7 @@ import type {
 } from "@/types/discover";
 import { writeStoredValue } from "@/utilities/browserStorage";
 import { filenameFromContentDisposition, saveBlobAs } from "@/utilities/files";
-import { UNKNOWN_JOB_OUTCOME } from "@/utilities/jobs";
+import { isSameRun, UNKNOWN_JOB_OUTCOME } from "@/utilities/jobs";
 import {
   copyTargetKey,
   DISCOVER_LANGUAGE_KEY,
@@ -41,12 +41,18 @@ import {
   discoverContextKey,
   DiscoverDraft,
   discoverReducer,
+  discoverSearchEligibility,
   DiscoverState,
+  discoverTitleKey,
   initialDiscoverState,
+  mergeDiscoverBrowsing,
   offeredResults,
-  recentEpisodeMismatch,
-  searchSelection,
 } from "./discoverState";
+import { followSearch, SearchJobFailed, stopSearchJob } from "./searchJob";
+
+type DraftUpdate =
+  | Partial<DiscoverDraft>
+  | ((draft: DiscoverDraft) => Partial<DiscoverDraft> | undefined);
 
 interface DiscoverContextValue {
   state: DiscoverState;
@@ -58,7 +64,7 @@ interface DiscoverContextValue {
    */
   restorePage: (key: string) => boolean;
   updateBrowsing: (changes: Partial<DiscoverBrowsing>) => void;
-  updateDraft: (changes: Partial<DiscoverDraft>) => void;
+  updateDraft: (update: DraftUpdate) => void;
   /**
    * Preselect a subtitle language from the reader's language profile. Only an
    * empty language is ever seeded, nothing is written to browser storage, and
@@ -108,7 +114,16 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
   // joins it instead of saving the file a second time.
   const saving = useRef(new Map<number, Promise<string | null>>());
   const generation = useRef(0);
-  const draft = useRef(state.draft);
+  // The searches being followed, so the provider leaving can stop them.
+  const following = useRef(new Set<AbortController>());
+  // The job each search being followed queued, by attempt. A search the reader
+  // has moved on from is stopped, so it does not hold a slot of the search lane
+  // for the searches that come after it.
+  const searchJobs = useRef(
+    new Map<number, { jobId: number; session?: string }>(),
+  );
+  // Search admission uses both inputs, including updates in the same batch.
+  const searchInput = useRef({ draft: state.draft, browsing: state.browsing });
   const currentState = useRef(state);
   currentState.current = state;
   const downloadSequence = useRef(0);
@@ -121,6 +136,21 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
   const { mutateAsync, reset } = mutation;
   const client = useQueryClient();
 
+  // The provider going away retires the search it is following: its look at the
+  // job would otherwise go on every 600 ms for as long as the job runs, and
+  // land in a page that is no longer there.
+  useEffect(() => {
+    const searches = following.current;
+    const jobs = searchJobs.current;
+    return () => {
+      generation.current += 1;
+      searches.forEach((controller) => controller.abort());
+      searches.clear();
+      jobs.forEach((job) => void stopSearchJob(job.jobId, job.session));
+      jobs.clear();
+    };
+  }, []);
+
   useEffect(() => {
     const onAuth = (event: WindowEventMap["app-auth-changed"]) => {
       authenticated.current = event.detail.authenticated;
@@ -131,7 +161,8 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
         generation.current += 1;
         downloadSequence.current += 1;
         previewSequence.current += 1;
-        draft.current = initialDiscoverState().draft;
+        const { draft, browsing } = initialDiscoverState();
+        searchInput.current = { draft, browsing };
         dispatch({ type: "clear", generation: generation.current });
         reset();
         resetDownload();
@@ -177,13 +208,14 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
     if (
       entry.state.snapshot === null &&
       (live.snapshot !== null || live.status === "searching") &&
-      discoverContextKey(live.draft) === discoverContextKey(entry.state.draft)
+      discoverContextKey(live) === discoverContextKey(entry.state)
     )
       return true;
     generation.current += 1;
     downloadSequence.current += 1;
     previewSequence.current += 1;
-    draft.current = entry.state.draft;
+    const { draft, browsing } = entry.state;
+    searchInput.current = { draft, browsing };
     dispatch({
       type: "restore",
       state: entry.state,
@@ -193,29 +225,33 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
   }, []);
 
   const updateDraft = useCallback(
-    (changes: Partial<DiscoverDraft>) => {
-      const merged = { ...draft.current, ...changes };
+    (update: DraftUpdate) => {
+      const currentInput = searchInput.current;
+      const { draft } = currentInput;
+      const changes = typeof update === "function" ? update(draft) : update;
+      if (!changes) return;
+      const merged = { ...draft, ...changes };
       // A copy belongs to one exact target. Retiring it here, rather than in
       // every caller, is what keeps a stale choice from surviving a change of
       // film or episode. The comparison is unconditional: a caller that
       // changes the target and supplies a copy in the same update is supplying
       // a copy for a target that no longer exists, so the copy loses.
       const next =
-        copyTargetKey(merged) === copyTargetKey(draft.current)
+        copyTargetKey(merged) === copyTargetKey(draft)
           ? merged
           : { ...merged, copyId: undefined };
-      const nextKey = discoverContextKey(next);
-      const changed = nextKey !== discoverContextKey(draft.current);
+      const nextInput = { ...currentInput, draft: next };
+      const oldKey = discoverContextKey(currentInput);
+      const nextKey = discoverContextKey(nextInput);
+      const changed = nextKey !== oldKey;
       if (changed) {
         const current = currentState.current;
         if (
           authenticated.current &&
           current.sessionId === state.sessionId &&
           current.snapshot &&
-          discoverContextKey(current.draft) ===
-            discoverContextKey(draft.current)
+          discoverContextKey(current) === oldKey
         ) {
-          const oldKey = discoverContextKey(current.draft);
           searches.current.delete(oldKey);
           searches.current.set(oldKey, { savedAt: Date.now(), state: current });
           while (searches.current.size > 20)
@@ -225,7 +261,7 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
         downloadSequence.current += 1;
         previewSequence.current += 1;
       }
-      draft.current = next;
+      searchInput.current = nextInput;
       let storageAvailable = state.storageAvailable;
       if (changes.language !== undefined) {
         // Whether the write landed is what decides the session-only notice
@@ -257,11 +293,12 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
   );
 
   const seedLanguage = useCallback((language: string) => {
-    if (!language || draft.current.language) return;
-    draft.current = { ...draft.current, language };
+    if (!language || searchInput.current.draft.language) return;
+    const draft = { ...searchInput.current.draft, language };
+    searchInput.current = { ...searchInput.current, draft };
     dispatch({
       type: "draft",
-      draft: draft.current,
+      draft,
       generation: generation.current,
       storageAvailable: currentState.current.storageAvailable,
       languageSeeded: true,
@@ -273,15 +310,14 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
       refresh = false,
       captured?: { context: SearchContext; key: string },
     ) => {
-      if (!captured && recentEpisodeMismatch(currentState.current)) return;
-      // A recovery search reuses the context it captured, so the key it files
-      // results under travels with that context instead of being recomputed
-      // from the draft. If the two have drifted apart the results would belong
-      // to a context the reader has already left, so nothing is filed at all.
-      const key = captured?.key ?? discoverContextKey(draft.current);
-      if (key !== discoverContextKey(draft.current)) return;
-      const context = captured?.context ?? searchSelection(draft.current);
-      if (!context) return;
+      const input = searchInput.current;
+      const { selection: eligibleSelection } = discoverSearchEligibility(input);
+      if (!eligibleSelection) return;
+      // A recovery search can reuse its captured context while the current
+      // selection is still eligible and has the same key.
+      const key = discoverContextKey(input);
+      if (captured && captured.key !== key) return;
+      const context = captured?.context ?? eligibleSelection;
       const attempt = ++generation.current;
       // A seeded language becomes the remembered one the first time it is
       // actually used for a search; a chosen language was written when chosen.
@@ -297,29 +333,8 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
         generation: attempt,
         storageAvailable: stored,
       });
-      // getRandomValues also works on plain HTTP LAN installations.
-      const bytes = crypto.getRandomValues(new Uint8Array(16));
-      const hex = Array.from(bytes, (byte) =>
-        byte.toString(16).padStart(2, "0"),
-      ).join("");
-      const progressId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
       const controller = new AbortController();
-      let pollTimer: ReturnType<typeof setTimeout> | undefined;
-      const poll = async () => {
-        if (controller.signal.aborted || generation.current !== attempt) return;
-        try {
-          const progress = await api.discover.searchProgress(
-            progressId,
-            controller.signal,
-          );
-          dispatch({ type: "progress", generation: attempt, progress });
-        } catch {
-          // Losing observations does not cancel the search or discard results.
-        }
-        if (!controller.signal.aborted && generation.current === attempt)
-          pollTimer = setTimeout(() => void poll(), 600);
-      };
-      pollTimer = setTimeout(() => void poll(), 200);
+      following.current.add(controller);
       try {
         // matching_mode, the resolved copy and its physical revision are all
         // server-owned. Only the opaque copy identity is ever an input.
@@ -331,11 +346,33 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
         delete selection.matching_mode;
         delete selection.copy;
         delete selection.file_revision;
-        const snapshot = await mutateAsync({
-          context: selection,
-          refresh,
-          progressId,
-        });
+        const queued = await mutateAsync({ context: selection, refresh });
+        // The page shows this search's outcome itself, so the standard job
+        // announcement stays quiet. The Jobs drawer still lists the job.
+        if (queued.job_id !== null) {
+          claimJobCompletion(queued.job_id, queued.session);
+          // A newer search replaces the ones before it. When the queue answered
+          // with the job already running for the same search, that job is the
+          // one being followed and stays.
+          searchJobs.current.forEach((older, olderAttempt) => {
+            if (olderAttempt < attempt && older.jobId !== queued.job_id) {
+              searchJobs.current.delete(olderAttempt);
+              void stopSearchJob(older.jobId, older.session);
+            }
+          });
+          searchJobs.current.set(attempt, {
+            jobId: queued.job_id,
+            session: queued.session,
+          });
+        }
+        const snapshot = await followSearch(
+          queued.job_id,
+          controller.signal,
+          () => generation.current !== attempt,
+          (progress) =>
+            dispatch({ type: "progress", generation: attempt, progress }),
+          queued.session,
+        );
         dispatch({ type: "success", generation: attempt, key, snapshot });
       } catch (error) {
         const response = (
@@ -351,14 +388,17 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
             (response?.status === 400 || response?.status === 409) &&
             typeof response.data?.message === "string"
               ? response.data.message
-              : undefined,
+              : error instanceof SearchJobFailed
+                ? error.reason
+                : undefined,
           generation: attempt,
           key,
           now: Date.now(),
         });
       } finally {
         controller.abort();
-        clearTimeout(pollTimer);
+        following.current.delete(controller);
+        searchJobs.current.delete(attempt);
       }
     },
     [mutateAsync],
@@ -397,7 +437,7 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
         owner.download?.status === "pending"
       )
         return;
-      const key = discoverContextKey(draft.current);
+      const key = discoverContextKey(searchInput.current);
       const requestId = ++downloadSequence.current;
       const feedback: DiscoverDownloadFeedback = {
         requestId,
@@ -409,7 +449,7 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
       dispatch({ type: "download", key, feedback });
       const stillCurrent = () =>
         requestId === downloadSequence.current &&
-        key === discoverContextKey(draft.current) &&
+        key === discoverContextKey(searchInput.current) &&
         offeredResults(currentState.current).some(
           (candidate) =>
             candidate.id === row.id && candidate.search_id === row.search_id,
@@ -424,16 +464,23 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
           });
           return;
         }
-        const jobId = await fetchDownload({
+        const { jobId, session } = await fetchDownload({
           resultId: row.id,
           searchId: row.search_id,
+        });
+        // The socket normally brings the new job into the jobs cache. When one
+        // of its events is dropped the cache has nothing to follow, and it
+        // never goes stale on its own, so the list is read again now.
+        void client.invalidateQueries({
+          queryKey: [QueryKeys.System, QueryKeys.Jobs],
+          exact: true,
         });
         if (!stillCurrent()) return;
         // Still pending: the jobs cache moves it on from here.
         dispatch({
           type: "download",
           key,
-          feedback: { ...feedback, jobId },
+          feedback: { ...feedback, jobId, session },
         });
       } catch (error) {
         if (!stillCurrent()) return;
@@ -449,7 +496,7 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
         });
       }
     },
-    [fetchDownload],
+    [fetchDownload, client],
   );
 
   /** Fetch a ticket's file and save it; null when the sign-in changed meanwhile. */
@@ -605,6 +652,52 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
     [autoSave],
   );
 
+  // Jobs whose absence from the cache is being checked against the queue.
+  const confirming = useRef(new Set<number>());
+
+  /**
+   * A job the row saw is no longer in the cache. That says it left the cache,
+   * which a removal from the queue (Cancel on a job that never started) does,
+   * and so does trimming, so the queue is asked before the row is called
+   * cancelled.
+   */
+  const confirmGone = useCallback(
+    (feedback: DiscoverDownloadFeedback, key: string) => {
+      const jobId = feedback.jobId;
+      if (jobId === undefined || confirming.current.has(jobId)) return;
+      confirming.current.add(jobId);
+      api.system
+        .jobs(jobId)
+        .then((jobs) => {
+          const current = currentState.current.download;
+          if (
+            current?.status !== "pending" ||
+            current.jobId !== jobId ||
+            current.contextKey !== key
+          )
+            return;
+          const job = Array.isArray(jobs) ? jobs[0] : undefined;
+          if (job && isSameRun(current.session, job.session)) {
+            applyJob(current, key, job);
+            return;
+          }
+          dispatch({
+            type: "download",
+            key,
+            feedback: {
+              ...current,
+              status: "failed",
+              message: "The download was cancelled.",
+              retryable: true,
+            },
+          });
+        })
+        .catch(() => undefined)
+        .finally(() => confirming.current.delete(jobId));
+    },
+    [applyJob],
+  );
+
   /**
    * Follow the row's job in the standard jobs cache, which the jobs socket
    * events keep current. A retry started from the job's notification or the
@@ -624,7 +717,11 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
     ]);
     if (!Array.isArray(jobs)) return;
     const key = feedback.contextKey;
-    const retry = jobs.find((job) => job.retry_of === feedback.jobId);
+    const retry = jobs.find(
+      (job) =>
+        job.retry_of === feedback.jobId &&
+        isSameRun(feedback.session, job.session),
+    );
     if (retry) {
       dispatch({
         type: "download",
@@ -633,30 +730,27 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
           ...feedback,
           status: "pending",
           jobId: retry.job_id,
+          session: retry.session ?? feedback.session,
           message: undefined,
         },
       });
       return;
     }
-    const job = jobs.find((candidate) => candidate.job_id === feedback.jobId);
+    // Ids restart with the backend, so a row of another run that shares the id
+    // is not this download's job.
+    const job = jobs.find(
+      (candidate) =>
+        candidate.job_id === feedback.jobId &&
+        isSameRun(feedback.session, candidate.session),
+    );
     if (feedback.status !== "pending") return;
     if (!job) {
-      if (seenJobs.current.has(feedback.jobId))
-        dispatch({
-          type: "download",
-          key,
-          feedback: {
-            ...feedback,
-            status: "failed",
-            message: "The download was cancelled.",
-            retryable: true,
-          },
-        });
+      if (seenJobs.current.has(feedback.jobId)) confirmGone(feedback, key);
       return;
     }
     seenJobs.current.add(job.job_id);
     applyJob(feedback, key, job);
-  }, [client, applyJob]);
+  }, [client, applyJob, confirmGone]);
 
   useEffect(
     () =>
@@ -693,7 +787,7 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
           )
             return;
           const job = Array.isArray(jobs) ? jobs[0] : undefined;
-          if (job) {
+          if (job && isSameRun(feedback.session, job.session)) {
             applyJob(feedback, feedback.contextKey, job);
             return;
           }
@@ -757,7 +851,8 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
           // announced with Save. Other jobs keep Save in the notification.
           handlesCompletion: (job) =>
             isJobCompletionClaimed(job.job_id) ||
-            currentState.current.download?.jobId === job.job_id,
+            (currentState.current.download?.jobId === job.job_id &&
+              isSameRun(currentState.current.download.session, job.session)),
         },
       ),
     [saveOrFail],
@@ -777,6 +872,11 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
   }, [resetPreview]);
 
   const cancelPending = useCallback(() => {
+    // A search the reader left is not read by anyone: it stops holding its slot.
+    searchJobs.current.forEach(
+      (job) => void stopSearchJob(job.jobId, job.session),
+    );
+    searchJobs.current.clear();
     generation.current += 1;
     downloadSequence.current += 1;
     previewSequence.current += 1;
@@ -795,7 +895,7 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
         owner.retiredResultIds.includes(row.id)
       )
         return;
-      const key = discoverContextKey(draft.current);
+      const key = discoverContextKey(searchInput.current);
       const requestId = ++previewSequence.current;
       const feedback: DiscoverPreviewFeedback = {
         requestId,
@@ -807,7 +907,7 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
       dispatch({ type: "preview", key, feedback });
       const stillCurrent = () =>
         requestId === previewSequence.current &&
-        key === discoverContextKey(draft.current) &&
+        key === discoverContextKey(searchInput.current) &&
         offeredResults(currentState.current).some(
           (candidate) =>
             candidate.id === row.id && candidate.search_id === row.search_id,
@@ -870,9 +970,56 @@ export function DiscoverProvider({ children }: PropsWithChildren) {
   );
 
   const updateBrowsing = useCallback(
-    (changes: Partial<DiscoverBrowsing>) =>
-      dispatch({ type: "browsing", changes }),
-    [],
+    (changes: Partial<DiscoverBrowsing>) => {
+      const currentInput = searchInput.current;
+      let browsing = mergeDiscoverBrowsing(currentInput.browsing, changes);
+      if (
+        browsing.selectedId !== null &&
+        discoverTitleKey(browsing) !== discoverTitleKey(currentInput.browsing)
+      ) {
+        // Retire the departed title before any details request can settle.
+        // A title with no IMDb id still owns its copy and catalog metadata.
+        updateDraft({
+          mediaType: browsing.selectedType === "show" ? "episode" : "movie",
+          imdbId: "",
+          copyTmdbId: undefined,
+          copyId: undefined,
+          title: undefined,
+          year: undefined,
+          showId:
+            browsing.selectedType === "show" &&
+            browsing.selectedSource === "tmdb"
+              ? Number(browsing.selectedId)
+              : undefined,
+          showTvdbId: undefined,
+          episodeIdentity: undefined,
+          manualEntry:
+            browsing.selectedSource === "tmdb" ? undefined : "numbers",
+          manualConfirmed: false,
+          season: "",
+          episode: "",
+        });
+        browsing = {
+          ...browsing,
+          identityLoaded: false,
+          adoptedSourceId: null,
+          adoptedMovieId: null,
+          retainedTitle: null,
+        };
+      }
+      const nextInput = { ...searchInput.current, browsing };
+      if (
+        discoverContextKey(nextInput) !==
+        discoverContextKey(searchInput.current)
+      ) {
+        generation.current += 1;
+        downloadSequence.current += 1;
+        previewSequence.current += 1;
+      }
+      searchInput.current = nextInput;
+      dispatch({ type: "browsing", browsing, generation: generation.current });
+    },
+    [updateDraft],
   );
 
   const value = useMemo(

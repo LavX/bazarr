@@ -33,7 +33,7 @@ interface TimingToolsPanelProps {
     format: string;
     encoding: string;
   } | null;
-  onApplySyncedContent: (content: string) => void;
+  onApplySyncedContent: (content: string) => boolean | void;
   onClose: () => void;
 }
 
@@ -48,9 +48,15 @@ interface SyncEngineContentResult {
 // seeing it, its one served result lost or cleaned away. Whoever learns the
 // outcome tells it: ask the queue once, and let the standard outcome
 // announce a finish that is already terminal.
-async function tellAbandonedSyncOutcome(jobId: number) {
+async function tellAbandonedSyncOutcome(
+  jobId: number,
+  session: string | undefined,
+) {
   try {
     const [job] = await api.system.jobs(jobId);
+    // Job ids restart with the backend: after a restart the id can belong to
+    // an unrelated new job, which this sync has nothing to say about.
+    if (session !== undefined && job?.session !== session) return;
     if (job && (job.status === "completed" || job.status === "failed")) {
       notifyJobOutcome(job);
     }
@@ -564,7 +570,7 @@ function AutoSyncTab({
     format: string;
     encoding: string;
   } | null;
-  onApplySyncedContent: (content: string) => void;
+  onApplySyncedContent: (content: string) => boolean | void;
 }) {
   const [maxOffset, setMaxOffset] = useState("120");
   const [gss, setGss] = useState(false);
@@ -572,9 +578,10 @@ function AutoSyncTab({
   const [vad, setVad] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [progressMsg, setProgressMsg] = useState("");
-  const [engineResults, setEngineResults] = useState<
-    SyncEngineContentResult[] | null
-  >(null);
+  const [engineResults, setEngineResults] = useState<{
+    results: SyncEngineContentResult[];
+    applyContent: TimingToolsPanelProps["onApplySyncedContent"];
+  } | null>(null);
   const [selectedEngine, setSelectedEngine] = useState<string | null>(null);
 
   const isSyncOutput = isSyncOutputLanguageKey(language);
@@ -637,20 +644,20 @@ function AutoSyncTab({
       }
 
       const jobKey = submitResult.jobKey;
+      // The id only names a job within one backend run. The claim and the
+      // recovery below are bound to the run this sync was submitted under.
+      const jobSession: string | undefined = submitResult.jobSession;
       // This panel drives the sync's outcome itself: its own poll, progress and
       // toasts. Claiming the queued job's completion keeps the standard outcome
-      // from announcing the same finish a second time.
-      claimJobCompletion(submitResult.jobId);
+      // from announcing the same finish a second time. The claim is kept across
+      // a socket reconnect to the same backend, and a restart drops it with
+      // the job.
+      claimJobCompletion(submitResult.jobId, jobSession);
       setProgressMsg("Synchronization engines running...");
 
       // Poll for completion
       for (let i = 0; i < 600; i++) {
         await new Promise((r) => setTimeout(r, 2000));
-
-        // A jobs-socket reconnect resets notification state mid-sync; the
-        // claim renews here each round so the finish stays owned by this
-        // panel even across one.
-        claimJobCompletion(submitResult.jobId);
 
         try {
           const pollResp = await fetch(
@@ -666,14 +673,19 @@ function AutoSyncTab({
                 )
               : [];
             if (results.length > 1) {
-              setEngineResults(results);
+              setEngineResults({ results, applyContent: onApplySyncedContent });
               setSelectedEngine(results[0].engine);
               setProgressMsg("");
               setSyncing(false);
               return;
             }
 
-            onApplySyncedContent(results[0]?.content ?? pollResult.content);
+            if (
+              onApplySyncedContent(
+                results[0]?.content ?? pollResult.content,
+              ) === false
+            )
+              return;
             showNotification({
               message: "Sync complete, cues updated",
               color: "green",
@@ -700,8 +712,8 @@ function AutoSyncTab({
             // The job left the queue without this panel seeing its finish:
             // give back the claim and ask the queue once, so a finish that
             // already happened is told instead of lost in silence.
-            releaseJobClaim(submitResult.jobId);
-            void tellAbandonedSyncOutcome(submitResult.jobId);
+            releaseJobClaim(submitResult.jobId, jobSession);
+            void tellAbandonedSyncOutcome(submitResult.jobId, jobSession);
             showNotification({
               title: "Sync",
               message:
@@ -725,8 +737,8 @@ function AutoSyncTab({
       // sync can outlast this patience: give back the claim so the late
       // finish is announced after all, and ask once for one that already
       // happened, so neither outcome is lost in silence.
-      releaseJobClaim(submitResult.jobId);
-      void tellAbandonedSyncOutcome(submitResult.jobId);
+      releaseJobClaim(submitResult.jobId, jobSession);
+      void tellAbandonedSyncOutcome(submitResult.jobId, jobSession);
       showNotification({
         title: "Sync",
         message: "Timed out waiting for sync",
@@ -758,11 +770,11 @@ function AutoSyncTab({
 
   const applySelectedEngineResult = useCallback(() => {
     if (!engineResults || !selectedEngine) return;
-    const selected = engineResults.find(
+    const selected = engineResults.results.find(
       (item) => item.engine === selectedEngine,
     );
     if (!selected) return;
-    onApplySyncedContent(selected.content);
+    if (engineResults.applyContent(selected.content) === false) return;
     showNotification({
       message: `${syncEngineLabel(selected.engine)} result loaded into editor`,
       color: "green",
@@ -770,7 +782,7 @@ function AutoSyncTab({
     });
     setEngineResults(null);
     setSelectedEngine(null);
-  }, [engineResults, selectedEngine, onApplySyncedContent]);
+  }, [engineResults, selectedEngine]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -792,7 +804,7 @@ function AutoSyncTab({
             onChange={setSelectedEngine}
           >
             <Stack gap="xs">
-              {engineResults?.map((result) => (
+              {engineResults?.results.map((result) => (
                 <Radio
                   key={result.engine}
                   value={result.engine}

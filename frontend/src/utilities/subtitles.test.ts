@@ -3,10 +3,14 @@ import {
   buildSubtitleLanguageKey,
   canSynchronizeSubtitle,
   combineRequestForSubtitle,
+  embeddedTrackLabel,
+  embeddedTracksSharingKey,
   getCombinedLabel,
   getCombinedSecondaries,
   getSubtitleSyncStatusPresentation,
   getSyncEngineLabel,
+  hiddenTrackCodecs,
+  hiddenTrackOutcome,
   isCombinedOutputSubtitle,
   isCompatibleSyncOutputSubtitle,
   isSyncOutputLanguageKey,
@@ -404,3 +408,127 @@ describe("combineRequestForSubtitle", () => {
     ).toBeNull();
   });
 });
+
+describe("embeddedTrackLabel", () => {
+  const track = (hi: boolean, forced: boolean): Subtitle => ({
+    code2: "en",
+    name: "English",
+    hi,
+    forced,
+    path: null,
+  });
+
+  it("names the language and its variant", () => {
+    expect(embeddedTrackLabel(track(false, false))).toBe("English");
+    expect(embeddedTrackLabel(track(true, false))).toBe("English (HI)");
+    expect(embeddedTrackLabel(track(false, true))).toBe("English (forced)");
+    expect(embeddedTrackLabel(track(true, true))).toBe("English (HI, forced)");
+  });
+
+  it("falls back to the code when a row has no name", () => {
+    expect(embeddedTrackLabel({ ...track(false, false), name: "" })).toBe("en");
+  });
+});
+
+describe("embeddedTracksSharingKey", () => {
+  const track = (code2: string, hi: boolean, path: string | null) => ({
+    code2,
+    name: code2,
+    hi,
+    forced: false,
+    path,
+  });
+
+  it("takes every embedded track with the same language and flags", () => {
+    const srt = track("en", false, null);
+    const pgs = track("en", false, null);
+    const listing = [
+      srt,
+      pgs,
+      track("en", true, null),
+      track("en", false, "/m/m.en.srt"),
+      track("fr", false, null),
+    ];
+    expect(embeddedTracksSharingKey(srt, listing)).toEqual([srt, pgs]);
+  });
+
+  it("falls back to the track itself when the listing lacks it", () => {
+    const srt = track("en", false, null);
+    expect(embeddedTracksSharingKey(srt, [])).toEqual([srt]);
+  });
+});
+
+describe("hiddenTrackCodecs", () => {
+  // A hide covers every track with the same language, HI and forced, so the
+  // server records all of their codecs in one field.
+  it("splits the codecs one hide recorded", () => {
+    expect(hiddenTrackCodecs("pgs, subrip")).toEqual(["pgs", "subrip"]);
+  });
+
+  it("takes a single codec as it is", () => {
+    expect(hiddenTrackCodecs("vobsub")).toEqual(["vobsub"]);
+  });
+
+  it.each([null, "", " , "])("has none for %j", (codec) => {
+    expect(hiddenTrackCodecs(codec)).toEqual([]);
+  });
+});
+
+// These are the fields sent by the hide endpoint.
+/* eslint-disable camelcase */
+describe("hiddenTrackOutcome", () => {
+  const english = { code2: "en", name: "English", hi: false, forced: false };
+  const hi = { ...english, hi: true };
+  const forced = { ...english, forced: true };
+  const result = {
+    wanted: false,
+    covered_by: [],
+    hidden: english,
+    newly_wanted: [],
+    still_wanted: [],
+    remaining_subtitles: [],
+    covering_subtitles: [],
+  };
+
+  it("names each variant added to Wanted", () => {
+    expect(
+      hiddenTrackOutcome({
+        ...result,
+        hidden: { ...hi, forced: true },
+        newly_wanted: [english, forced],
+      }),
+    ).toBe("Bazarr+ added English, English (forced) to Wanted.");
+  });
+
+  it("keeps already wanted HI separate from newly wanted English", () => {
+    expect(
+      hiddenTrackOutcome({
+        ...result,
+        wanted: true,
+        newly_wanted: [english],
+        still_wanted: [hi],
+      }),
+    ).toBe("Bazarr+ added English to Wanted. English (HI) is still in Wanted.");
+  });
+
+  it("reports remaining subtitles without claiming that they satisfy the hidden variant", () => {
+    const plainFile = { ...english, embedded: false };
+    expect(
+      hiddenTrackOutcome({
+        ...result,
+        hidden: hi,
+        covered_by: [plainFile],
+        remaining_subtitles: [plainFile],
+      }),
+    ).toBe(
+      "Hiding English (HI) added no subtitles to Wanted. Bazarr+ still lists English (subtitle file).",
+    );
+  });
+
+  it("states the Wanted result when no subtitle is listed", () => {
+    expect(hiddenTrackOutcome(result)).toBe(
+      "Hiding English added no subtitles to Wanted.",
+    );
+  });
+});
+/* eslint-enable camelcase */

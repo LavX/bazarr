@@ -5,11 +5,15 @@ import json
 import pickle
 import shutil
 import subprocess
+import sys
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import sessionmaker
 from test_sportarr_kind_migration import migration_engine  # noqa: F401
+
+# Keep this import at module level: it binds the process-wide session before the fixture patches it.
+from sportarr import sse_client
 
 
 @pytest.fixture
@@ -17,13 +21,41 @@ def indexed_library(migration_engine, monkeypatch, tmp_path):  # noqa: F811
     from app import database as db
     from app.config import settings
     from languages import get_languages, custom_lang
-    from sportarr import identity
-    from sportarr.sync import events
+    from sportarr import identity, workflows
+    from sportarr.sync import events, leagues
+    from subtitles import mismatch
 
     db.Base.metadata.create_all(migration_engine)
     session = sessionmaker(bind=migration_engine, expire_on_commit=False)()
-    for module in (db, identity, events, get_languages, custom_lang):
+    # The imports above reach modules that bind the process-wide session at import:
+    # the workflow imports reach the subtitle pool, which binds the blacklist modules.
+    # Point every such binding at this fixture's session, then the named modules below.
+    process_session = db.database
+    for module in list(sys.modules.values()):
+        if getattr(module, "__dict__", {}).get("database") is process_session:
+            monkeypatch.setattr(module, "database", session)
+    for module in (
+        db,
+        identity,
+        events,
+        get_languages,
+        custom_lang,
+        sse_client,
+        leagues,
+        mismatch,
+        workflows,
+    ):
         monkeypatch.setattr(module, "database", session)
+    manager = sse_client.SportarrClientManager()
+    monkeypatch.setattr(sse_client, "_manager", manager)
+    # Tests import app.scheduler lazily, after the patch loop above, so its
+    # module binds this fixture's session. Left running, the real scheduler fires
+    # its start-up jobs (sportarr_clients, recording index refreshes) from
+    # another thread on that same session, which SQLAlchemy rejects with "This
+    # session is provisioning a new connection". Construct it without starting.
+    from apscheduler.schedulers.background import BackgroundScheduler
+
+    monkeypatch.setattr(BackgroundScheduler, "start", lambda self, *a, **k: None)
     db.update_profile_id_list.invalidate()
     monkeypatch.setattr(events, "notify", lambda *a: None)
     # A Sports library in use: the manual file operations refuse to run while
@@ -124,6 +156,7 @@ def indexed_library(migration_engine, monkeypatch, tmp_path):  # noqa: F811
             )
         )
     yield session, tmp_path
+    manager.stop()
     db.update_profile_id_list.invalidate()
     session.close()
 
@@ -149,6 +182,37 @@ def row(session, event_id):
 
     session.expire_all()
     return session.get(TableSportsEvents, event_id)
+
+
+def test_repair_owner_lookup_reads_the_fixture_session(indexed_library):
+    from app.database import Base, TableArrInstances
+    from app.database import engine as process_engine
+    from sportarr.sync.leagues import require_sportarr
+
+    # The process-wide database has no rows. Create its tables so the lookup
+    # fails on the missing row, not on a missing table. create_all is idempotent.
+    Base.metadata.create_all(process_engine)
+
+    session, _ = indexed_library
+    connection = session.connection()
+    # The fixture engine uses AUTOCOMMIT, so begin a real transaction.
+    connection.exec_driver_sql("BEGIN")
+    try:
+        session.execute(
+            sa.insert(TableArrInstances).values(
+                id=3,
+                kind="sportarr",
+                name="Repair",
+                stable_key="repair-fixture",
+                enabled=1,
+                port=1867,
+            )
+        )
+        instance = require_sportarr(sse_client.database, 3)
+        assert instance.id == 3
+        assert instance.stable_key == "repair-fixture"
+    finally:
+        connection.exec_driver_sql("ROLLBACK")
 
 
 def test_real_embedded_external_and_colliding_owner_cache(indexed_library, monkeypatch):
@@ -706,6 +770,7 @@ def test_profile_editor_changes_recompute_sports_missing(indexed_library, monkey
         monkeypatch.setitem(sys.modules, name, package)
     for name, filename in [
         ("utils", "utils.py"),
+        ("password_confirm", "password_confirm.py"),
         ("system.settings", "system/settings.py"),
     ]:
         spec = importlib.util.spec_from_file_location(
@@ -956,9 +1021,12 @@ def test_global_embedded_setting_refreshes_sports_missing(indexed_library, monke
     from app.jobs_queue import jobs_queue
 
     queued = []
-    monkeypatch.setattr(
-        jobs_queue, "feed_jobs_pending_queue", lambda **kw: queued.append(kw)
-    )
+
+    def record_enqueue(**job):
+        queued.append(job)
+        return len(queued)
+
+    monkeypatch.setattr(jobs_queue, "feed_jobs_pending_queue", record_enqueue)
     monkeypatch.setattr(config.settings.general, 'use_sportarr', master_enabled)
     config.save_settings([("settings-general-use_embedded_subs", ["false"])])
     # The missing-subtitles recalculation is queued, not run inside the save,
@@ -969,7 +1037,7 @@ def test_global_embedded_setting_refreshes_sports_missing(indexed_library, monke
     assert row(session, 61).missing_subtitles == "[]"
     from subtitles.indexer import missing_refresh
 
-    missing_refresh.recalculate_missing_subtitles(**recalculation["kwargs"], job_id=1)
+    missing_refresh.recalculate_missing_subtitles(**recalculation["kwargs"], job_id=len(queued))
     if master_enabled:
         assert [entry["func"] for entry in queued] == ["sports_full_scan_subtitles",
                                                        "recalculate_missing_subtitles"]
@@ -1600,3 +1668,39 @@ def test_missing_recompute_reads_every_stored_entry_shape(
 
     assert ast.literal_eval(row(session, 61).missing_subtitles) == ["de"]
     assert ast.literal_eval(row(session, 61).subtitles) == STORED_ENTRIES[shape]
+
+
+def test_embedded_tracks_store_their_codec_and_wanted_reads_them_back(indexed_library, monkeypatch):
+    """Each embedded entry carries the codec knowit reported, and the Wanted
+    recompute that profile saves and league profile changes run reads the four
+    element entries back without failing."""
+    from app import database as db
+    from sportarr import library
+
+    session, _ = indexed_library
+    module = sports(monkeypatch, session)
+    real = module.embedded_subtitles_from_metadata
+    # ffmpeg cannot encode a bitmap track from text, so the PGS stream is added
+    # to what the real probe of the fixture reports.
+    monkeypatch.setattr(module, "embedded_subtitles_from_metadata",
+                        lambda data: real(data) + [["deu", False, False, "PGS"]])
+    items = [
+        dict(id=i, language=language, hi="False", forced="False",
+             audio_exclude="False", audio_only_include="False")
+        for i, language in enumerate(("fr", "de", "zh"), 1)
+    ]
+    session.execute(
+        sa.insert(db.TableLanguagesProfiles).values(profileId=5, name="Sports", items=json.dumps(items))
+    )
+    db.update_profile_id_list.invalidate()
+    assert library.assign_profile(session, 51, 1, 5)
+
+    returned = module.store_subtitles_sports(61, 1)
+
+    stored = ast.literal_eval(row(session, 61).subtitles)
+    assert stored == returned
+    assert ["fr", None, None, "subrip"] in stored
+    assert ["de", None, None, "pgs"] in stored
+    assert ast.literal_eval(row(session, 61).missing_subtitles) == ["zh"]
+    library.refresh_league_profiles([51], 1)
+    assert ast.literal_eval(row(session, 61).missing_subtitles) == ["zh"]

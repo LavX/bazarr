@@ -35,6 +35,11 @@ class HubWorkerSubtitle(Subtitle):
     provider_name = "providerhub"
     hash_verifiable = False
     hearing_impaired_verifiable = False
+    # Served through the distribution hub. Under a forced hearing-impaired
+    # request, the host keeps this candidate only when the worker flags it as
+    # hearing-impaired (see download_best_subtitles in
+    # custom_libs/subliminal_patch/core.py).
+    hub_proxy = True
 
     def __init__(
         self,
@@ -100,6 +105,9 @@ class HubWorkerSubtitle(Subtitle):
 
 
 def language_to_payload(language) -> dict[str, Any]:
+    if isinstance(language, str):
+        # Stream refiners put ISO 639-3 codes in Video.audio_languages.
+        language = Language(language)
     return {
         "alpha3": getattr(language, "alpha3", None),
         "alpha2": getattr(language, "alpha2", None),
@@ -123,7 +131,7 @@ def language_from_payload(payload: dict[str, Any]):
     country = payload.get("country_alpha2")
     script = payload.get("script")
     kwargs = {
-        "hi": bool(payload.get("hi", False)),
+        "hi": payload.get("hi") is True,
         "forced": bool(payload.get("forced", False)),
     }
     if isinstance(script, str) and re.fullmatch(r"[A-Za-z]{4}", script):
@@ -159,6 +167,7 @@ def video_to_payload(video) -> dict[str, Any]:
         "imdb_id": getattr(video, "imdb_id", None),
         "series_imdb_id": getattr(video, "series_imdb_id", None),
         "tmdb_id": getattr(video, "tmdb_id", None),
+        "series_tmdb_id": getattr(video, "series_tmdb_id", None),
         "tvdb_id": getattr(video, "tvdb_id", None),
         "series_tvdb_id": getattr(video, "series_tvdb_id", None),
         "anilist_id": getattr(video, "anilist_id", None),
@@ -223,6 +232,9 @@ _RESERVED_DISPLAY_ATTRS = frozenset({
     "hash_verifiable",
     "hearing_impaired_verifiable",
     "ai_translated",
+    # Class marker the forced hearing-impaired gate reads. A worker display of
+    # {"hub_proxy": false} would shadow it on the instance and skip the gate.
+    "hub_proxy",
 })
 
 
@@ -246,7 +258,7 @@ def candidate_from_worker(provider_name: str, payload: dict[str, Any]) -> HubWor
         worker_id=worker_id,
         language=language,
         provider_payload=provider_payload,
-        hearing_impaired=bool(payload.get("hearing_impaired", getattr(language, "hi", False))),
+        hearing_impaired=payload.get("hearing_impaired", getattr(language, "hi", False)) is True,
         page_link=payload.get("page_link"),
     )
     subtitle.release_info = payload.get("release_info")
@@ -257,7 +269,7 @@ def candidate_from_worker(provider_name: str, payload: dict[str, Any]) -> HubWor
     subtitle.score_without_hash = payload.get("score_without_hash")
     subtitle.score_out_of = payload.get("score_out_of")
     subtitle.hash_verifiable = bool(payload.get("hash_verifiable", False))
-    subtitle.hearing_impaired_verifiable = bool(payload.get("hearing_impaired_verifiable", False))
+    subtitle.hearing_impaired_verifiable = payload.get("hearing_impaired_verifiable") is True
     subtitle.ai_translated = payload.get("ai_translated") is True
 
     # Preserve reported facts separately from the legacy flags, whose defaults
@@ -543,6 +555,23 @@ def _seven_zip_archive(raw: bytes):
     return _SevenZipArchive(raw)
 
 
+def _numbered_episode_members(archive, season, episode, *, forced):
+    """Use the archive selector's episode numbers within a single named season."""
+    from guessit import guessit
+    from subliminal_patch.providers.utils import _contains_number
+
+    if type(season) is not int or type(episode) is not int:
+        return []
+    matching = []
+    for name in _list_archive_members(archive):
+        if not forced and os.path.splitext(name.lower())[0].endswith("forced"):
+            continue
+        guessed = guessit(name, options={"type": "episode"})
+        if guessed.get("season") == season and _contains_number(guessed.get("episode"), episode):
+            matching.append(name)
+    return matching
+
+
 def _worker_archive_to_content(
     subtitle: HubWorkerSubtitle, payload: dict[str, Any], archive_b64: str, select_member_cb=None
 ) -> bool:
@@ -588,10 +617,23 @@ def _worker_archive_to_content(
     member = payload.get("member")
     if member is not None:
         _validate_archive_member_name(member, disk_extracted=isinstance(archive, _SevenZipArchive))
+    context = getattr(subtitle, "_requested_archive_context", None)
+    forced = bool(getattr(getattr(subtitle, "language", None), "forced", False))
+    strict_members = None
+    if context and context.get("strict_numbering"):
+        strict_members = _numbered_episode_members(archive, context.get("season"), context.get("episode"),
+                                                   forced=forced)
+
+    def _require_unambiguous(member):
+        if strict_members is not None and strict_members.count(member) != 1:
+            raise _archive_rejection(subtitle, archive, "No unambiguous member for the selected episode numbering")
 
     def _episode_pick():
-        forced = bool(getattr(getattr(subtitle, "language", None), "forced", False))
-        context = getattr(subtitle, "_requested_archive_context", None)
+        if strict_members is not None:
+            if len(strict_members) != 1:
+                raise _archive_rejection(subtitle, archive, "No unambiguous member for the selected episode numbering")
+            chosen = strict_members[0]
+            return fix_line_ending(archive.read(chosen)), chosen
         if context is None:
             context_season = getattr(subtitle, "season", None)
             if context_season is None:
@@ -617,11 +659,12 @@ def _worker_archive_to_content(
         )
         if picked is None:
             raise _archive_rejection(subtitle, archive, "No usable subtitle member")
-        return picked
+        return picked, payload.get("filename") or ""
 
     if member is not None:
         if member not in set(archive.namelist()):
             raise _archive_rejection(subtitle, archive, "Pinned subtitle member is absent")
+        _require_unambiguous(member)
         content = fix_line_ending(archive.read(member))
         chosen = member
     elif payload.get("select_member"):
@@ -630,7 +673,9 @@ def _worker_archive_to_content(
         # cannot list. "defer" => episode pick; "reject" => skip this candidate.
         if select_member_cb is None:
             raise WorkerProtocolError("download.select_member requires a selector")
-        offered_members = tuple(_list_archive_members(archive))
+        if strict_members == []:
+            raise _archive_rejection(subtitle, archive, "No unambiguous member for the selected episode numbering")
+        offered_members = tuple(_list_archive_members(archive) if strict_members is None else strict_members)
         result = select_member_cb(list(offered_members))
         if not isinstance(result, dict):
             raise WorkerProtocolError("select_archive_member must return an object")
@@ -640,19 +685,18 @@ def _worker_archive_to_content(
         if decision == "pin":
             chosen = result.get("member")
             _validate_archive_member_name(chosen, disk_extracted=isinstance(archive, _SevenZipArchive))
+            _require_unambiguous(chosen)
             if chosen not in offered_members:
                 raise WorkerProtocolError("select_archive_member pinned a member outside the offered subtitles")
             content = fix_line_ending(archive.read(chosen))
         elif decision == "defer":
-            content = _episode_pick()
-            chosen = payload.get("filename") or ""
+            content, chosen = _episode_pick()
         elif decision == "reject":
             raise _archive_rejection(subtitle, archive, "No matching subtitle language")
         else:
             raise WorkerProtocolError("select_archive_member returned an invalid decision")
     else:
-        content = _episode_pick()
-        chosen = payload.get("filename") or ""
+        content, chosen = _episode_pick()
 
     subtitle.content = content
     # Prefer what the member actually is over a worker-supplied format: the worker's

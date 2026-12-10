@@ -78,7 +78,7 @@ def jellyfin_test_connection(url: str = None, apikey: str = None,
             'version': info.get('Version', ''),
         }
     except ValueError as e:
-        # Configuration errors (missing url / apikey) are safe to surface —
+        # Configuration errors (missing url / apikey) are safe to surface:
         # they originate from our own code, not the server.
         logger.error(f"Failed to connect to Jellyfin server: {_redact(e, override_secret=apikey)}")  # noqa: G004
         return {
@@ -170,6 +170,8 @@ def jellyfin_get_libraries(url: str = None, apikey: str = None,
                     'id': lib.get('ItemId', ''),
                     'name': lib['Name'],
                     'type': (lib.get('CollectionType') or '').lower(),
+                    **({'locations': [path for path in lib['Locations'] if isinstance(path, str)]}
+                       if isinstance(lib.get('Locations'), list) else {}),
                 }
                 for lib in libraries
                 if include_all or (lib.get('CollectionType') or '').lower() in ('movies', 'tvshows')

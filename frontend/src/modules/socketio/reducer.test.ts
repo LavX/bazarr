@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mediaSourcesKey } from "@/apis/hooks/mediaSources";
 import {
   EPISODES_HISTORY_DEBOUNCE_MS,
   EPISODES_HISTORY_MAX_WAIT_MS,
@@ -146,6 +147,289 @@ describe("socketio reducer", () => {
       });
     },
   );
+
+  it("refreshes both Wanted lists and the navigation badge after a source save", () => {
+    reducerFor("source-item").any?.();
+
+    for (const kind of [QueryKeys.Series, QueryKeys.Movies]) {
+      expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: [kind, QueryKeys.Wanted],
+        predicate: expect.any(Function),
+      });
+    }
+    expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [QueryKeys.System, QueryKeys.Badges],
+    });
+    expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [QueryKeys.System, QueryKeys.Languages, "audio", true],
+    });
+  });
+
+  it.each(["source-item", "source-group"] as const)(
+    "refreshes source library and detail data after %s events",
+    (event) => {
+      reducerFor(event).any?.();
+      for (const kind of [QueryKeys.Series, QueryKeys.Movies]) {
+        const options = queryClientMock.invalidateQueries.mock.calls
+          .map(([value]) => value)
+          .find(
+            (value) =>
+              value.queryKey[0] === kind && value.queryKey[1] === "library",
+          );
+        expect(options).toBeDefined();
+        expect(
+          options.predicate({
+            queryKey: [kind, "library", { includeSources: true }],
+          }),
+        ).toBe(true);
+        expect(
+          options.predicate({
+            queryKey: [kind, "library", { includeSources: false }],
+          }),
+        ).toBe(false);
+      }
+      expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["source-detail"],
+      });
+    },
+  );
+
+  it.each(["source-item", "source-group"] as const)(
+    "refreshes Sports source queries after %s events",
+    async (event) => {
+      reducerFor(event).any?.();
+      await vi.waitFor(() =>
+        expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith(
+          expect.objectContaining({ queryKey: [QueryKeys.Sports] }),
+        ),
+      );
+      const options = queryClientMock.invalidateQueries.mock.calls
+        .map(([value]) => value)
+        .find(({ queryKey }) => queryKey[0] === QueryKeys.Sports);
+      expect(options).toBeDefined();
+      for (const kind of ["leagues", "wanted", "history", "blacklist"]) {
+        expect(
+          options.predicate({
+            queryKey: [QueryKeys.Sports, kind, { includeSources: true }],
+          }),
+        ).toBe(true);
+        expect(
+          options.predicate({
+            queryKey: [QueryKeys.Sports, kind, { includeSources: false }],
+          }),
+        ).toBe(false);
+        expect(
+          options.predicate({
+            queryKey: [
+              QueryKeys.Sports,
+              kind,
+              { includeSources: true, owner: 3 },
+            ],
+          }),
+        ).toBe(false);
+      }
+    },
+  );
+
+  it("refreshes mixed Wanted, Library, Sports, and source queries when a source is removed", async () => {
+    const handler = reducerFor("source-removed").update as
+      | ((payload: Array<{ kinds: string[] }>) => void)
+      | undefined;
+    handler?.([{ kinds: [] }]);
+
+    await vi.waitFor(() =>
+      expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: [QueryKeys.Sports] }),
+      ),
+    );
+    const calls = queryClientMock.invalidateQueries.mock.calls.map(
+      ([value]) => value,
+    );
+    expect(calls).toContainEqual({
+      queryKey: mediaSourcesKey,
+      exact: true,
+    });
+    expect(calls).toContainEqual({ queryKey: ["source-detail"] });
+    expect(calls).toContainEqual({
+      queryKey: [QueryKeys.System, QueryKeys.Badges],
+    });
+    expect(calls).toContainEqual({
+      queryKey: [QueryKeys.System, QueryKeys.Languages, "audio", true],
+    });
+    for (const kind of [QueryKeys.Series, QueryKeys.Movies]) {
+      const wanted = calls.find(
+        ({ queryKey }) =>
+          queryKey[0] === kind && queryKey[1] === QueryKeys.Wanted,
+      );
+      expect(wanted).toBeDefined();
+      expect(
+        wanted.predicate({
+          queryKey: [kind, QueryKeys.Wanted, { includeSources: true }],
+        }),
+      ).toBe(true);
+      expect(
+        wanted.predicate({
+          queryKey: [kind, QueryKeys.Wanted, { includeSources: false }],
+        }),
+      ).toBe(false);
+
+      const library = calls.find(
+        ({ queryKey }) => queryKey[0] === kind && queryKey[1] === "library",
+      );
+      expect(library).toBeDefined();
+      expect(
+        library.predicate({
+          queryKey: [kind, "library", { includeSources: true }],
+        }),
+      ).toBe(true);
+      expect(
+        library.predicate({
+          queryKey: [kind, "library", { includeSources: false }],
+        }),
+      ).toBe(false);
+    }
+    const sports = calls.find(
+      ({ queryKey }) => queryKey[0] === QueryKeys.Sports,
+    );
+    expect(sports).toBeDefined();
+    expect(
+      sports.predicate({
+        queryKey: [
+          QueryKeys.Sports,
+          "wanted",
+          { includeSources: true, sourceKeys: ["source:removed"] },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      sports.predicate({
+        queryKey: [QueryKeys.Sports, "wanted", { includeSources: false }],
+      }),
+    ).toBe(false);
+  });
+
+  it("refreshes source-scoped Movies and Series Blacklist queries when a source is removed", async () => {
+    const handler = reducerFor("source-removed").update as
+      | ((payload: Array<{ kinds: string[] }>) => void)
+      | undefined;
+    handler?.([{ kinds: [] }]);
+
+    await vi.waitFor(() =>
+      expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: [QueryKeys.Sports] }),
+      ),
+    );
+    const calls = queryClientMock.invalidateQueries.mock.calls.map(
+      ([value]) => value,
+    );
+    const prefixes = [
+      [QueryKeys.Movies, QueryKeys.Blacklist],
+      [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.Blacklist],
+    ] as const;
+
+    for (const prefix of prefixes) {
+      const blacklist = calls.find(
+        ({ queryKey }) =>
+          queryKey.length === prefix.length &&
+          prefix.every((part, index) => queryKey[index] === part),
+      );
+      expect(blacklist).toBeDefined();
+      expect(
+        blacklist.predicate({
+          queryKey: [
+            ...prefix,
+            { includeSources: true, sourceKeys: ["source:7"] },
+          ],
+        }),
+      ).toBe(true);
+      expect(
+        blacklist.predicate({
+          queryKey: [...prefix, { includeSources: true }],
+        }),
+      ).toBe(true);
+      expect(
+        blacklist.predicate({
+          queryKey: [...prefix, { sourceFilters: true }],
+        }),
+      ).toBe(true);
+      expect(
+        blacklist.predicate({
+          queryKey: [
+            ...prefix,
+            { includeSources: false, sourceKeys: undefined },
+          ],
+        }),
+      ).toBe(false);
+      expect(
+        blacklist.predicate({
+          queryKey: [...prefix, { includeSources: false }],
+        }),
+      ).toBe(false);
+      expect(
+        blacklist.predicate({
+          queryKey: [...prefix, {}],
+        }),
+      ).toBe(false);
+      expect(
+        blacklist.predicate({
+          queryKey: [...prefix],
+        }),
+      ).toBe(false);
+    }
+  });
+
+  it("refreshes Sports activity containing source rows after a background source save", async () => {
+    const update = reducerFor("source-sports").update as
+      | ((payload: number[]) => void)
+      | undefined;
+    update?.([7]);
+    await vi.waitFor(() =>
+      expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: [QueryKeys.System, QueryKeys.Badges, true],
+        exact: true,
+      }),
+    );
+    const options = queryClientMock.invalidateQueries.mock.calls
+      .map(([value]) => value)
+      .find(({ queryKey }) => queryKey[0] === QueryKeys.Sports);
+    expect(options).toBeDefined();
+    for (const kind of ["leagues", "wanted", "history"]) {
+      expect(
+        options.predicate({
+          queryKey: [QueryKeys.Sports, kind, { includeSources: true }],
+        }),
+      ).toBe(true);
+      for (const [sourceKey, matches] of [
+        ["source:7", true],
+        ["source:8", false],
+        ["arr:3", false],
+      ] as const) {
+        expect(
+          options.predicate({
+            queryKey: [
+              QueryKeys.Sports,
+              kind,
+              { includeSources: true, sourceKeys: [sourceKey] },
+            ],
+          }),
+        ).toBe(matches);
+      }
+      expect(
+        options.predicate({
+          queryKey: [
+            QueryKeys.Sports,
+            kind,
+            { includeSources: true, owner: 3 },
+          ],
+        }),
+      ).toBe(false);
+      expect(
+        options.predicate({
+          queryKey: [QueryKeys.Sports, kind, { includeSources: false }],
+        }),
+      ).toBe(false);
+    }
+  });
 
   it("invalidates the wanted series query for reset-episode-wanted events", () => {
     reducerFor("reset-episode-wanted").any?.();

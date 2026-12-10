@@ -1,3 +1,5 @@
+import type { HideTrackResult } from "@/apis/raw/subtitles";
+
 const syncEngineLabels: Record<string, string> = {
   "sync-ffsubsync": "FFsubsync",
   "sync-autosubsync": "Autosubsync",
@@ -33,6 +35,95 @@ export function buildSubtitleLanguageKey(subtitle: Subtitle): string {
   if (subtitle.forced) key += ":forced";
   if (subtitle.modifier) key += `:${subtitle.modifier}`;
   return key;
+}
+
+/**
+ * How the Hide track confirmation and the hidden-tracks list name a track:
+ * the language, then its variant, "English (HI)". A sports row carries only
+ * the code, so the sports page looks the name up before it calls this.
+ */
+export function embeddedTrackLabel(
+  subtitle: Pick<Subtitle, "code2" | "name" | "hi" | "forced">,
+): string {
+  const variant = [subtitle.hi && "HI", subtitle.forced && "forced"]
+    .filter(Boolean)
+    .join(", ");
+  const name = subtitle.name || subtitle.code2;
+  return variant ? `${name} (${variant})` : name;
+}
+
+/**
+ * Every embedded track one Hide on `track` takes. Bazarr+ tells embedded
+ * tracks apart by language, HI and forced only, so an SRT and a PGS English
+ * track on one remux are hidden together.
+ */
+export function embeddedTracksSharingKey(
+  track: Subtitle,
+  listing: Subtitle[],
+): Subtitle[] {
+  const same = listing.filter(
+    (subtitle) =>
+      !subtitle.path &&
+      subtitle.code2 === track.code2 &&
+      subtitle.hi === track.hi &&
+      subtitle.forced === track.forced,
+  );
+  return same.length > 0 ? same : [track];
+}
+
+/**
+ * The codecs one hide recorded. A hide takes every track with the same
+ * language, HI and forced, so the server stores their codecs in one field,
+ * "pgs, subrip", and none at all for tracks indexed before codecs were kept.
+ */
+export function hiddenTrackCodecs(codec: string | null): string[] {
+  return (codec ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+}
+
+function describeIndexedSubtitles(
+  subtitles: HideTrackResult["remaining_subtitles"],
+): string {
+  return subtitles
+    .map(
+      (subtitle) =>
+        `${embeddedTrackLabel(subtitle)} (${
+          subtitle.embedded ? "embedded track" : "subtitle file"
+        })`,
+    )
+    .join(", ");
+}
+
+/** Describe the indexer's Wanted result for a hide. */
+export function hiddenTrackOutcome(result: HideTrackResult): string {
+  const messages: string[] = [];
+  if (result.newly_wanted.length > 0) {
+    const added = result.newly_wanted.map(embeddedTrackLabel).join(", ");
+    messages.push(`Bazarr+ added ${added} to Wanted.`);
+  }
+  if (result.still_wanted.length > 0) {
+    const stillWanted = result.still_wanted.map(embeddedTrackLabel).join(", ");
+    const verb = result.still_wanted.length === 1 ? "is" : "are";
+    messages.push(`${stillWanted} ${verb} still in Wanted.`);
+  }
+  if (messages.length > 0) {
+    return messages.join(" ");
+  }
+
+  const language = embeddedTrackLabel(result.hidden);
+  if (result.covering_subtitles.length > 0) {
+    const covering = describeIndexedSubtitles(result.covering_subtitles);
+    return `${language} is still covered by ${covering}.`;
+  }
+
+  messages.push(`Hiding ${language} added no subtitles to Wanted.`);
+  if (result.remaining_subtitles.length > 0) {
+    const remaining = describeIndexedSubtitles(result.remaining_subtitles);
+    messages.push(`Bazarr+ still lists ${remaining}.`);
+  }
+  return messages.join(" ");
 }
 
 export function buildComparableSubtitleVariantKey(subtitle: Subtitle): string {
@@ -214,4 +305,78 @@ export function getSubtitleSyncStatusPresentation(
     icon: "sync",
     label: "Sync",
   };
+}
+
+// Mirrors bitmap_codecs in extract_embedded_subtitle()
+// (bazarr/subtitles/tools/translate/batch.py). The indexer stores knowit's
+// format lowercased, so pgs, vobsub and dvbsub are the values that occur; the
+// other three keep the two lists identical.
+export const BITMAP_SUBTITLE_CODECS = [
+  "pgs",
+  "vobsub",
+  "dvd_subtitle",
+  "dvbsub",
+  "hdmv_pgs_subtitle",
+  "dvd",
+] as const;
+
+// Mirrors OCR_CODECS in bazarr/subtitles/tools/embedded_streams.py: the
+// image-based codecs OCR to text reads. DVB is left out on purpose.
+export const OCR_SUBTITLE_CODECS = [
+  "pgs",
+  "hdmv_pgs_subtitle",
+  "vobsub",
+  "dvd_subtitle",
+  "dvd",
+] as const;
+
+export function isOcrCodec(codec: string | null | undefined): boolean {
+  if (!codec) {
+    return false;
+  }
+  return (OCR_SUBTITLE_CODECS as readonly string[]).includes(
+    codec.toLowerCase(),
+  );
+}
+
+const subtitleCodecLabels: Record<string, string> = {
+  pgs: "PGS",
+  vobsub: "VobSub",
+  dvbsub: "DVB",
+  subrip: "SRT",
+  ass: "ASS",
+  ssa: "SSA",
+  "mov text": "MOV Text",
+};
+
+// An unknown codec is text: rows indexed before the codec was stored have
+// none, and they must keep behaving as they did until the next index.
+export function isBitmapCodec(codec: string | null | undefined): boolean {
+  if (!codec) {
+    return false;
+  }
+  return (BITMAP_SUBTITLE_CODECS as readonly string[]).includes(
+    codec.toLowerCase(),
+  );
+}
+
+export function subtitleCodecLabel(
+  codec: string | null | undefined,
+): string | null {
+  if (!codec) {
+    return null;
+  }
+  const key = codec.toLowerCase();
+  return subtitleCodecLabels[key] ?? key.toUpperCase();
+}
+
+export function describeEmbeddedTrack(
+  prefix: string,
+  codec: string | null | undefined,
+): string {
+  const label = subtitleCodecLabel(codec);
+  if (!label) {
+    return prefix;
+  }
+  return `${prefix} (${label}${isBitmapCodec(codec) ? ", image-based" : ""})`;
 }

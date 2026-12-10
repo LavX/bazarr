@@ -2,8 +2,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSettingsMutation } from "@/apis/hooks";
 import { useSeerrTestConnectionMutation } from "@/apis/hooks/seerr";
+import { StepBusyProvider, useStepBusy } from "@/pages/Setup/useStepBusy";
 import { customRender, screen } from "@/tests";
 import SeerrStep from "./SeerrStep";
+import { NOTHING_WRITTEN } from "./types";
 
 // Keep the real barrel (AllProviders' ThemeLoader reads useSystemSettings from
 // it) and override only the hooks the step drives.
@@ -30,6 +32,19 @@ const onNext = vi.fn();
 const mutate = vi.fn();
 const testMutate = vi.fn();
 
+function ShellBusy() {
+  return <span>{useStepBusy() ? "step busy" : "step free"}</span>;
+}
+
+function StepWithBusyProbe() {
+  return (
+    <StepBusyProvider>
+      <SeerrStep onNext={onNext} />
+      <ShellBusy />
+    </StepBusyProvider>
+  );
+}
+
 function setTestState(state: Record<string, unknown>) {
   mockedTestMutation.mockReturnValue({
     mutate: testMutate,
@@ -46,7 +61,70 @@ describe("SeerrStep", () => {
     setTestState({});
     mockedSettingsMutation.mockReturnValue({
       mutate,
+      isPending: false,
     } as unknown as ReturnType<typeof useSettingsMutation>);
+  });
+
+  it("reports busy while the settings save is pending and clears after it settles", () => {
+    mockedSettingsMutation.mockReturnValue({
+      mutate,
+      isPending: true,
+    } as unknown as ReturnType<typeof useSettingsMutation>);
+
+    const { rerender } = customRender(<StepWithBusyProbe />);
+
+    expect(screen.getByText("step busy")).toBeInTheDocument();
+
+    mockedSettingsMutation.mockReturnValue({
+      mutate,
+      isPending: false,
+    } as unknown as ReturnType<typeof useSettingsMutation>);
+    rerender(<StepWithBusyProbe />);
+
+    expect(screen.getByText("step free")).toBeInTheDocument();
+  });
+
+  it("stays free while the connection test is pending", () => {
+    setTestState({ isPending: true });
+
+    customRender(<StepWithBusyProbe />);
+
+    expect(screen.getByText("step free")).toBeInTheDocument();
+  });
+
+  it("is named for what it gives the reader and names the servers", () => {
+    customRender(<SeerrStep onNext={onNext} />);
+
+    expect(
+      screen.getByRole("heading", { name: "Requests" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/connect overseerr or jellyseerr, the seerr family/i),
+    ).toBeInTheDocument();
+    // "Seerr" is a family of products, not one a newcomer runs by that name,
+    // so it is never the label; the body names it once, so the reader can
+    // find the Seerr tab in Settings, Connections.
+    expect(
+      screen.queryByRole("heading", { name: /seerr/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("points a failed save at the Seerr tab in Settings, Connections", async () => {
+    const user = userEvent.setup();
+    mutate.mockImplementationOnce(
+      (_input: unknown, opts?: { onError?: () => void }) => opts?.onError?.(),
+    );
+    customRender(<SeerrStep onNext={onNext} />);
+
+    await user.type(screen.getByLabelText(/server url/i), "http://seerr:5055");
+    await user.type(screen.getByLabelText(/api key/i), "seerr-key");
+    await user.click(
+      screen.getByRole("button", { name: /save and continue anyway/i }),
+    );
+
+    expect(
+      await screen.findByText(/later in settings, connections, seerr/i),
+    ).toBeInTheDocument();
   });
 
   it("writes the connection and enables Seerr on Continue", async () => {
@@ -59,7 +137,7 @@ describe("SeerrStep", () => {
 
     customRender(<SeerrStep onNext={onNext} />);
 
-    await user.type(screen.getByLabelText(/seerr url/i), "http://seerr:5055");
+    await user.type(screen.getByLabelText(/server url/i), "http://seerr:5055");
     await user.type(screen.getByLabelText(/api key/i), "seerr-key");
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
@@ -72,7 +150,8 @@ describe("SeerrStep", () => {
       },
       expect.anything(),
     );
-    expect(onNext).toHaveBeenCalled();
+    // A write is an answer: nothing is passed.
+    expect(onNext).toHaveBeenCalledWith();
   });
 
   it("Continue with nothing filled in writes no settings", async () => {
@@ -80,18 +159,18 @@ describe("SeerrStep", () => {
     customRender(<SeerrStep onNext={onNext} />);
 
     await user.click(
-      screen.getByRole("button", { name: /continue without seerr/i }),
+      screen.getByRole("button", { name: /continue without requests/i }),
     );
 
     expect(mutate).not.toHaveBeenCalled();
-    expect(onNext).toHaveBeenCalled();
+    expect(onNext).toHaveBeenCalledWith(NOTHING_WRITTEN);
   });
 
   it("tests the typed connection", async () => {
     const user = userEvent.setup();
     customRender(<SeerrStep onNext={onNext} />);
 
-    await user.type(screen.getByLabelText(/seerr url/i), "http://seerr:5055");
+    await user.type(screen.getByLabelText(/server url/i), "http://seerr:5055");
     await user.type(screen.getByLabelText(/api key/i), "seerr-key");
     await user.click(screen.getByRole("button", { name: /^test$/i }));
 
@@ -109,14 +188,18 @@ describe("SeerrStep", () => {
     const user = userEvent.setup();
     customRender(<SeerrStep onNext={onNext} />);
 
-    await user.type(screen.getByLabelText(/seerr url/i), "http://seerr:5055");
+    await user.type(screen.getByLabelText(/server url/i), "http://seerr:5055");
     await user.type(screen.getByLabelText(/api key/i), "seerr-key");
 
-    expect(mockedTestMutation).toHaveBeenLastCalledWith({
-      url: "http://seerr:5055",
-      apikey: "seerr-key",
-      verifySsl: true,
-    });
+    expect(mockedTestMutation).toHaveBeenLastCalledWith(
+      {
+        url: "http://seerr:5055",
+        apikey: "seerr-key",
+        verifySsl: true,
+      },
+      // A failed Test is said beside the button, not in the client's toast.
+      { inlineErrors: true },
+    );
   });
 
   // The step is optional, so a connection nobody proved is still allowed
@@ -126,10 +209,10 @@ describe("SeerrStep", () => {
     customRender(<SeerrStep onNext={onNext} />);
 
     expect(
-      screen.getByRole("button", { name: /continue without seerr/i }),
+      screen.getByRole("button", { name: /continue without requests/i }),
     ).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText(/seerr url/i), "http://seerr:5055");
+    await user.type(screen.getByLabelText(/server url/i), "http://seerr:5055");
     await user.type(screen.getByLabelText(/api key/i), "seerr-key");
 
     expect(
@@ -170,12 +253,12 @@ describe("SeerrStep", () => {
 
     customRender(<SeerrStep onNext={onNext} />);
 
-    await user.type(screen.getByLabelText(/seerr url/i), "http://seerr:5055");
+    await user.type(screen.getByLabelText(/server url/i), "http://seerr:5055");
     await user.type(screen.getByLabelText(/api key/i), "seerr-key");
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
     expect(
-      await screen.findByText(/could not save the seerr connection/i),
+      await screen.findByText(/could not save the request server/i),
     ).toBeInTheDocument();
     expect(onNext).not.toHaveBeenCalled();
   });

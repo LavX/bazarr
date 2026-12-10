@@ -8,6 +8,8 @@ import logging
 import time
 
 from .mods import EMPTY_TAG_PROCESSOR
+from .mods.hearing_impaired import is_bracketed_cue, spanning_lyric_entry
+from .markup import LINE_BREAK, unwrap_entry, visible_style_text
 from .exc import EmptyEntryError
 from .registry import registry
 from subzero.language import Language
@@ -15,6 +17,14 @@ import six
 
 logger = logging.getLogger(__name__)
 
+
+# Remove HI rules that strip bracket and speaker-label text before the case count.
+CASE_DETECTION_PROCESSORS = (
+    "HI_brackets_full",
+    "HI_before_colon_caps",
+    "HI_before_colon_noncaps",
+    "HI_brackets",
+)
 
 
 class SubtitleModifications(object):
@@ -187,7 +197,10 @@ class SubtitleModifications(object):
 
         return line_mods, non_line_mods, used_mods
 
-    def detect_uppercase(self):
+    def detect_uppercase(self, unwrap_markup=False):
+            """Whether the subtitle is mostly uppercase. With unwrap_markup (a Remove HI run),
+            whole-line markup the layer accepts is counted as plain text; anything else is
+            counted exactly as before."""
             MAXIMUM_ENTRIES = 50
             MINIMUM_UPPERCASE_PERCENTAGE = 90
             MINIMUM_UPPERCASE_COUNT = 100
@@ -195,11 +208,19 @@ class SubtitleModifications(object):
             uppercase_count = 0
             lowercase_count = 0
 
+            # Bracket and speaker-label rules of Remove HI, selected by name so that
+            # inserting a rule into the list can never change what is counted.
+            detection = [p for p in registry.mods["remove_HI"].processors if p.name in CASE_DETECTION_PROCESSORS]
+
             for entry in self.f:
                 sub = entry.text
                 # skip HI bracket entries, those might actually be lowercase
                 sub = sub.strip()
-                for processor in registry.mods["remove_HI"].processors[:4]:
+                # Markup the layer does not take apart is counted exactly as development counts it.
+                wrapped = unwrap_entry(sub) if unwrap_markup else None
+                if wrapped is not None:
+                    sub = wrapped.plain.strip()
+                for processor in detection:
                     sub = processor.process(sub)
 
                 if sub.strip():
@@ -221,7 +242,8 @@ class SubtitleModifications(object):
     def modify(self, *mods):
         new_entries = []
         start = time.time()
-        self.mostly_uppercase = self.detect_uppercase()
+        identifiers = [SubtitleModifications.parse_identifier(mod)[0] for mod in mods]
+        self.mostly_uppercase = self.detect_uppercase(unwrap_markup="remove_HI" in identifiers)
 
         if self.mostly_uppercase and self.debug:
             logger.debug("Mostly-uppercase subtitle found")
@@ -272,6 +294,7 @@ class SubtitleModifications(object):
                 mod.modify(None, debug=self.debug, parent=self, **args)
 
     def apply_line_mods(self, new_entries, mods):
+        remove_hi = any(identifier == "remove_HI" for _order, identifier, _args in mods)
         for index, entry in enumerate(self.f, 1):
             applied_mods = []
             lines = []
@@ -280,19 +303,39 @@ class SubtitleModifications(object):
             start_tags = []
             end_tags = []
 
-            t = entry.text.strip()
+            source_entry = entry.text.strip()
+            t = source_entry
+            # Markup layer (Remove HI runs only): the rules see the plain text of a cue whose
+            # markup is simple, and each surviving line gets its own tags back.
+            wrapped = None
+            if remove_hi:
+                wrapped = unwrap_entry(t)
+                if wrapped is not None:
+                    t = wrapped.plain.strip()
             if not t:
                 if self.debug:
                     logger.debug(u"Skipping empty line: %s", index)
                 continue
 
-            line_split = t.split(r"\N")
+            line_split = t.split(LINE_BREAK)
             if len(line_split) > 10:  # Badly parsed subtitle
                 logger.error("Skipping %d lines for %s mod", len(line_split), mods)
                 continue
 
+            original_entry = wrapped.entry_for_rules if wrapped is not None else None
+            entry_for_rules = original_entry if original_entry is not None else t
+            aligned_multiline = wrapped is not None and bool(wrapped.alignment) and len(line_split) > 1
+            bracket_line_scoped = aligned_multiline and original_entry is None and not is_bracketed_cue(t)
+            music_lines = None
+            spanning_entry = None
+            if aligned_multiline:
+                music_lines = line_split if original_entry is None else [visible_style_text(line) for line in line_split]
+                spanning_entry = spanning_lyric_entry(music_lines, source_entry, wrapped.alignment)
+            music_line_scoped = aligned_multiline and spanning_entry is None
+            music_entry = spanning_entry if spanning_entry is not None else entry_for_rules
             skip_entry = False
-            for line in line_split:
+            origins = []
+            for line_no, line in enumerate(line_split):
                 # don't bother the mods with surrounding tags
                 old_line = line
                 line = line.strip()
@@ -313,6 +356,7 @@ class SubtitleModifications(object):
                     end_tag = line[-5:]
                     line = line[:-5]
 
+                rule_entry = line.strip() if bracket_line_scoped else entry_for_rules
                 last_procs_mods = []
 
                 # fixme: this double loop is ugly
@@ -320,12 +364,13 @@ class SubtitleModifications(object):
                     mod = self.initialized_mods[identifier]
 
                     try:
-                        line = mod.modify(line.strip(), entry=t, debug=self.debug, parent=self, index=index,
+                        line = mod.modify(line.strip(), entry=rule_entry, debug=self.debug, parent=self,
+                                          index=index, protect_caps_dialogue=original_entry is not None and line_no == 0,
                                           **args)
                     except EmptyEntryError:
                         if self.debug:
-                            logger.debug(u"%d: %s: %r -> ''", index, identifier, t)
-                        skip_entry = True
+                            logger.debug(u"%d: %s: %r -> ''", index, identifier, rule_entry)
+                        skip_entry, skip_line = not bracket_line_scoped, bracket_line_scoped
                         break
 
                     if not line:
@@ -345,16 +390,17 @@ class SubtitleModifications(object):
                 if skip_line:
                     continue
 
+                last_rule_entry = music_lines[line_no] if music_line_scoped else music_entry
                 for identifier, args in last_procs_mods:
                     mod = self.initialized_mods[identifier]
 
                     try:
-                        line = mod.modify(line.strip(), entry=t, debug=self.debug, parent=self, index=index,
-                                          procs=["last_process"], **args)
+                        line = mod.modify(line.strip(), entry=last_rule_entry, debug=self.debug, parent=self,
+                                          index=index, procs=["last_process"], line_scoped=music_line_scoped, **args)
                     except EmptyEntryError:
                         if self.debug:
-                            logger.debug(u"%d: %s: %r -> ''", index, identifier, t)
-                        skip_entry = True
+                            logger.debug(u"%d: %s: %r -> ''", index, identifier, last_rule_entry)
+                        skip_entry, skip_line = not music_line_scoped, music_line_scoped
                         break
 
                     if not line:
@@ -387,6 +433,7 @@ class SubtitleModifications(object):
                             continue
 
                     lines.append(cleaned_line)
+                    origins.append(line_no)
                 else:
                     if self.debug:
                         logger.debug(u"%d: Ditching now empty line (%r)", index, line)
@@ -397,6 +444,8 @@ class SubtitleModifications(object):
                     logger.debug(u"%d: %r -> ''", index, entry.text)
                 continue
 
+            if wrapped is not None:
+                lines = wrapped.rewrap(lines, origins)
             new_text = r"\N".join(lines)
 
             # cheap man's approach to avoid open tags

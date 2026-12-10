@@ -10,7 +10,7 @@ import requests
 import mimetypes
 
 from flask import (request, abort, render_template, Response, send_file, send_from_directory,
-                   stream_with_context, Blueprint, jsonify, redirect)
+                   stream_with_context, Blueprint, jsonify, redirect, make_response, current_app)
 from functools import wraps
 from urllib.parse import unquote, urlparse
 
@@ -98,9 +98,71 @@ def _require_proxy_api_key():
         abort(401)
 
 
+_API_METHODS = ('GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'DELETE', 'PATCH')
+
+
+def _non_catch_all_methods(adapter, methods):
+    matched = []
+    for method in methods:
+        try:
+            rule, _ = adapter.match(method=method, return_rule=True)
+        except Exception:
+            continue
+        if rule.endpoint not in ('ui.catch_all', 'ui.api_root_not_found'):
+            matched.append(method)
+    return matched
+
+
+def _api_method_not_allowed_response(allowed):
+    response = jsonify({'message': 'The method is not allowed for the requested URL.'})
+    response.status_code = 405
+    response.allow.update(allowed)
+    return response
+
+
+@ui_bp.route('/api', methods=list(_API_METHODS))
+def api_root_not_found():
+    return jsonify({'message': 'Not Found'}), 404
+
+
+@ui_bp.app_errorhandler(405)
+def handle_method_not_allowed(error):
+    adapter = current_app.create_url_adapter(request)
+    if adapter is not None and error.valid_methods:
+        saw_api_catch_all = False
+        for valid_method in error.valid_methods:
+            try:
+                rule, view_args = adapter.match(method=valid_method, return_rule=True)
+            except Exception:
+                continue
+            if rule.endpoint != 'ui.catch_all':
+                if rule.endpoint.startswith('api.') and rule.endpoint not in ('api.doc', 'api.root'):
+                    allowed = _non_catch_all_methods(adapter, _API_METHODS)
+                    if allowed:
+                        return _api_method_not_allowed_response(allowed)
+                return error
+            subpath = view_args.get('path', '')
+            if subpath == 'api' or subpath.startswith('api/'):
+                saw_api_catch_all = True
+        if saw_api_catch_all:
+            allowed = _non_catch_all_methods(adapter, _API_METHODS)
+            if allowed:
+                return _api_method_not_allowed_response(allowed)
+            return jsonify({'message': 'Not Found'}), 404
+    return error
+
+
 @ui_bp.route('/', defaults={'path': ''})
 @ui_bp.route('/<path:path>')
 def catch_all(path):
+    if path == 'api' or path.startswith('api/'):
+        adapter = current_app.create_url_adapter(request)
+        if adapter is not None:
+            allowed = _non_catch_all_methods(adapter, _API_METHODS)
+            if allowed:
+                return _api_method_not_allowed_response(allowed)
+        return jsonify({'message': 'Not Found'}), 404
+
     if path.startswith('login') and settings.auth.type not in ['basic', 'form']:
         # login page has been accessed when no authentication is enabled
         return redirect(base_url or "/", code=302)
@@ -154,7 +216,16 @@ def catch_all(path):
     if not template_url.endswith("/"):
         template_url += "/"
 
-    return render_template("index.html", BAZARR_SERVER_INJECT=inject, baseUrl=template_url)
+    page = make_response(render_template("index.html", BAZARR_SERVER_INJECT=inject, baseUrl=template_url))
+    if 'apiKey' in inject:
+        # The document carries the API key, so it is per signed-in browser and
+        # must never be stored or replayed: a shared cache or the back button
+        # would hand one visitor's key to the next, and a copy kept from before
+        # a logout would still show it. The bundle files are separate routes and
+        # keep their own caching.
+        page.headers['Cache-Control'] = 'no-store'
+        page.vary.add('Cookie')
+    return page
 
 
 @ui_bp.route('/' + FILE_LOG)
@@ -545,11 +616,15 @@ def _resolve_and_validate(url_str):
 def _resolve_and_validate_constrained(url_str):
     """Relaxed twin of _resolve_and_validate for the connection-test path.
 
-    Caller hard-codes the request path to /api/system/status or
-    /api/v3/system/status, so an authenticated UI session can only probe
-    whether a Sonarr/Radarr-shaped service is listening at the user's
-    typed host:port. The bounded surface justifies allowing loopback,
-    link-local, and private targets that the strict guard rejects.
+    The request path is fixed by the caller, not typed: the Sonarr, Radarr and
+    Whisper tests hard-code a status path, so an authenticated UI session can
+    only probe whether such a service is listening at the user's typed
+    host:port. The FlareSolverr address test is the one caller that also GETs
+    the service root as typed, and POSTs a read-only command to /v1. That stays
+    bounded: the session needs authentication, no response body is echoed, and
+    only a regex-bounded version string and fixed sentences come back. The
+    bounded surface justifies allowing loopback, link-local, and private
+    targets that the strict guard rejects.
 
     Loopback supports bare-metal installs where Bazarr+ and Sonarr both
     bind to localhost. IPv6 link-local (fe80::/10) is the default for

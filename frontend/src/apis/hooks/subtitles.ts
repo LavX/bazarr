@@ -1,12 +1,105 @@
+import { useMemo } from "react";
 import { showNotification } from "@mantine/notifications";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { AxiosError } from "axios";
 import { refreshWhenJobFinishes } from "@/apis/hooks/jobWatch";
 import { invalidateEpisodeHistory } from "@/apis/queries/episodeHistory";
 import { QueryKeys } from "@/apis/queries/keys";
+import { invalidateSportsSource } from "@/apis/queries/sourceDetails";
+import { scheduleSubtitleScoresRefresh } from "@/apis/queries/subtitleScores";
 import api from "@/apis/raw";
-import { BatchAction, BatchItem, BatchOptions } from "@/apis/raw/subtitles";
+import {
+  BatchAction,
+  BatchItem,
+  BatchOptions,
+  EmbeddedHiddenTrack,
+  EmbeddedTrackForm,
+  HiddenTrackMediaType,
+  ScoreOverrideForm,
+  SubtitleSource,
+} from "@/apis/raw/subtitles";
 import { notification } from "@/modules/notification";
 import { filenameFromContentDisposition, saveBlobAs } from "@/utilities/files";
+import { waitForJob, waitForJobs } from "@/utilities/jobs";
+import { hiddenTrackOutcome } from "@/utilities/subtitles";
+
+const shownSubtitleActionErrors = new WeakSet<Error>();
+
+/** Whether the action hook has already shown this failure to the user. */
+export function isShownSubtitleActionError(error: unknown): boolean {
+  return error instanceof Error && shownSubtitleActionErrors.has(error);
+}
+
+function refreshSourceSubtitleOwner(client: QueryClient, id: number) {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: ["source-detail"] }),
+    client.invalidateQueries({
+      queryKey: [QueryKeys.Subtitles, "content", "source", id],
+    }),
+    client.invalidateQueries({
+      queryKey: [QueryKeys.Subtitles, "source", id],
+    }),
+    client.invalidateQueries({
+      predicate: ({ queryKey }) =>
+        (queryKey[0] === QueryKeys.Movies ||
+          queryKey[0] === QueryKeys.Series) &&
+        queryKey.some(
+          (part) =>
+            typeof part === "object" &&
+            part !== null &&
+            "includeSources" in part &&
+            part.includeSources === true,
+        ),
+    }),
+    client.invalidateQueries({
+      queryKey: [QueryKeys.System, QueryKeys.Badges],
+    }),
+    invalidateSportsSource(client, {}),
+  ]).then(() => undefined);
+}
+
+/** Refresh the tables a subtitle of this media type is listed in. */
+function refreshSubtitleOwner(
+  client: ReturnType<typeof useQueryClient>,
+  form: FormType.ModifySubtitle,
+) {
+  if (form.type === "source") {
+    void refreshSourceSubtitleOwner(client, form.id);
+  } else if (form.type === "episode") {
+    void client.invalidateQueries({ queryKey: [QueryKeys.Episodes, form.id] });
+    void client.invalidateQueries({ queryKey: [QueryKeys.Series] });
+  } else if (form.type === "sports") {
+    void client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+  } else {
+    void client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
+  }
+}
+
+/**
+ * A 409 from a subtitle action, which the action hooks show with the
+ * backend's reason. Forms that catch the failure themselves skip their own
+ * generic toast for it, so the user sees one toast, not two.
+ */
+export function isShownConflict(error: unknown): boolean {
+  return error instanceof AxiosError && error.response?.status === 409;
+}
+
+// The client shows no toast for a 409 and leaves it to the caller. A tool on
+// an embedded track answers 409 when the file its extraction would write is
+// already there, and that refusal is the only thing the user would otherwise
+// not see.
+function toastConflict(title: string) {
+  return (error: Error) => {
+    if (isShownConflict(error)) {
+      showNotification(notification.error(title, error.message));
+    }
+  };
+}
 
 export function useSubtitleAction() {
   const client = useQueryClient();
@@ -18,8 +111,40 @@ export function useSubtitleAction() {
     mutationKey: [QueryKeys.Subtitles],
     mutationFn: (param: Param) =>
       api.subtitles.modify(param.action, param.form),
+    // A translation's 409 is the translation gate's refusal, which its callers
+    // show with useTranslationRefusal; every other action's 409 shows here.
+    onError: (error, param) => {
+      if (param.form.type === "source") {
+        if (param.action === "translate" && isShownConflict(error)) return;
+        shownSubtitleActionErrors.add(error);
+        showNotification(notification.error("Not started", error.message));
+      } else if (param.action !== "translate") {
+        toastConflict("Not started")(error);
+      }
+    },
 
     onSuccess: (data, param) => {
+      if (param.form.type === "source") {
+        const refresh = () => refreshSourceSubtitleOwner(client, param.form.id);
+        if (typeof data?.job_id === "number") {
+          void waitForJob(client, data.job_id, data.session).then(
+            () => {
+              void refresh();
+            },
+            (error: Error) => {
+              void refresh();
+              showNotification(
+                notification.error(
+                  "Subtitle tool did not finish",
+                  error.message,
+                ),
+              );
+            },
+          );
+          return;
+        }
+        return refresh();
+      }
       const refresh = () => {
         // TODO: Query less
         const { type, id } = param.form;
@@ -63,11 +188,102 @@ export function useSubtitleAction() {
           });
         }
       };
-      // Only the episode modify answers with a job to wait on; movie and
-      // sports sync and translation still answer without one.
-      const jobId = param.form.type === "episode" ? data?.job_id : undefined;
+      // The episode modify answers with a job to wait on, and so does a tool
+      // on an embedded track (no path), whatever the media type; movie and
+      // sports sync and translation of a file still answer without one.
+      const jobId =
+        param.form.type === "episode" || !param.form.path
+          ? data?.job_id
+          : undefined;
       return refreshWhenJobFinishes(client, jobId, refresh);
     },
+  });
+}
+
+/**
+ * Pin a manual score on one subtitle file. The write is a history row, so the
+ * history and the score lists refresh with the media tables.
+ */
+export function useSubtitleScoreOverride() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [QueryKeys.Subtitles, "score-override"],
+    mutationFn: (form: ScoreOverrideForm) =>
+      api.subtitles.setScoreOverride(form),
+    onSuccess: (_, form) => {
+      showNotification(
+        notification.info("Score set", `The score is now ${form.score}%`),
+      );
+      if (form.type === "episode") {
+        void invalidateEpisodeHistory(client, {
+          episodeId: form.id,
+          arrInstanceId: form.arr_instance_id,
+        });
+      }
+      refreshSubtitleOwner(client, {
+        id: form.id,
+        type: form.type,
+        path: form.path,
+        language: "",
+      });
+      if (form.type !== "sports") {
+        scheduleSubtitleScoresRefresh(
+          client,
+          form.type === "episode" ? QueryKeys.Series : QueryKeys.Movies,
+        );
+      }
+    },
+  });
+}
+
+/**
+ * Extract to file: the embedded track is written next to the video as a new
+ * subtitle file by a queued job. The toast names the file; the tables refresh
+ * once the job has written it.
+ */
+export function useEmbeddedTrackExtract() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [QueryKeys.Subtitles, "extract"],
+    mutationFn: (form: FormType.ModifySubtitle) =>
+      api.subtitles.extractEmbedded(form),
+    onSuccess: (result, form) => {
+      const name = result.path.split(/[\\/]/).pop();
+      showNotification(
+        notification.info("Extracting to file", `Writing ${name}`),
+      );
+      refreshWhenJobFinishes(client, result.job_id, () =>
+        refreshSubtitleOwner(client, form),
+      );
+    },
+    onError: toastConflict("Not extracted"),
+  });
+}
+
+/**
+ * OCR to text: an embedded image-based track is read into an SRT next to the
+ * video by a queued job. The job is the feedback; the toast names the file it
+ * will write, and the tables refresh once it has.
+ */
+export function useEmbeddedTrackOcr() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [QueryKeys.Subtitles, "ocr"],
+    mutationFn: (form: FormType.ModifySubtitle) =>
+      api.subtitles.ocrEmbedded(form),
+    onSuccess: (result, form) => {
+      const name = result.path.split(/[\\/]/).pop();
+      showNotification(
+        notification.info(
+          "OCR to text",
+          `Reading the track into ${name}. Follow it in Jobs.`,
+        ),
+      );
+      refreshWhenJobFinishes(client, result.job_id, () =>
+        refreshSubtitleOwner(client, form),
+      );
+    },
+    onError: toastConflict("Not started"),
   });
 }
 
@@ -239,11 +455,12 @@ export function useSubtitleInfos(names: string[]) {
   });
 }
 
-export function useSubtitleContents(subtitlePath: string) {
+export function useSubtitleContents(subtitlePath: string, enabled = true) {
   return useQuery({
     queryKey: [QueryKeys.Subtitles, subtitlePath],
     queryFn: () => api.subtitles.contents(subtitlePath),
     staleTime: Infinity,
+    enabled,
   });
 }
 
@@ -346,6 +563,26 @@ export function useRefTracksBySportsEventId(
   });
 }
 
+export function useRefTracksBySourceItemId(
+  subtitlesPath: string,
+  sourceItemId: number,
+  isSource: boolean,
+) {
+  return useQuery({
+    queryKey: [
+      QueryKeys.Subtitles,
+      "source",
+      sourceItemId,
+      "references",
+      subtitlesPath,
+    ],
+    queryFn: () =>
+      api.subtitles.getRefTracksBySourceItemId(subtitlesPath, sourceItemId),
+    enabled: isSource,
+    retry: false,
+  });
+}
+
 export function useUpgradableItems() {
   return useQuery({
     queryKey: [QueryKeys.Subtitles, "upgradable"],
@@ -366,7 +603,7 @@ export function useBatchAction() {
     onSuccess: (data, params) => {
       // The request only queues the batch, so refreshing now would refetch the
       // tables before anything changed. Refresh when the job finishes instead.
-      refreshWhenJobFinishes(client, data?.job_id, () => {
+      const refresh = () => {
         params.items.forEach((item) => {
           if (item.type === "episode" || item.type === "series") {
             void invalidateEpisodeHistory(client, {
@@ -394,9 +631,63 @@ export function useBatchAction() {
         void client.invalidateQueries({
           queryKey: [QueryKeys.Translator],
         });
+      };
+      const jobId = data?.job_id;
+      refreshWhenJobFinishes(client, jobId, () => {
+        if (params.action === "translate" && typeof jobId === "number") {
+          // A translate batch ends once it has queued one translation job per
+          // item, so its own end says nothing about the tables. It publishes
+          // those jobs' ids; refresh when they have ended too.
+          void waitForBatchChildren(client, jobId).then(refresh);
+        } else {
+          refresh();
+        }
       });
     },
   });
+}
+
+/**
+ * Wait for the translation jobs a finished translate batch queued. Every child
+ * is followed to its own end, whether it completed, failed or was stopped, so
+ * one that ended early never cuts the wait for the ones still running. What
+ * cannot be known at all (the batch published nothing, or its result left the
+ * history) ends the wait at once: the caller refreshes either way.
+ */
+async function waitForBatchChildren(client: QueryClient, batchJobId: number) {
+  try {
+    const outcome = await api.system.jobResult<{ child_jobs?: number[] }>(
+      batchJobId,
+    );
+    const children = outcome.result?.child_jobs ?? [];
+    // One registration pass and one cache read for all of them: a batch can
+    // queue thousands of children.
+    await waitForJobs(client, children, outcome.session);
+  } catch {
+    // Nothing to wait on.
+  }
+}
+
+function subtitleContentQueryKey(
+  mediaType: string | undefined,
+  mediaId: number | undefined,
+  language: string | undefined,
+  arrInstanceId?: number,
+  source?: SubtitleSource,
+  codec?: string,
+) {
+  // The source and the row's codec go last, so invalidating the key without
+  // them still reaches both the file and every embedded track of a language.
+  return [
+    QueryKeys.Subtitles,
+    "content",
+    mediaType,
+    mediaId,
+    language,
+    arrInstanceId,
+    source ?? null,
+    codec ?? null,
+  ] as const;
 }
 
 export function useSubtitleContent(
@@ -404,37 +695,50 @@ export function useSubtitleContent(
   mediaId: number | undefined,
   language: string | undefined,
   arrInstanceId?: number,
+  source?: SubtitleSource,
+  codec?: string,
+  validateSource?: () => Promise<void>,
 ) {
   return useQuery({
-    queryKey: [
-      QueryKeys.Subtitles,
-      "content",
+    queryKey: subtitleContentQueryKey(
       mediaType,
       mediaId,
       language,
       arrInstanceId,
-    ],
-    queryFn: () => {
+      source,
+      codec,
+    ),
+    queryFn: async () => {
       if (!mediaType || mediaId === undefined || !language) {
         throw new Error("Missing parameters");
       }
+      if (mediaType === "source") await validateSource?.();
       return api.subtitles.getContent(
         mediaType,
         mediaId,
         language,
         arrInstanceId,
+        source,
+        codec,
       );
     },
     enabled: !!mediaType && mediaId !== undefined && !!language,
-    staleTime: 5 * 60 * 1000,
+    staleTime: mediaType === "source" && validateSource ? 0 : 5 * 60 * 1000,
+    ...(mediaType === "source" && { placeholderData: () => undefined }),
     retry: (failureCount, error) => {
-      // Don't retry 404s (subtitle doesn't exist yet)
-
       if (
-        "response" in error &&
-        (error as unknown as { response?: { status?: number } }).response
-          ?.status === 404
+        mediaType === "source" &&
+        validateSource &&
+        !(error instanceof AxiosError)
       ) {
+        return false;
+      }
+      // A 4xx is an answer, not a hiccup: 404 is a subtitle that does not
+      // exist yet, and 415 or 422 is an embedded track that is not text.
+      // Asking again would only run ffmpeg again.
+      const status = (error as unknown as { response?: { status?: number } })
+        .response?.status;
+      if (status !== undefined && status >= 400 && status < 500) {
         return false;
       }
       return failureCount < 3;
@@ -443,6 +747,7 @@ export function useSubtitleContent(
 }
 
 export function useSubtitleSave() {
+  const client = useQueryClient();
   return useMutation({
     mutationKey: [QueryKeys.Subtitles, "save"],
     mutationFn: (params: {
@@ -463,11 +768,62 @@ export function useSubtitleSave() {
         params.etag,
         params.arrInstanceId,
       ),
-    onSuccess: () => {
-      // Do NOT invalidate the content query here. The editor already has
-      // the content (it just saved it) and the PUT response provides the
-      // new ETag. Invalidating would trigger a refetch that races with
-      // the ETag update and causes 412 on the next save.
+    onSuccess: async (result, params) => {
+      if (params.mediaType !== "source") return;
+      const queryKey = subtitleContentQueryKey(
+        params.mediaType,
+        params.mediaId,
+        params.language,
+        params.arrInstanceId,
+      );
+      const queryState = client.getQueryState(queryKey);
+      const wasFetching = queryState?.fetchStatus === "fetching";
+      const originalEtag = params.etag?.replace(/^"|"$/g, "");
+      const savedEtag = result.etag?.replace(/^"|"$/g, "");
+      // A background read may still contain the version before this save.
+      // Cancel it before pairing the saved text with its new version, and
+      // finish before the editor clears dirty and checks the cached version.
+      await client.cancelQueries({ queryKey, exact: true });
+      // A read may already have established that this file was deleted after
+      // the PUT wrote it. Preserve that HTTP error until an authoritative read
+      // succeeds, rather than replacing it with the delayed save response.
+      if (
+        queryState?.status === "error" ||
+        client.getQueryState(queryKey)?.status === "error"
+      ) {
+        void client.invalidateQueries({ queryKey, exact: true });
+        return;
+      }
+      const savedSize =
+        params.encoding.toLowerCase().replace(/[-_]/g, "") === "utf8"
+          ? new TextEncoder().encode(params.content).byteLength
+          : undefined;
+      const previous =
+        client.getQueryData<
+          Awaited<ReturnType<typeof api.subtitles.getContent>>
+        >(queryKey);
+      const cachedEtag = previous?.etag?.replace(/^"|"$/g, "");
+      // A different revision was read after the PUT wrote its file but
+      // before its response arrived. Keep that external replacement.
+      const externalRevision =
+        cachedEtag && cachedEtag !== originalEtag && cachedEtag !== savedEtag;
+      if (previous && !externalRevision) {
+        client.setQueryData(queryKey, {
+          ...previous,
+          data: {
+            ...previous.data,
+            content: params.content,
+            encoding: params.encoding,
+            ...(savedSize !== undefined && { size: savedSize }),
+          },
+          etag: result.etag,
+        });
+      }
+      // Recheck canceled reads for external changes, and fetch the byte size
+      // for encodings the browser cannot encode.
+      if (wasFetching || savedSize === undefined) {
+        void client.invalidateQueries({ queryKey, exact: true });
+      }
     },
   });
 }
@@ -536,6 +892,8 @@ export function useSubtitleCreate() {
       forced: boolean;
       hi: boolean;
       arrInstanceId?: number;
+      // Set only after the user confirmed the overwrite dialog.
+      overwrite?: boolean;
     }) =>
       api.subtitles.createSubtitle(
         params.mediaType,
@@ -546,6 +904,7 @@ export function useSubtitleCreate() {
         params.forced,
         params.hi,
         params.arrInstanceId,
+        params.overwrite,
       ),
     onSuccess: (_, params) => {
       if (params.mediaType === "episode") {
@@ -625,6 +984,12 @@ export function useSubtitleFileDownload() {
     // Viewer/editor language key ("en", "en:hi", "en:forced", ...).
     language: string;
     arrInstanceId?: number;
+    // "embedded" streams the track inside the video under the name Save
+    // would give it; nothing is written next to the video.
+    source?: SubtitleSource;
+    // The codec the embedded row showed, to pick between two text tracks of
+    // one language key.
+    codec?: string;
   }
   return useMutation({
     mutationKey: [QueryKeys.Subtitles, "download-file"],
@@ -634,6 +999,8 @@ export function useSubtitleFileDownload() {
         param.mediaId,
         param.language,
         param.arrInstanceId,
+        param.source,
+        param.codec,
       );
       assertDownloadPayload(response.data);
       saveBlobAs(
@@ -734,4 +1101,95 @@ export function useSubtitleArchiveDownload() {
       );
     },
   });
+}
+
+// The socket handlers refresh this listing per media type, under
+// [...hiddenTracksKey, mediaType], along with the rows the tracks left.
+const hiddenTracksKey = [QueryKeys.Subtitles, QueryKeys.EmbeddedHidden];
+
+// Declared once rather than inline: TanStack Query then regroups the listing
+// only when it changes, not on every render of every row that reads it.
+function tracksByMediaId(tracks: EmbeddedHiddenTrack[]) {
+  const byId = new Map<number, EmbeddedHiddenTrack[]>();
+  tracks.forEach((track) => {
+    const group = byId.get(track.media_id);
+    if (group) {
+      group.push(track);
+    } else {
+      byId.set(track.media_id, [track]);
+    }
+  });
+  return byId;
+}
+
+/**
+ * The embedded tracks hidden on these media rows, keyed by local id. One
+ * query for a whole series or league page rather than one per row; the client
+ * splits it into requests of HIDDEN_TRACKS_BATCH ids.
+ */
+export function useEmbeddedHiddenTracks(
+  mediaType: HiddenTrackMediaType,
+  mediaIds: number[],
+) {
+  const ids = useMemo(() => [...mediaIds].sort((a, b) => a - b), [mediaIds]);
+  return useQuery({
+    queryKey: [...hiddenTracksKey, mediaType, ...ids],
+    queryFn: () => api.subtitles.hiddenTracks(mediaType, ids),
+    enabled: ids.length > 0,
+    select: tracksByMediaId,
+  });
+}
+
+/** Hide and unhide. Both refresh the listing the row came from. */
+export function useEmbeddedTrackVisibility() {
+  const client = useQueryClient();
+
+  const refresh = (form: EmbeddedTrackForm) => {
+    void client.invalidateQueries({ queryKey: hiddenTracksKey });
+    // The same roots the tools menu refreshes: movie queries are keyed by
+    // local id under Movies, episodes under Series and Episodes, sports
+    // under Sports.
+    if (form.media_type === "source") {
+      void refreshSourceSubtitleOwner(client, form.media_id);
+    } else if (form.media_type === "movie") {
+      void client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
+    } else if (form.media_type === "episode") {
+      void client.invalidateQueries({ queryKey: [QueryKeys.Series] });
+      void client.invalidateQueries({ queryKey: [QueryKeys.Episodes] });
+    } else {
+      void client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+    }
+  };
+
+  // The client shows no toast for a 409, it leaves that to the caller. Here
+  // it is the refusal the user needs to see: the video file cannot be read,
+  // or the re-index could not apply the hide, which was then taken back.
+  const refused = (title: string) => (error: Error) => {
+    if (error instanceof AxiosError && error.response?.status === 409) {
+      showNotification(notification.error(title, error.message));
+    }
+  };
+
+  // Refreshed after an error too: a hide whose re-index failed part way can
+  // still have changed the row, and the page must show what is really there.
+  const hide = useMutation({
+    mutationKey: [...hiddenTracksKey, "hide"],
+    mutationFn: (form: EmbeddedTrackForm) => api.subtitles.hideTrack(form),
+    onSuccess: (result) => {
+      showNotification(
+        notification.info("Track hidden", hiddenTrackOutcome(result)),
+      );
+    },
+    onError: refused("Track not hidden"),
+    onSettled: (_result, _error, form) => refresh(form),
+  });
+
+  const unhide = useMutation({
+    mutationKey: [...hiddenTracksKey, "unhide"],
+    mutationFn: (form: EmbeddedTrackForm) => api.subtitles.unhideTrack(form),
+    onError: refused("Track not unhidden"),
+    onSettled: (_result, _error, form) => refresh(form),
+  });
+
+  return { hide, unhide };
 }

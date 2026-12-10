@@ -13,9 +13,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JOB_WATCH_POLL_MS } from "@/apis/hooks/jobWatch";
 import queryClient from "@/apis/queries";
 import { QueryKeys } from "@/apis/queries/keys";
+import api from "@/apis/raw";
 import { useDiscover } from "@/contexts/Discover";
 import { AllProviders } from "@/providers";
 import { act, rawRender, screen, waitFor, within } from "@/tests";
+import { discoverSearchJob } from "@/tests/discoverSearchJob";
 import server from "@/tests/mocks/node";
 import type { DiscoverSearchSnapshot } from "@/types/discover";
 import { setAuthenticated } from "@/utilities/event";
@@ -215,7 +217,7 @@ beforeEach(() => {
         { name: "Hungarian", code2: "hu", code3: "hun", enabled: false },
       ]),
     ),
-    http.post("/api/discover/search", async ({ request }) => {
+    discoverSearchJob(async ({ request }) => {
       searches.push(await request.json());
       return HttpResponse.json(snapshot());
     }),
@@ -301,7 +303,7 @@ describe("Discover attachments", () => {
     ).toHaveTextContent("Breaking Bad S02 E01");
     expect(row().getByRole("button", { name: "Download SRT" })).toBeDisabled();
     server.use(
-      http.post("/api/discover/search", async ({ request }) => {
+      discoverSearchJob(async ({ request }) => {
         searches.push(await request.json());
         return HttpResponse.json(snapshot("search-2"));
       }),
@@ -332,7 +334,7 @@ describe("Discover attachments", () => {
     const { user } = renderDiscover();
     await search(user);
     server.use(
-      http.post("/api/discover/search", () =>
+      discoverSearchJob(() =>
         HttpResponse.json({
           ...snapshot("search-2"),
           status: "partial",
@@ -373,7 +375,7 @@ describe("Discover attachments", () => {
       http.post("/api/discover/download", () =>
         HttpResponse.json({}, { status: 410 }),
       ),
-      http.post("/api/discover/search", () => HttpResponse.error()),
+      discoverSearchJob(() => HttpResponse.error()),
     );
     await user.click(row().getByRole("button", { name: "Download SRT" }));
     await screen.findByText(/This result has expired/);
@@ -441,7 +443,7 @@ describe("Discover attachments", () => {
       else if (change === "logout") setAuthenticated(false);
       else {
         server.use(
-          http.post("/api/discover/search", () =>
+          discoverSearchJob(() =>
             HttpResponse.json({ ...snapshot("new"), results: [] }),
           ),
         );
@@ -697,7 +699,10 @@ describe("Discover download as a standard job", () => {
     expect(
       row("full").getByRole("button", { name: "Download SRT" }),
     ).toBeDisabled();
-    // Cancel removes a queued job; the drawer's refetch no longer lists it.
+    // Cancel removes a queued job from the queue and the cache. The row asks
+    // the queue before it calls the job cancelled, and the queue no longer
+    // knows it.
+    jobs.delete(jobId());
     act(() => queryClient.setQueryData([QueryKeys.System, QueryKeys.Jobs], []));
     expect(await screen.findByText(/Download failed for/)).toHaveTextContent(
       "The download was cancelled.",
@@ -705,6 +710,68 @@ describe("Discover download as a standard job", () => {
     expect(
       row("full").getByRole("button", { name: "Download SRT" }),
     ).toBeEnabled();
+  });
+
+  it("does not take another backend run's job with the same id for the download", async () => {
+    server.use(...handlers({ outcome: () => ({ status: "running" }) }));
+    const { user } = renderDiscover();
+    await search(user);
+    await user.click(row().getByRole("button", { name: "Download SRT" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    // The backend restarted: its ids began again, and a finished job of the
+    // old run now shares the id this download was queued under.
+    act(() =>
+      queryClient.setQueryData(
+        [QueryKeys.System, QueryKeys.Jobs],
+        [
+          {
+            ...jobs.get(jobId())!,
+            session: "run-before-restart",
+            status: "completed",
+            action: {
+              kind: "discover.save",
+              label: "Save",
+              ticket: jobId(),
+              filename: "old.srt",
+            },
+          },
+        ],
+      ),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(tickets).toEqual([]);
+    expect(
+      row("full").getByRole("button", { name: "Download SRT" }),
+    ).toBeDisabled();
+  });
+
+  it("does not call a job cancelled when it only left the cache", async () => {
+    server.use(...handlers({ outcome: () => ({ status: "running" }) }));
+    const { user } = renderDiscover();
+    await search(user);
+    await user.click(row().getByRole("button", { name: "Download SRT" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    emitJob(jobId());
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData([QueryKeys.System, QueryKeys.Jobs]),
+      ).toHaveLength(1),
+    );
+    // The cache lost the row (it was trimmed or reset) while the queue still
+    // has the job, which then finishes and saves the file.
+    const asked = vi.spyOn(api.system, "jobs");
+    act(() => queryClient.setQueryData([QueryKeys.System, QueryKeys.Jobs], []));
+    await waitFor(() => expect(asked).toHaveBeenCalledWith(jobId()));
+    await act(async () => {
+      await Promise.all(asked.mock.results.map((result) => result.value));
+    });
+    expect(screen.queryByText(/Download failed for/)).toBeNull();
+    expect(
+      row("full").getByRole("button", { name: "Download SRT" }),
+    ).toBeDisabled();
   });
 
   describe("when the terminal socket event never arrives", () => {
@@ -802,7 +869,7 @@ it("releases pending download state when transport refresh retires its expired r
   first.results[1].expires_at = new Date(expiry).toISOString();
   let finish: (() => void) | undefined;
   server.use(
-    http.post("/api/discover/search", () => HttpResponse.json(first)),
+    discoverSearchJob(() => HttpResponse.json(first)),
     ...handlers({
       hold: () =>
         new Promise<void>((resolve) => {
@@ -816,7 +883,7 @@ it("releases pending download state when transport refresh retires its expired r
   await waitFor(() => expect(finish).toBeDefined());
   const now = vi.spyOn(Date, "now").mockReturnValue(expiry + 1);
   try {
-    server.use(http.post("/api/discover/search", () => HttpResponse.error()));
+    server.use(discoverSearchJob(() => HttpResponse.error()));
     await user.click(screen.getByRole("button", { name: /^Search again$/ }));
     await screen.findByText(/Refresh failed/);
     finish?.();
@@ -889,7 +956,7 @@ function copySnapshot(searchId = "search-1"): DiscoverSearchSnapshot {
 describe("Discover results against a chosen library copy", () => {
   it("names the copy as search context rather than proof of compatibility", async () => {
     server.use(
-      http.post("/api/discover/search", async ({ request }) => {
+      discoverSearchJob(async ({ request }) => {
         searches.push(await request.json());
         return HttpResponse.json(copySnapshot());
       }),
@@ -908,7 +975,7 @@ describe("Discover results against a chosen library copy", () => {
 
   it("separates known matches, conflicts and unknown compatibility per result", async () => {
     server.use(
-      http.post("/api/discover/search", async ({ request }) => {
+      discoverSearchJob(async ({ request }) => {
         searches.push(await request.json());
         return HttpResponse.json(copySnapshot());
       }),
@@ -930,7 +997,7 @@ describe("Discover results against a chosen library copy", () => {
 
   it("refuses a copy supplied in the same update that changes the target", async () => {
     server.use(
-      http.post("/api/discover/search", async ({ request }) => {
+      discoverSearchJob(async ({ request }) => {
         searches.push(await request.json());
         return HttpResponse.json(copySnapshot());
       }),
@@ -942,18 +1009,20 @@ describe("Discover results against a chosen library copy", () => {
       screen.getByRole("button", { name: "Choose episode and copy at once" }),
     );
     await user.click(screen.getByRole("button", { name: "Find subtitles" }));
+    await screen.findByRole("heading", { name: "Breaking.Bad.S02E01.forced" });
     await waitFor(() => expect(searches).toHaveLength(1));
     expect(searches[0]).not.toHaveProperty("copy_id");
     // Naming it afterwards, with the target already in place, is accepted.
     await user.click(screen.getByRole("button", { name: "Choose copy" }));
     await user.click(screen.getByRole("button", { name: "Find subtitles" }));
+    await screen.findByRole("heading", { name: "Breaking.Bad.S02E01.forced" });
     await waitFor(() => expect(searches).toHaveLength(2));
     expect(searches[1]).toMatchObject({ copy_id: chosenCopy.copy_id });
   });
 
   it("recovers an expired handle with the same chosen copy it was captured with", async () => {
     server.use(
-      http.post("/api/discover/search", async ({ request }) => {
+      discoverSearchJob(async ({ request }) => {
         searches.push(await request.json());
         return HttpResponse.json(copySnapshot());
       }),
@@ -970,7 +1039,7 @@ describe("Discover results against a chosen library copy", () => {
     await user.click(row().getByRole("button", { name: "Download SRT" }));
     await screen.findByText(/This result has expired/);
     server.use(
-      http.post("/api/discover/search", async ({ request }) => {
+      discoverSearchJob(async ({ request }) => {
         searches.push(await request.json());
         return HttpResponse.json(copySnapshot("search-2"));
       }),
@@ -979,6 +1048,9 @@ describe("Discover results against a chosen library copy", () => {
       screen.getByRole("button", { name: "Search again for expired result" }),
     );
     await waitFor(() => expect(searches).toHaveLength(2));
+    await waitFor(() =>
+      expect(row().getByRole("button", { name: "Download SRT" })).toBeEnabled(),
+    );
     expect(searches[1]).toMatchObject({ copy_id: chosenCopy.copy_id });
     // Only the opaque copy identity is an input. The resolved copy and its
     // physical revision are server-owned and must never be sent back.

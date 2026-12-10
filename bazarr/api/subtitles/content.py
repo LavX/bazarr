@@ -5,16 +5,14 @@ import hashlib
 import logging
 import os
 import re
-import tempfile
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 from media_servers.events import publication_callback
 
-from flask import make_response, jsonify, request
+from flask import current_app, make_response, jsonify, request
 from flask_restx import Resource, Namespace
 from werkzeug.utils import secure_filename
 
-from app.config import settings
 from app.database import (TableArrInstances, TableEpisodes, TableHistory, TableHistoryMovie,
                           TableHistorySports, TableMovies, TableShows, TableSportsEvents,
                           TableSportsLeagues, database, select)
@@ -26,7 +24,12 @@ from sonarr.history import history_log
 from subtitles.indexer.movies import store_subtitles_movie
 from subtitles.indexer.series import store_subtitles
 from subtitles.processing import ProcessSubtitlesResult
-from subtitles.tools.subsync_engines import subtitle_mutation, subtitle_write_locks
+from subtitles.encoding import decode_subtitle_bytes
+from subtitles.new_subtitle import (SubtitleFileExists, write_new_subtitle,
+                                    apply_subtitle_chmod as _apply_subtitle_chmod,
+                                    write_bytes_atomically as _write_bytes_atomically)
+from subtitles.tools.subsync_engines import (SubtitleDestinationChanged, SubtitleSourceChanged,
+                                             regular_subtitle_version, subtitle_mutation, subtitle_write_locks)
 from utilities.helper import get_target_folder
 from utilities.path_mappings import path_mappings
 
@@ -87,6 +90,23 @@ def _language_modifier(code):
 
 def _request_arr_instance_id():
     return request.args.get('arr_instance_id', type=int)
+
+
+# ``?source=embedded`` asks the content and download routes for the track
+# inside the video instead of the file on disk (embedded_source.py).
+EMBEDDED_SOURCE = 'embedded'
+
+
+def _request_source():
+    """The ``source`` argument as sent, or None when there is none."""
+    source = request.args.get('source')
+    return source if isinstance(source, str) and source else None
+
+
+def _request_codec():
+    """The codec the row showed, as the embedded track actions already send it."""
+    codec = request.args.get('codec')
+    return codec.strip().lower() if isinstance(codec, str) and codec.strip() else None
 
 
 def _language_non_sync_modifiers(code):
@@ -150,6 +170,27 @@ def _subtitle_filename(video_name, suffix, ext):
     return f'{video_name}.{secure_filename(f"{suffix}{ext}")}'
 
 
+def new_subtitle_filename(video_path, language, hi, forced, ext):
+    """The name a new subtitle file gets, the one a download would give it.
+
+    output_paths() names it as downloads and Extract to file do: the HI
+    Extension setting (hi, cc or sdh), forced before HI, and the IETF name of
+    a custom language (pb is pt-BR). A code the language table does not know,
+    which only a hand-written request sends, keeps <video>.<code>[.forced|.hi].
+    """
+    from languages import get_languages
+
+    # The table start-up loads; a process that never loaded it knows no code.
+    table = getattr(get_languages, 'languages_dict', None) or []
+    if any(item['code2'] == language for item in table):
+        from subtitles.tools.embedded_extract import output_paths
+
+        return os.path.basename(output_paths(video_path, language, hi, forced, (ext,))[0])
+    video_name = os.path.splitext(os.path.basename(video_path))[0]
+    suffix = language + ('.forced' if forced else '.hi' if hi else '')
+    return _subtitle_filename(video_name, suffix, ext)
+
+
 def resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=None):
     """Resolve a subtitle file path from a media ID and language code.
 
@@ -163,6 +204,15 @@ def resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=N
     """
     if not _is_valid_language_code(language_code):
         return 'Invalid language code', 400
+
+    if media_type == 'source':
+        from media_sources.subtitle_tools import SourceToolError
+
+        try:
+            source, subtitle = _resolve_source_subtitle(media_id, language_code, arr_instance_id)
+        except SourceToolError as error:
+            return str(error), error.status
+        return subtitle.path, _source_metadata(source)
 
     metadata = {}
     if media_type == 'episode':
@@ -516,6 +566,44 @@ def resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=N
     return resolved_subtitle_path, metadata
 
 
+def _resolve_source_subtitle(item_id, language, arr_instance_id=None):
+    from media_sources.subtitle_tools import SourceToolError, indexed_sidecar, tool_item
+
+    if not _is_valid_language_code(language):
+        raise SourceToolError('Invalid language code', 400)
+    source, item = tool_item(item_id, arr_instance_id)
+    return source, indexed_sidecar(source, item, language=language)
+
+
+def _source_metadata(source):
+    return {
+        'mediaTitle': source.group_title or source.title,
+        'mediaId': source.item_id,
+        'episodeId': source.item_id if source.group_id is not None else None,
+        'episodeTitle': source.title if source.group_id is not None else None,
+        'mediaPath': source.path,
+        'sourceKind': source.kind,
+        'arrInstanceId': None,
+    }
+
+
+def _source_etag(source, video_stamp, version):
+    identity = (source.item_id, source.created_at, source.source_id, source.source_created_at,
+                source.library_id, source.kind, source.path, video_stamp, version)
+    return hashlib.sha256(repr(identity).encode()).hexdigest()
+
+
+def _matches_source_etag(if_match, etag):
+    # The editor sends a bare tag. Other clients can send the quoted GET ETag.
+    if if_match in (etag, f'"{etag}"'):
+        return True
+    # Flask-Compress 1.25 appends the configured gzip coding to strong GET ETags.
+    if current_app.config.get('COMPRESS_ALGORITHM') == 'gzip':
+        gzip_etag = f'{etag}:gzip'
+        return if_match in (gzip_etag, f'"{gzip_etag}"')
+    return False
+
+
 def read_subtitle_file(path):
     """Read a subtitle file and detect its encoding.
 
@@ -530,33 +618,7 @@ def read_subtitle_file(path):
         raise ValueError(f'Subtitle file too large ({file_size} bytes, max {MAX_FILE_SIZE})')
 
     with open(path, 'rb') as f:
-        raw = f.read()
-
-    # BOM detection
-    if raw.startswith(b'\xef\xbb\xbf'):
-        return raw[3:].decode('utf-8'), 'utf-8-sig'
-    if raw.startswith(b'\xff\xfe'):
-        return raw[2:].decode('utf-16-le'), 'utf-16-le'
-    if raw.startswith(b'\xfe\xff'):
-        return raw[2:].decode('utf-16-be'), 'utf-16-be'
-
-    # Try UTF-8
-    try:
-        return raw.decode('utf-8'), 'utf-8'
-    except UnicodeDecodeError:
-        pass
-
-    # charset_normalizer
-    try:
-        import charset_normalizer
-        result = charset_normalizer.from_bytes(raw).best()
-        if result is not None:
-            return str(result), result.encoding
-    except Exception:
-        pass
-
-    # Fallback
-    return raw.decode('cp1252', errors='replace'), 'cp1252'
+        return decode_subtitle_bytes(f.read())
 
 
 def detect_subtitle_format(path):
@@ -570,33 +632,6 @@ def generate_etag(path):
     stat = os.stat(path)
     tag_input = f"{stat.st_mtime_ns}:{stat.st_size}"
     return hashlib.md5(tag_input.encode()).hexdigest()
-
-
-def _write_bytes_atomically(path, data):
-    subtitle_dir = os.path.dirname(path)
-    fd, tmp_path = tempfile.mkstemp(dir=subtitle_dir)
-    try:
-        try:
-            os.write(fd, data)
-        finally:
-            os.close(fd)
-
-        os.replace(tmp_path, path)
-    except Exception:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        raise
-
-
-def _apply_subtitle_chmod(path):
-    if settings.general.chmod_enabled:
-        try:
-            chmod_value = int(settings.general.chmod, 8)
-            os.chmod(path, chmod_value)
-        except Exception:
-            pass
 
 
 def _refresh_media_subtitles(media_type, media_id, metadata):
@@ -621,22 +656,46 @@ def _refresh_media_subtitles(media_type, media_id, metadata):
         event_stream(type='sports', action='update', payload=metadata.get('episodeId', media_id))
 
 
-def _history_path_for_local_subtitle(media_type, subtitle_path, arr_instance_id=None):
-    if media_type == 'sports':
-        return path_mappings.path_replace_reverse_instance(subtitle_path, arr_instance_id, 'sports')
-    if media_type == 'episode':
-        return path_mappings.path_replace_reverse(subtitle_path)
-    return path_mappings.path_replace_reverse_movie(subtitle_path)
+def _history_paths_for_local_subtitle(media_type, subtitle_path, arr_instance_id=None):
+    """The forms a local subtitle path can have in the history.
+
+    Rows are stored through the owning instance's path mapping. Older rows were
+    stored through the global one, so both forms are returned, the instance's
+    first, and the two are the same when the instance has no mapping of its own.
+    """
+    forms = [path_mappings.path_replace_reverse_instance(subtitle_path, arr_instance_id, media_type)]
+    if media_type != 'sports':
+        global_form = (path_mappings.path_replace_reverse if media_type == 'episode'
+                       else path_mappings.path_replace_reverse_movie)(subtitle_path)
+        if global_form not in forms:
+            forms.append(global_form)
+    return forms
 
 
 def _latest_sync_history_for_path(media_type, media_id, subtitle_path, arr_instance_id=None):
-    history_path = _history_path_for_local_subtitle(media_type, subtitle_path, arr_instance_id)
+    if media_type == 'source':
+        from media_sources.db import handle
+        from media_sources.repository import History
+        from media_sources.subtitle_tools import SOURCE_SUBTITLE_EDITED_ACTION
+
+        history = History.c
+        edit = History.alias('source_subtitle_edit').c
+        edited_after_sync = select(edit.id).where(
+            edit.item_id == history.item_id, edit.subtitles_path == history.subtitles_path,
+            edit.action == SOURCE_SUBTITLE_EDITED_ACTION,
+            (edit.timestamp > history.timestamp)
+            | ((edit.timestamp == history.timestamp) & (edit.id > history.id)),
+        ).exists()
+        return handle().execute(select(history.timestamp, edited_after_sync.label('edited_after_sync')).where(
+            history.item_id == media_id, history.action == 5, history.subtitles_path == subtitle_path,
+        ).order_by(history.timestamp.desc(), history.id.desc()).limit(1)).first()
+    history_paths = _history_paths_for_local_subtitle(media_type, subtitle_path, arr_instance_id)
     if media_type == 'sports':
         query = (
             select(TableHistorySports.timestamp)
             .where(TableHistorySports.event_id == media_id)
             .where(TableHistorySports.action == 5)
-            .where(TableHistorySports.subtitles_path == history_path)
+            .where(TableHistorySports.subtitles_path.in_(history_paths))
             .order_by(TableHistorySports.timestamp.desc())
             .limit(1)
         )
@@ -648,7 +707,7 @@ def _latest_sync_history_for_path(media_type, media_id, subtitle_path, arr_insta
             select(TableHistory.timestamp)
             .where(TableHistory.sonarrEpisodeId == media_id)
             .where(TableHistory.action == 5)
-            .where(TableHistory.subtitles_path == history_path)
+            .where(TableHistory.subtitles_path.in_(history_paths))
             .order_by(TableHistory.timestamp.desc())
             .limit(1)
         )
@@ -660,7 +719,7 @@ def _latest_sync_history_for_path(media_type, media_id, subtitle_path, arr_insta
             select(TableHistoryMovie.timestamp)
             .where(TableHistoryMovie.radarrId == media_id)
             .where(TableHistoryMovie.action == 5)
-            .where(TableHistoryMovie.subtitles_path == history_path)
+            .where(TableHistoryMovie.subtitles_path.in_(history_paths))
             .order_by(TableHistoryMovie.timestamp.desc())
             .limit(1)
         )
@@ -723,6 +782,8 @@ def get_subtitle_sync_status(media_type, media_id, language_code, arr_instance_i
     edited_after_sync = bool(
         last_sync_timestamp and last_modified > last_sync_timestamp + SYNC_STATUS_MTIME_SKEW
     )
+    if media_type == 'source' and latest_sync:
+        edited_after_sync = edited_after_sync or latest_sync.edited_after_sync
     active_job = _active_sync_job_for_path(subtitle_path)
 
     return {
@@ -898,7 +959,19 @@ def _get_media_metadata(media_type, media_id, arr_instance_id=None):
 
 
 def _get_subtitle_content(media_type, media_id, language_code, arr_instance_id=None):
-    """Shared handler for episode and movie subtitle content."""
+    """Shared handler for subtitle content."""
+    if media_type == 'source':
+        if _request_source() is not None:
+            return 'Source items support external subtitle content only', 400
+        return _get_source_subtitle_content(media_id, language_code, arr_instance_id)
+    source = _request_source()
+    if source is not None:
+        if source != EMBEDDED_SOURCE:
+            return 'Unknown subtitle source', 400
+        # Imported here: embedded_source builds on this module's helpers.
+        from .embedded_source import get_embedded_content
+        return get_embedded_content(media_type, media_id, language_code, arr_instance_id,
+                                    codec=_request_codec())
     result = resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=arr_instance_id)
 
     # Error tuple: subtitle not found for this language
@@ -956,8 +1029,49 @@ def _get_subtitle_content(media_type, media_id, language_code, arr_instance_id=N
     return response
 
 
+def _get_source_subtitle_content(item_id, language, arr_instance_id):
+    from media_sources.subtitle_tools import SourceSubtitleTool, SourceToolError
+
+    try:
+        source, subtitle = _resolve_source_subtitle(item_id, language, arr_instance_id)
+        operation = SourceSubtitleTool.capture(source, subtitle)
+        raw = subtitle.read(max_bytes=MAX_FILE_SIZE + 1)
+    except SourceToolError as error:
+        return str(error), error.status
+    except (OSError, SubtitleSourceChanged):
+        return 'The source subtitle changed while it was being opened', 409
+    if len(raw) > MAX_FILE_SIZE:
+        return f'Subtitle file too large (max {MAX_FILE_SIZE} bytes)', 413
+    etag = _source_etag(source, operation.video_stamp, subtitle.version)
+    if request.headers.get('If-None-Match', '').strip('"') == etag:
+        return '', 304
+    try:
+        content, encoding = decode_subtitle_bytes(raw)
+    except UnicodeDecodeError:
+        return 'Invalid subtitle encoding', 422
+    response = make_response(jsonify({
+        **_source_metadata(source), 'content': content, 'encoding': encoding,
+        'format': detect_subtitle_format(subtitle.path), 'language': language,
+        'size': len(raw), 'lastModified': subtitle.version[3] / 1_000_000_000,
+    }))
+    response.headers['ETag'] = f'"{etag}"'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
 def _save_subtitle_content(media_type, media_id, language_code, arr_instance_id=None):
-    """Pin Sports identity before resolving any subtitle paths for the edit."""
+    """Pin source and Sports identity before editing a subtitle."""
+    if media_type == 'source':
+        from media_sources.subtitle_tools import SourceSubtitleTool, SourceToolError
+
+        if _request_source() is not None:
+            return 'Source items support external subtitle content only', 400
+        try:
+            source, subtitle = _resolve_source_subtitle(media_id, language_code, arr_instance_id)
+            operation = SourceSubtitleTool.capture(source, subtitle)
+        except SourceToolError as error:
+            return str(error), error.status
+        return _save_subtitle_content_guarded(media_type, media_id, language_code, source_tool=operation)
     if media_type != 'sports':
         return _save_subtitle_content_guarded(media_type, media_id, language_code, arr_instance_id)
 
@@ -986,13 +1100,15 @@ def _save_subtitle_content(media_type, media_id, language_code, arr_instance_id=
 
 
 def _save_subtitle_content_guarded(media_type, media_id, language_code, arr_instance_id=None,
-                                   sports_operation=None):
-    """Shared editor write, with the optional owned Sports publication boundary."""
-    result = resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=arr_instance_id)
-    if isinstance(result[1], int):
-        return result[0], result[1]
-
-    subtitle_path, metadata = result
+                                   sports_operation=None, source_tool=None):
+    """Shared editor write with an owned publication boundary where available."""
+    if source_tool is not None:
+        subtitle_path, metadata = source_tool.sidecar.path, _source_metadata(source_tool.source)
+    else:
+        result = resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=arr_instance_id)
+        if isinstance(result[1], int):
+            return result[0], result[1]
+        subtitle_path, metadata = result
 
     data = request.get_json()
     if not data or 'content' not in data:
@@ -1011,6 +1127,9 @@ def _save_subtitle_content_guarded(media_type, media_id, language_code, arr_inst
 
     if len(encoded) > MAX_FILE_SIZE:
         return f'Content too large ({len(encoded)} bytes, max {MAX_FILE_SIZE})', 413
+
+    if source_tool is not None:
+        return _save_source_subtitle(source_tool, encoded)
 
     video_path = (sports_operation[3] if sports_operation is not None else
                   path_mappings.path_replace_instance(
@@ -1049,6 +1168,36 @@ def _save_subtitle_content_guarded(media_type, media_id, language_code, arr_inst
     except Exception:
         logging.exception('BAZARR could not reindex %s %s after writing its subtitle',
                           media_type, media_id)
+    response = make_response('', 204)
+    response.headers['ETag'] = f'"{new_etag}"'
+    return response
+
+
+def _save_source_subtitle(operation, encoded):
+    from media_sources.indexer import index_and_notify_item
+    from media_sources.subtitle_tools import log_source_edit
+
+    source, subtitle = operation.source, operation.sidecar
+    if_match = request.headers.get('If-Match')
+    try:
+        with subtitle_write_locks(source.path, subtitle.path):
+            if if_match is not None and (
+                not _matches_source_etag(if_match, _source_etag(source, operation.video_stamp, subtitle.version))
+                or regular_subtitle_version(subtitle.path) != subtitle.version
+            ):
+                return 'Subtitle file has been modified since last read', 412
+            new_etag = _source_etag(source, operation.video_stamp, operation.write(encoded, 'edit'))
+    except (FileNotFoundError, SubtitleSourceChanged, SubtitleDestinationChanged):
+        return 'The source subtitle changed. Open it again before saving.', 409
+    except PermissionError:
+        return 'Permission denied when writing subtitle file', 409
+    except OSError as error:
+        if error.errno == 28:  # ENOSPC
+            return 'No space left on device', 507
+        raise
+
+    log_source_edit(source, subtitle.path, subtitle.language, 'Subtitle edited.')
+    index_and_notify_item(source)
     response = make_response('', 204)
     response.headers['ETag'] = f'"{new_etag}"'
     return response
@@ -1106,6 +1255,9 @@ def _promote_sync_subtitle_guarded(media_type, media_id, target_language, source
         return 'Source and target languages do not match', 400
     if _language_non_sync_modifiers(target_language) != _language_non_sync_modifiers(source_language):
         return 'Source and target language variants do not match', 400
+
+    if media_type == 'source':
+        return _promote_source_sync(media_id, target_language, source_language, arr_instance_id)
 
     source_result = resolve_subtitle_path(
         media_type,
@@ -1183,6 +1335,38 @@ def _promote_sync_subtitle_guarded(media_type, media_id, target_language, source
         'targetLanguage': target_language,
         'targetPath': target_path,
     }, 200
+
+
+def _promote_source_sync(item_id, target_language, source_language, arr_instance_id):
+    from media_sources.indexer import index_and_notify_item
+    from media_sources.subtitle_tools import SourceSubtitleTool, SourceToolError, indexed_sidecar, log_source_edit, tool_item
+
+    try:
+        source, item = tool_item(item_id, arr_instance_id)
+        candidate = indexed_sidecar(source, item, language=source_language)
+        subtitle = indexed_sidecar(source, item, language=target_language)
+        if candidate.path == subtitle.path:
+            return 'Source and target subtitles are the same file', 400
+        operation = SourceSubtitleTool.capture(source, subtitle, candidate)
+        aligned = candidate.read(max_bytes=MAX_FILE_SIZE + 1)
+        if len(aligned) > MAX_FILE_SIZE:
+            return f'Subtitle file too large (max {MAX_FILE_SIZE} bytes)', 413
+        operation.write(aligned, 'sync')
+    except SourceToolError as error:
+        return str(error), error.status
+    except (FileNotFoundError, SubtitleSourceChanged, SubtitleDestinationChanged):
+        return 'The source subtitle changed while promoting the sync output.', 409
+    except PermissionError:
+        return 'Permission denied when writing subtitle file', 409
+    except OSError as error:
+        if error.errno == 28:
+            return 'No space left on device', 507
+        raise
+    engine = _sync_engine_from_language(source_language) or 'sync engine'
+    log_source_edit(source, subtitle.path, target_language,
+                    f'Synchronized subtitle from {engine} was promoted.', action=5)
+    index_and_notify_item(source)
+    return {'sourceLanguage': source_language, 'targetLanguage': target_language, 'targetPath': subtitle.path}, 200
 
 
 def _promote_sync_subtitle_content(media_type, media_id, language_code, arr_instance_id=None):
@@ -1310,10 +1494,16 @@ def _create_subtitle_guarded(media_type, media_id, arr_instance_id=None, sports_
     forced = bool(data.get('forced', False))
     hi = bool(data.get('hi', False))
 
+    # Only a JSON true replaces a file: the editor sends it after the user
+    # confirmed the overwrite dialog, and a string "false" must not count.
+    overwrite = data.get('overwrite') is True
+
     if forced and hi:
         return 'A subtitle cannot be both forced and HI', 400
 
-    # Look up the media to get the video file path
+    # Look up the media to get the video file path. An upstream id can exist in
+    # more than one instance, so an unscoped create must not guess: with
+    # overwrite that guess would replace another instance's subtitle.
     if media_type == 'episode':
         query = (
             select(TableEpisodes.id, TableEpisodes.path, TableEpisodes.arr_instance_id)
@@ -1321,7 +1511,12 @@ def _create_subtitle_guarded(media_type, media_id, arr_instance_id=None, sports_
         )
         if arr_instance_id is not None:
             query = query.where(TableEpisodes.arr_instance_id == arr_instance_id)
-        row = database.execute(query).first()
+            row = database.execute(query).first()
+        else:
+            rows = database.execute(query.limit(2)).all()
+            if len(rows) > 1:
+                return 'Media id is ambiguous across instances', 400
+            row = rows[0] if rows else None
     elif media_type == 'movie':
         query = (
             select(TableMovies.id, TableMovies.path, TableMovies.arr_instance_id)
@@ -1329,7 +1524,12 @@ def _create_subtitle_guarded(media_type, media_id, arr_instance_id=None, sports_
         )
         if arr_instance_id is not None:
             query = query.where(TableMovies.arr_instance_id == arr_instance_id)
-        row = database.execute(query).first()
+            row = database.execute(query).first()
+        else:
+            rows = database.execute(query.limit(2)).all()
+            if len(rows) > 1:
+                return 'Media id is ambiguous across instances', 400
+            row = rows[0] if rows else None
     elif media_type == 'sports':
         query = (
             select(TableSportsEvents.id, TableSportsEvents.path, TableSportsEvents.arr_instance_id)
@@ -1357,22 +1557,15 @@ def _create_subtitle_guarded(media_type, media_id, arr_instance_id=None, sports_
     video_path = (sports_operation[3] if sports_operation is not None else
                   path_mappings.path_replace_instance(row.path, arr_instance_id, media_type))
 
-    # Build the subtitle filename. `language` was already validated against
-    # r'^[a-zA-Z]{2,3}$' above, `ext` comes from the FORMAT_TO_EXT whitelist,
-    # `hi`/`forced` are booleans, so the source string cannot contain path
-    # separators. _subtitle_filename runs `secure_filename` over that
-    # request-derived suffix, which is the CodeQL-recognised sanitiser for
-    # py/path-injection; it deliberately does NOT run over `video_name`, which
-    # comes off the media row and must keep its spaces to stay matchable. The
-    # directory composition uses `safe_join`, and the normpath containment
+    # Build the subtitle filename, the one a download would get. `language`
+    # was already validated against r'^[a-zA-Z]{2,3}$' above, `ext` comes from
+    # the FORMAT_TO_EXT whitelist, `hi`/`forced` are booleans, so the name
+    # cannot contain path separators: a known language is spelled by the
+    # language table, and _subtitle_filename runs `secure_filename` over any
+    # other code. Neither touches `video_name`, which comes off the media row
+    # and must keep its spaces to stay matchable. The normpath containment
     # below anchors the result.
-    video_name = os.path.splitext(os.path.basename(video_path))[0]
-    suffix = language
-    if hi:
-        suffix += '.hi'
-    elif forced:
-        suffix += '.forced'
-    subtitle_filename = _subtitle_filename(video_name, suffix, ext)
+    subtitle_filename = new_subtitle_filename(video_path, language, hi, forced, ext)
 
     # Determine target directory
     target_folder = get_target_folder(video_path)
@@ -1393,18 +1586,18 @@ def _create_subtitle_guarded(media_type, media_id, arr_instance_id=None, sports_
     if len(encoded) > MAX_FILE_SIZE:
         return f'Content too large ({len(encoded)} bytes, max {MAX_FILE_SIZE})', 413
 
-    # Check and create under the same mutation lock as replacements.
+    # Check and create under the same mutation lock as replacements. A
+    # confirmed overwrite replaces exactly this file; `replaced` is filled by
+    # the write with whether the file was there under its own lock, so the
+    # success code follows the state the write saw, not a check taken before
+    # it: a file that appeared or vanished in the gap cannot mislabel it.
+    replaced = []
     try:
-        with subtitle_write_locks(video_path, subtitle_path):
-            if os.path.isfile(subtitle_path):
-                return 'Subtitle file already exists', 409
-            with subtitle_mutation(video_path, subtitle_path):
-                with (sports_operation[2](output_path=subtitle_path)
-                      if sports_operation is not None else nullcontext()):
-                    _write_bytes_atomically(subtitle_path, encoded)
-                    publication_callback(media_type, video_path, 'edit', arr_instance_id)(subtitle_path)
-                    _apply_subtitle_chmod(subtitle_path)
-
+        write_new_subtitle(video_path, [(subtitle_path, encoded)], media_type, arr_instance_id,
+                           publication_guard=sports_operation[2] if sports_operation is not None else None,
+                           replace=overwrite, replaced=replaced)
+    except SubtitleFileExists:
+        return 'Subtitle file already exists', 409
     except FileNotFoundError:
         if sports_operation is not None:
             return 'Sports file changed. Please try again.', 409
@@ -1444,7 +1637,8 @@ def _create_subtitle_guarded(media_type, media_id, arr_instance_id=None, sports_
     elif forced:
         language_with_modifiers += ':forced'
 
-    return {'path': subtitle_path, 'language': language_with_modifiers}, 201
+    return ({'path': subtitle_path, 'language': language_with_modifiers},
+            200 if replaced and replaced[0] else 201)
 
 
 @api_ns_subtitle_content.route('episodes/<int:sonarrEpisodeId>/subtitles')
@@ -1500,3 +1694,29 @@ class SportsEventSubtitleCreate(Resource):
     @authenticate
     def post(self, eventId):
         return _create_subtitle('sports', eventId, arr_instance_id=_request_arr_instance_id())
+
+
+@api_ns_subtitle_content.route('sources/items/<int:item_id>/subtitles/<language>/content')
+class SourceSubtitleContent(Resource):
+    @authenticate
+    def get(self, item_id, language):
+        return _get_subtitle_content('source', item_id, language, arr_instance_id=_request_arr_instance_id())
+
+    @authenticate
+    def put(self, item_id, language):
+        return _save_subtitle_content('source', item_id, language, arr_instance_id=_request_arr_instance_id())
+
+
+@api_ns_subtitle_content.route('sources/items/<int:item_id>/subtitles/<language>/sync-status')
+class SourceSubtitleSyncStatus(Resource):
+    @authenticate
+    def get(self, item_id, language):
+        response, status = get_subtitle_sync_status('source', item_id, language, _request_arr_instance_id())
+        return jsonify(response) if status == 200 else (response, status)
+
+
+@api_ns_subtitle_content.route('sources/items/<int:item_id>/subtitles/<language>/promote')
+class SourceSubtitlePromote(Resource):
+    @authenticate
+    def post(self, item_id, language):
+        return _promote_sync_subtitle_content('source', item_id, language, arr_instance_id=_request_arr_instance_id())

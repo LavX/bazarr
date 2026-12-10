@@ -402,12 +402,13 @@ KIND_JOBS = {"sonarr": ("sonarr.sync.series", "update_series_for_instance"),
 
 
 def _library_models():
-    from app.database import (TableBlacklist, TableBlacklistMovie, TableEpisodes, TableHistory,
-                              TableHistoryMovie, TableMovies, TableMoviesRootfolder,
-                              TableReleaseTypeMismatch, TableShows, TableShowsRootfolder)
+    from app.database import (TableBlacklist, TableBlacklistMovie, TableEmbeddedTrackHidden,
+                              TableEpisodes, TableHistory, TableHistoryMovie, TableMovies,
+                              TableMoviesRootfolder, TableReleaseTypeMismatch, TableShows,
+                              TableShowsRootfolder)
     return (TableShows, TableEpisodes, TableMovies, TableHistory, TableHistoryMovie,
             TableBlacklist, TableBlacklistMovie, TableShowsRootfolder, TableMoviesRootfolder,
-            TableReleaseTypeMismatch)
+            TableReleaseTypeMismatch, TableEmbeddedTrackHidden)
 
 
 def library_rows(engine):
@@ -430,9 +431,9 @@ def seed_library(engine, kind, name, n, *, default, enabled=True):
     recorded owner that is linked to this owner's media.
     """
     from app.database import (TableArrInstances, TableBlacklist, TableBlacklistMovie,
-                              TableEpisodes, TableHistory, TableHistoryMovie, TableMovies,
-                              TableMoviesRootfolder, TableReleaseTypeMismatch, TableShows,
-                              TableShowsRootfolder)
+                              TableEmbeddedTrackHidden, TableEpisodes, TableHistory,
+                              TableHistoryMovie, TableMovies, TableMoviesRootfolder,
+                              TableReleaseTypeMismatch, TableShows, TableShowsRootfolder)
 
     def insert(connection, model, **values):
         key = list(model.__table__.primary_key.columns)[0]
@@ -481,6 +482,10 @@ def seed_library(engine, kind, name, n, *, default, enabled=True):
             insert(c, TableMoviesRootfolder, arr_instance_id=owner, upstream_rootfolder_id=1, id=1,
                    path="/movies", accessible=1)
             media_type, media = "movie", [movie, movie]
+        # A hidden embedded track names its media row by a plain integer, with
+        # no foreign key, so removing the library has to take it along.
+        insert(c, TableEmbeddedTrackHidden, media_type="episode" if kind == "sonarr" else "movie",
+               media_id=media[0], arr_instance_id=owner, language="en")
         for language, media_id, flag_owner in (("en", media[0], owner), ("fr", media[1], 0),
                                                ("de", 900000 + n, owner)):
             insert(c, TableReleaseTypeMismatch, media_type=media_type, media_id=media_id,
@@ -1874,3 +1879,34 @@ def test_a_failed_removal_under_ownership_tracking_leaves_the_tracking_as_it_was
     retried = arr_api.client.delete(f"{ROOT}/{target}?remove_library=true", headers=HEADERS)
     assert retried.status_code == 204, retried.json
     _ownership_protected(arr_engine)
+
+
+@pytest.mark.parametrize("kind", ["sonarr", "radarr", "sportarr"])
+def test_the_instance_keys_are_registered_only_after_the_write_is_committed(
+        arr_api, arr_engine, monkeypatch, kind):
+    """A refresh that read the database from another connection before the commit
+    would not see the new key, and a concurrent one could drop it from the registered
+    set for good. The route registers after the commit, so a separate connection
+    sees the row at that moment."""
+    import secret_store.scrub as scrub
+
+    seen = []
+
+    def _refresh(session=None):
+        from secret_store import decrypt_secret
+
+        with arr_engine.connect() as connection:
+            rows = connection.execute(sa.text("SELECT api_key FROM arr_instances")).all()
+        seen.append(sorted(decrypt_secret(row[0]) for row in rows))
+        return 0
+
+    monkeypatch.setattr(scrub, "refresh_database_secret_values", _refresh)
+
+    created = arr_api.client.post(ROOT, json={"kind": kind, "name": "Only", "api_key": "abc"}, headers=HEADERS)
+    assert created.status_code == 201
+    assert seen == [["abc"]]
+
+    changed = arr_api.client.patch(f"{ROOT}/{created.json['id']}", json={"api_key": "abd"}, headers=HEADERS)
+    assert changed.status_code == 200
+    # A separate connection read the new key at the moment of registration.
+    assert seen == [["abc"], ["abd"]]

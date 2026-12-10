@@ -7,16 +7,24 @@ from flask_restx import Resource, Namespace
 
 from app.config import settings
 from app.jobs_queue import jobs_queue
-from secret_store.scrub import scrub_text, scrub_value
+from secret_store.scrub import scrub_text
 from subtitles.tools.translate.availability import translation_available
+from subtitles.tools.translate.pick import pin_value
 from subtitles.tools.translate.editor import (cancel_editor_translation, editor_translation_state,
+                                              release_editor_translation,
                                               enqueue_editor_translation)
 from subtitles.tools.translate.services.auth import get_translator_auth_headers
+from subtitles.tools.translate.services.sidecar_errors import describe_sidecar_refusal
 from ..utils import authenticate
 
 api_ns_translator = Namespace('Translator', description='AI Subtitle Translator service operations')
 
 logger = logging.getLogger(__name__)
+
+KEY_HELD_MESSAGE = (
+    "No OpenRouter key is saved in Bazarr. If the translator service holds its own key, "
+    "Bazarr cannot test it from here; a translation will show whether the service can use it."
+)
 
 
 def get_service_url():
@@ -100,11 +108,23 @@ class TranslatorEditorJobs(Resource):
         # whatever the settings page selected, so it asks the gate about that
         # engine. The gate's reason replaces the URL-only refusal, which said
         # nothing about an encryption key the client cannot even use.
-        availability = translation_available('openrouter')
+        data = flask_request.get_json(silent=True) or {}
+        picks = {}
+        for name, key in (("connection_id", "connectionId"), ("engine_id", "engineId")):
+            value = data.get(key)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+                return {"error": f"{key} must be a whole number"}, 400
+            picks[name] = value
+        try:
+            pin = pin_value(**picks)
+        except ValueError as exc:
+            return {"error": str(exc)}, 400
+        # A manual pick is answered for that one back end or engine, whatever engine is selected.
+        availability = (translation_available('openrouter', pin=pin)
+                        if pin is not None else translation_available('openrouter'))
         if not availability.available:
             return {"error": availability.reason}, 409
 
-        data = flask_request.get_json(silent=True) or {}
         lines = data.get("lines")
         if not lines or not data.get("targetLanguage"):
             return {"error": "Missing required fields: lines, targetLanguage"}, 400
@@ -114,7 +134,8 @@ class TranslatorEditorJobs(Resource):
             return {"error": "Each line needs a position and a line"}, 400
 
         job_id = enqueue_editor_translation(lines, data.get("sourceLanguage", ""), data["targetLanguage"],
-                                            title=data.get("title", ""), media_type=data.get("mediaType", ""))
+                                            title=data.get("title", ""), media_type=data.get("mediaType", ""),
+                                            **({"pinned_connection_id": pin} if pin is not None else {}))
         if not job_id:
             return {"error": "The translation could not be queued, try again"}, 409
         return {"jobId": job_id}, 202
@@ -139,11 +160,19 @@ class TranslatorEditorJobs(Resource):
         responses={204: 'Stopped', 400: 'Bad Request', 404: 'Not Found'}
     )
     def delete(self):
-        """Stop an editor translation job, queued or running."""
+        """Stop an editor translation job, queued or running.
+
+        With ``release=true`` the caller only stops following it, as an editor does when it is closed: the job
+        goes on, and the count of editors waiting on it stays honest for the Stop of one that is still there.
+        """
         try:
             job_id = int(flask_request.args.get("jobId", ""))
         except (TypeError, ValueError):
             return {"error": "jobId must be an integer"}, 400
+        if flask_request.args.get("release", "").lower() == "true":
+            if not release_editor_translation(job_id):
+                return {"status": "not_found"}, 404
+            return '', 204
         if not cancel_editor_translation(job_id):
             return {"status": "not_found"}, 404
         return '', 204
@@ -274,9 +303,11 @@ class TranslatorTest(Resource):
         if not service_url:
             return {"error": "AI Subtitle Translator service URL not configured"}, 503
 
-        api_key = data.get("apiKey") or settings.translator.openrouter_api_key
-        if not api_key:
-            return {"error": "OpenRouter API key not configured"}, 400
+        api_key = data.get("apiKey") if "apiKey" in data else settings.translator.openrouter_api_key
+        if api_key is not None and not isinstance(api_key, str):
+            return {"error": "apiKey must be a string"}, 400
+        if not api_key or not api_key.strip():
+            return {"keyHeldByService": True, "message": KEY_HELD_MESSAGE}, 200
 
         encryption_key = data.get("encryptionKey") if "encryptionKey" in data else settings.translator.openrouter_encryption_key
         if encryption_key:
@@ -295,13 +326,9 @@ class TranslatorTest(Resource):
             )
             if response.status_code == 200:
                 return response.json(), 200
-            else:
-                try:
-                    # The service's own error body can name the key it
-                    # rejected, so it is masked before it reaches the UI.
-                    return scrub_value(response.json()), 502
-                except (ValueError, requests.exceptions.JSONDecodeError):
-                    return {"error": f"Service returned {response.status_code}"}, 502
+            # The service's own body names which setting is wrong; the client
+            # turns its detail envelope into the sentence the toast shows.
+            return {"error": scrub_text(describe_sidecar_refusal(response))}, 502
         except requests.exceptions.ConnectionError:
             return {"error": "Cannot connect to AI Subtitle Translator service"}, 503
         except requests.exceptions.Timeout:

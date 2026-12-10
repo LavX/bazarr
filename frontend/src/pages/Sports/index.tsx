@@ -8,7 +8,6 @@ import {
   Container,
   Group,
   Menu,
-  Progress,
   Text,
   Tooltip,
 } from "@mantine/core";
@@ -19,10 +18,12 @@ import {
   faBookmark,
   faCircleDown,
   faEllipsisVertical,
+  faFileExport,
   faHardDrive,
   faLanguage,
   faLayerGroup,
   faMagnifyingGlass,
+  faSpellCheck,
   faSync,
   faToolbox,
   faWrench,
@@ -31,9 +32,11 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { ColumnDef } from "@tanstack/react-table";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
 import { useAudioLanguages } from "@/apis/hooks/languages";
+import { useSourceFilter } from "@/apis/hooks/mediaSources";
 import { useInstanceName } from "@/apis/hooks/site";
 import {
   SportsLeagueRow,
+  sportsRowOwner,
   useSportsAvailability,
   useSportsLeaguesPagination,
   useSportsProfile,
@@ -41,10 +44,12 @@ import {
   useSyncSports,
 } from "@/apis/hooks/sports";
 import { useUpgradableItems } from "@/apis/hooks/subtitles";
+import type { ArrInstance } from "@/apis/raw/arrInstances";
 import { BatchAction, BatchItem } from "@/apis/raw/subtitles";
 import { Toolbox } from "@/components";
-import { AudioList, InstanceBadge } from "@/components/bazarr";
+import { AudioList } from "@/components/bazarr";
 import LanguageProfileName from "@/components/bazarr/LanguageProfile";
+import SourceBadge from "@/components/bazarr/SourceBadge";
 import { BatchModConfirmModal } from "@/components/forms/BatchModConfirmForm";
 import { ChangeProfileModal } from "@/components/forms/ChangeProfileForm";
 import { MassCombineModal } from "@/components/forms/MassCombineForm";
@@ -56,6 +61,7 @@ import {
 import { SUBTITLE_TOOL_ACTIONS } from "@/constants/batch";
 import { useModals } from "@/modules/modals";
 import ItemView from "@/pages/views/ItemView";
+import MediaSourcesBar from "@/pages/views/MediaSourcesBar";
 import { LIBRARY_ROUTES } from "@/Router/mediaRoutes";
 
 // Sports renders through the same ItemView table as Series and Movies. It used
@@ -154,6 +160,18 @@ const LeagueRowActions: FunctionComponent<{ league: SportsLeagueRow }> = ({
           Scan Disk
         </Menu.Item>
         <Menu.Item
+          leftSection={<FontAwesomeIcon icon={faFileExport} size="sm" />}
+          onClick={batchAction("extract")}
+        >
+          Extract Embedded Tracks
+        </Menu.Item>
+        <Menu.Item
+          leftSection={<FontAwesomeIcon icon={faSpellCheck} size="sm" />}
+          onClick={batchAction("ocr")}
+        >
+          OCR Image Subtitles
+        </Menu.Item>
+        <Menu.Item
           leftSection={<FontAwesomeIcon icon={faMagnifyingGlass} size="sm" />}
           onClick={batchAction("search-missing")}
         >
@@ -170,14 +188,24 @@ const LeagueRowActions: FunctionComponent<{ league: SportsLeagueRow }> = ({
   );
 };
 
-const Sports: FunctionComponent = () => {
-  const { instances, enabled, isLoading } = useSportsAvailability();
-  const { data: audioCatalogue } = useAudioLanguages();
+const SportarrLeagues: FunctionComponent<{ instances: ArrInstance[] }> = ({
+  instances,
+}) => {
+  const { sourceBrowsable } = useSportsAvailability();
+  const { data: audioCatalogue } = useAudioLanguages(true, sourceBrowsable);
   const nameToCode = useMemo(
     () => new Map(audioCatalogue?.map(({ name, code2 }) => [name, code2])),
     [audioCatalogue],
   );
   const modals = useModals();
+  const ownerFilter = useSourceFilter("sports", "sportarr");
+  const getInstanceValue = useCallback(
+    (item: SportsLeagueRow) =>
+      sourceBrowsable
+        ? (item.source_key ?? `arr:${item.arr_instance_id}`)
+        : String(item.arr_instance_id),
+    [sourceBrowsable],
+  );
 
   const [search, setSearch] = useState("");
   const [audioLanguages, setAudioLanguages] = useState<string[]>([]);
@@ -202,7 +230,17 @@ const Sports: FunctionComponent = () => {
     excludeLanguages.length > 0 ||
     instanceFilter.length > 0 ||
     tagFilter.length > 0;
-  const query = useSportsLeaguesPagination(hasActiveFilter, nameToCode);
+  const sourceKeys = instanceFilter.length
+    ? instanceFilter.map<MediaSourceKey>((value) =>
+        value.includes(":")
+          ? (value as MediaSourceKey)
+          : `arr:${Number(value)}`,
+      )
+    : ownerFilter.sourceKeys;
+  const query = useSportsLeaguesPagination(hasActiveFilter, nameToCode, {
+    includeSources: ownerFilter.includeSources,
+    sourceKeys,
+  });
   // The same low-score marker Series and Movies show. Sports had no way to
   // consume /api/subtitles/upgradable because the endpoint sent no sports key,
   // so a league whose subtitles would benefit from an upgrade looked identical
@@ -358,6 +396,28 @@ const Sports: FunctionComponent = () => {
               Scan Disk
             </Menu.Item>
             <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faFileExport} size="sm" />}
+              onClick={() =>
+                modals.openContextModal(BatchModConfirmModal, {
+                  items: toBatchItems(),
+                  action: "extract" as BatchAction,
+                })
+              }
+            >
+              Extract Embedded Tracks
+            </Menu.Item>
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faSpellCheck} size="sm" />}
+              onClick={() =>
+                modals.openContextModal(BatchModConfirmModal, {
+                  items: toBatchItems(),
+                  action: "ocr" as BatchAction,
+                })
+              }
+            >
+              OCR Image Subtitles
+            </Menu.Item>
+            <Menu.Item
               leftSection={
                 <FontAwesomeIcon icon={faMagnifyingGlass} size="sm" />
               }
@@ -391,34 +451,30 @@ const Sports: FunctionComponent = () => {
     () => [
       {
         id: "selection",
-        header: ({ table }) => (
-          <Checkbox
-            aria-label="Select all"
-            id="sports-select-all"
-            indeterminate={table.getIsSomeRowsSelected()}
-            checked={table.getIsAllRowsSelected()}
-            onChange={table.getToggleAllRowsSelectedHandler()}
-          />
-        ),
-        cell: ({ row }) => (
-          <Checkbox
-            aria-label={`Select ${row.original.title}`}
-            id={`sports-select-${row.index}`}
-            checked={row.getIsSelected()}
-            onChange={row.getToggleSelectedHandler()}
-          />
-        ),
+        header: ({ table }) =>
+          instances.length > 0 && (
+            <Checkbox
+              aria-label="Select all"
+              id="sports-select-all"
+              indeterminate={table.getIsSomeRowsSelected()}
+              checked={table.getIsAllRowsSelected()}
+              onChange={table.getToggleAllRowsSelectedHandler()}
+            />
+          ),
+        cell: ({ row }) =>
+          row.getCanSelect() && (
+            <Checkbox
+              aria-label={`Select ${row.original.title}`}
+              id={`sports-select-${row.index}`}
+              checked={row.getIsSelected()}
+              onChange={row.getToggleSelectedHandler()}
+            />
+          ),
       },
       {
         id: "status",
         cell: ({ row: { original } }) => (
-          <Tooltip
-            label={
-              original.monitored
-                ? "Monitored in Sportarr"
-                : "Unmonitored in Sportarr"
-            }
-          >
+          <Tooltip label={original.monitored ? "Monitored" : "Unmonitored"}>
             <FontAwesomeIcon
               icon={original.monitored ? faBookmark : farBookmark}
             />
@@ -428,6 +484,7 @@ const Sports: FunctionComponent = () => {
       {
         id: "upgradable",
         cell: ({ row: { original } }) =>
+          original.origin !== "source" &&
           upgradableLeagueKeys.has(
             `${original.id}:${original.arr_instance_id ?? ""}`,
           ) ? (
@@ -447,7 +504,11 @@ const Sports: FunctionComponent = () => {
           <Anchor
             className="table-primary"
             component={Link}
-            to={`${LIBRARY_ROUTES.sportarr}/${original.id}?instance=${original.arr_instance_id}`}
+            to={
+              original.origin === "source"
+                ? `/sports/source/${original.id}`
+                : `${LIBRARY_ROUTES.sportarr}/${original.id}?instance=${original.arr_instance_id}`
+            }
           >
             {original.title}
           </Anchor>
@@ -459,20 +520,23 @@ const Sports: FunctionComponent = () => {
         cell: ({ row: { original } }) =>
           original.sport ? (
             <Badge variant="light">{original.sport}</Badge>
-          ) : null,
+          ) : (
+            "-"
+          ),
       },
       // Owning Sportarr instance, shown only when more than one is configured,
       // matching how Series and Movies label their rows.
-      ...(multiInstance
+      ...(multiInstance || sourceBrowsable
         ? [
             {
               id: "instance",
-              header: "Instance",
+              header: sourceBrowsable ? "Source" : "Instance",
               cell: ({ row: { original } }) => (
-                <InstanceBadge
-                  instanceId={original.arr_instance_id}
-                  defaultId={instanceDefaultId}
-                  nameById={instanceNameById}
+                <SourceBadge
+                  row={sportsRowOwner(original)}
+                  labels={ownerFilter.labels}
+                  defaultArr={instanceDefaultId}
+                  arrNames={instanceNameById}
                 />
               ),
             } as ColumnDef<SportsLeagueRow>,
@@ -550,34 +614,35 @@ const Sports: FunctionComponent = () => {
       },
       {
         id: "actions",
-        cell: ({ row: { original } }) => <LeagueRowActions league={original} />,
+        cell: ({ row: { original } }) =>
+          original.origin === "source" ? null : (
+            <LeagueRowActions league={original} />
+          ),
       },
     ],
     // upgradableLeagueKeys is a memoised Set, so it is stable between
     // fetches and does not rebuild the columns on every render.
-    [multiInstance, instanceDefaultId, instanceNameById, upgradableLeagueKeys],
+    [
+      instances.length,
+      multiInstance,
+      sourceBrowsable,
+      ownerFilter.labels,
+      instanceDefaultId,
+      instanceNameById,
+      upgradableLeagueKeys,
+    ],
   );
-
-  useDocumentTitle(`Sports - ${useInstanceName()}`);
-
-  if (isLoading) return null;
-  if (!enabled) {
-    return (
-      <Container px={0} fluid>
-        <Text p="md">
-          Enable a Sportarr instance in Connections to view sports.
-        </Text>
-      </Container>
-    );
-  }
 
   return (
     <Container px={0} fluid>
-      <Toolbox>
-        <Toolbox.MutateButton icon={faSync} promise={syncLeagues}>
-          Sync Leagues
-        </Toolbox.MutateButton>
-      </Toolbox>
+      <MediaSourcesBar mediaKind="sports" />
+      {instances.length > 0 && (
+        <Toolbox>
+          <Toolbox.MutateButton icon={faSync} promise={syncLeagues}>
+            Sync Leagues
+          </Toolbox.MutateButton>
+        </Toolbox>
+      )}
       <ItemView
         query={query}
         columns={columns}
@@ -587,17 +652,47 @@ const Sports: FunctionComponent = () => {
         onAudioLanguagesChange={setAudioLanguages}
         excludeLanguages={excludeLanguages}
         onExcludeLanguagesChange={setExcludeLanguages}
-        instanceOptions={multiInstance ? instanceOptions : undefined}
+        includeSourceAudio={sourceBrowsable}
+        instanceOptions={
+          sourceBrowsable
+            ? [...ownerFilter.labels].map(([value, label]) => ({
+                value,
+                label,
+              }))
+            : multiInstance
+              ? instanceOptions
+              : undefined
+        }
+        instanceLabel={sourceBrowsable ? "Source" : "Instance"}
+        showSingleInstance={sourceBrowsable}
+        getInstanceValue={getInstanceValue}
         instanceValues={instanceFilter}
         onInstanceValuesChange={setInstanceFilter}
         tagValues={tagFilter}
         onTagValuesChange={setTagFilter}
-        enableRowSelection
+        getRowId={(item) => `${item.origin ?? "arr"}:${item.id}`}
+        enableRowSelection={(row) => row.original.origin !== "source"}
         onSelectionChanged={setSelections}
         selectionToolbar={selectionToolbar}
         profileToolbar={profileToolbar}
         itemNoun={{ one: "league", other: "leagues" }}
       ></ItemView>
+    </Container>
+  );
+};
+
+const Sports: FunctionComponent = () => {
+  const { instances, enabled, isLoading } = useSportsAvailability();
+  useDocumentTitle(`Sports - ${useInstanceName()}`);
+
+  if (isLoading) return null;
+  if (enabled) return <SportarrLeagues instances={instances} />;
+  return (
+    <Container px={0} fluid>
+      <MediaSourcesBar mediaKind="sports" />
+      <Text p="md">
+        Enable a Sportarr instance in Connections to view sports.
+      </Text>
     </Container>
   );
 };

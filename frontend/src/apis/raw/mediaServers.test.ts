@@ -116,7 +116,10 @@ it.each(["emby", "silo"] as const)(
       state: "unconfirmed",
       error_code: "timeout",
     });
-    expect(await api.mediaServers.retryPending(id)).toEqual({ queued: 2 });
+    expect(await api.mediaServers.retryPending(id)).toEqual({
+      queued: 2,
+      jobId: null,
+    });
     expect(body).toEqual({});
   },
 );
@@ -181,6 +184,7 @@ it("uses item probes with saved-key overrides and omits credential fields from D
     refresh_movies: true,
     refresh_episodes: false,
     options: { movie_libraries: ["Films"] },
+    external_url: "",
   };
   const received: unknown[] = [];
   server.use(

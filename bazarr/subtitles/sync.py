@@ -3,6 +3,8 @@
 
 import logging
 import gc
+import os
+import sys
 from media_servers.events import publication_callback
 
 from app.config import settings
@@ -10,15 +12,18 @@ from app.jobs_queue import jobs_queue, JobCancelled, JobFailed
 from sportarr.connection import check_cancelled
 from sportarr.output import validate_output_path
 from subtitles.tools.subsyncer import SubSyncer
+from utilities.cpu_features import usable_sync_engines
 from subtitles.tools.subsync_engines import (
     DEFAULT_ENABLED_ENGINES,
     ENGINE_LABELS,
     OUTPUT_MODE_KEEP_ALL,
+    OUTPUT_MODE_OVERWRITE,
     REASON_ENGINE_DECLINED,
     REASON_ENGINE_FAILED,
     REASON_FAILURE_THRESHOLD,
     REASON_GENERATED_SOURCE,
     REASON_MISSING_ENGINE,
+    REASON_NO_USABLE_ENGINE,
     REASON_OUTPUT_EXISTS,
     REASON_RESULT_REJECTED,
     REASON_SOURCE_CHANGED,
@@ -50,6 +55,7 @@ _ENGINE_OUTCOME_SENTENCES = {
     REASON_ENGINE_FAILED: "{label} failed: {message}",
     REASON_SOURCE_CHANGED: "The uploaded subtitle was replaced or deleted. Sync was skipped.",
     REASON_DESTINATION_CHANGED: "The synchronized subtitle destination was changed or deleted. Sync was skipped.",
+    REASON_NO_USABLE_ENGINE: "No usable sync engine on this CPU. {message}",
     REASON_DESTINATION_AMBIGUOUS: "The synchronized subtitle destination has no unique media owner. Sync was skipped.",
 }
 _ENGINE_MESSAGE_LIMIT = 160
@@ -123,6 +129,24 @@ def _sync_complete_job_name(srt_path, sync_result):
     return f"Failed to sync {srt_path}"
 
 
+class _SyncSkipped:
+    """What ``sync_subtitles`` answers when it left a file alone on purpose.
+
+    It is falsy, so a caller that only asks whether the file was synced reads it
+    as it always read ``False``. A batch that has to tell a deliberate skip from a
+    failure compares with ``SYNC_SKIPPED``.
+    """
+
+    def __bool__(self):
+        return False
+
+    def __repr__(self):
+        return 'SYNC_SKIPPED'
+
+
+SYNC_SKIPPED = _SyncSkipped()
+
+
 def _sync_only_skipped(sync_result):
     return bool(sync_result and sync_result.skipped_results and not sync_result.failed_results)
 
@@ -150,6 +174,11 @@ def _sync_outcome_message(sync_result):
         head = f"Sync partially complete: {produced} of {attempted} engines produced output."
         return " ".join([head] + _engine_outcome_sentences(unsuccessful))
 
+    if [item.reason for item in unsuccessful] == [REASON_NO_USABLE_ENGINE]:
+        # One row stands for every engine that was asked for, so counting it as
+        # "no output from 1 engine" would misstate what happened.
+        return " ".join(["Sync failed:"] + _engine_outcome_sentences(unsuccessful))
+
     if sync_result.skipped_results and not sync_result.failed_results:
         head = "Sync skipped: no engine produced output."
     else:
@@ -164,7 +193,13 @@ def _sync_progress_total(enabled_engines):
         enabled_engines if enabled_engines is not None
         else getattr(settings.subsync, 'enabled_engines', DEFAULT_ENABLED_ENGINES)
     )
-    return max(len(normalize_enabled_engines(configured_engines)), 1)
+    # Count what will actually run, so the total the job is queued with is the one
+    # the syncer reports. A CPU that cannot host numpy drops two of the engines.
+    return max(len(usable_sync_engines(normalize_enabled_engines(configured_engines))), 1)
+
+
+def _is_series_item(sonarr_episode_id, source):
+    return bool(sonarr_episode_id) or (source is not None and source.kind == 'episode')
 
 
 def _resolve_subsync_overrides(arr_instance_id, is_series, enabled_engines, max_offset_seconds):
@@ -198,7 +233,13 @@ def _resolve_subsync_overrides(arr_instance_id, is_series, enabled_engines, max_
 
 
 def _index_keep_all_outputs(video_path, sonarr_series_id=None, sonarr_episode_id=None, radarr_id=None,
-                            arr_instance_id=None):
+                            arr_instance_id=None, source=None):
+    if source is not None:
+        from media_sources.indexer import index_item
+
+        index_item(source.item_id)
+        return
+
     if sonarr_episode_id:
         from app.event_handler import event_stream
         from subtitles.indexer.series import store_subtitles
@@ -220,6 +261,10 @@ def _index_keep_all_outputs(video_path, sonarr_series_id=None, sonarr_episode_id
 
         store_subtitles_movie(path_mappings.path_replace_reverse_instance(video_path, arr_instance_id, 'movie'), video_path, arr_instance_id=arr_instance_id)
         event_stream(type='movie', payload=radarr_id)
+        return
+
+    logging.warning('BAZARR cannot index synchronized subtitles for %s because there is no media owner. '
+                    'To index these outputs, provide an indexing callback.', video_path)
 
 
 def _record_sports_sync(subsync, sync_result, context, publication_guard, versions, srt_lang, hi, forced):
@@ -258,6 +303,36 @@ def _refresh_current_sports_outputs(context, signature, result, versions):
         for path in current_outputs:
             set_chmod(path)
     _index_sports_outputs(context)
+
+
+def _prepare_source_overwrite(staged_path):
+    if not sys.platform.startswith('win') and settings.general.chmod_enabled:
+        mode = int(settings.general.chmod, 8)
+        if mode:
+            os.chmod(staged_path, mode)
+
+
+def _finish_source_tool_sync(subsync, completed, source_tool, srt_lang, hi, forced, overwrite_version):
+    from api.subtitles.subtitles import postprocess_subtitles
+    from media_sources.indexer import index_and_notify_item, remember_single_language_upload
+
+    source = source_tool.source
+    sidecar = source_tool.sidecar
+    preserve_role = sidecar.versioned_role and completed.output_mode == OUTPUT_MODE_OVERWRITE
+    indexed_entry = None
+    for output in completed.successful_results:
+        subsync._log_sync_history(output, completed.output_mode, srt_lang, hi, forced, source=source)
+        if not preserve_role:
+            postprocess_subtitles(output.output_path, source.path, 'source', None, source.item_id,
+                                  source=source, reindex=False)
+    if preserve_role and overwrite_version is not None:
+        indexed_entry = [sidecar.language, sidecar.path, overwrite_version[2], overwrite_version]
+        try:
+            with subtitle_write_locks(source.path, sidecar.path):
+                remember_single_language_upload(source, indexed_entry)
+        except Exception:
+            logging.warning('BAZARR could not retain the language of the synchronized subtitle', exc_info=True)
+    index_and_notify_item(source, uploaded_entry=indexed_entry)
 
 
 def _index_sports_outputs(context):
@@ -309,7 +384,7 @@ def sync_subtitles(video_path,
                    job_id=None,
                    max_offset_seconds=None,
                    gss=settings.subsync.gss,
-                   no_fix_framerate=settings.subsync.no_fix_framerate,
+                   no_fix_framerate=None,
                    reference=None,
                    force_sync=False,
                    output_mode=None,
@@ -325,7 +400,16 @@ def sync_subtitles(video_path,
                    validate=None,
                    cancel=None,
                    publication_guard=None,
-                   return_job_id=False):
+                   return_job_id=False,
+                   source=None,
+                   source_tool=None,
+                   *, expected_source_version=None, on_overwrite_version=None):
+    """Synchronize a subtitle. For keep-all output without a media owner, pass an indexing callback."""
+    if source is not None and context is not None:
+        raise ValueError('A source item cannot be combined with a sports context')
+    if source_tool is not None and (source != source_tool.source or srt_path != source_tool.sidecar.path
+                                    or video_path != source_tool.source.path):
+        raise ValueError('Synchronization requires the captured source item and subtitle')
     try:
         if context is not None:
             if validate is None or publication_guard is None:
@@ -341,19 +425,22 @@ def sync_subtitles(video_path,
         # unchanged. The use_subsync gate is evaluated inline via the module-level
         # helper so NO non-signature local is created before add_job_from_function
         # below, which re-passes the frame's locals as kwargs on re-invocation.
+        # A source item is a series item or a movie by its kind, where an arr item is by its Sonarr id. No
+        # local is bound here: the queueing call below re-passes the frame's locals as the job's arguments.
         if (not _resolve_subsync_overrides(
-                arr_instance_id, bool(sonarr_episode_id), enabled_engines, max_offset_seconds)[0]
+                arr_instance_id, _is_series_item(sonarr_episode_id, source), enabled_engines,
+                max_offset_seconds)[0]
                 and not force_sync):
             logging.debug('BAZARR automatic syncing is disabled in settings. Skipping sync routine.')
             release_subtitle_publication(source_version)
-            return False
+            return SYNC_SKIPPED
 
         if is_sync_engine_output(srt_path):
             logging.debug('BAZARR generated sync output cannot be synchronized again. Skipping: %s', srt_path)
             _report_progress(job_id, track_job_progress, owns_job_progress, 'Sync skipped',
                              value='max', name=f"Skipped sync for {srt_path}")
             release_subtitle_publication(source_version)
-            return False
+            return SYNC_SKIPPED
 
         if not job_id and track_job_progress:
             # HTTP callers need the id to refresh only after the queued sync
@@ -383,7 +470,9 @@ def sync_subtitles(video_path,
         # overrides for the real run (the use_subsync gate already passed above).
         (_, use_subsync_threshold, subsync_threshold,
          enabled_engines, max_offset_seconds) = _resolve_subsync_overrides(
-            arr_instance_id, bool(sonarr_episode_id), enabled_engines, max_offset_seconds)
+            arr_instance_id, _is_series_item(sonarr_episode_id, source), enabled_engines, max_offset_seconds)
+        if no_fix_framerate is None:
+            no_fix_framerate = settings.subsync.no_fix_framerate
         progress_total = _sync_progress_total(enabled_engines)
 
         def report(message, value=None, total=None, name=None):
@@ -401,16 +490,19 @@ def sync_subtitles(video_path,
             logging.debug('BAZARR cannot sync forced subtitles. Skipping sync routine.')
             report('Sync skipped', value='max', name=f"Skipped sync for {srt_path}")
             release_subtitle_publication(source_version)
-            return False
+            return SYNC_SKIPPED
 
         logging.debug(f'BAZARR automatic syncing is enabled in settings. We\'ll try to sync this '  # noqa: G004
                       f'subtitles: {srt_path}.')
         if not use_subsync_threshold or (use_subsync_threshold and percent_score <= float(subsync_threshold)):
             subsync = SubSyncer()
             published_versions = {}
+            overwrite_version = None
             notify_publication = publication_callback(
-                'sports' if context is not None else 'episode' if sonarr_episode_id is not None else 'movie',
-                video_path, publication_operation, arr_instance_id)
+                'sports' if context is not None else source.publication_type if source is not None
+                else 'episode' if sonarr_episode_id is not None else 'movie',
+                video_path, publication_operation, arr_instance_id,
+                **({'source': source} if source is not None else {}))
 
             def on_publish(path):
                 if context is not None:
@@ -438,6 +530,22 @@ def sync_subtitles(video_path,
                 'arr_instance_id': arr_instance_id,
                 'on_publish': on_publish,
             }
+            if source is not None:
+                sync_kwargs['source'] = source
+            if expected_source_version is not None:
+                sync_kwargs.update(expected_source_version=expected_source_version,
+                                   on_overwrite_version=on_overwrite_version)
+            if source_tool is not None:
+                sync_kwargs.update(write_history=False, validate=source_tool.validate,
+                                   path_publication_guard=source_tool.publication)
+                if source_tool.sidecar.versioned_role:
+                    def track_overwrite(version):
+                        nonlocal overwrite_version
+                        overwrite_version = version
+
+                    sync_kwargs['on_overwrite_version'] = track_overwrite
+            if source is not None and sync_kwargs.get('on_overwrite_version') is not None:
+                sync_kwargs['before_overwrite'] = _prepare_source_overwrite
             if context is not None:
                 from sportarr.subtitles import candidate_signature
                 sports_signature = candidate_signature(context)
@@ -458,15 +566,18 @@ def sync_subtitles(video_path,
                     if context is not None:
                         _record_sports_sync(subsync, sync_result, context, publication_guard,
                                            published_versions, srt_lang, hi, forced)
-                    if callback and source_version is None:
-                        callback()
-                    elif not callback and context is None and getattr(sync_result, 'output_mode', None) == OUTPUT_MODE_KEEP_ALL:
+                    if callback:
+                        if source_version is None:
+                            callback()
+                    elif source_tool is None and context is None and (
+                            getattr(sync_result, 'output_mode', None) == OUTPUT_MODE_KEEP_ALL):
                         _index_keep_all_outputs(
                             video_path,
                             sonarr_series_id=sonarr_series_id,
                             sonarr_episode_id=sonarr_episode_id,
                             radarr_id=radarr_id,
                             arr_instance_id=arr_instance_id,
+                            **({} if source is None else {'source': source}),
                         )
                     if context is not None and not callback:
                         sports_refresh_attempted = True
@@ -488,11 +599,14 @@ def sync_subtitles(video_path,
                     # that runs this inside its own job (a download, a batch)
                     # still gets False and decides for itself.
                     raise JobFailed(_sync_outcome_message(sync_result))
-                return False
+                return SYNC_SKIPPED if _sync_only_skipped(sync_result) else False
             finally:
                 try:
                     try:
                         completed = sync_result or getattr(subsync, 'sync_result', None)
+                        if source_tool is not None and completed and completed.success:
+                            _finish_source_tool_sync(subsync, completed, source_tool, srt_lang, hi, forced,
+                                                     overwrite_version)
                         if (context is not None and not callback and not sports_refresh_attempted
                                 and completed and completed.success):
                             try:
@@ -517,6 +631,6 @@ def sync_subtitles(video_path,
                       f"threshold value: {subsync_threshold}%")
         report('Sync skipped', value='max', name=f"Skipped sync for {srt_path}")
         release_subtitle_publication(source_version)
-        return False
+        return SYNC_SKIPPED
     finally:
         release_subtitle_publication(source_version)

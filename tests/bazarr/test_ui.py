@@ -2,9 +2,13 @@
 Test for Bazarr UI functionality including authentication decorators.
 """
 import logging
+import os
 import socket
+import subprocess
+import sys
 import threading
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from types import SimpleNamespace
@@ -784,3 +788,172 @@ def test_backup_download_serves_a_real_backup(backup_app):
         assert response.status_code == 200
         assert response.get_data() == b"zip-bytes"
         assert "attachment" in response.headers["Content-Disposition"]
+
+
+def test_catch_all_returns_404_for_unregistered_api_paths():
+    from app import ui
+
+    app = Flask(__name__)
+    app.register_blueprint(ui.ui_bp)
+    client = app.test_client()
+
+    for path in (
+        "/api",
+        "/api/nonexistent",
+        "/api/translation/state",
+        "/api/translation/queue/1/cancel",
+        "/api/translation/history",
+    ):
+        for method in ("get", "post", "put", "delete", "patch"):
+            resp = getattr(client, method)(path)
+            assert resp.status_code == 404, f"{method.upper()} {path} returned {resp.status_code}"
+            assert resp.get_json() == {"message": "Not Found"}
+
+    assert client.post("/movies/653").status_code == 405
+
+
+@pytest.mark.parametrize("base_prefix", ["", "/bazarr"])
+def test_full_app_api_and_ui_routing(monkeypatch, tmp_path, base_prefix):
+    from api import api_bp
+    from app import app as app_module
+    from app import config as config_module
+    from app import database as database_module
+    from app import host_allowlist
+    from app import ui as ui_module
+    from compat import register as register_compat
+
+    socketio = app_module.socketio
+    for name in ("server", "sockio_mw", "async_mode"):
+        monkeypatch.setattr(socketio, name, getattr(socketio, name, None), raising=False)
+    monkeypatch.setattr(socketio, "server_options", dict(socketio.server_options))
+    monkeypatch.setattr(host_allowlist, "_refusals", host_allowlist.BoundedRefusalRecorder())
+    monkeypatch.setattr(host_allowlist, "_approval_code", host_allowlist._ApprovalCode())
+
+    original_base = config_module.settings.general.base_url
+    original_auth_type = config_module.settings.auth.type
+    original_apikey = config_module.settings.auth.apikey
+    config_module.settings.set("general.base_url", base_prefix)
+    monkeypatch.setattr(config_module, "base_url", base_prefix)
+    monkeypatch.setattr(app_module, "base_url", base_prefix)
+    monkeypatch.setattr(ui_module, "base_url", base_prefix)
+    monkeypatch.setattr(config_module.settings.auth, "type", None)
+    monkeypatch.setattr(config_module.settings.auth, "apikey", "ui-test-key")
+    monkeypatch.setattr(ui_module, "settings", config_module.settings)
+
+    (tmp_path / "index.html").write_text("<html><body>spa</body></html>", encoding="utf-8")
+    monkeypatch.setattr(ui_module.ui_bp, "template_folder", str(tmp_path))
+
+    flask_app = app_module.create_app()
+    flask_app.template_folder = str(tmp_path)
+    register_compat(flask_app, base_url=base_prefix)
+    flask_app.register_blueprint(api_bp, url_prefix=base_prefix.rstrip("/") + "/api")
+    flask_app.register_blueprint(ui_module.ui_bp, url_prefix=base_prefix.rstrip("/"))
+    database_module.database.close()
+
+    client = flask_app.test_client()
+    headers = {"Host": "localhost:6767", "X-API-KEY": "ui-test-key"}
+    try:
+        for path in (f"{base_prefix}/api", f"{base_prefix}/api/nonexistent"):
+            for method in ("get", "post", "put", "delete", "patch"):
+                resp = getattr(client, method)(path, headers=headers)
+                assert resp.status_code == 404, f"{method.upper()} {path} -> {resp.status_code}"
+                assert resp.is_json
+                assert resp.get_json() == {"message": "Not Found"}
+
+        assert client.get(f"{base_prefix}/api/", headers=headers).status_code == 200
+        assert client.get(f"{base_prefix}/api/swagger.json", headers=headers).status_code == 200
+        assert client.get(f"{base_prefix}/api/system/status", headers=headers).status_code == 200
+
+        for method in ("post", "put", "delete", "patch"):
+            resp = getattr(client, method)(f"{base_prefix}/api/system/status", headers=headers)
+            assert resp.status_code == 405, f"{method.upper()} /api/system/status -> {resp.status_code}"
+            assert resp.is_json
+
+        for method in ("get", "put", "delete", "patch"):
+            resp = getattr(client, method)(f"{base_prefix}/api/webhooks/plex", headers=headers)
+            assert resp.status_code == 405, f"{method.upper()} /api/webhooks/plex -> {resp.status_code}"
+            assert resp.is_json
+
+        opt_resp = client.options(f"{base_prefix}/api/editor/stream-token", headers=headers)
+        assert opt_resp.status_code == 200
+        assert opt_resp.headers["Cache-Control"] == "no-store"
+        assert opt_resp.headers["X-Bazarr-Stream-Token-Route"] == "1"
+
+        post_token_resp = client.post(f"{base_prefix}/api/editor/stream-token", headers=headers)
+        assert post_token_resp.status_code == 405
+        assert post_token_resp.is_json
+        assert post_token_resp.headers["Cache-Control"] == "no-store"
+        assert post_token_resp.headers["X-Bazarr-Stream-Token-Route"] == "1"
+
+        movie_get = client.get(f"{base_prefix}/movies/653", headers=headers)
+        assert movie_get.status_code == 200
+        assert "<html><body>spa</body></html>" in movie_get.get_data(as_text=True)
+
+        movie_post = client.post(f"{base_prefix}/movies/653", headers=headers)
+        assert movie_post.status_code == 405
+    finally:
+        config_module.settings.set("general.base_url", original_base)
+        monkeypatch.setattr(config_module.settings.auth, "type", original_auth_type)
+        monkeypatch.setattr(config_module.settings.auth, "apikey", original_apikey)
+        database_module.database.close()
+
+
+def test_full_app_translation_routes_return_404_when_runtime_v2_disabled(tmp_path):
+    repo_root = Path(__file__).resolve().parents[2]
+    bazarr_root = repo_root / "bazarr"
+    custom_libs_root = repo_root / "custom_libs"
+    cfg_dir = tmp_path / "cfg"
+    (cfg_dir / "config").mkdir(parents=True)
+    (cfg_dir / "db").mkdir(parents=True)
+    (cfg_dir / "log").mkdir(parents=True)
+    (cfg_dir / "config" / "config.yaml").write_text(
+        "general:\n  base_url: ''\nauth:\n  type: null\n  apikey: ui-test-key\ntranslator:\n  runtime_v2: false\n",
+        encoding="utf-8",
+    )
+    tpl_dir = tmp_path / "tpl"
+    tpl_dir.mkdir()
+    (tpl_dir / "index.html").write_text("<html><body>spa</body></html>", encoding="utf-8")
+
+    script = f"""
+import sys
+sys.argv = ['bazarr', '-c', {str(cfg_dir)!r}]
+sys.path.insert(0, {str(bazarr_root)!r})
+sys.path.insert(0, {str(custom_libs_root)!r})
+from app.app import create_app
+from app.config import settings, base_url
+from app.database import init_db, migrate_db, database
+from app import ui as ui_module
+from compat import register as register_compat
+
+flask_app = create_app()
+init_db()
+migrate_db(flask_app)
+
+from api import api_bp
+database.close()
+ui_module.ui_bp.template_folder = {str(tpl_dir)!r}
+flask_app.template_folder = {str(tpl_dir)!r}
+register_compat(flask_app, base_url=base_url)
+flask_app.register_blueprint(api_bp, url_prefix=base_url.rstrip('/') + '/api')
+flask_app.register_blueprint(ui_module.ui_bp, url_prefix=base_url.rstrip('/'))
+client = flask_app.test_client()
+headers = {{'Host': 'localhost:6767', 'X-API-KEY': settings.auth.apikey}}
+
+assert settings.translator.runtime_v2 is False
+for path in ('/api', '/api/nonexistent', '/api/translation/state', '/api/translation/queue/1/cancel', '/api/translation/history'):
+    for method in ('get', 'post', 'put', 'delete', 'patch'):
+        resp = getattr(client, method)(path, headers=headers)
+        assert resp.status_code == 404, (method, path, resp.status_code, resp.get_data(as_text=True))
+        assert resp.is_json
+        assert resp.get_json() == {{'message': 'Not Found'}}
+
+post_status = client.post('/api/system/status', headers=headers)
+assert post_status.status_code == 405
+assert post_status.is_json
+assert client.get('/api/', headers=headers).status_code == 200
+assert client.get('/movies/653', headers=headers).status_code == 200
+"""
+    env = dict(os.environ)
+    env["BAZARR_CONFIG_DIR"] = str(cfg_dir)
+    proc = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"

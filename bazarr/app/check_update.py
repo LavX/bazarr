@@ -4,6 +4,7 @@ import os
 import re
 import logging
 import json
+import hashlib
 import requests
 import semver
 import sys
@@ -11,7 +12,7 @@ import sys
 from shutil import rmtree
 from zipfile import ZipFile
 
-from app.jobs_queue import jobs_queue
+from app.jobs_queue import JobFailed, jobs_queue
 from app.get_args import args
 from app.config import settings
 
@@ -35,7 +36,11 @@ def deprecated_python_version():
 
 
 def _fetch_repo_releases(repo, label=None):
-    """Fetch releases from a single GitHub repo. Returns list of release dicts."""
+    """Fetch releases from a single GitHub repo.
+
+    Returns the list of release dicts, or None when the fetch failed, so the
+    caller can tell an empty release list from one it never got.
+    """
     releases = []
     url = f'https://api.github.com/repos/{repo}/releases?per_page=100'
     try:
@@ -55,7 +60,10 @@ def _fetch_repo_releases(repo, label=None):
             releases_data = r.json()
         except ValueError:
             logging.error(f"Error parsing JSON from Github releases response ({repo}). Skipping.")  # noqa: G004
-            return releases
+            return None
+        if not isinstance(releases_data, list):
+            logging.error(f"Github releases response ({repo}) is not a list of releases. Skipping.")  # noqa: G004
+            return None
         for release in releases_data:
             download_link = None
             for asset in release.get('assets', []):
@@ -70,7 +78,94 @@ def _fetch_repo_releases(repo, label=None):
                 entry['repo'] = label
             releases.append(entry)
         logging.debug(f'BAZARR fetched {len(releases)} releases from {repo}')  # noqa: G004
-    return releases
+        return releases
+    return None
+
+
+def _releases_file():
+    return os.path.join(args.config_dir, 'config', 'releases.txt')
+
+
+def _release_tags_file():
+    return os.path.join(args.config_dir, 'config', 'release_tags.json')
+
+
+def _advertised_tags(repo):
+    """The tag shas the git smart-HTTP ref advertisement of ``repo`` lists.
+
+    An annotated tag keeps its tag object's sha rather than the peeled commit,
+    so a tag recreated on the same commit is still a movement.
+
+    The advertisement is answered outside the GitHub REST quota, so reading it
+    on every check costs nothing the releases API would. Returns None when it
+    could not be read or parsed; the caller then fetches the releases list as
+    it did before the gate existed.
+    """
+    try:
+        from provider_hub.service import _fetch_git_ref_advertisement, _parse_git_ref_advertisement
+
+        owner, name = repo.split('/', 1)
+        refs = _parse_git_ref_advertisement(_fetch_git_ref_advertisement(owner, name), peel_tags=False)
+    except Exception as e:
+        logging.debug(f'BAZARR cannot read the tag advertisement of {repo}, fetching its releases: {e!r}')  # noqa: G004
+        return None
+    return {ref: sha for ref, sha in refs.items() if ref.startswith('refs/tags/')}
+
+
+def _load_release_tags():
+    """The tag state recorded at each repo's last successful releases fetch.
+
+    Read with setdefault semantics: a missing, unreadable or malformed file is
+    an empty state, which gates nothing, so a first run or an upgraded install
+    fetches every repo once.
+    """
+    try:
+        with open(_release_tags_file(), 'r', encoding='UTF-8') as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    repos = state.setdefault('repos', {})
+    if not isinstance(repos, dict):
+        state['repos'] = {}
+    return state
+
+
+def _save_release_tags(state):
+    path = _release_tags_file()
+    temporary = f'{path}.tmp'
+    try:
+        with open(temporary, 'w', encoding='UTF-8') as f:
+            json.dump(state, f)
+        os.replace(temporary, path)
+    except OSError:
+        logging.exception(f'BAZARR cannot save the release tag state to {path}')  # noqa: G004
+
+
+def _cached_releases_by_label():
+    """The entries of the last written releases.txt, grouped by repo label, or
+    None when there is no readable file to reuse."""
+    try:
+        with open(_releases_file(), 'r', encoding='UTF-8') as f:
+            cached = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(cached, list):
+        return None
+    by_label = {}
+    for entry in cached:
+        if not isinstance(entry, dict):
+            return None
+        by_label.setdefault(entry.get('repo', 'Bazarr+'), []).append(entry)
+    return by_label
+
+
+def _releases_digest(entries):
+    """A digest of one repo's entries that ignores their order, since
+    releases.txt holds them sorted by date rather than as the API listed them."""
+    lines = sorted(json.dumps(entry, sort_keys=True) for entry in entries)
+    return hashlib.sha256('\n'.join(lines).encode('utf-8')).hexdigest()
 
 
 def check_releases(job_id=None, startup=False, wait_for_completion=False):
@@ -80,27 +175,69 @@ def check_releases(job_id=None, startup=False, wait_for_completion=False):
                                          wait_for_completion=wait_for_completion)
         return
 
-    releases = _fetch_repo_releases(RELEASES_REPO, label='Bazarr+')
+    state = _load_release_tags()
+    recorded = state['repos']
+    cached = _cached_releases_by_label()
 
-    for repo, label in MICROSERVICE_REPOS:
-        releases.extend(_fetch_repo_releases(repo, label=label))
+    repos = [(RELEASES_REPO, 'Bazarr+'), *MICROSERVICE_REPOS]
+    # A repo no longer checked has no entries in releases.txt to reuse, and its
+    # label may since belong to another repo.
+    for repo in set(recorded) - {repo for repo, _label in repos}:
+        recorded.pop(repo)
+
+    releases = []
+    for repo, label in repos:
+        tags = _advertised_tags(repo)
+        previous = recorded.get(repo)
+        if (tags is not None and cached is not None and isinstance(previous, dict)
+                and previous.get('tags') == tags
+                and previous.get('digest') == _releases_digest(cached.get(label, []))):
+            logging.debug(f'BAZARR tags of {repo} have not moved, reusing its last fetched releases')  # noqa: G004
+            releases.extend(cached.get(label, []))
+            continue
+
+        fetched = _fetch_repo_releases(repo, label=label)
+        if fetched is None:
+            # Only a successful fetch may record tags. Forgetting the old ones
+            # makes the next check fetch again, even if the tags move back.
+            recorded.pop(repo, None)
+            continue
+        releases.extend(fetched)
+        if tags is None:
+            recorded.pop(repo, None)
+        else:
+            recorded[repo] = {'tags': tags, 'digest': _releases_digest(fetched)}
 
     releases.sort(key=lambda r: r['date'], reverse=True)
 
-    with open(os.path.join(args.config_dir, 'config', 'releases.txt'), 'w') as f:
+    with open(_releases_file(), 'w') as f:
         json.dump(releases, f)
     logging.debug(f'BAZARR saved {len(releases)} releases to releases.txt')  # noqa: G004
+
+    _save_release_tags(state)
 
     if job_id:
         jobs_queue.update_job_name(job_id=job_id, new_job_name="Updated Release Info")
 
 
-def check_if_new_update():
+def check_if_new_update(job_id=None, startup=False, wait_for_completion=False):
+    # The scheduler and the Tasks page's Run now call this without a job, and
+    # it queues itself: the check then shows in the Jobs list, and a failure
+    # reaches the drawer with its reason. Startup runs it on the main thread
+    # before the queue exists, where it only logs.
+    if not startup and not job_id:
+        jobs_queue.add_job_from_function("Checking for Bazarr+ updates", is_progress=False,
+                                         wait_for_completion=wait_for_completion)
+        return
+
     # Skip auto-update when running from source (no BAZARR_VERSION set)
     bazarr_version = os.environ.get("BAZARR_VERSION", "")
     if not bazarr_version:
         logging.debug('BAZARR running from source, skipping auto-update')
         check_releases(startup=True)
+        if job_id:
+            jobs_queue.update_job_name(job_id=job_id,
+                                       new_job_name="Skipped the update check: Bazarr+ is running from source")
         return
 
     if settings.general.branch == 'master':
@@ -109,6 +246,9 @@ def check_if_new_update():
         use_prerelease = True
     else:
         logging.error(f'BAZARR unknown branch provided to updater: {settings.general.branch}')  # noqa: G004
+        if job_id:
+            raise JobFailed(f"The update branch '{settings.general.branch}' is not one Bazarr+ knows. Choose master "
+                            "or development in the general settings.", reason="unknown_branch", retryable=False)
         return
     logging.debug(f'BAZARR updater is using {settings.general.branch} branch')  # noqa: G004
 
@@ -151,12 +291,12 @@ def check_if_new_update():
             # skip update process if latest release is v0.9.1.1 which is the latest pre-semver compatible release
             if new_version and release['name'] != 'v0.9.1.1':
                 logging.debug(f'BAZARR newer release available and will be downloaded: {release["name"]}')  # noqa: G004
-                download_release(url=release['download_link'])
+                download_release(url=release['download_link'], job_id=job_id)
             # rolling back from nightly to stable release
             elif current_version:
                 if current_version.prerelease and not use_prerelease:
                     logging.debug(f'BAZARR previous stable version will be downloaded: {release["name"]}')  # noqa: G004
-                    download_release(url=release['download_link'])
+                    download_release(url=release['download_link'], job_id=job_id)
             else:
                 logging.debug('BAZARR no newer release have been found')
         else:
@@ -164,8 +304,16 @@ def check_if_new_update():
     else:
         logging.debug('BAZARR --no_update have been used as an argument')
 
+    if job_id:
+        jobs_queue.update_job_name(job_id=job_id, new_job_name="Checked for Bazarr+ updates")
 
-def download_release(url):
+
+def download_release(url, job_id=None):
+    """Download a release and install it.
+
+    Run by the queue (``job_id`` set), a failure raises with what to do about
+    it. Run at startup, where nothing can show it, it is only logged as before.
+    """
     if not url:
         logging.debug('BAZARR release has no download URL, skipping update')
         return
@@ -175,17 +323,36 @@ def download_release(url):
         os.makedirs(update_dir, exist_ok=True)
     except Exception:
         logging.debug(f'BAZARR unable to create update directory {update_dir}')  # noqa: G004
+        if job_id:
+            logging.warning('Bazarr+ update failed: reason=update_folder_unwritable')
+            raise JobFailed("Bazarr+ could not create its update folder. Check that the config folder is writable.",
+                            reason="update_folder_unwritable") from None
     else:
         logging.debug(f'BAZARR downloading release from Github: {url}')  # noqa: G004
-        r = requests.get(url, allow_redirects=True, timeout=300)
+        try:
+            r = requests.get(url, allow_redirects=True, timeout=300)
+        except requests.RequestException as error:
+            if not job_id:
+                raise
+            logging.warning('Bazarr+ update failed: reason=download_failed: %s', type(error).__name__)
+            raise JobFailed("Bazarr+ could not download the new release from GitHub. Check the connection and try "
+                            "again.", reason="download_failed") from None
     if r:
         try:
             with open(os.path.join(update_dir, 'bazarr.zip'), 'wb') as f:
                 f.write(r.content)
         except Exception:
             logging.exception('BAZARR unable to download new release and save it to disk')
+            if job_id:
+                logging.warning('Bazarr+ update failed: reason=update_not_saved')
+                raise JobFailed("Bazarr+ downloaded the new release but could not save it. Check that the config "
+                                "folder is writable and has space.", reason="update_not_saved") from None
         else:
-            apply_update()
+            apply_update(job_id=job_id)
+    elif r is not None and job_id:
+        logging.warning('Bazarr+ update failed: reason=download_refused: status=%s', r.status_code)
+        raise JobFailed(f"GitHub answered {r.status_code} when Bazarr+ asked for the new release. Try again later.",
+                        reason="download_refused")
 
 
 def install_downloaded_update():
@@ -229,7 +396,7 @@ def discard_stale_update():
                      'for this install, so it was not unpacked.')
 
 
-def apply_update():
+def apply_update(job_id=None):
     is_updated = False
     update_dir = os.path.join(args.config_dir, 'update')
     bazarr_zip = os.path.join(update_dir, 'bazarr.zip')
@@ -265,6 +432,11 @@ def apply_update():
                                     f.write(archive.read(file))
             except Exception:
                 logging.exception('BAZARR unable to unzip release')
+                if job_id:
+                    logging.warning('Bazarr+ update failed: reason=update_not_applied')
+                    raise JobFailed("Bazarr+ downloaded the new release but could not unpack it over the current "
+                                    "install. Check the logs and the folder permissions.",
+                                    reason="update_not_applied") from None
             else:
                 is_updated = True
                 try:

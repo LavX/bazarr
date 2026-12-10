@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Subtitle Processing: combine, sync and score - Bazarr+</title>
-  <meta name="description" content="Compose bilingual and trilingual subtitles, score and translate embedded tracks, and sync timing with ffsubsync, autosubsync or ALASS with a side-by-side compare.">
+  <meta name="description" content="Compose bilingual and trilingual subtitles, score and translate embedded tracks, extract or hide them, and sync timing with ffsubsync, autosubsync or ALASS.">
   <link rel="canonical" href="https://lavx.github.io/bazarr/guides/subtitle-processing.html">
 
   <!-- Open Graph -->
   <meta property="og:type" content="website">
   <meta property="og:title" content="Subtitle Processing: combine, sync and score - Bazarr+">
-  <meta property="og:description" content="Compose bilingual and trilingual subtitles, score and translate embedded tracks, and sync timing with ffsubsync, autosubsync or ALASS with a side-by-side compare.">
+  <meta property="og:description" content="Compose bilingual and trilingual subtitles, score and translate embedded tracks, extract or hide them, and sync timing with ffsubsync, autosubsync or ALASS.">
   <meta property="og:url" content="https://lavx.github.io/bazarr/guides/subtitle-processing.html">
   <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -22,7 +22,7 @@
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Subtitle Processing: combine, sync and score - Bazarr+">
-  <meta name="twitter:description" content="Compose bilingual and trilingual subtitles, score and translate embedded tracks, and sync timing with ffsubsync, autosubsync or ALASS with a side-by-side compare.">
+  <meta name="twitter:description" content="Compose bilingual and trilingual subtitles, score and translate embedded tracks, extract or hide them, and sync timing with ffsubsync, autosubsync or ALASS.">
   <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
 
   <!-- Geist font: async preload -->
@@ -60,7 +60,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "Subtitle Processing",
-    "description": "Combine on-disk subtitles, score and translate embedded tracks, and sync with multiple engines in Bazarr+ v2.4.",
+    "description": "Combine on-disk subtitles, score and translate embedded tracks, extract and hide embedded tracks in Bazarr+ v2.8, and sync with multiple engines in Bazarr+ v2.4.",
     "url": "https://lavx.github.io/bazarr/guides/subtitle-processing.html",
     "author": {
       "@type": "Person",
@@ -103,13 +103,13 @@
     <nav class="breadcrumb" aria-label="Breadcrumb">
       <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>Subtitle Processing</span>
     </nav>
-    <h1>Subtitle Processing <span class="badge-new" aria-label="New in v2.4">v2.4</span></h1>
+    <h1>Subtitle Processing <span class="badge-new" aria-label="Updated in v2.8">v2.8</span></h1>
 
     <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
 
     <article class="content">
 
-      <p class="lede">Bazarr+ v2.4.0 (Prism) adds three subtitle processing features: combined bilingual or trilingual subtitles built from files already on disk, source scoring and direct translation for embedded tracks, and multi-engine synchronization with side-by-side output comparison. This guide covers all three.</p>
+      <p class="lede">Bazarr+ v2.4.0 (Prism) adds three subtitle processing features: combined bilingual or trilingual subtitles built from files already on disk, source scoring and direct translation for embedded tracks, and multi-engine synchronization with side-by-side output comparison. This guide covers all three, plus the embedded track tools added in v2.8.0: Extract to file, the tools on an in-container track, and Hide track.</p>
 
       <h2 id="combined-subtitles">Combined subtitles</h2>
       <p>Combined output takes subtitles you already have on disk and composes them into a single bilingual or trilingual subtitle, written as SRT or ASS. You pick two or three languages, and Bazarr+ aligns their cues into one file.</p>
@@ -176,19 +176,64 @@ POST /api/series/&lt;id&gt;/subtitles/combine</code></pre>
       <p>An embedded track is recorded in history as a source-quality result at a 100% score. In the subtitle table, the embedded track shows that 100% score so you can see at a glance that the item already carries an in-container subtitle for that language.</p>
 
       <h3 id="embedded-translate">Translate from an embedded track</h3>
-      <p>You can translate directly from an embedded text track without first downloading a separate subtitle. The embedded row exposes a translate-only action in its menu.</p>
+      <p>You can translate directly from an embedded text track without first downloading a separate subtitle. The embedded row's menu has a Translate action.</p>
       <ol class="steps">
         <li>In the subtitle table, find the embedded track you want to translate from.</li>
-        <li>Open its action menu and choose the translate-only action.</li>
+        <li>Open its action menu and choose Translate.</li>
         <li>Bazarr+ extracts the text stream with ffmpeg to <code>{config_dir}/extracted_subs/</code>.</li>
         <li>It then runs your configured translator on the extracted text and writes the translated subtitle.</li>
       </ol>
 
       <div class="note">
-        <strong>Text-based tracks only.</strong> Translate-from-embedded works on text subtitle codecs. Bitmap codecs such as PGS and VobSub cannot be translated this way and are rejected with a clear error, because there is no text to feed the translator. ffmpeg must be available for the extraction step.
+        <strong>Direct Translate reads text tracks.</strong> An image-based row cannot send pictures directly to the translator. Use <a href="#embedded-ocr">OCR to text</a> first, or use the OCR-backed Translate from action on a missing movie or episode subtitle. ffmpeg must be available for the extraction step.
       </div>
 
       <p>Translation uses whatever engine you have set up in Bazarr+. See <a href="ai-translation.html">AI Subtitle Translation</a> for configuring a translator. Sync outputs and combined outputs are intentionally excluded from the list of sources you can translate from, so you translate from real source tracks rather than from generated files.</p>
+
+      <h2 id="embedded-tracks">Embedded tracks <span class="badge-new" aria-label="New in v2.8">v2.8</span></h2>
+      <p>A video file can carry its subtitles inside the container instead of beside it. When <strong>Settings &gt; Subtitles &gt; Embedded Subtitles Handling &gt; Treat Embedded Subtitles as Downloaded</strong> is on, which is the default, Bazarr+ lists those tracks on the movie, episode and sports detail pages. The movie page shows the track's format on the row: <strong>SRT</strong>, <strong>ASS</strong>, <strong>SSA</strong> or <strong>MOV Text</strong> for text, and <strong>PGS</strong> or <strong>VobSub</strong> for images. Any other format is shown upper-cased. On all three pages, hovering the badge names the format and adds that the track is image-based when it is. A title indexed before v2.8 shows no format until it is indexed again, with Scan Disk or the scheduled index tasks. Only the languages your profile wants are listed by default; the Show Only Desired Languages switch changes that.</p>
+      <p>Before v2.8 an embedded row offered only Translate. The tools needed a file on disk, and the track was inside the container. Now the row can write that file itself.</p>
+
+      <h3 id="embedded-extract">Extract to file</h3>
+      <p><strong>Extract to file</strong> pulls the track out of the container with ffmpeg and writes it as an ordinary subtitle beside the video or in the configured subtitle folder. A hearing-impaired English track becomes <code>Film.en.sdh.srt</code> with the HI extension set to <code>sdh</code>, a forced one becomes <code>Film.en.forced.srt</code>, and a plain one becomes <code>Film.en.srt</code>. Choose the location under <strong>Settings &gt; Subtitles &gt; Subtitle File Options &gt; Subtitle Folder</strong>. <strong>Next to the video file (recommended)</strong> stores it beside the video. The other choices use a subfolder next to each video or one shared folder. Text tracks come out as SRT.</p>
+      <p>Image-based tracks are copied out as they are: <code>.sup</code> for PGS, an <code>.idx</code> plus <code>.sub</code> pair for VobSub, and <code>.mks</code> for DVB. Those files are for players. Bazarr+ does not list them as text subtitles.</p>
+      <p>Nothing is overwritten. If a file with the name the extraction would take already exists, the action refuses and names the file in the way; for a text track in single-language mode, any language-less subtitle of the video (<code>&lt;video&gt;.srt</code>, <code>&lt;video&gt;.ass</code> and so on) counts too. Delete or rename it and run the action again. A finished extraction is recorded in History as <strong>Extracted</strong>, keeps the source track's score, and the title is indexed again, so an extracted text file is an ordinary external subtitle from then on. Like an embedded track, an extracted file counts as source quality, so the upgrade job leaves it alone.</p>
+      <p>To extract in bulk, use <strong>Extract Embedded Tracks</strong> on the Movies, Series or Sports list. It extracts every indexed embedded track whose language has no subtitle file yet, whether or not your language profile wants that language, and leaves covered languages and hidden tracks alone. Coverage is checked by language plus the HI and forced flags, so an existing plain English file does not suppress an English HI or forced track.</p>
+
+      <h3 id="embedded-tools">The same tools as an external file</h3>
+      <p>On a text track the row menu offers file-processing tools, plus View, Edit and Download. Two-Point Fit is disabled on an embedded row because it needs two lines from a subtitle file.</p>
+      <ul>
+        <li><strong>Sync, Change Frame Rate, Adjust Times, the cleanup tools and Add Color</strong> extract the track and work on the new SRT in the same job. The resulting file stays in the subtitle folder.</li>
+        <li><strong>Edit</strong> opens the track in the editor as a new subtitle, already filled in. Nothing is written until you press Save; Save creates the external file.</li>
+        <li><strong>View</strong> opens the same text in the preview and writes nothing beside the video.</li>
+        <li><strong>Download</strong> saves the text to your computer without creating a library file.</li>
+        <li><strong>Translate</strong> keeps its earlier behaviour: it extracts into <code>{config_dir}/extracted_subs/</code>, translates that copy, and writes only the translated subtitle, so no source copy appears next to the video.</li>
+      </ul>
+
+      <h3 id="embedded-bitmap">Image-based tracks</h3>
+      <p>PGS and VobSub tracks store subtitle pictures. Their menu offers <a href="#embedded-ocr"><strong>OCR to text</strong></a>, <strong>Extract to file</strong> for the original bitmap format, and <strong>Hide track</strong>. Sync, direct Translate, View, Edit and Download need a text track or the SRT that OCR creates.</p>
+      <p>A DVB track is also image-based, and OCR to text does not read it. With the default ffprobe parser Bazarr+ does not learn its format at index time, so its row names no codec and looks like a text row. When a row names no codec and the video has a DVB track with the same language, HI and forced flags, Extract to file copies that DVB track out as <code>.mks</code>, even when a text track shares the key. PGS and VobSub rows and rows that name a text codec are never redirected. A text row that names no codec cannot be told from the DVB row when a DVB track shares its key, so Extract to file copies out the DVB track for it as well. That affects a WebVTT track, which Bazarr+ stores with no codec, and a row indexed before codecs were stored; the latter gets its codec from a Scan Disk, after which it extracts as text again. A WebVTT track beside a DVB track of the same key cannot be extracted to file at all. Its text is still available through the tools, View and Download, which need text: on a DVB row they use the text track of the same key, and fail only when no text track shares it.</p>
+      <p>Extracted rows of a forced and HI track are recorded under <code>en:hi</code> too, the code a plain HI track uses, because an extraction keeps the HI code when a track is both. Hiding the plain HI track does not remove those rows. They go when their Sonarr or Radarr instance is deleted along with its library.</p>
+
+      <h3 id="embedded-ocr">OCR to text</h3>
+      <p>Choose <strong>OCR to text...</strong> on a PGS or VobSub row to read its images locally with Tesseract and write an SRT in your configured subtitle folder. OCR needs ffmpeg 6.1 or newer, ffprobe and the <code>tesserocr</code> runtime. The SRT uses the recognized cues' timings and can be edited, synced or translated. Bitmap styling such as italics is lost, so check the recognized text before relying on it. OCR leaves the embedded track in the video and refuses to overwrite an existing subtitle. History records the new file as <strong>Extracted</strong> with an OCR source.</p>
+      <p>On a missing movie or episode subtitle, <strong>Translate from</strong> can use a PGS or VobSub track as the source. It saves the OCR source SRT and then translates it. For sports, run <strong>OCR to text...</strong> first, then translate the file it writes.</p>
+      <p>When a language pack is missing, Bazarr+ downloads and verifies it. For an offline install, place the pack yourself:</p>
+      <ol>
+        <li>On a computer with internet access, download the exact <code>.traineddata</code> file from <a href="https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0">Tesseract's tessdata_fast 4.1.0</a>, such as <code>eng.traineddata</code> for English or <code>hun.traineddata</code> for Hungarian. The job error names the file, download URL and destination when it cannot fetch the pack.</li>
+        <li>Keep the original filename and copy it to the folder shown in <strong>Settings &gt; Subtitles &gt; Embedded Subtitles Handling &gt; OCR Language Packs Folder</strong>. With that setting empty, use <code>tessdata</code> inside the Bazarr+ config folder, typically <code>/config/tessdata</code> in Docker. For a custom path in Docker, use a folder that is mounted and readable inside the container.</li>
+        <li>Run OCR again. Bazarr+ checks the file against the pinned pack's size and checksum before using it.</li>
+      </ol>
+      <p>Watch the render and cue progress in <strong>Jobs</strong>. A full film can take several minutes on a slower NAS, depending on the processor, cue count and image size. In a workstation test with 60 synthetic cues, a cached Hungarian pack and one logical CPU on an AMD Ryzen 7 250, the median of three runs was about 6.5 seconds for 1080p PGS and 2 seconds for 480p VobSub, including rendering and recognition.</p>
+
+      <h3 id="embedded-hide">Hide track</h3>
+      <p>Choose <strong>Hide track...</strong> to stop listing the track for that title. The track stays inside the video and no file is deleted. Re-indexing removes the embedded-source History entry when hiding removes the last counted track that shares it. A forced-only track and a track that is both forced and HI can share that entry. History for files already extracted stays in place.</p>
+      <p>Hide matches language, HI and forced flags across codecs, so hiding an English SRT track also hides a plain English PGS track on the same title. The confirmation lists the tracks it covers. If the language is still satisfied by another subtitle, or your profile does not require it, it stays out of Wanted. Otherwise Bazarr+ marks it wanted so a later search can find a replacement.</p>
+      <p>Hidden tracks are listed as <strong>Hidden tracks (n)</strong>, under the subtitle table on a movie and in the subtitle cell of the episode or event on series and sports pages. Open it and press <strong>Unhide</strong> to list the track again. Bazarr+ indexes the video again at once; if the file cannot be read at that moment, the next index lists the track.</p>
+
+      <h3 id="legacy-embedded-history">Legacy embedded history</h3>
+      <p>An older version could record a forced and HI embedded track under the <code>en:hi</code> history key. That row is indistinguishable from one for a plain HI track. For movies and episodes, if it is newer than a plain-English download and <strong>Treat Embedded Subtitles as Downloaded</strong> is on, it can keep ending upgrades of that plain-English subtitle. This legacy row does not have the same effect on sports upgrades. Hiding the forced and HI track does not remove the legacy row.</p>
+      <p>History has no control for deleting an individual embedded-source row. <strong>Hide track...</strong> on a plain-HI entry retracts matching <code>en:hi</code> embedded history during re-indexing only when a real plain-HI track was previously counted and hiding it removes that track from the index, with no counted track still covering the same language key. It also hides plain-HI tracks sharing that language key. If those conditions do not hold, there is no safe per-row action to remove the leftover history.</p>
 
       <h2 id="multi-engine-sync">Multi-engine synchronization</h2>
       <p>Synchronization shifts subtitle timing to match the audio. Bazarr+ now lets you choose which sync engine to run and compare the result before you keep it.</p>
@@ -213,7 +258,7 @@ POST /api/series/&lt;id&gt;/subtitles/combine</code></pre>
         <li><strong>ALASS</strong> aligns against the reference itself and is built for timing that drifts in blocks: adverts cut out, a different edit, or a subtitle that is right at the start and progressively wrong later. This is usually the one that rescues a file the other two cannot.</li>
       </ul>
 
-      <p>All three correct a subtitle that is uniformly early or late. A <strong>framerate</strong> mismatch, where the subtitle drifts further out the longer the file runs, needs more than a shift. autosubsync estimates that stretch on every run as a matter of course. ffsubsync can do it too but does not by default: <strong>No fix framerate</strong> ships enabled, and both mass sync and the subtitle editor keep it that way, so turn it off if you want ffsubsync to attempt it. ALASS does not stretch a subtitle at all.</p>
+      <p>All three correct a subtitle that is uniformly early or late. A <strong>framerate</strong> mismatch, where the subtitle drifts further out the longer the file runs, needs more than a shift. autosubsync estimates that stretch on every run as a matter of course. ffsubsync and ALASS can try framerate ratios too, but do not by default: <strong>Do Not Fix Framerate Mismatch</strong> ships enabled under <strong>Settings &gt; Subtitles</strong>. Mass sync reads its initial <strong>No Fix Framerate</strong> state from that saved setting, the subtitle editor starts with <strong>Assume identical framerates</strong> enabled, and the individual manual sync dialog starts with <strong>No Fix Framerate</strong> unchecked. Turn the option off when you want those engines to attempt framerate correction.</p>
 
       <p>On a bare-metal install, ffsubsync and autosubsync arrive with the Python requirements. <strong>ALASS is an external binary</strong> and must be on your <code>PATH</code> as <code>alass</code> or <code>alass-cli</code>. ffsubsync and autosubsync read the audio out of the video, so they need <strong>ffmpeg</strong> and <strong>ffprobe</strong> too; ALASS handles the reference itself and only reaches for ffprobe when that reference is a video.</p>
 
@@ -243,12 +288,12 @@ POST /api/series/&lt;id&gt;/subtitles/combine</code></pre>
       <p>You read the outcome in the notifications drawer. A sync you start on one subtitle from the episode or movie screen is a job of its own and the outcome becomes its name. The automatic sync after a download is not a separate job: it runs inside the download's job and the outcome appears there as a progress message, under the name of the download. An overwrite run that succeeds says only <em>Sync complete</em>, because it stopped at the first engine that worked and never asked the others. A keep-all run where some engines produced nothing says how many did, and then gives a line for each that did not. A run where nothing worked lists them all. Those lines name six different things:</p>
 
       <ul>
-        <li><strong>declined</strong> &mdash; the engine ran and rejected its own result. Nothing is wrong with your installation. autosubsync's line quotes the quality it measured and the threshold it was judged against, because it has a number to give; ffsubsync's says only that it reported the run unsuccessful.</li>
-        <li><strong>rejected</strong> &mdash; the engine claimed success but Bazarr+ refused the result, because the alignment was further out than your configured maximum offset.</li>
-        <li><strong>failed</strong> &mdash; the engine errored out. This one is worth reading: it carries whatever the engine said on its way down.</li>
-        <li><strong>not installed</strong> &mdash; something the engine needs could not be found. Usually the engine itself, and on a bare-metal install that usually means ALASS is not on <code>PATH</code>. It also covers <strong>ffmpeg and ffprobe</strong>: ffsubsync needs both, and a run without them reports ffsubsync as not installed even when ffsubsync is there. On Docker none of this should appear.</li>
-        <li><strong>skipped after repeated failures</strong> &mdash; the engine has come away from this subtitle empty-handed several times since it last produced a result, and is being left alone. Errors and rejected results both count towards that; an engine that declines its own result neither counts nor clears the tally, because that verdict can change when the reference or the settings do. Only a run that works clears it. Starting a sync yourself runs the engine anyway.</li>
-        <li><strong>output already existed</strong> &mdash; keep-all found a current result from this engine and kept it rather than doing the work again.</li>
+        <li><strong>declined</strong>: the engine ran and rejected its own result. Nothing is wrong with your installation. autosubsync's line quotes the quality it measured and the threshold it was judged against, because it has a number to give; ffsubsync's says only that it reported the run unsuccessful.</li>
+        <li><strong>rejected</strong>: the engine claimed success but Bazarr+ refused the result, because the alignment was further out than your configured maximum offset.</li>
+        <li><strong>failed</strong>: the engine errored out. This one is worth reading: it carries whatever the engine said on its way down.</li>
+        <li><strong>not installed</strong>: something the engine needs could not be found. Usually the engine itself, and on a bare-metal install that usually means ALASS is not on <code>PATH</code>. It also covers <strong>ffmpeg and ffprobe</strong>: ffsubsync needs both, and a run without them reports ffsubsync as not installed even when ffsubsync is there. On Docker none of this should appear.</li>
+        <li><strong>skipped after repeated failures</strong>: the engine has come away from this subtitle empty-handed several times since it last produced a result, and is being left alone. Errors and rejected results both count towards that; an engine that declines its own result neither counts nor clears the tally, because that verdict can change when the reference or the settings do. Only a run that works clears it. Starting a sync yourself runs the engine anyway.</li>
+        <li><strong>output already existed</strong>: keep-all found a current result from this engine and kept it rather than doing the work again.</li>
       </ul>
 
       <p>An engine that declines, is rejected, or fails leaves your original subtitle untouched, and the next engine in the chain runs.</p>
@@ -279,6 +324,7 @@ POST /api/series/&lt;id&gt;/subtitles/combine</code></pre>
       <li><a href="getting-started.html">Getting Started</a></li>
       <li><a href="migration.html">Migration</a></li>
       <li><a href="provider-hub.html">Provider Hub</a></li>
+      <li><a href="managed-services.html">Managed Services</a></li>
       <li><a href="ai-translation.html">AI Translation</a></li>
       <li><a href="bulk-operations.html">Bulk Operations</a></li>
       <li><a href="external-integration.html">External Integration</a></li>

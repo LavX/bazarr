@@ -1,6 +1,8 @@
 interface Badge {
   episodes: number;
   movies: number;
+  source_episodes?: number;
+  source_movies?: number;
   sports?: number;
   providers: number;
   status: number;
@@ -64,6 +66,16 @@ interface Subtitle {
   forced: boolean;
   hi: boolean;
   path: string | null | undefined; // TODO: FIX ME!!!!!!
+  /** Embedded tracks only: knowit's format lowercased ("pgs", "subrip"), or
+   *  null when it is unknown or the row was indexed before it was stored. */
+  codec?: string | null;
+  /** Embedded tracks only: true when the row was indexed before codecs were
+   *  stored, so one Scan Disk fills the codec in. Never set for a current
+   *  entry whose codec is null. */
+  codec_pending?: boolean;
+  /** Embedded tracks only: the track's own title, such as "English SDH" or
+   *  "Signs and Songs", when the file names it. */
+  title?: string | null;
 }
 
 interface AudioTrack {
@@ -201,6 +213,9 @@ declare namespace Item {
     AudioLanguageType & {
       season: number;
       episode: number;
+      // True while a duplicate search is requested for this episode and no run
+      // has finished it yet. Absent from an older backend.
+      forced_search_pending?: boolean;
     };
 
   type RefTracks = {
@@ -210,7 +225,31 @@ declare namespace Item {
   };
 }
 
+type MediaSourceKey = `arr:${number}` | `source:${number}` | "source:removed";
+type MediaSourceKind = "folder" | "jellyfin" | "emby";
+
+type ArrRowOwner = {
+  origin?: "arr";
+  source_key?: MediaSourceKey | null;
+  arr_instance_id?: number;
+};
+
+type MediaSourceOwner = {
+  origin: "source";
+  source_key: MediaSourceKey;
+  source_name: string | null;
+  source_kind?: MediaSourceKind | null;
+};
+
 declare namespace Wanted {
+  type SourceRow = MediaSourceOwner & {
+    arr_instance_id: null;
+    source_id: number;
+    source_kind: MediaSourceKind;
+    identity_state: "identified" | "parsed" | "ambiguous" | "unmatched";
+  };
+  type RowOwner = ArrRowOwner | SourceRow;
+  type Range = Parameter.Range & { sourceKeys?: MediaSourceKey[] };
   type Base = MonitoredType &
     TagType &
     SceneNameType & {
@@ -230,6 +269,28 @@ declare namespace Wanted {
     };
 
   type Movie = Base & MovieIdType & TitleType & AudioLanguageType;
+
+  type EpisodeRow =
+    | (Episode & ArrRowOwner)
+    | (Omit<
+        Episode,
+        "sonarrEpisodeId" | "sonarrSeriesId" | "arr_instance_id" | "seriesType"
+      > &
+        SourceRow & {
+          sonarrEpisodeId: null;
+          sonarrSeriesId: null;
+          seriesType: null;
+        });
+  type MovieRow =
+    | (Movie & ArrRowOwner)
+    | (Omit<Movie, "radarrId" | "arr_instance_id"> &
+        SourceRow & { radarrId: null });
+
+  // The wanted episodes page. `forced_pending` counts episodes with a pending
+  // duplicate search; they are not in `data` unless something is also missing.
+  type EpisodePage<Row = Episode> = DataWrapperWithTotal<Row> & {
+    forced_pending?: number;
+  };
 }
 
 declare namespace Blacklist {
@@ -239,13 +300,40 @@ declare namespace Blacklist {
     subs_id: string;
   };
 
-  type Movie = Base & MovieIdType & TitleType;
+  type SourceRow = MediaSourceOwner & {
+    id: number;
+    removal_key: string;
+    source_id: number | null;
+    source_item_id: number | null;
+    video_path: string | null;
+  };
+
+  type Movie = Base &
+    (
+      | (MovieIdType & TitleType & ArrRowOwner)
+      | (SourceRow & { title: string | null })
+    );
 
   type Episode = Base &
-    EpisodeTitleType &
-    SeriesIdType & {
-      episode_number: string;
-    };
+    (
+      | (EpisodeTitleType &
+          SeriesIdType &
+          ArrRowOwner & { episode_number: string })
+      | (SourceRow & {
+          seriesTitle: string | null;
+          episodeTitle: string | null;
+          episode_number: string | null;
+        })
+    );
+
+  type Scope = { includeSources?: boolean; sourceKeys?: MediaSourceKey[] };
+
+  type SourceOption = { key: MediaSourceKey; name: string };
+
+  type Removal =
+    | ({ all: true } & Scope)
+    | { all: false; form: FormType.DeleteBlacklist }
+    | { sourceBlacklistId: number; sourceBlacklistKey: string };
 }
 
 declare namespace History {
@@ -276,6 +364,56 @@ declare namespace History {
       episode_number: string;
     };
 
+  type SourceOwner = {
+    origin: "source";
+    source_key: MediaSourceKey;
+    source_id: number | null;
+    source_name: string | null;
+    source_kind: Wanted.SourceRow["source_kind"] | null;
+  };
+
+  type OriginalEvent = {
+    origin: "arr" | "source";
+    source_key: MediaSourceKey | null;
+    history_id: number;
+    timestamp_iso: string | null;
+    action: number;
+    provider: string | null;
+    description: string | null;
+  };
+
+  type UpgradeLink = {
+    upgradedFromId?: number | null;
+    original_id?: number | null;
+    original?: OriginalEvent | null;
+  };
+
+  type SourceRow = Omit<Base, "monitored" | "description" | "subtitles_path"> &
+    SourceOwner &
+    UpgradeLink & {
+      id: number | null;
+      item_id: number | null;
+      item_title: string | null;
+      group_title: string | null;
+      video_path: string | null;
+      description: string | null;
+      subtitles_path: string | null;
+      history_id: number;
+    };
+
+  type MovieRow = (Movie & ArrRowOwner & UpgradeLink) | SourceRow;
+  type EpisodeRow =
+    | (Episode & ArrRowOwner & UpgradeLink)
+    | (SourceRow & { episode_number: string | null });
+
+  type PageOptions = {
+    includeSources?: boolean;
+    sourceKeys?: MediaSourceKey[];
+  };
+
+  type Range = Parameter.Range & { includeEmbedded?: boolean } & PageOptions;
+  type Page<T> = DataWrapperWithTotal<T> & { source_keys?: MediaSourceKey[] };
+
   type StatItem = {
     count: number;
     date: string;
@@ -285,6 +423,7 @@ declare namespace History {
     movies: StatItem[];
     series: StatItem[];
     sports?: StatItem[];
+    sources?: StatItem[];
   };
 
   type MetricsTotals = {
@@ -292,6 +431,7 @@ declare namespace History {
     series: number;
     movies: number;
     sports: number;
+    sources?: number;
     dailyAverage: number;
     /** Local calendar date of the busiest day, or null when nothing matched. */
     peakDate: string | null;
@@ -443,6 +583,11 @@ declare namespace Plex {
   }
 }
 
+interface ManualSearchResponse {
+  data: SearchResultType[];
+  providers: System.ProviderSearchOutcome[];
+}
+
 interface SearchResultType {
   matches: string[];
   dont_matches: string[];
@@ -506,7 +651,18 @@ type ItemSearchResult = Partial<SeriesIdType> &
     /** Present on a sports league. A league has a sport, not a year. */
     sportarrLeagueId?: number;
     sport?: string | null;
-  };
+  } & (
+    | { origin?: "arr"; source_kind?: never }
+    | {
+        origin: "source";
+        source_kind: "show" | "movie" | "league";
+        id: number;
+        arr_instance_id?: never;
+        sonarrSeriesId?: never;
+        radarrId?: never;
+        sportarrLeagueId?: never;
+      }
+  );
 
 type BackendError = {
   code: number;
@@ -517,6 +673,7 @@ declare namespace Api {
   interface CombineRequest {
     languages?: string[];
     format?: "srt" | "ass";
+    inputs?: { path: string; language: string }[];
   }
 
   interface CombineResult {

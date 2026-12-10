@@ -300,6 +300,23 @@ it("surfaces findings when the queue is idle but something is wrong", async () =
   ).toBeInTheDocument();
 });
 
+it("uses singular grammar when one thing needs attention", async () => {
+  served = summary({
+    activity: quietActivity,
+    attention: {
+      availability: "available",
+      observed_at: "2026-09-01T12:00:00Z",
+      complete: true,
+      unknown_sources: [],
+      items: [{ id: "x" }],
+    },
+  });
+  render();
+  expect(
+    await screen.findByText("1 thing needs attention"),
+  ).toBeInTheDocument();
+});
+
 it("admits an unreadable queue instead of calling it quiet", async () => {
   served = summary({
     activity: {
@@ -464,7 +481,7 @@ it("paints the status, schedule and jobs link in page ink when there is no artwo
   expect(panel).toHaveAttribute("data-artwork", "false");
 
   const status = await idlePill();
-  expect(status).toHaveTextContent(/subtitle jobs idle · last fetched/i);
+  expect(status).toHaveTextContent(/subtitle jobs idle, last fetched/i);
   const schedule = screen.getByText("Next: Sync series in 12 minutes");
   const allJobs = screen.getByRole("link", { name: /all jobs/i });
   expect(panel).toContainElement(status);
@@ -588,7 +605,7 @@ it("says when it last did something rather than leading with an absence", async 
   render();
   // An idle install's most interesting status is the last thing it fetched.
   expect(await idlePill()).toHaveTextContent(
-    /subtitle jobs idle · last fetched/i,
+    /subtitle jobs idle, last fetched/i,
   );
 });
 
@@ -610,7 +627,7 @@ it("keeps the time it last fetched in an element of its own", async () => {
   expect(when).not.toContainElement(lead);
   // Split for layout only: the sentence read aloud is the one it always was.
   expect(pill).toHaveTextContent(
-    `Subtitle jobs idle · last fetched ${readableTime(fetched.timestamp)}`,
+    `Subtitle jobs idle, last fetched ${readableTime(fetched.timestamp)}`,
   );
 });
 

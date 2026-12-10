@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -66,20 +67,22 @@ import {
   subtitleDocumentReducer,
 } from "./document";
 import EditableCueTable from "./EditableCueTable";
-import {
-  isTerminalJob,
-  queueEditorTranslation,
-  readEditorTranslation,
-  useEditorJob,
-} from "./editorJobs";
+import { queueEditorTranslation } from "./editorJobs";
 import {
   buildEditorAutosaveKey,
   buildEditorSubtitlesUrl,
+  createFieldsForLanguageKey,
   editorBreadcrumb,
+  editorSearchWithoutSource,
+  readEditorCodec,
+  readEditorSource,
 } from "./editorScope";
 import EditorToolbar from "./EditorToolbar";
 import JumpToCue from "./JumpToCue";
-import { detectFormat, getParser } from "./parsers";
+import LineTranslationWatcher, {
+  type LineTranslationJob,
+} from "./LineTranslationWatcher";
+import { detectFormat, getParser, parseReplacementSubtitle } from "./parsers";
 import QCPanel from "./QCPanel";
 import SearchReplace from "./SearchReplace";
 import { createSubtitleSearchSource } from "./searchSource";
@@ -97,6 +100,14 @@ import WaveformTimeline from "./WaveformTimeline";
 // as literal characters.
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function parseSubtitleContent(data: { format: string; content: string }) {
+  try {
+    return getParser(data.format as SubtitleFormat).parse(data.content);
+  } catch {
+    return null;
+  }
 }
 
 export function findActiveCueIndex(cues: Cue[], playbackTimeMs: number) {
@@ -119,7 +130,12 @@ export default function EditorPage() {
   const scopedArrInstanceId = Number.isNaN(arrInstanceId)
     ? undefined
     : arrInstanceId;
-  const editorSearch = searchParams.toString();
+  // ?source=embedded opens the track inside the video in create mode. The
+  // editor's own navigation always drops it, with the row's codec: after
+  // Save, and on Save As or a language switch, it works on files.
+  const source = readEditorSource(searchParams);
+  const codec = readEditorCodec(searchParams);
+  const editorSearch = editorSearchWithoutSource(searchParams);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   // The editor's translate controls read a cached status, so the gate can
@@ -139,26 +155,51 @@ export default function EditorPage() {
     data: queryResult,
     isLoading,
     error,
+    isPlaceholderData,
+    refetch: refetchSubtitle,
   } = useSubtitleContent(
     mediaType,
     mediaId ? Number(mediaId) : undefined,
     language,
     scopedArrInstanceId,
+    source,
+    codec,
   );
 
-  const data = queryResult?.data;
+  const subtitleKey = JSON.stringify([
+    mediaType,
+    mediaId,
+    scopedArrInstanceId,
+    language,
+    source,
+    codec,
+  ]);
+  const fetchedData = queryResult?.data;
+  const fetchedParseResult = useMemo(
+    () => (fetchedData ? parseSubtitleContent(fetchedData) : null),
+    [fetchedData],
+  );
+  // Source serialization must use the metadata of the cues we adopted.
+  // Refetches can update the query cache without replacing the editor draft.
+  const [sourceDocument, setSourceDocument] = useState<{
+    key: string;
+    revision: number;
+    data: NonNullable<typeof fetchedData>;
+    parsed: ParseResult;
+  } | null>(null);
+  const loadedSource =
+    sourceDocument?.key === subtitleKey ? sourceDocument : null;
+  const sourceRevision = loadedSource?.revision;
+  const data = loadedSource?.data ?? fetchedData;
+  const parseResult = loadedSource?.parsed ?? fetchedParseResult;
   const [createdSuccessfully, setCreatedSuccessfully] = useState(false);
-  const isNewSubtitle = data?.exists === false && !createdSuccessfully;
-
-  // Parse the fetched content
-  const parseResult = useMemo<ParseResult | null>(() => {
-    if (!data) return null;
-    try {
-      return getParser(data.format as SubtitleFormat).parse(data.content);
-    } catch {
-      return null;
-    }
-  }, [data]);
+  // An embedded track answers exists: false with its text, so it opens in
+  // create mode already filled in, and Save creates the file. Placeholder
+  // data is the subtitle the editor just left, shown until this one answers:
+  // it says nothing about whether this one exists.
+  const isNewSubtitle =
+    !isPlaceholderData && data?.exists === false && !createdSuccessfully;
+  const fromEmbedded = data?.source === "embedded";
 
   // Combined outputs (en:combined-hu) stack languages at shared timestamps. For
   // ASS that means one positioned cue per language, so we suppress the QC
@@ -182,26 +223,85 @@ export default function EditorPage() {
   // (e.g. draft recovery) re-evaluate once the document is loaded.
   const [loaded, setLoaded] = useState(false);
   const etagRef = useRef<string>("");
+  const [saveConflictKey, setSaveConflictKey] = useState<string | null>(null);
+  const [isReloading, setIsReloading] = useState(false);
+  const reloadPendingRef = useRef(false);
+  // A failed reload keeps the current draft, including results from actions
+  // already started. Only adopting a new document invalidates those results.
+  const reloadVersionRef = useRef(0);
 
-  // Reset when switching to a different subtitle
-  const prevLangRef = useRef(language);
+  const loadFetchedDocument = useCallback(
+    (result: NonNullable<typeof queryResult>, parsed: ParseResult) => {
+      if (mediaType === "source") {
+        etagRef.current = result.etag?.replace(/^"|"$/g, "") ?? "";
+        setSourceDocument({
+          key: subtitleKey,
+          revision: reloadVersionRef.current,
+          data: result.data,
+          parsed,
+        });
+      }
+      dispatch({ type: "LOAD", cues: parsed.cues });
+    },
+    [mediaType, subtitleKey],
+  );
+
+  // Reset when switching to a different subtitle. The track inside the video
+  // and the file that shares its language key are two subtitles, and so are
+  // two text tracks of one key with different codecs: moving from one to the
+  // other must load the other, or the next Save would write the first one's
+  // text under the second one's name.
+  const hasSaveConflict = saveConflictKey === subtitleKey;
+  // A preview belongs to this visit to the subtitle and the cues it submitted.
+  const syncDocument = useMemo(
+    () => ({ subtitleKey, cues: docState.cues }),
+    [subtitleKey, docState.cues],
+  );
+  const currentSyncDocumentRef = useRef<typeof syncDocument | null>(null);
+  useLayoutEffect(() => {
+    currentSyncDocumentRef.current = syncDocument;
+    return () => {
+      currentSyncDocumentRef.current = null;
+    };
+  }, [syncDocument]);
+  const prevSubtitleKeyRef = useRef(subtitleKey);
   useEffect(() => {
-    if (prevLangRef.current !== language) {
+    if (prevSubtitleKeyRef.current !== subtitleKey) {
       loadedRef.current = false;
       setLoaded(false);
       setCreatedSuccessfully(false);
-      prevLangRef.current = language;
+      setSaveConflictKey(null);
+      prevSubtitleKeyRef.current = subtitleKey;
     }
-  }, [language]);
+  }, [subtitleKey]);
 
-  // Load cues into document state when data arrives
+  // Load cues into document state when data arrives. Placeholder data is the
+  // subtitle the editor just left, shown until the new one answers; it is
+  // never loaded as the new one.
+  const serverEtag = queryResult?.etag?.replace(/^"|"$/g, "");
   useEffect(() => {
-    if (parseResult && !loadedRef.current) {
-      dispatch({ type: "LOAD", cues: parseResult.cues });
+    if (!queryResult || !fetchedParseResult || isPlaceholderData) return;
+    const sourceReplaced =
+      mediaType === "source" && serverEtag && serverEtag !== etagRef.current;
+    if (
+      !loadedRef.current ||
+      (sourceReplaced && !docState.dirty && !hasSaveConflict)
+    ) {
+      if (loadedRef.current) reloadVersionRef.current += 1;
+      loadFetchedDocument(queryResult, fetchedParseResult);
       loadedRef.current = true;
       setLoaded(true);
     }
-  }, [parseResult]);
+  }, [
+    queryResult,
+    fetchedParseResult,
+    isPlaceholderData,
+    loadFetchedDocument,
+    mediaType,
+    serverEtag,
+    docState.dirty,
+    hasSaveConflict,
+  ]);
 
   // Auto-save to localStorage on every change (debounced 2s)
   const autoSaveKey = buildEditorAutosaveKey(
@@ -209,6 +309,8 @@ export default function EditorPage() {
     mediaId,
     language,
     scopedArrInstanceId,
+    source,
+    codec,
   );
 
   useEffect(() => {
@@ -216,6 +318,11 @@ export default function EditorPage() {
     // untouched file never writes a phantom draft to localStorage.
     if (!autoSaveKey || docState.cues.length === 0 || !docState.dirty) return;
     const timer = setTimeout(() => {
+      if (
+        sourceRevision !== undefined &&
+        sourceRevision !== reloadVersionRef.current
+      )
+        return;
       try {
         const serialized = getSerializer(format).serialize({
           metadata: parseResult?.metadata ?? { format },
@@ -241,10 +348,12 @@ export default function EditorPage() {
     docState.dirty,
     format,
     parseResult?.metadata,
+    sourceRevision,
   ]);
 
   // Auto-save recovery: check on load if there's a newer draft in localStorage
   const [recoveryAvailable, setRecoveryAvailable] = useState<{
+    key: string;
     content: string;
     format: string;
     cueCount: number;
@@ -252,25 +361,34 @@ export default function EditorPage() {
   } | null>(null);
 
   useEffect(() => {
-    if (!autoSaveKey || !loaded) return;
+    if (!autoSaveKey || !loaded) {
+      setRecoveryAvailable(null);
+      return;
+    }
     try {
       const raw = readStoredValue(autoSaveKey);
-      if (!raw) return;
+      if (!raw) {
+        setRecoveryAvailable(null);
+        return;
+      }
       const saved = JSON.parse(raw);
       const age = Date.now() - saved.timestamp;
       if (age < 86400000 && saved.cueCount > 0) {
-        // Less than 24 hours old
-        setRecoveryAvailable(saved);
+        // Less than 24 hours old. The key is part of the state: a draft from
+        // another source must never be offered for this one.
+        setRecoveryAvailable({ ...saved, key: autoSaveKey });
       } else {
         removeStoredValue(autoSaveKey);
+        setRecoveryAvailable(null);
       }
     } catch {
       removeStoredValue(autoSaveKey!);
+      setRecoveryAvailable(null);
     }
   }, [autoSaveKey, loaded]);
 
   const handleRecoverDraft = useCallback(() => {
-    if (!recoveryAvailable) return;
+    if (!recoveryAvailable || recoveryAvailable.key !== autoSaveKey) return;
     try {
       const result = getParser(
         recoveryAvailable.format as SubtitleFormat,
@@ -289,14 +407,10 @@ export default function EditorPage() {
     if (autoSaveKey) removeStoredValue(autoSaveKey);
   }, [autoSaveKey]);
 
-  // Keep etagRef in sync whenever the query result changes (initial load,
-  // refetch after POST create, etc.). Backend sends ETag with quotes,
-  // e.g. '"abc123"'. Strip them so the If-Match header works correctly.
+  // Keep legacy ETags in sync on refetches, including after POST create.
   useEffect(() => {
-    if (queryResult?.etag) {
-      etagRef.current = queryResult.etag.replace(/^"|"$/g, "");
-    }
-  }, [queryResult?.etag]);
+    if (mediaType !== "source" && serverEtag) etagRef.current = serverEtag;
+  }, [mediaType, serverEtag]);
 
   // Selection state
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -323,13 +437,14 @@ export default function EditorPage() {
     string | undefined
   >();
   const [referenceOpen, setReferenceOpen] = useState(false);
-  const [lineTranslationJob, setLineTranslationJob] = useState<{
-    jobId: number;
-    targetIdx: number;
-  } | null>(null);
-  const [translatingLineIdx, setTranslatingLineIdx] = useState<number | null>(
-    null,
-  );
+  // Every single-line translation still in flight. More than one can be: the
+  // reader can start another line while the first is translating.
+  const [lineTranslationJobs, setLineTranslationJobs] = useState<
+    LineTranslationJob[]
+  >([]);
+  const [translatingLineCueId, setTranslatingLineCueId] = useState<
+    string | null
+  >();
   const refFileInputRef = useRef<HTMLInputElement>(null);
 
   // Audio track selection
@@ -383,6 +498,9 @@ export default function EditorPage() {
 
   // Save mutations
   const saveMutation = useSubtitleSave();
+  const sourceSaveDisabled =
+    mediaType === "source" &&
+    (!serverEtag || hasSaveConflict || saveMutation.isPending);
   const createMutation = useSubtitleCreate();
 
   // Save As modal state
@@ -454,6 +572,7 @@ export default function EditorPage() {
 
   // Navigation blocker for unsaved changes
   const blocker = useBlocker(docState.dirty);
+  const pendingSaveNavRef = useRef<string | null>(null);
 
   // Browser beforeunload warning for unsaved changes
   useEffect(() => {
@@ -490,9 +609,93 @@ export default function EditorPage() {
     };
   }, [docState.cues, parseResult?.metadata, format]);
 
+  // The overwrite dialog. `via` is how the confirmed write goes: "create"
+  // replaces exactly the file the create route refused (Save of a new or an
+  // embedded subtitle), "put" overwrites the file the language resolves to
+  // (Save As).
+  const [overwriteConfirm, setOverwriteConfirm] = useState<{
+    lang: string;
+    content: string;
+    via: "create" | "put";
+  } | null>(null);
+
+  // The file exists now, so the editor edits it. Opened on an embedded
+  // track, the editor moves to the file's own URL: the next Save is a normal
+  // PUT, and a reload shows the file instead of the track again. It also
+  // moves when the file's key is not the one it was opened on: a track that
+  // is both HI and forced saves as forced.
+  const finishCreate = useCallback(
+    (message: string, createdLanguage: string) => {
+      dispatch({ type: "MARK_SAVED" });
+      setCreatedSuccessfully(true); // Switch from create to edit mode
+      if (autoSaveKey) {
+        try {
+          removeStoredValue(autoSaveKey);
+        } catch {
+          /* ignore */
+        }
+      }
+      // Refetch content so we pick up the etag and confirm the file is
+      // indexed in the DB (needed for subsequent PUT saves). The key without
+      // the source reaches the file's entry and the track's.
+      queryClient.invalidateQueries({
+        queryKey: [
+          QueryKeys.Subtitles,
+          "content",
+          mediaType,
+          Number(mediaId),
+          language,
+          scopedArrInstanceId,
+        ],
+      });
+      showNotification({ message, color: "green", autoClose: 2000 });
+      if (source || createdLanguage !== language) {
+        // What the cache holds for the file may be from before this write:
+        // the file page must read it as saved.
+        queryClient.removeQueries({
+          queryKey: [
+            QueryKeys.Subtitles,
+            "content",
+            mediaType,
+            Number(mediaId),
+            createdLanguage,
+            scopedArrInstanceId,
+            null,
+            null,
+          ],
+          exact: true,
+        });
+        requestAnimationFrame(() => {
+          navigate(editorPath(createdLanguage), { replace: true });
+        });
+      }
+    },
+    [
+      autoSaveKey,
+      queryClient,
+      mediaType,
+      mediaId,
+      language,
+      scopedArrInstanceId,
+      source,
+      navigate,
+      editorPath,
+    ],
+  );
+
   // Save handler
   const handleSave = useCallback(() => {
-    if (!mediaType || !mediaId || !language) return;
+    // Until the subtitle this URL names has loaded, the document is the one
+    // the editor just left, and saving it here would write it under this name.
+    if (
+      !mediaType ||
+      !mediaId ||
+      !language ||
+      isPlaceholderData ||
+      sourceSaveDisabled
+    ) {
+      return;
+    }
 
     // Commit any uncommitted text from the detail pane textarea before
     // serializing. This handles the case where the user typed text and
@@ -527,57 +730,38 @@ export default function EditorPage() {
     });
 
     if (isNewSubtitle) {
-      // New subtitle: use POST to create
+      // New subtitle: use POST to create. The route takes a bare language
+      // code, so an "en:hi" key sends en with the HI flag.
+      const fields = createFieldsForLanguageKey(language);
       createMutation.mutate(
         {
           mediaType,
           mediaId: Number(mediaId),
           content: serialized,
-          language,
+          language: fields.language,
           format,
-          forced: false,
-          hi: false,
+          forced: fields.forced,
+          hi: fields.hi,
           arrInstanceId: scopedArrInstanceId,
         },
         {
-          onSuccess: () => {
-            dispatch({ type: "MARK_SAVED" });
-            setCreatedSuccessfully(true); // Switch from create to edit mode
-            if (autoSaveKey) {
-              try {
-                removeStoredValue(autoSaveKey);
-              } catch {
-                /* ignore */
-              }
-            }
-            // Refetch content so we pick up the etag and confirm the file
-            // is indexed in the DB (needed for subsequent PUT saves).
-            queryClient.invalidateQueries({
-              queryKey: [
-                QueryKeys.Subtitles,
-                "content",
-                mediaType,
-                Number(mediaId),
-                language,
-                scopedArrInstanceId,
-              ],
-            });
-            showNotification({
-              message: "Subtitle created",
-              color: "green",
-              autoClose: 2000,
-            });
-          },
+          onSuccess: (created) =>
+            finishCreate("Subtitle created", created.language),
           onError: (err) => {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const status = (err as any)?.response?.status;
-            const msg =
-              status === 409
-                ? "Subtitle file already exists for this language."
-                : `Create failed: ${(err as Error).message}`;
+            if (status === 409) {
+              // A file with this name is already there: ask, as Save As does.
+              setOverwriteConfirm({
+                lang: language,
+                content: serialized,
+                via: "create",
+              });
+              return;
+            }
             showNotification({
               title: "Error",
-              message: msg,
+              message: `Create failed: ${(err as Error).message}`,
               color: "red",
               autoClose: 5000,
             });
@@ -620,8 +804,17 @@ export default function EditorPage() {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const status = (err as any)?.response?.status;
             if (status === 412) {
-              // ETag mismatch: file was modified externally.
-              // Force save by retrying without ETag (skip conflict check).
+              if (mediaType === "source") {
+                if (
+                  currentSyncDocumentRef.current?.subtitleKey === subtitleKey
+                ) {
+                  pendingSaveNavRef.current = null;
+                  setSaveConflictKey(subtitleKey);
+                }
+                return;
+              }
+
+              // Preserve the legacy overwrite retry for Arr and Sports files.
               saveMutation.mutate(
                 {
                   mediaType,
@@ -684,15 +877,58 @@ export default function EditorPage() {
     format,
     encoding,
     isNewSubtitle,
+    isPlaceholderData,
+    sourceSaveDisabled,
+    subtitleKey,
     saveMutation,
     createMutation,
     autoSaveKey,
     selectedIndex,
     docState.cues,
     parseResult?.metadata,
-    queryClient,
+    finishCreate,
     scopedArrInstanceId,
   ]);
+
+  const handleReloadConflictedSubtitle = async () => {
+    if (!hasSaveConflict || reloadPendingRef.current) return;
+    detailPaneRef.current?.flushFocusedTiming();
+    reloadPendingRef.current = true;
+    setIsReloading(true);
+    try {
+      const { data: latest } = await refetchSubtitle({ throwOnError: true });
+      if (currentSyncDocumentRef.current?.subtitleKey !== subtitleKey) return;
+      if (!latest || !latest.etag || latest.data.exists === false) {
+        throw new Error("Incomplete subtitle document");
+      }
+      const parsed = parseReplacementSubtitle(
+        latest.data.format as SubtitleFormat,
+        latest.data.content,
+      );
+
+      reloadVersionRef.current += 1;
+      loadFetchedDocument(latest, parsed);
+      setSelectedIndex(0);
+      setMultiSelect(new Set());
+      setLineTranslationJobs([]);
+      setTranslatingLineCueId(undefined);
+      setTranslating(false);
+      setSaveConflictKey(null);
+      setRecoveryAvailable(null);
+      if (autoSaveKey) removeStoredValue(autoSaveKey);
+    } catch {
+      if (currentSyncDocumentRef.current?.subtitleKey === subtitleKey) {
+        showNotification({
+          title: "Could not reload the subtitle",
+          message: "Your edits are still unsaved. Try reloading again.",
+          color: "red",
+        });
+      }
+    } finally {
+      reloadPendingRef.current = false;
+      setIsReloading(false);
+    }
+  };
 
   // Subtitle language switcher
   const [pendingLangSwitch, setPendingLangSwitch] = useState<string | null>(
@@ -700,7 +936,9 @@ export default function EditorPage() {
   );
   const switchToLanguage = useCallback(
     (targetLang: string) => {
-      if (targetLang === language) return;
+      // On an embedded track the file with the same key is somewhere else to
+      // go: editorPath drops the source.
+      if (targetLang === language && !source) return;
       if (docState.dirty) {
         setPendingLangSwitch(targetLang);
       } else {
@@ -709,11 +947,10 @@ export default function EditorPage() {
         });
       }
     },
-    [language, docState.dirty, navigate, editorPath],
+    [language, source, docState.dirty, navigate, editorPath],
   );
 
   // Navigate after save completes (dirty becomes false while pendingLangSwitch is set)
-  const pendingSaveNavRef = useRef<string | null>(null);
   useEffect(() => {
     if (pendingSaveNavRef.current && !docState.dirty) {
       const target = pendingSaveNavRef.current;
@@ -727,11 +964,11 @@ export default function EditorPage() {
   }, [docState.dirty, navigate, editorPath]);
 
   const handleSwitchSave = useCallback(() => {
-    if (!pendingLangSwitch) return;
+    if (!pendingLangSwitch || sourceSaveDisabled) return;
     pendingSaveNavRef.current = pendingLangSwitch;
     setPendingLangSwitch(null);
     handleSave();
-  }, [pendingLangSwitch, handleSave]);
+  }, [pendingLangSwitch, sourceSaveDisabled, handleSave]);
 
   const handleSwitchDrop = useCallback(() => {
     if (!pendingLangSwitch) return;
@@ -746,12 +983,6 @@ export default function EditorPage() {
   }, [pendingLangSwitch, navigate, editorPath]);
 
   // Save As handler (create new subtitle with different language)
-  // State for overwrite confirmation
-  const [overwriteConfirm, setOverwriteConfirm] = useState<{
-    lang: string;
-    content: string;
-  } | null>(null);
-
   const handleSaveAs = useCallback(
     (targetLang: string) => {
       if (!mediaType || !mediaId || !targetLang) return;
@@ -781,7 +1012,11 @@ export default function EditorPage() {
             const status = (err as any)?.response?.status;
             if (status === 409) {
               // File already exists, ask to overwrite
-              setOverwriteConfirm({ lang: targetLang, content: serialized });
+              setOverwriteConfirm({
+                lang: targetLang,
+                content: serialized,
+                via: "put",
+              });
             } else {
               showNotification({
                 title: "Error",
@@ -808,7 +1043,41 @@ export default function EditorPage() {
 
   const handleOverwrite = useCallback(() => {
     if (!overwriteConfirm || !mediaType || !mediaId) return;
-    const { lang, content } = overwriteConfirm;
+    const { lang, content, via } = overwriteConfirm;
+    if (via === "create") {
+      // Exactly the file the create route refused, <video>.<lang>.<ext>,
+      // not whichever file the language key happens to resolve to.
+      const fields = createFieldsForLanguageKey(lang);
+      createMutation.mutate(
+        {
+          mediaType,
+          mediaId: Number(mediaId),
+          content,
+          language: fields.language,
+          format,
+          forced: fields.forced,
+          hi: fields.hi,
+          arrInstanceId: scopedArrInstanceId,
+          overwrite: true,
+        },
+        {
+          onSuccess: (created) => {
+            setOverwriteConfirm(null);
+            finishCreate(`Overwritten ${lang} subtitle`, created.language);
+          },
+          onError: (err) => {
+            setOverwriteConfirm(null);
+            showNotification({
+              title: "Error",
+              message: `Overwrite failed: ${(err as Error).message}`,
+              color: "red",
+              autoClose: 5000,
+            });
+          },
+        },
+      );
+      return;
+    }
     saveMutation.mutate(
       {
         mediaType,
@@ -851,8 +1120,11 @@ export default function EditorPage() {
     overwriteConfirm,
     mediaType,
     mediaId,
+    format,
     encoding,
+    createMutation,
     saveMutation,
+    finishCreate,
     navigate,
     editorPath,
     scopedArrInstanceId,
@@ -867,8 +1139,10 @@ export default function EditorPage() {
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       if (!file) return;
+      const reloadVersion = reloadVersionRef.current;
       const reader = new FileReader();
       reader.onload = () => {
+        if (reloadVersion !== reloadVersionRef.current) return;
         const text = reader.result as string;
         const detectedFormat = detectFormat(file.name);
         try {
@@ -1052,7 +1326,7 @@ export default function EditorPage() {
 
   // Search/Replace handlers
   const handleSearchNavigate = useCallback((cueIndex: number) => {
-    setSelectedIndex(cueIndex);
+    if (!reloadPendingRef.current) setSelectedIndex(cueIndex);
   }, []);
 
   const subtitleSearch = useMemo(
@@ -1141,6 +1415,7 @@ export default function EditorPage() {
 
   const handleWaveformTimingChange = useCallback(
     (index: number, startMs: number, endMs: number) => {
+      if (reloadPendingRef.current) return;
       dispatch({
         type: "APPLY_OP",
         op: createEditTiming(index, startMs, endMs),
@@ -1152,6 +1427,7 @@ export default function EditorPage() {
   // User explicitly selects a cue (click in table, waveform, etc.)
   const handleUserSelect = useCallback(
     (index: number) => {
+      if (reloadPendingRef.current) return;
       setSelectedIndex(index);
       if (index >= 0 && index < docState.cues.length) {
         setUserSeekMs(docState.cues[index].startMs);
@@ -1164,6 +1440,7 @@ export default function EditorPage() {
   // Waveform seek: find cue at that time and seek video there
   const handleWaveformSeek = useCallback(
     (ms: number) => {
+      if (reloadPendingRef.current) return;
       const idx = docState.cues.findIndex(
         (c) => ms >= c.startMs && ms <= c.endMs,
       );
@@ -1374,60 +1651,66 @@ export default function EditorPage() {
     // overlaps the reference, otherwise a new cue at the reference timing.
     // The new cue is only added once a job is actually queued, so a refused
     // or failed attempt leaves the subtitle unchanged.
-    let targetIdx = selectedIndex;
-    let insertion: { idx: number; cue: Cue } | null = null;
+    let insertion: Cue | null = null;
     if (refMatches.length > 0) {
       const refStartMs = Math.min(...refMatches.map((r) => r.startMs));
       const refEndMs = Math.max(...refMatches.map((r) => r.endMs));
       const overlaps = cue && cue.startMs < refEndMs && cue.endMs > refStartMs;
       if (!overlaps) {
-        const newCue: Cue = {
+        insertion = {
           id: cueId(),
           startMs: refStartMs,
           endMs: refEndMs,
           text: "",
         };
-        let insertIdx = docState.cues.findIndex((c) => c.startMs > refStartMs);
-        if (insertIdx === -1) insertIdx = docState.cues.length;
-        insertion = { idx: insertIdx, cue: newCue };
-        targetIdx = insertIdx;
       }
     }
 
-    // The hold sits on the initiating cue while the queue decides: the
-    // insertion index belongs to a cue that does not exist yet, and a hold
-    // parked there leaves the initiating cue's button free for a second
-    // click to queue a second job.
-    setTranslatingLineIdx(selectedIndex);
+    const targetCueId = insertion?.id ?? cue?.id;
+    if (!targetCueId) return;
+
+    // Hold the initiating cue until the queue accepts the job, even when the
+    // translated line will go into a cue that does not exist yet.
+    setTranslatingLineCueId(cue?.id ?? null);
+    const reloadVersion = reloadVersionRef.current;
     try {
-      const queuedJobId = await queueEditorTranslation({
+      const queued = await queueEditorTranslation({
         lines: [{ position: 0, line: sourceText }],
         sourceLanguage: referenceLanguage || "",
         targetLanguage: language || "",
         title: data?.mediaTitle || "",
         mediaType: mediaType || "",
       });
-      if (queuedJobId) {
+      if (reloadVersion !== reloadVersionRef.current) return;
+      if (queued.jobId) {
         if (insertion) {
+          const currentCues =
+            currentSyncDocumentRef.current?.cues ?? docState.cues;
+          const nextIndex = currentCues.findIndex(
+            (c) => c.startMs > insertion.startMs,
+          );
+          const insertIndex = nextIndex === -1 ? currentCues.length : nextIndex;
           dispatch({
             type: "APPLY_OP",
-            op: createAddCue(insertion.idx - 1, insertion.cue),
+            op: createAddCue(insertIndex - 1, insertion),
           });
-          // The selection and the hold move to the inserted cue together,
-          // where the queued result lands.
-          setSelectedIndex(insertion.idx);
-          setTranslatingLineIdx(insertion.idx);
+          setSelectedIndex(insertIndex);
         }
-        setLineTranslationJob({ jobId: queuedJobId, targetIdx });
-      } else {
-        setTranslatingLineIdx(null);
+        // From here the job is what marks the cue as translating, and the hold
+        // on the initiating cue is let go, so the next line can be started.
+        setLineTranslationJobs((jobs) => [
+          ...jobs,
+          { jobId: queued.jobId, session: queued.session, cueId: targetCueId },
+        ]);
       }
+      setTranslatingLineCueId(undefined);
     } catch (error) {
+      if (reloadVersion !== reloadVersionRef.current) return;
       // A stale status can leave the line translate clickable while the
       // gate is closed: a 409 shows the server's reason, and every other
       // failure keeps the shared client's own toast.
       showTranslationRefusal(error);
-      setTranslatingLineIdx(null);
+      setTranslatingLineCueId(undefined);
     }
   }, [
     selectedIndex,
@@ -1441,32 +1724,24 @@ export default function EditorPage() {
     showTranslationRefusal,
   ]);
 
-  // The single-line translation is a queued job like the panel's. Its end
+  // Each single-line translation is a queued job like the panel's. Its end
   // arrives through the jobs cache, and only then is the result read.
-  const lineJob = useEditorJob(lineTranslationJob?.jobId);
-  const lineJobFinished = isTerminalJob(lineJob);
-  useEffect(() => {
-    if (!lineTranslationJob || !lineJobFinished) return;
-    let active = true;
-    const { jobId, targetIdx } = lineTranslationJob;
-    readEditorTranslation(jobId)
-      .then((state) => {
-        const line = state.status === "completed" ? state.lines?.[0]?.line : "";
-        if (active && line) {
-          dispatch({ type: "APPLY_OP", op: createEditText(targetIdx, line) });
-        }
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) {
-          setLineTranslationJob(null);
-          setTranslatingLineIdx(null);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [lineTranslationJob, lineJobFinished]);
+  const applyTranslatedLine = useCallback(
+    (cueId: string, line: string) => {
+      if (
+        sourceRevision !== undefined &&
+        sourceRevision !== reloadVersionRef.current
+      )
+        return;
+      if (!currentSyncDocumentRef.current?.cues.some((cue) => cue.id === cueId))
+        return;
+      dispatch({ type: "APPLY_OP", op: createEditText(cueId, line) });
+    },
+    [sourceRevision],
+  );
+  const finishLineTranslation = useCallback((jobId: number) => {
+    setLineTranslationJobs((jobs) => jobs.filter((job) => job.jobId !== jobId));
+  }, []);
 
   // Clear auto-focus flag after it fires
   useEffect(() => {
@@ -1516,6 +1791,17 @@ export default function EditorPage() {
   // Keyboard shortcuts (Subtitle Edit conventions)
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const reloadVersion = reloadVersionRef.current;
+      const afterBlur = (action: "addCue" | "merge" | "split") => {
+        setTimeout(() => {
+          if (
+            !reloadPendingRef.current &&
+            reloadVersion === reloadVersionRef.current
+          ) {
+            handleToolbarAction(action);
+          }
+        }, 0);
+      };
       const target = e.target as HTMLElement;
       const isTextInput =
         target.tagName === "TEXTAREA" ||
@@ -1668,7 +1954,7 @@ export default function EditorPage() {
         e.preventDefault();
         commitPendingEdit();
         // Use setTimeout to let the blur commit propagate before adding
-        setTimeout(() => handleToolbarAction("addCue"), 0);
+        afterBlur("addCue");
         return;
       }
 
@@ -1676,7 +1962,7 @@ export default function EditorPage() {
       if (e.key === "m" && ctrl && e.shiftKey) {
         e.preventDefault();
         commitPendingEdit();
-        setTimeout(() => handleToolbarAction("merge"), 0);
+        afterBlur("merge");
         return;
       }
 
@@ -1684,7 +1970,7 @@ export default function EditorPage() {
       if (e.key === "s" && ctrl && e.shiftKey) {
         e.preventDefault();
         commitPendingEdit();
-        setTimeout(() => handleToolbarAction("split"), 0);
+        afterBlur("split");
         return;
       }
 
@@ -1806,7 +2092,12 @@ export default function EditorPage() {
   }
 
   // Real error (not "create new" mode)
-  if (error && !isNewSubtitle) {
+  if (
+    error &&
+    !isNewSubtitle &&
+    !hasSaveConflict &&
+    !(mediaType === "source" && loaded && docState.dirty && data)
+  ) {
     return (
       <Alert color="red" title="Error" m="md">
         {error.message || "Failed to load subtitle content"}
@@ -1815,7 +2106,7 @@ export default function EditorPage() {
   }
 
   // Parse failure (only when we have data but parsing failed)
-  if (data && !parseResult) {
+  if (data && !parseResult && !hasSaveConflict) {
     return (
       <Alert color="red" title="Parse Error" m="md">
         Failed to parse subtitle file
@@ -1841,32 +2132,62 @@ export default function EditorPage() {
       : null;
   const activeSubtitleText = getActiveCueText(docState.cues, playbackTimeMs);
 
-  return (
+  // Native inert keeps mounted controls out of pointer and keyboard navigation.
+  // Capture also covers React events from controls rendered in portals.
+  const blockEditorEvent = (event: React.SyntheticEvent) => {
+    if (!reloadPendingRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const editor = (
     <div
+      inert={isReloading}
       onKeyDown={handleKeyDown}
+      onKeyDownCapture={blockEditorEvent}
+      onClickCapture={blockEditorEvent}
+      onChangeCapture={blockEditorEvent}
+      onBlurCapture={blockEditorEvent}
       tabIndex={-1}
       style={{
-        height: "calc(100dvh - var(--app-shell-header-offset, 76px) - 1px)",
-        maxHeight: "calc(100dvh - var(--app-shell-header-offset, 76px) - 1px)",
+        flex: 1,
+        minHeight: 0,
         overflow: "hidden",
         display: "flex",
         flexDirection: "column",
         outline: "none",
       }}
     >
+      {lineTranslationJobs.map((job) => (
+        <LineTranslationWatcher
+          key={job.jobId}
+          job={job}
+          onLine={applyTranslatedLine}
+          onDone={finishLineTranslation}
+        />
+      ))}
       {/* Breadcrumb + badges */}
       <Group justify="space-between" px="md" pt="xs" pb={4}>
         <Breadcrumbs>
           <Anchor component={Link} to={listPath}>
             {listLabel}
           </Anchor>
-          {data?.mediaTitle && detailPath && (
-            <Anchor component={Link} to={detailPath}>
-              {data.mediaTitle}
-            </Anchor>
-          )}
+          {data?.mediaTitle &&
+            (detailPath ? (
+              <Anchor component={Link} to={detailPath}>
+                {data.mediaTitle}
+              </Anchor>
+            ) : (
+              <Text>{data.mediaTitle}</Text>
+            ))}
           {data?.episodeTitle && <Text>{data.episodeTitle}</Text>}
-          <Menu shadow="md" width={260} position="bottom-start" withinPortal>
+          <Menu
+            shadow="md"
+            width={260}
+            position="bottom-start"
+            withinPortal
+            disabled={isReloading}
+          >
             <Menu.Target>
               <Anchor
                 component="button"
@@ -1878,9 +2199,9 @@ export default function EditorPage() {
                 }}
               >
                 {(() => {
-                  const sub = availableSubtitles.find(
-                    (s) => s.language === language,
-                  );
+                  const sub = fromEmbedded
+                    ? undefined
+                    : availableSubtitles.find((s) => s.language === language);
                   if (sub) {
                     const name =
                       (serverLanguages ?? []).find(
@@ -1895,6 +2216,9 @@ export default function EditorPage() {
                     (serverLanguages ?? []).find(
                       (l) => l.code2 === language?.split(":")[0],
                     )?.name ?? language;
+                  if (fromEmbedded && isNewSubtitle) {
+                    return `${name} (embedded track)`;
+                  }
                   return isNewSubtitle ? `${name} (new)` : name;
                 })()}
                 {" \u25BE"}
@@ -1915,7 +2239,7 @@ export default function EditorPage() {
                     key={s.language}
                     onClick={() => switchToLanguage(s.language)}
                     style={
-                      s.language === language
+                      s.language === language && !fromEmbedded
                         ? { background: "rgba(230,138,0,0.12)" }
                         : undefined
                     }
@@ -1928,28 +2252,43 @@ export default function EditorPage() {
               {availableSubtitles.length === 0 && (
                 <Menu.Item disabled>No subtitles found</Menu.Item>
               )}
-              <Menu.Divider />
-              <Menu.Label>Create new</Menu.Label>
-              {languageOptions
-                .filter(
-                  (opt) =>
-                    !availableSubtitles.some((s) => s.language === opt.value) &&
-                    opt.value !== language,
-                )
-                .slice(0, 20)
-                .map((opt) => (
-                  <Menu.Item
-                    key={opt.value}
-                    onClick={() => switchToLanguage(opt.value)}
-                  >
-                    {opt.label}
-                  </Menu.Item>
-                ))}
+              {mediaType !== "source" && (
+                <>
+                  <Menu.Divider />
+                  <Menu.Label>Create new</Menu.Label>
+                  {languageOptions
+                    .filter(
+                      (opt) =>
+                        !availableSubtitles.some(
+                          (s) => s.language === opt.value,
+                        ) && opt.value !== language,
+                    )
+                    .slice(0, 20)
+                    .map((opt) => (
+                      <Menu.Item
+                        key={opt.value}
+                        onClick={() => switchToLanguage(opt.value)}
+                      >
+                        {opt.label}
+                      </Menu.Item>
+                    ))}
+                </>
+              )}
             </Menu.Dropdown>
           </Menu>
         </Breadcrumbs>
         <Group gap="xs">
-          {isNewSubtitle && (
+          {isNewSubtitle && fromEmbedded && (
+            <Badge
+              variant="light"
+              color="teal"
+              size="sm"
+              title={`Opened from the track inside the video file. Save writes ${data?.fileName ?? "a subtitle file"} next to the video; the video file is not changed.`}
+            >
+              FROM VIDEO FILE
+            </Badge>
+          )}
+          {isNewSubtitle && !fromEmbedded && (
             <Badge variant="light" color="yellow" size="sm">
               NEW
             </Badge>
@@ -1965,6 +2304,8 @@ export default function EditorPage() {
         canRedo={docState.redoStack.length > 0}
         format={format}
         language={data?.language ?? language ?? ""}
+        canSaveAs={mediaType !== "source"}
+        saveDisabled={sourceSaveDisabled}
         bookmarkFilterActive={bookmarkFilterActive}
         bookmarkCount={bookmarkedIds.size}
         onToggleBookmarkFilter={() => setBookmarkFilterActive((v) => !v)}
@@ -1974,7 +2315,7 @@ export default function EditorPage() {
       />
 
       {/* Auto-save recovery banner */}
-      {recoveryAvailable && (
+      {recoveryAvailable?.key === autoSaveKey && (
         <Group
           gap="sm"
           px="md"
@@ -2116,6 +2457,7 @@ export default function EditorPage() {
             onClose={() => setQcOpen(false)}
           />
           <TimingToolsPanel
+            key={`${subtitleKey}:${sourceRevision ?? 0}`}
             open={timingOpen}
             cues={docState.cues}
             selectedIndices={multiSelect}
@@ -2125,11 +2467,30 @@ export default function EditorPage() {
             language={language}
             onApplyBatch={handleTimingApplyBatch}
             onGetContent={() => {
+              if (isPlaceholderData || !loaded || !data) return null;
               const pr = buildParseResult();
               const serialized = getSerializer(format).serialize(pr);
               return { content: serialized, format, encoding };
             }}
             onApplySyncedContent={(syncedContent: string) => {
+              if (
+                reloadPendingRef.current ||
+                (sourceRevision !== undefined &&
+                  sourceRevision !== reloadVersionRef.current)
+              )
+                return false;
+              const currentDocument = currentSyncDocumentRef.current;
+              if (currentDocument !== syncDocument) {
+                showNotification({
+                  title: "Sync",
+                  message:
+                    currentDocument?.subtitleKey === subtitleKey
+                      ? "The subtitle changed while syncing. The sync result was not loaded."
+                      : "Sync finished for a different subtitle; its cues were not loaded.",
+                  color: "yellow",
+                });
+                return false;
+              }
               try {
                 const parsed = getParser(format).parse(syncedContent);
                 if (parsed.cues.length === 0) {
@@ -2138,7 +2499,7 @@ export default function EditorPage() {
                     message: "Synced content has no cues",
                     color: "yellow",
                   });
-                  return;
+                  return false;
                 }
                 dispatch({ type: "LOAD", cues: parsed.cues });
                 showNotification({
@@ -2146,17 +2507,20 @@ export default function EditorPage() {
                   color: "green",
                   autoClose: 3000,
                 });
+                return true;
               } catch (err) {
                 showNotification({
                   title: "Error",
                   message: `Failed to parse synced content: ${(err as Error).message}`,
                   color: "red",
                 });
+                return false;
               }
             }}
             onClose={() => setTimingOpen(false)}
           />
           <TranslatePanel
+            key={sourceRevision}
             open={translateOpen}
             cues={docState.cues}
             referenceCues={referenceCueList}
@@ -2338,6 +2702,7 @@ export default function EditorPage() {
             currentSubtitleText={activeSubtitleText}
             onTimeUpdate={(ms) => {
               setPlaybackTimeMs(ms);
+              if (reloadPendingRef.current) return;
               const idx = findActiveCueIndex(docState.cues, ms);
               if (idx >= 0 && idx !== selectedIndex) {
                 setSelectedIndex(idx);
@@ -2391,6 +2756,7 @@ export default function EditorPage() {
             </div>
           )}
           <DetailPane
+            key={sourceRevision}
             ref={detailPaneRef}
             cue={selectedCue}
             cueIndex={selectedIndex}
@@ -2404,7 +2770,10 @@ export default function EditorPage() {
             }
             onUseReference={selectedRefText ? handleUseReference : undefined}
             onTranslateLine={handleTranslateLine}
-            translatingLine={translatingLineIdx === selectedIndex}
+            translatingLine={
+              translatingLineCueId === (selectedCue?.id ?? null) ||
+              lineTranslationJobs.some((job) => job.cueId === selectedCue?.id)
+            }
             currentTimeMs={playbackTimeMs}
           />
         </div>
@@ -2438,7 +2807,7 @@ export default function EditorPage() {
       />
 
       <ShortcutSheet
-        open={shortcutsOpen}
+        open={shortcutsOpen && !isReloading}
         onClose={() => setShortcutsOpen(false)}
       />
 
@@ -2489,7 +2858,12 @@ export default function EditorPage() {
           >
             Discard
           </Button>
-          <Button size="xs" color="green" onClick={handleSwitchSave}>
+          <Button
+            size="xs"
+            color="green"
+            onClick={handleSwitchSave}
+            disabled={sourceSaveDisabled}
+          >
             Save
           </Button>
         </Group>
@@ -2574,7 +2948,8 @@ export default function EditorPage() {
             </Button>
             <Button
               color="red"
-              loading={saveMutation.isPending}
+              loading={saveMutation.isPending || createMutation.isPending}
+              disabled={saveMutation.isPending || createMutation.isPending}
               onClick={handleOverwrite}
             >
               Overwrite
@@ -2582,6 +2957,44 @@ export default function EditorPage() {
           </Group>
         </Stack>
       </Modal>
+    </div>
+  );
+
+  return (
+    <div
+      style={{
+        height: "calc(100dvh - var(--app-shell-header-offset, 76px) - 1px)",
+        maxHeight: "calc(100dvh - var(--app-shell-header-offset, 76px) - 1px)",
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
+      {hasSaveConflict && (
+        <Alert
+          color="yellow"
+          title="Subtitle changed on disk"
+          m="xs"
+          style={{ flexShrink: 0 }}
+        >
+          <Group gap="sm" justify="space-between">
+            <Text size="sm">
+              Your edits are still here. Reloading replaces them with the latest
+              file.
+            </Text>
+            <Button
+              size="xs"
+              variant="light"
+              color="yellow"
+              loading={isReloading}
+              disabled={isReloading}
+              onClick={handleReloadConflictedSubtitle}
+            >
+              Discard edits and reload
+            </Button>
+          </Group>
+        </Alert>
+      )}
+      {editor}
     </div>
   );
 }

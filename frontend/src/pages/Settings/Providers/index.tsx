@@ -17,6 +17,7 @@ import {
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useProviderHubCatalog, useProviderHubProviders } from "@/apis/hooks";
 import type { ProviderHubInstallation } from "@/apis/raw/providerHub";
+import { isRemoving, summarizeUpdates } from "@/components/hub/utils";
 import {
   Check,
   CollapseBox,
@@ -34,16 +35,17 @@ import {
   UpdateBanner,
   UpdatesPanel,
 } from "@/pages/Settings/Providers/hub";
-import { summarizeUpdates } from "@/pages/Settings/Providers/hub/utils";
 import { antiCaptchaOption } from "@/pages/Settings/Providers/options";
 import { useSettingValue } from "@/pages/Settings/utilities/hooks";
 import { ProviderView } from "./components";
+import FlareSolverrIntegration from "./FlareSolverrIntegration";
 import {
   AvailableInput,
   IntegrationList,
   ProviderInfo,
   ProviderList,
 } from "./list";
+import ProviderSandboxSetting from "./ProviderSandbox";
 import TmdbIntegration from "./TmdbIntegration";
 
 type TabKey = "my-providers" | "marketplace" | "updates" | "activity";
@@ -150,7 +152,7 @@ function providerHubOption(provider: ProviderHubInstallation): ProviderInfo {
   };
 }
 
-function useProviderOptions(
+export function useProviderOptions(
   providers: ProviderHubInstallation[] | undefined,
 ): Readonly<ProviderInfo[]> {
   return useMemo(() => {
@@ -162,8 +164,10 @@ function useProviderOptions(
     // stay put instead of briefly falling back to the shipped card (which would
     // expose the wrong config schema in the drawer). A first-install staged row
     // has no active_version yet, so the built-in keeps serving until activation.
-    const live = (providers ?? []).filter((provider) =>
-      Boolean(provider.active_version),
+    // A plugin removed while Bazarr+ runs has let go of its id already, though
+    // its row stays until its last calls end, so it no longer owns the card.
+    const live = (providers ?? []).filter(
+      (provider) => Boolean(provider.active_version) && !isRemoving(provider),
     );
     // A catalog plugin reuses the built-in's id when it replaces it (e.g. subdl,
     // embeddedsubtitles). Drop the shipped card for any id a live plugin owns
@@ -190,7 +194,11 @@ const EnabledProvidersSection: FunctionComponent<{
   const enabled = useSettingValue<string[]>(
     "settings-general-enabled_providers",
   );
-  const isEmpty = Array.isArray(enabled) && enabled.length === 0;
+  const disabled = useSettingValue<string[]>(
+    "settings-general-disabled_providers",
+  );
+  const isEmpty =
+    Array.isArray(enabled) && enabled.length === 0 && !disabled?.length;
   return (
     <Stack gap="xs">
       <Check
@@ -212,6 +220,7 @@ const EnabledProvidersSection: FunctionComponent<{
         clampBehavior="strict"
         allowDecimal={false}
       />
+      <ProviderSandboxSetting />
       {isEmpty && (
         <Stack gap="xs" align="flex-start" py="xs">
           <MantineText fw={600}>No providers enabled</MantineText>
@@ -275,6 +284,17 @@ const AntiCaptchaSection: FunctionComponent = () => (
       <Anchor href="https://captchaai.com">CaptchaAI.com</Anchor>
       <Message>Link to subscribe</Message>
     </CollapseBox>
+    <CollapseBox
+      settingKey="settings-general-anti_captcha_provider"
+      on={(value) => value === "2captcha"}
+    >
+      <Password
+        label="API Key"
+        settingKey="settings-twocaptcha-twocaptcha_key"
+      />
+      <Anchor href="https://2captcha.com">2Captcha.com</Anchor>
+      <Message>Link to subscribe</Message>
+    </CollapseBox>
   </Stack>
 );
 
@@ -285,6 +305,12 @@ const IntegrationsSection: FunctionComponent = () => (
         <Accordion.Control>TMDB</Accordion.Control>
         <Accordion.Panel>
           <TmdbIntegration />
+        </Accordion.Panel>
+      </Accordion.Item>
+      <Accordion.Item value="flaresolverr">
+        <Accordion.Control>FlareSolverr</Accordion.Control>
+        <Accordion.Panel>
+          <FlareSolverrIntegration />
         </Accordion.Panel>
       </Accordion.Item>
       <Accordion.Item value="omdb">
@@ -308,6 +334,7 @@ const IntegrationsSection: FunctionComponent = () => (
     </Accordion>
     <ProviderView
       addLabel="Add integration"
+      emptyHint={null}
       availableOptions={IntegrationList.filter((item) => item.key !== "omdb")}
       excludedKeys={["omdb"]}
       settingsKey="settings-general-enabled_integrations"

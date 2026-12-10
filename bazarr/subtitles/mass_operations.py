@@ -1,15 +1,18 @@
 # coding=utf-8
 
 import ast
+import json
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 from app.config import settings
 from app.event_handler import event_stream
-from app.database import (TableArrInstances, TableEpisodes, TableMovies, TableHistory, TableHistoryMovie,
-                          TableHistorySports, TableShows, TableSportsEvents, database, select)
+from app.database import (TableArrInstances, TableEpisodes, TableLanguagesProfiles, TableMovies, TableHistory,
+                          TableHistoryMovie, TableHistorySports, TableShows, TableSportsEvents, TableSportsLeagues,
+                          database, get_audio_profile_languages, select)
 from app.jobs_queue import JobCancelled, JobFailed, jobs_queue
-from subtitles.sync import sync_subtitles
+from subtitles.sync import SYNC_SKIPPED, sync_subtitles
 from subtitles.tools.subsync_engines import is_sync_engine_output
 from subtitles.tools.mods import subtitles_apply_mods
 from subtitles.indexer.series import series_scan_subtitles
@@ -21,13 +24,14 @@ from sportarr.workflows import upgrade_sports_subtitles
 from utilities.path_mappings import path_mappings
 from sqlalchemy import or_
 from subtitles.job_errors import describe_failures
+from subtitles.indexer.entries import entry_codec
 
 logger = logging.getLogger(__name__)
 
 VALID_ACTIONS = {
     'sync', 'translate', 'OCR_fixes', 'common', 'remove_HI',
     'remove_tags', 'fix_uppercase', 'reverse_rtl', 'emoji',
-    'scan-disk', 'search-missing', 'upgrade',
+    'scan-disk', 'search-missing', 'upgrade', 'extract', 'ocr',
 }
 
 MEDIA_ACTIONS = {'scan-disk', 'search-missing', 'upgrade'}
@@ -37,6 +41,7 @@ MOD_ACTIONS = {'OCR_fixes', 'common', 'remove_HI', 'remove_tags', 'fix_uppercase
 # Returned by _process_subtitle_item for an item that was deliberately left
 # alone, so it counts as skipped rather than failed.
 ITEM_SKIPPED = object()
+_SOURCE_SRT_FILE_UNSET = object()
 
 # Why an item that returned no result failed, for the job's failure reason.
 _NO_RESULT_REASONS = {
@@ -69,14 +74,18 @@ def _item_display_name(item):
     return f'{os.path.basename(video_path)} ({language} track)'
 
 
-def _parse_subtitles_column(subtitles_raw, include_embedded=False):
+def _parse_subtitles_column(subtitles_raw, include_embedded=False, with_codec=False):
     """Parse the subtitles TEXT column into a list of (lang_string, path) tuples.
 
-    The indexer records an in-container track as ``[language, None, None]``, so
-    an entry without a path is an embedded track rather than a broken row.
+    The indexer records an in-container track with no path (``[language, None,
+    None, codec]``, three elements on rows indexed before the codec was stored),
+    so an entry without a path is an embedded track rather than a broken row.
     Those are left out by default, because most callers want a file they can
     open. Translation does not: it can extract the track first, which is the
     only way to translate a release whose only subtitles are embedded.
+
+    ``with_codec`` adds a third element: the embedded track's codec, or None
+    (always None for a file).
     """
     if not subtitles_raw:
         return []
@@ -90,10 +99,146 @@ def _parse_subtitles_column(subtitles_raw, include_embedded=False):
         if len(entry) < 2:
             continue
         if entry[1]:
-            entries.append((entry[0], entry[1]))
+            entries.append((entry[0], entry[1], None) if with_codec else (entry[0], entry[1]))
         elif include_embedded:
-            entries.append((entry[0], None))
+            entries.append((entry[0], None, entry_codec(entry)) if with_codec else (entry[0], None))
     return entries
+
+
+def _extract_sources(subtitles_raw):
+    """The embedded tracks a mass extract writes out, and how many it leaves.
+
+    Read from the stored listing, which never holds a track the user hid, so a
+    hidden track is never extracted. A track whose language key already has a
+    subtitle file is left alone: the language is covered, and an extraction
+    would find its name taken. Returns ``([(language key, codec)], skipped)``.
+    """
+    entries = _parse_subtitles_column(subtitles_raw, include_embedded=True, with_codec=True)
+    files = {_subtitle_variant_key(lang) for lang, path, _codec in entries if path}
+    sources, skipped = [], 0
+    for lang, path, codec in entries:
+        if path:
+            continue
+        if _subtitle_variant_key(lang) in files:
+            skipped += 1
+            continue
+        sources.append((lang, codec))
+    return sources, skipped
+
+
+def _extract_items(subtitles_raw, video_path, ids):
+    """Mass extract items for one media row; ``ids`` are the item's id fields."""
+    sources, skipped = _extract_sources(subtitles_raw)
+    items = []
+    for lang, codec in sources:
+        base, hi, forced = _subtitle_variant_key(lang)
+        items.append({'video_path': video_path, 'srt_path': None, 'srt_lang': base, 'embedded': True,
+                      'hi': hi, 'forced': forced, 'codec': codec, 'sonarr_series_id': None,
+                      'sonarr_episode_id': None, 'radarr_id': None, **ids})
+    return items, skipped
+
+
+def _profile_wants():
+    """Language profile id -> the subtitles it wants, as ``(language, hi, forced)`` keys.
+
+    One key per profile item, the way the wanted list names it: forced wins
+    over HI, and an item that is neither wants plain subtitles. The item's
+    audio rules go along, so the collectors can apply them like the wanted
+    list does: ``audio_exclude`` drops the item when the title's audio matches
+    it, ``audio_only_include`` when it does not.
+    """
+    wants = {}
+    for profile_id, items in database.execute(
+            select(TableLanguagesProfiles.profileId, TableLanguagesProfiles.items)).all():
+        try:
+            wants[profile_id] = [
+                (item['language'],
+                 item.get('hi') == 'True' and item.get('forced') != 'True',
+                 item.get('forced') == 'True',
+                 item.get('audio_exclude') == 'True',
+                 item.get('audio_only_include') == 'True')
+                for item in json.loads(items or '[]')]
+        except (ValueError, TypeError, KeyError, AttributeError):
+            wants[profile_id] = []
+    return wants
+
+
+def _audio_codes(audio_language):
+    """The title's audio languages as alpha-2 codes, for a profile item's audio rules."""
+    if not audio_language:
+        return set()
+    return {language['code2'] for language in get_audio_profile_languages(audio_language)
+            if language.get('code2')}
+
+
+def _wanted_for_audio(wanted, audio):
+    """The wants the profile's audio rules leave for a title with ``audio``.
+
+    ``wanted`` items are the shape ``_profile_wants()`` returns, or bare
+    ``(language, hi, forced)`` keys (which carry no audio restriction).
+    """
+    allowed = []
+    for want in wanted:
+        language, hi, forced = want[:3]
+        audio_exclude = len(want) > 3 and want[3]
+        audio_only_include = len(want) > 4 and want[4]
+        matches = language in audio
+        if audio_exclude and matches:
+            continue
+        if audio_only_include and not matches:
+            continue
+        allowed.append((language, hi, forced))
+    return allowed
+
+
+def _ocr_sources(subtitles_raw, wanted, audio=()):
+    """The image tracks a mass OCR reads, and how many wanted subtitles it leaves.
+
+    Read from the stored listing, which never holds a track the user hid. For
+    each subtitle the title's profile wants (``wanted``, ``_profile_wants()``
+    keys, filtered through the item's audio rules against ``audio``), one PGS
+    or VobSub track of exactly that variant is read, unless the variant has a
+    subtitle file or an embedded text track already (Extract to file gives
+    that text in seconds). A combined subtitle or a generated sync output is
+    not that subtitle and covers nothing. As for wanted subtitles, an HI subtitle also fills
+    a want for plain ones: a plain want is covered by either, and reads the HI
+    image track when the title has no plain one. A DVB track or one of unknown
+    format is never read. Returns ``([(language key, codec)], skipped)``, the
+    tracks in listing order.
+    """
+    from subtitles.tools.embedded_streams import is_bitmap_codec, is_ocr_codec
+
+    entries = _parse_subtitles_column(subtitles_raw, include_embedded=True, with_codec=True)
+    covered = {_subtitle_variant_key(lang) for lang, path, codec in entries
+               if (path and not _is_generated_artifact(lang, path))
+               or (codec is not None and not is_bitmap_codec(codec))}
+    images = {}
+    for lang, path, codec in entries:
+        if not path and is_ocr_codec(codec):
+            images.setdefault(_subtitle_variant_key(lang), (lang, codec))
+    chosen, skipped = set(), 0
+    for language, hi, forced in _wanted_for_audio(wanted, audio):
+        keys = [(language, hi, forced)] + ([(language, True, False)] if not hi and not forced else [])
+        readable = [key for key in keys if key in images]
+        if not readable:
+            continue
+        if any(key in covered for key in keys):
+            skipped += 1
+            continue
+        chosen.add(readable[0])
+    return [source for key, source in images.items() if key in chosen], skipped
+
+
+def _ocr_items(subtitles_raw, video_path, ids, wanted, audio=()):
+    """Mass OCR items for one media row; ``ids`` are the item's id fields."""
+    sources, skipped = _ocr_sources(subtitles_raw, wanted, audio=audio)
+    items = []
+    for lang, codec in sources:
+        base, hi, forced = _subtitle_variant_key(lang)
+        items.append({'video_path': video_path, 'srt_path': None, 'srt_lang': base, 'embedded': True,
+                      'hi': hi, 'forced': forced, 'codec': codec, 'sonarr_series_id': None,
+                      'sonarr_episode_id': None, 'radarr_id': None, **ids})
+    return items, skipped
 
 
 def _subtitle_variant_key(lang_string):
@@ -111,6 +256,18 @@ def _subtitle_variant_key(lang_string):
     return parts[0], 'hi' in modifiers, 'forced' in modifiers
 
 
+def _is_generated_artifact(lang_string, path):
+    """Whether a path-bearing entry is a combined subtitle or a sync engine output.
+
+    Neither is a subtitle the user asked for, so neither can stand in for an
+    embedded track: a source choice or a coverage check must not count them.
+    """
+    modifiers = [part.lower() for part in lang_string.split(':')[1:]]
+    if any(modifier.startswith('combined-') for modifier in modifiers):
+        return True
+    return is_sync_engine_output(path)
+
+
 def _usable_as_translate_source(lang_string, path):
     """Whether a path-bearing entry can actually be a translate source.
 
@@ -125,10 +282,7 @@ def _usable_as_translate_source(lang_string, path):
     _base, _hi, forced = _subtitle_variant_key(lang_string)
     if forced:
         return False
-    modifiers = [part.lower() for part in lang_string.split(':')[1:]]
-    if any(modifier.startswith('combined-') for modifier in modifiers):
-        return False
-    return not is_sync_engine_output(path)
+    return not _is_generated_artifact(lang_string, path)
 
 
 def _translate_output_present(subtitles, target_lang, hi, usable):
@@ -442,6 +596,14 @@ def _collect_episodes(series_ids=None, episode_ids=None, action='sync',
             TableShows.tvdbId,
         ])
         query = select(*columns).join(TableShows)
+    elif action == 'ocr':
+        # The series' language profile says which languages to read, and the
+        # episode's audio languages which of its items the audio rules leave.
+        # Outer join, so an episode whose show row is missing is still
+        # collected (and, wanting nothing, read for nothing).
+        columns.extend([TableShows.profileId, TableEpisodes.audio_language])
+        query = select(*columns).join(
+            TableShows, TableEpisodes.series_id == TableShows.id, isouter=True)
     else:
         query = select(*columns)
 
@@ -454,6 +616,7 @@ def _collect_episodes(series_ids=None, episode_ids=None, action='sync',
         query = query.where(or_(*filters))
 
     episodes = database.execute(query).all()
+    wanted = _profile_wants() if action == 'ocr' else {}
 
     synced_paths = set()
     if action == 'sync' and not force_resync:
@@ -480,6 +643,24 @@ def _collect_episodes(series_ids=None, episode_ids=None, action='sync',
         subtitles = _parse_subtitles_column(ep.subtitles, include_embedded=want_embedded)
         # Apply the owning instance's per-instance path_mappings (#156).
         video_path = path_mappings.path_replace_instance(ep.path, ep.arr_instance_id, 'episode')
+
+        if action == 'extract':
+            extract_items, extract_skipped = _extract_items(ep.subtitles, video_path, {
+                'sonarr_series_id': ep.sonarrSeriesId, 'sonarr_episode_id': ep.sonarrEpisodeId,
+                'arr_instance_id': ep.arr_instance_id})
+            items.extend(extract_items)
+            skipped += extract_skipped
+            continue
+
+        if action == 'ocr':
+            ocr_items, ocr_skipped = _ocr_items(
+                ep.subtitles, video_path,
+                {'sonarr_series_id': ep.sonarrSeriesId, 'sonarr_episode_id': ep.sonarrEpisodeId,
+                 'arr_instance_id': ep.arr_instance_id},
+                wanted.get(ep.profileId, []), audio=_audio_codes(ep.audio_language))
+            items.extend(ocr_items)
+            skipped += ocr_skipped
+            continue
 
         if want_embedded:
             def _usable(lang_string, sub_path, _owner=ep):
@@ -611,12 +792,17 @@ def _collect_movies(movie_ids=None, action='sync', force_resync=False,
             TableMovies.imdbId,
             TableMovies.tmdbId,
         ])
+    elif action == 'ocr':
+        # The movie's language profile says which languages to read, and its
+        # audio languages which of its items the audio rules leave.
+        columns.extend([TableMovies.profileId, TableMovies.audio_language])
     query = select(*columns)
 
     if movie_ids:
         query = query.where(TableMovies.radarrId.in_(movie_ids))
 
     movies = database.execute(query).all()
+    wanted = _profile_wants() if action == 'ocr' else {}
 
     synced_paths = set()
     if action == 'sync' and not force_resync:
@@ -639,6 +825,22 @@ def _collect_movies(movie_ids=None, action='sync', force_resync=False,
         subtitles = _parse_subtitles_column(movie.subtitles, include_embedded=want_embedded)
         # Apply the owning instance's per-instance path_mappings (#156).
         video_path = path_mappings.path_replace_instance(movie.path, movie.arr_instance_id, 'movie')
+
+        if action == 'extract':
+            extract_items, extract_skipped = _extract_items(movie.subtitles, video_path, {
+                'radarr_id': movie.radarrId, 'arr_instance_id': movie.arr_instance_id})
+            items.extend(extract_items)
+            skipped += extract_skipped
+            continue
+
+        if action == 'ocr':
+            ocr_items, ocr_skipped = _ocr_items(
+                movie.subtitles, video_path,
+                {'radarr_id': movie.radarrId, 'arr_instance_id': movie.arr_instance_id},
+                wanted.get(movie.profileId, []), audio=_audio_codes(movie.audio_language))
+            items.extend(ocr_items)
+            skipped += ocr_skipped
+            continue
 
         if want_embedded:
             def _usable(lang_string, sub_path, _owner=movie):
@@ -767,7 +969,8 @@ def _collect_sports(event_ids=None, action='sync', force_resync=False,
     Embedded-track branch: only translation can use an in-container track, and
     only when the user still has embedded subtitles turned on. The extraction
     helper has its own sports arm, so the item runs exactly like an episodes one
-    would: it is extracted when the item runs, not when the batch was collected.
+    would: the batch's extraction window extracts it ahead of its turn, not when
+    the batch was collected.
     """
     sports_instance = sports_instance or {}
     # Joined to the owner and filtered to enabled Sportarr instances. A sports
@@ -784,10 +987,16 @@ def _collect_sports(event_ids=None, action='sync', force_resync=False,
         .join(TableArrInstances, TableSportsEvents.arr_instance_id == TableArrInstances.id)
         .where(TableArrInstances.kind == 'sportarr', TableArrInstances.enabled == 1)
     )
+    if action == 'ocr':
+        # The league's language profile says which languages to read.
+        query = query.add_columns(TableSportsLeagues.profileId, TableSportsEvents.audio_language).join(
+            TableSportsLeagues, (TableSportsEvents.league_id == TableSportsLeagues.id)
+            & (TableSportsEvents.arr_instance_id == TableSportsLeagues.arr_instance_id), isouter=True)
     if event_ids:
         query = query.where(TableSportsEvents.id.in_(event_ids))
 
     events = database.execute(query).all()
+    wanted = _profile_wants() if action == 'ocr' else {}
 
     synced_paths = set()
     if action == 'sync' and not force_resync:
@@ -808,6 +1017,22 @@ def _collect_sports(event_ids=None, action='sync', force_resync=False,
         subtitles = _parse_subtitles_column(event.subtitles, include_embedded=want_embedded)
         video_path = path_mappings.path_replace_instance(
             event.path, event.arr_instance_id, 'sports')
+
+        if action == 'extract':
+            extract_items, extract_skipped = _extract_items(event.subtitles, video_path, {
+                'sports_event_id': event.id, 'arr_instance_id': event.arr_instance_id})
+            items.extend(extract_items)
+            skipped += extract_skipped
+            continue
+
+        if action == 'ocr':
+            ocr_items, ocr_skipped = _ocr_items(
+                event.subtitles, video_path,
+                {'sports_event_id': event.id, 'arr_instance_id': event.arr_instance_id},
+                wanted.get(event.profileId, []), audio=_audio_codes(event.audio_language))
+            items.extend(ocr_items)
+            skipped += ocr_skipped
+            continue
 
         if want_embedded:
             def _usable(lang_string, sub_path, _owner=event):
@@ -904,11 +1129,53 @@ def _collect_sports(event_ids=None, action='sync', force_resync=False,
     return items, skipped
 
 
-def _process_subtitle_item(item, action, options, job_id):
+def _item_outcome(sync_result):
+    """A sync left alone on purpose is a skipped item, not a failed one."""
+    return ITEM_SKIPPED if sync_result is SYNC_SKIPPED else sync_result
+
+
+def _extract_translate_source(item):
+    """Extract one translation source with its owning instance and track flags.
+
+    An extraction failure is usually a bitmap track (PGS, VobSub) that cannot
+    become an SRT. That is this item's problem; the batch carries on.
+    """
+    from subtitles.tools.translate.batch import extract_embedded_subtitle
+
+    if item.get('sports_event_id'):
+        media_type = 'sports'
+    else:
+        media_type = 'episode' if item.get('sonarr_series_id') else 'movies'
+    source_srt_file = extract_embedded_subtitle(
+        item['video_path'], item['srt_lang'], media_type,
+        hi=item.get('hi', False), forced=item.get('forced', False),
+        arr_instance_id=item.get('arr_instance_id'))
+    if not source_srt_file:
+        logger.warning(
+            'BAZARR could not extract the embedded %s track from %s, skipping translation',
+            item['srt_lang'], item['video_path'])
+    return source_srt_file
+
+
+def _extract_translate_source_in_pool(item):
+    """Run one extraction on a pool thread, then release that thread's database session."""
+    try:
+        return _extract_translate_source(item)
+    finally:
+        database.remove()
+
+
+def _process_subtitle_item(item, action, options, job_id, children=None, *,
+                           source_srt_file=_SOURCE_SRT_FILE_UNSET):
     """Process a single subtitle item based on the action.
 
     Returns True on success, False on failure, ITEM_SKIPPED for an item that
     was deliberately left alone.
+
+    ``children``, for a translate batch, is the list the id of the translation
+    job queued for this item is appended to, so the batch can publish them.
+    ``source_srt_file`` supplies an extraction result, including None when
+    extraction failed. Without it, an embedded source is extracted inline.
     """
     if action == 'sync':
         sync_kwargs = {
@@ -937,7 +1204,7 @@ def _process_subtitle_item(item, action, options, job_id):
             sync_kwargs['enabled_engines'] = item.get('enabled_engines')
         sports_event_id = item.get('sports_event_id')
         if sports_event_id is None:
-            return sync_subtitles(**sync_kwargs)
+            return _item_outcome(sync_subtitles(**sync_kwargs))
         # Sports publishes under an owned boundary pinning the file signature,
         # so a batch item collected before a resync replaced the recording
         # cannot write over the new file. The other two media types pass None
@@ -950,44 +1217,28 @@ def _process_subtitle_item(item, action, options, job_id):
             sync_kwargs['context'] = sports_context
             sync_kwargs['validate'] = sports_validate
             sync_kwargs['publication_guard'] = sports_guard
-            return sync_subtitles(**sync_kwargs)
+            return _item_outcome(sync_subtitles(**sync_kwargs))
     elif action == 'translate':
         # Re-asked per item: the entry check answered before the job was
         # queued, and an operator can switch translation off between two
         # items. The item fails with the gate's reason instead of queueing
         # one doomed translation job after another.
-        from subtitles.tools.translate.availability import translation_available
-        availability = translation_available()
+        from subtitles.tools.translate.pick import pin_value
+        pick = pin_value(options.get('connection_id'), options.get('engine_id'))
+        availability = _translation_available(options)
         if not availability.available:
             raise ValueError(availability.reason)
-        from subtitles.tools.translate.main import translate_subtitles_file
+        from subtitles.tools.translate.main import pin_translation, translate_subtitles_file
         if item.get('sports_event_id'):
             media_type = 'sports'
         else:
             media_type = 'episode' if item['sonarr_series_id'] else 'movies'
 
-        source_srt_file = item['srt_path']
-        if item.get('embedded'):
-            # Extracted when the item runs rather than when the batch was
-            # collected, so a run that is cancelled or fails leaves behind only
-            # what it actually reached. A run that completes does extract every
-            # track, because every collected item is processed.
-            #
-            # The owning instance goes along (#156): the collector mapped the
-            # video path with that instance's mapping, so the reverse lookup
-            # inside has to use the same one or it finds no row at all.
-            from subtitles.tools.translate.batch import extract_embedded_subtitle
-            source_srt_file = extract_embedded_subtitle(
-                item['video_path'], item['srt_lang'], media_type,
-                hi=item.get('hi', False), forced=item.get('forced', False),
-                arr_instance_id=item.get('arr_instance_id'))
-            if not source_srt_file:
-                # Usually a bitmap track (PGS, VobSub) that cannot become an
-                # SRT. That is this item's problem; the batch carries on.
-                logger.warning(
-                    'BAZARR could not extract the embedded %s track from %s, skipping translation',
-                    item['srt_lang'], item['video_path'])
-                return False
+        if source_srt_file is _SOURCE_SRT_FILE_UNSET:
+            source_srt_file = (_extract_translate_source(item) if item.get('embedded')
+                               else item['srt_path'])
+        if item.get('embedded') and not source_srt_file:
+            return False
         sports_operation = None
         if media_type == 'sports':
             # Bound per item rather than once for the batch: the guard pins one
@@ -1010,7 +1261,11 @@ def _process_subtitle_item(item, action, options, job_id):
         # Don't pass the batch job_id to translate. translate_subtitles_file
         # has its own job/progress lifecycle that would hijack the batch job.
         # Calling without job_id makes it queue as its own separate job.
-        translate_subtitles_file(
+        if pick is not None:
+            # The pick is recorded on the job this item's request then joins.
+            pin_translation(item['video_path'], source_srt_file, options.get('to_lang', 'en'), item['forced'],
+                            item['hi'], None, pick)
+        child_id = translate_subtitles_file(
             video_path=item['video_path'],
             source_srt_file=source_srt_file,
             from_lang=options.get('from_lang', item['srt_lang']),
@@ -1025,6 +1280,43 @@ def _process_subtitle_item(item, action, options, job_id):
             arr_instance_id=item.get('arr_instance_id'),
             sports_operation=sports_operation,
         )
+        # An identical job that was already queued answers with its own id, and
+        # two items can share it. The batch itself is never its own child.
+        if (children is not None and isinstance(child_id, int) and not isinstance(child_id, bool)
+                and child_id != job_id and child_id not in children):
+            children.append(child_id)
+        return True
+    elif action == 'extract':
+        from subtitles.new_subtitle import SubtitleFileExists
+        from subtitles.tools.embedded_extract import materialise_embedded_track
+
+        media_type, media_id = _embedded_item_media(item)
+        try:
+            materialise_embedded_track(media_type, media_id, item['arr_instance_id'], item['srt_lang'],
+                                       hi=item['hi'], forced=item['forced'], codec=item.get('codec'))
+        except SubtitleFileExists:
+            # Written since the batch was collected: the language is covered.
+            return ITEM_SKIPPED
+        return True
+    elif action == 'ocr':
+        from subtitles.new_subtitle import SubtitleFileExists
+        from subtitles.tools.embedded_ocr import ocr_embedded, progress_message
+
+        media_type, media_id = _embedded_item_media(item)
+        name = _item_display_name(item)
+
+        def progress(step, value, maximum):
+            # The batch owns the progress bar; each step names itself, and a
+            # stopped batch stops the item's run here.
+            jobs_queue.update_job_progress(
+                job_id=job_id, progress_message=f"ocr: {name}: {progress_message(step, value, maximum)}")
+
+        try:
+            ocr_embedded(media_type, media_id, item['arr_instance_id'], item['srt_lang'], hi=item['hi'],
+                         forced=item['forced'], codec=item.get('codec'), progress=progress)
+        except SubtitleFileExists:
+            # Written since the batch was collected: the language is covered.
+            return ITEM_SKIPPED
         return True
     elif action in MOD_ACTIONS:
         sports_kwargs = {}
@@ -1057,6 +1349,15 @@ def _process_subtitle_item(item, action, options, job_id):
                 logger.exception('Sports subtitles were indexed but the UI refresh failed')
         return True
     return False
+
+
+def _embedded_item_media(item):
+    """(media type, id) of an embedded-track item, as the embedded primitives take them."""
+    if item.get('sports_event_id'):
+        return 'sports', item['sports_event_id']
+    if item['sonarr_episode_id']:
+        return 'episode', item['sonarr_episode_id']
+    return 'movie', item['radarr_id']
 
 
 def _scan_sports(item, job_id=None):
@@ -1348,7 +1649,17 @@ class _TranslationGateClosed(Exception):
     str() is the gate's reason."""
 
 
-def _translation_gate_refusal(job_id=None):
+def _translation_available(options):
+    """The gate's answer for this batch: the picked back end or engine's own gate when the batch carries a pick,
+    and the selected engine's otherwise. Raises ``ValueError`` for a pick that is not a valid id."""
+    from subtitles.tools.translate.availability import translation_available
+    from subtitles.tools.translate.pick import pin_value
+
+    pin = pin_value((options or {}).get('connection_id'), (options or {}).get('engine_id'))
+    return translation_available(pin=pin) if pin is not None else translation_available()
+
+
+def _translation_gate_refusal(job_id=None, options=None):
     """Refuse a mass translate while the gate is closed.
 
     A batch that is already running, one with a job id, fails with the reason:
@@ -1357,14 +1668,17 @@ def _translation_gate_refusal(job_id=None):
     _TranslationGateClosed, which mass_batch_operation answers with the payload
     its callers expect. An open gate returns quietly.
     """
-    from subtitles.tools.translate.availability import translation_available
-
-    availability = translation_available()
-    if availability.available:
-        return
+    try:
+        availability = _translation_available(options)
+    except ValueError as exc:
+        reason = str(exc)
+    else:
+        if availability.available:
+            return
+        reason = availability.reason
     if job_id:
-        raise JobFailed(availability.reason)
-    raise _TranslationGateClosed(availability.reason)
+        raise JobFailed(reason)
+    raise _TranslationGateClosed(reason)
 
 
 def mass_batch_operation(items=None, action='sync', options=None, job_id=None):
@@ -1396,7 +1710,7 @@ def mass_batch_operation(items=None, action='sync', options=None, job_id=None):
     # open-gate self-schedule would crash with a TypeError.
     if action == 'translate':
         try:
-            _translation_gate_refusal(job_id)
+            _translation_gate_refusal(job_id, options)
         except _TranslationGateClosed as refusal:
             return {'queued': 0, 'skipped': 0, 'errors': [str(refusal)]}
 
@@ -1413,6 +1727,17 @@ def mass_batch_operation(items=None, action='sync', options=None, job_id=None):
         )
         return
 
+    if action == 'ocr':
+        from subtitles.tools.embedded_ocr import BUSY, ocr_job_waiting_or_running
+        from subtitles.tools.ocr.tesseract import UNAVAILABLE, ocr_available
+
+        if not ocr_available():
+            raise JobFailed(UNAVAILABLE, retryable=False)
+        # One OCR job at a time, this batch included: a row's OCR to text or
+        # another batch queued or running first keeps this one from starting.
+        if ocr_job_waiting_or_running(exclude=job_id):
+            raise JobFailed(BUSY)
+
     # Media actions (scan-disk, search-missing) work on media items directly
     if action in MEDIA_ACTIONS:
         if not items:
@@ -1425,8 +1750,11 @@ def mass_batch_operation(items=None, action='sync', options=None, job_id=None):
         return {'queued': 0, 'skipped': 0, 'errors': []}
 
     all_items, total_skipped = _collect_subtitle_items(items, action, options)
+    # What the collection left out is part of what was selected, so the
+    # failure summary counts it in the total it is a share of.
+    collection_skipped = total_skipped
 
-    # Process items sequentially within this single job
+    # Consume items in order, with bounded extraction ahead for translation.
     total_count = len(all_items)
     jobs_queue.update_job_progress(job_id=job_id, progress_max=total_count)
 
@@ -1438,36 +1766,107 @@ def mass_batch_operation(items=None, action='sync', options=None, job_id=None):
     all_errors = []
     # One line per failed item, "name (reason)", for the job's failure reason.
     failures = []
+    # A translate batch only queues one translation job per item and ends, so
+    # it publishes their ids for the client to wait on before it refreshes the
+    # tables. It never waits on them itself: a job that waits on jobs queued
+    # behind it deadlocks a queue that runs one job at a time.
+    children = []
+    published_children = 0
+    item_kwargs = {'children': children} if action == 'translate' else {}
 
-    for i, item in enumerate(all_items, start=1):
-        jobs_queue.update_job_progress(
-            job_id=job_id,
-            progress_value=i - 1,
-            progress_message=f"{action}: {_item_display_name(item)} ({i}/{total_count})"
-        )
+    extraction_pool = None
+    try:
+        if action == 'translate':
+            def translation_available():
+                # The batch's own gate: a pick is answered for that back end or engine, whatever is selected.
+                return _translation_available(options)
 
-        try:
-            result = _process_subtitle_item(item, action, options, job_id)
-            if result is ITEM_SKIPPED:
-                total_skipped += 1
-            elif result:
-                processed += 1
-            else:
-                failed += 1
-                failures.append(f'{_item_display_name(item)} ({_NO_RESULT_REASONS.get(action, "no output was written")})')
-        except JobCancelled:
-            raise
-        except Exception as e:
-            logger.error(f'Error during {action} on {_item_display_name(item)}: {e}')  # noqa: G004
-            all_errors.append(str(e))
-            failures.append(f'{_item_display_name(item)} ({e})')
-            failed += 1
-        finally:
+            workers = settings.general.mass_embedded_extract_workers
+            extraction_pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix='mass-extract')
+            embedded_items = ((index, item) for index, item in enumerate(all_items, start=1)
+                              if item.get('embedded'))
+            pending_extractions = {}
+
+            # The next embedded item, pulled but not yet submitted. Holding it
+            # keeps an item from being lost when the gate is closed at refill
+            # time, without asking the gate when no embedded item is left.
+            held = None
+
+            def refill_extractions(consumed=0):
+                nonlocal held
+                while len(pending_extractions) < workers:
+                    if held is None:
+                        held = next(embedded_items, None)
+                        if held is None:
+                            break
+                    if held[0] <= consumed:
+                        # Passed while translation was off: do not extract it now.
+                        held = None
+                        continue
+                    if not translation_available().available:
+                        break
+                    index, embedded_item = held
+                    held = None
+                    # A cancel or failure can leave up to one extracted track per
+                    # worker in the cache, counting any extraction still running.
+                    # These are harmless cache files, and the batch does not wait
+                    # for them.
+                    pending_extractions[index] = extraction_pool.submit(_extract_translate_source_in_pool, embedded_item)
+
+            refill_extractions()
+
+        for i, item in enumerate(all_items, start=1):
             jobs_queue.update_job_progress(
                 job_id=job_id,
-                progress_value=i,
+                progress_value=i - 1,
                 progress_message=f"{action}: {_item_display_name(item)} ({i}/{total_count})"
             )
+
+            try:
+                if action == 'translate' and item.get('embedded'):
+                    future = pending_extractions.pop(i, None)
+                    if not translation_available().available:
+                        if future is not None:
+                            future.cancel()
+                        source_srt_file = None
+                    else:
+                        try:
+                            source_srt_file = (future.result() if future is not None
+                                               else _SOURCE_SRT_FILE_UNSET)
+                        finally:
+                            # Even a completed future occupies the window until
+                            # its result is consumed, including a failed result.
+                            refill_extractions(i)
+                    result = _process_subtitle_item(
+                        item, action, options, job_id, source_srt_file=source_srt_file, **item_kwargs)
+                else:
+                    result = _process_subtitle_item(item, action, options, job_id, **item_kwargs)
+                if result is ITEM_SKIPPED:
+                    total_skipped += 1
+                elif result:
+                    processed += 1
+                else:
+                    failed += 1
+                    failures.append(f'{_item_display_name(item)} ({_NO_RESULT_REASONS.get(action, "no output was written")})')
+            except JobCancelled:
+                raise
+            except Exception as e:
+                logger.error(f'Error during {action} on {_item_display_name(item)}: {e}')  # noqa: G004
+                all_errors.append(str(e))
+                failures.append(f'{_item_display_name(item)} ({e})')
+                failed += 1
+            finally:
+                jobs_queue.update_job_progress(
+                    job_id=job_id,
+                    progress_value=i,
+                    progress_message=f"{action}: {_item_display_name(item)} ({i}/{total_count})"
+                )
+                if len(children) > published_children:
+                    published_children = len(children)
+                    jobs_queue.publish_job_result(job_id, {'child_jobs': list(children)})
+    finally:
+        if extraction_pool is not None:
+            extraction_pool.shutdown(wait=False, cancel_futures=True)
 
     jobs_queue.update_job_name(
         job_id=job_id,
@@ -1477,7 +1876,7 @@ def mass_batch_operation(items=None, action='sync', options=None, job_id=None):
         f'BAZARR mass {action} complete: {processed} processed, {failed} failed, '  # noqa: G004
         f'{total_skipped} skipped, {len(all_errors)} errors'
     )
-    _raise_for_batch_failures(action, failures, total_count, processed, total_skipped)
+    _raise_for_batch_failures(action, failures, total_count + collection_skipped, processed, total_skipped)
     return {'queued': processed, 'skipped': total_skipped + failed, 'errors': all_errors}
 
 

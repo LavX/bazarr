@@ -7,7 +7,8 @@ import ast
 
 from datetime import datetime, timedelta
 from functools import reduce
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, exists, false, or_
+from sqlalchemy.orm import aliased
 
 from app.config import settings
 from app.database import get_exclusion_clause, get_audio_profile_languages, TableShows, TableEpisodes, TableMovies, \
@@ -19,6 +20,7 @@ from radarr.history import history_log_movie
 from sonarr.history import history_log
 from subtitles.indexer.movies import store_subtitles_movie
 from subtitles.indexer.series import store_subtitles
+from subtitles.score_override import MANUAL_SCORE_ACTION
 from utilities.path_mappings import path_mappings
 from .download import generate_subtitles
 from app.event_handler import event_stream
@@ -34,7 +36,57 @@ def upgrade_subtitles(wait_for_completion=False):
     if use_radarr:
         upgrade_movies_subtitles(wait_for_completion=wait_for_completion)
 
+    from media_sources.schedule import has_enabled_source
+    if has_enabled_source():
+        upgrade_source_subtitles(wait_for_completion=wait_for_completion)
+
     logging.info('BAZARR Finished searching for Subtitles to upgrade. Check History for more information.')
+
+
+def upgrade_source_subtitles(job_id=None, wait_for_completion=False, item_id=None, history_id=None,
+                             expected_item=None, expected_subtitles=()):
+    if not settings.general.upgrade_subs:
+        if job_id and item_id is not None:
+            jobs_queue.publish_job_result(job_id, {'upgraded': 0})
+        return None
+    if not job_id:
+        return jobs_queue.add_job_from_function("Trying to upgrade source subtitles", is_progress=True,
+                                                wait_for_completion=wait_for_completion, return_existing=True)
+    from media_sources import shadows
+    from media_sources.history import source_upgrade_candidates
+    from media_sources.service import upgrade_source_subtitle
+    from media_sources.wanted import notify_wanted_changes
+
+    jobs_queue.raise_if_cancelled(job_id)
+    if item_id is None:
+        refreshed = shadows.revalidate_shadows()
+        if refreshed['cleared'] or refreshed['refreshed']:
+            notify_wanted_changes()
+    else:
+        from media_sources.service import source_upgrade_item_stamp
+
+        if expected_item is None or source_upgrade_item_stamp(item_id) != expected_item:
+            jobs_queue.publish_job_result(job_id, {'upgraded': 0})
+            return None
+    candidates = source_upgrade_candidates(item_ids=[item_id] if item_id is not None else None,
+                                           history_ids=[history_id] if history_id is not None else None)
+    pinned = {row_id: (path, version) for row_id, path, version in expected_subtitles}
+    if item_id is not None:
+        candidates = [row for row in candidates if row.id in pinned]
+    upgraded = 0
+    jobs_queue.update_job_progress(job_id=job_id, progress_max=len(candidates))
+    for i, candidate in enumerate(candidates, start=1):
+        jobs_queue.raise_if_cancelled(job_id)
+        jobs_queue.update_job_progress(job_id=job_id, progress_value=i, progress_message=candidate.item_title)
+        if not get_providers():
+            logging.info("BAZARR All providers are throttled")
+            break
+        if upgrade_source_subtitle(candidate, job_id, expected_subtitle=pinned.get(candidate.id)):
+            upgraded += 1
+    jobs_queue.update_job_progress(job_id=job_id, progress_value='max')
+    jobs_queue.update_job_name(job_id=job_id, new_job_name='Tried to upgrade source subtitles')
+    if item_id is not None:
+        jobs_queue.publish_job_result(job_id, {'upgraded': upgraded})
 
 
 def upgrade_episodes_subtitles(job_id=None, sonarr_series_ids=None, sonarr_series_filters=None,
@@ -114,10 +166,25 @@ def upgrade_episodes_subtitles(job_id=None, sonarr_series_ids=None, sonarr_serie
        x.video_path == x.path
     ]
 
+    # Only candidates go on; the rest were dropped below anyway, and the
+    # extraction lineage is then read once for exactly those.
+    episodes_data = [item for item in episodes_data if item['id'] in episodes_to_upgrade]
+    extracted = _extracted_paths(TableHistory, TableHistory.sonarrEpisodeId,
+                                 {(item['sonarrEpisodeId'], item['arr_instance_id']) for item in episodes_data})
+
     for item in episodes_data:
+        lineage = (item['sonarrEpisodeId'], item['arr_instance_id'])
+        if item['subtitles_path'] in item['external_subtitles'] and (*lineage, item['subtitles_path']) in extracted:
+            logging.debug(f"Upgrade candidate {item['id']} dropped: its file was since extracted from an "  # noqa: G004
+                          f"embedded track ({item['subtitles_path']})")
+            continue
         # do not consider subtitles that do not exist on disk anymore
         if item['subtitles_path'] not in item['external_subtitles']:
             current_sub = _find_current_subtitle_for_language(item['language'], item['external_subtitles'])
+            if current_sub and (*lineage, current_sub) in extracted:
+                logging.debug(f"Upgrade candidate {item['id']} dropped: the current subtitle for its language "  # noqa: G004
+                              f"({current_sub}) was extracted from an embedded track")
+                continue
             if current_sub:
                 logging.debug(f"Upgrade candidate {item['id']} ({item['seriesTitle']} S{item['season']:02d}E"  # noqa: G004
                               f"{item['episode']:02d}): history path no longer on disk, using current subtitle "
@@ -180,8 +247,6 @@ def upgrade_episodes_subtitles(job_id=None, sonarr_series_ids=None, sonarr_serie
 
         if result:
             if isinstance(result, list) and len(result):
-                result = result[0]
-            if isinstance(result, tuple) and len(result):
                 result = result[0]
             store_subtitles(episode['video_path'], path_mappings.path_replace_instance(episode['video_path'], episode['arr_instance_id'], 'episode'),
                             arr_instance_id=episode['arr_instance_id'])
@@ -261,11 +326,26 @@ def upgrade_movies_subtitles(job_id=None, radarr_ids=None, radarr_filters=None, 
             'external_subtitles': [y[1] for y in ast.literal_eval(x.external_subtitles) if y[1]],
         })
 
+    # Only candidates need the lineage check; it is read once for them.
+    extracted = _extracted_paths(TableHistoryMovie, TableHistoryMovie.radarrId,
+                                 {(item['radarrId'], item['arr_instance_id']) for item in movies_data
+                                  if item['id'] in movies_to_upgrade})
+
     for item in movies_data:
+        lineage = (item['radarrId'], item['arr_instance_id'])
+        if item['id'] in movies_to_upgrade and item['subtitles_path'] in item['external_subtitles'] \
+                and (*lineage, item['subtitles_path']) in extracted:
+            logging.debug(f"Upgrade candidate {item['id']} ({item['title']}) dropped: its file was since "  # noqa: G004
+                          f"extracted from an embedded track ({item['subtitles_path']})")
+            continue
         # do not consider subtitles that do not exist on disk anymore
         if item['subtitles_path'] not in item['external_subtitles']:
             # try to find a current subtitle for the same language (file may have been renamed/re-downloaded)
             current_sub = _find_current_subtitle_for_language(item['language'], item['external_subtitles'])
+            if item['id'] in movies_to_upgrade and current_sub and (*lineage, current_sub) in extracted:
+                logging.debug(f"Upgrade candidate {item['id']} ({item['title']}) dropped: the current subtitle "  # noqa: G004
+                              f"for its language ({current_sub}) was extracted from an embedded track")
+                continue
             if current_sub:
                 logging.debug(f"Upgrade candidate {item['id']} ({item['title']}): history path no longer on disk, "  # noqa: G004
                               f"using current subtitle for same language ({current_sub})")
@@ -328,8 +408,6 @@ def upgrade_movies_subtitles(job_id=None, radarr_ids=None, radarr_filters=None, 
         if result:
             if isinstance(result, list) and len(result):
                 result = result[0]
-            if isinstance(result, tuple) and len(result):
-                result = result[0]
             store_subtitles_movie(movie['video_path'],
                                   path_mappings.path_replace_instance(movie['video_path'], movie['arr_instance_id'], 'movie'),
                                   arr_instance_id=movie['arr_instance_id'])
@@ -345,28 +423,126 @@ def get_queries_condition_parameters():
     days_to_upgrade_subs = settings.general.days_to_upgrade_subs
     minimum_timestamp = (datetime.now() - timedelta(days=int(days_to_upgrade_subs)))
 
-    # action=7 (EmbeddedSource) intentionally excluded: embedded subs are source
-    # quality and should not be upgraded. Manual downloads/uploads (2, 4) and
-    # translations (6) are separate opt-ins; both default off on a new install.
+    # action=4 (Upload), action=7 (EmbeddedSource) and action=8 (Extracted) are
+    # never candidates: an upload is the user's final file, and an embedded
+    # track and a file copied out of one are source quality. Manual downloads
+    # (2) and translations (6) are opt-ins; both default off on a new install.
     query_actions = [1]
     if getattr(settings.general, 'upgrade_manual', False):
         query_actions.append(2)
     query_actions.append(3)
-    if getattr(settings.general, 'upgrade_manual', False):
-        query_actions.append(4)
     if getattr(settings.general, 'upgrade_translated', False):
         query_actions.append(6)
 
     return [minimum_timestamp, query_actions]
 
 
-def _provider_sourced_actions(query_actions):
-    """The actions that mean a provider supplied the file.
+# An extracted file is the current subtitle for its language from the moment
+# it is written. It is never a candidate itself, and it also ends the candidacy
+# of any older row of the same video and language: that row's file is gone (the
+# extraction refuses to overwrite one), and the candidate path would otherwise
+# fall back to the extracted file and replace it with a download.
+EXTRACTED_ACTION = 8
 
-    Action 6 is machine output, so it is never one of them, and the manual
+# A hand upload replaces the file at its path, so it is final in the same way:
+# it is never a candidate, whatever upgrade_manual says. In both modes it also
+# ends the candidacy of any older row of the same video and language, and
+# retires an older translation of that language.
+UPLOAD_ACTION = 4
+
+
+def latest_row_actions(query_actions):
+    """The actions that decide which row is the latest for a video and language.
+
+    Extractions and hand uploads always count here, though neither is ever a
+    candidate, so a newer one ends the candidacy of an older download.
+    """
+    return [*query_actions, UPLOAD_ACTION, EXTRACTED_ACTION]
+
+
+# An Embedded Source row records that the video carries a track of its
+# language. It is never a candidate itself, and it also ends the candidacy of
+# any older row of the same video and language: from then on the language is
+# there at source quality, and the file at the older row's path need no longer
+# be that row's download. A tool that copies the track out next to the video
+# and strips it from the container leaves exactly that, the track as an
+# ordinary file at the download's path, which the upgrade would replace.
+EMBEDDED_SOURCE_ACTION = 7
+
+
+def newer_embedded_source(table):
+    """Holds for a history row when a newer Embedded Source row covers its language.
+
+    The Embedded Source row is for the same video and owner. Plain and HI
+    count as one language, as they do in the fallback to the current file of
+    a language, so a track flagged HI ends a plain download too. Forced stays
+    apart: a forced track covers only part of the dialogue. This is a
+    condition of its own, not an action in latest_row_actions(), because that
+    keys on the exact language.
+
+    The row counts only while the track does. With embedded subtitles switched
+    off no track covers a language, so nothing holds; the indexer deletes the
+    row of a track the user hides or an ignore switch skips (see
+    retract_embedded_history()), so those stop holding too, while a track that
+    is merely gone from the container still does.
+    """
+    if not settings.general.use_embedded_subs:
+        return false()
+    embedded = aliased(table)
+    return exists().where(
+        embedded.action == EMBEDDED_SOURCE_ACTION,
+        embedded.video_path == table.video_path,
+        embedded.arr_instance_id.is_not_distinct_from(table.arr_instance_id),
+        embedded.timestamp > table.timestamp,
+        or_(embedded.language == table.language,
+            embedded.language == table.language + ':hi',
+            embedded.language + ':hi' == table.language))
+
+
+# Every action that puts a different file at a path, or removes it.
+_FILE_WRITING_ACTIONS = (0, 1, 2, 3, 4, 6, EXTRACTED_ACTION)
+
+
+def _extracted_paths(table, media_column, media):
+    """The ``(media id, owner, path)`` triples whose file has extraction lineage.
+
+    A file extracted from an embedded track is source quality, and the
+    upgrade must never adopt it as the file it replaces: through the fallback
+    for a candidate whose file is gone (which takes the current file of the
+    language and treats HI and plain as one), or through a candidate's own
+    path. latest_row_actions() only covers the same language key.
+
+    Lineage is read from history alone: a path is extracted while the newest
+    row that put a file there is an extraction. Edits, mods and syncs write
+    no such row, so they keep it; a later download, upload, translation or
+    deletion at the path ends it. Nothing about the file's content is
+    consulted, so nothing that changes or cannot read it drops the
+    protection. ``media`` is the ``(media id, owner)`` pairs to look at.
+    """
+    if not media:
+        return set()
+    ids = sorted({media_id for media_id, _owner in media})
+    newest = {}
+    for start in range(0, len(ids), 900):
+        rows = database.execute(
+            select(media_column.label('media_id'), table.arr_instance_id, table.subtitles_path, table.action)
+            .where(media_column.in_(ids[start:start + 900]), table.action.in_(_FILE_WRITING_ACTIONS),
+                   table.subtitles_path.is_not(None))
+            .order_by(table.timestamp.desc(), table.id.desc())).all()
+        for row in rows:
+            newest.setdefault((row.media_id, row.arr_instance_id, row.subtitles_path), row.action)
+    return {key for key, action in newest.items()
+            if action == EXTRACTED_ACTION and (key[0], key[1]) in media}
+
+
+def _retirement_evidence_actions(query_actions):
+    """The actions whose rows retire a translated row: real subtitle files.
+
+    That is every candidate action except the translation (6), plus a hand
+    upload (UPLOAD_ACTION) in both modes of upgrade_manual. The manual download
     actions only appear here when the user opted into upgrading them.
     """
-    return [action for action in query_actions if action != 6]
+    return [action for action in query_actions if action != 6] + [UPLOAD_ACTION]
 
 
 def _retired_translated_rows(table, rows, provider_actions, minimum_timestamp):
@@ -387,12 +563,17 @@ def _retired_translated_rows(table, rows, provider_actions, minimum_timestamp):
     same score, every upgrade run, which is the loop this returns the ids to
     break.
 
-    One provider sourced row for the same video, instance and language is what
-    retires the translated row, so a translation is replaced by a real subtitle
-    once rather than once per cycle. The language comparison ignores the :hi and
-    :forced variant and runs here, in Python: no portable SQL expression for it
-    reads the same on SQLite and PostgreSQL. The timestamp bound only keeps the
-    read inside the upgrade window the candidates themselves are drawn from.
+    One row of provider_actions for the same video, instance and language is
+    what retires the translated row (see _retirement_evidence_actions for what
+    those are: a hand upload always counts, whatever upgrade_manual says), so a
+    translation is replaced by a real subtitle once rather than once per cycle.
+    A hand upload retires a translation only when it is not older than that
+    translation. A translation written after the upload is the current file, so
+    it stays a candidate.
+    The language comparison ignores the :hi and :forced variant and runs here,
+    in Python: no portable SQL expression for it reads the same on SQLite and
+    PostgreSQL. The timestamp bound only keeps the read inside the upgrade
+    window the candidates themselves are drawn from.
     """
     translated_rows = [row for row in rows if row.action == 6]
     if not translated_rows:
@@ -401,7 +582,9 @@ def _retired_translated_rows(table, rows, provider_actions, minimum_timestamp):
     provider_rows = database.execute(
         select(table.video_path,
                table.arr_instance_id,
-               table.language)
+               table.language,
+               table.action,
+               table.timestamp)
         .where(and_(table.action.in_(provider_actions),
                     table.video_path.in_({row.video_path for row in translated_rows}),
                     table.timestamp > minimum_timestamp))) \
@@ -417,9 +600,46 @@ def _retired_translated_rows(table, rows, provider_actions, minimum_timestamp):
                 continue
             if (provider_row.language or '').split(':')[0] != language:
                 continue
+            # A hand upload older than the translation was replaced by it, so
+            # it does not retire the translation.
+            if provider_row.action == UPLOAD_ACTION and provider_row.timestamp < row.timestamp:
+                continue
             retired.add(row.id)
             break
     return retired
+
+
+def _manually_pinned_rows(table, rows):
+    """History ids of candidate rows whose subtitle has a manual score.
+
+    A manual score is a row of MANUAL_SCORE_ACTION for the same video, instance,
+    language and subtitle file, at least as new as the candidate. Such a
+    subtitle is not upgraded: the user has fixed its score. A download written
+    after the manual score is newer, so the candidate then comes back.
+    """
+    if not rows:
+        return set()
+
+    overrides = database.execute(
+        select(table.video_path,
+               table.arr_instance_id,
+               table.language,
+               table.subtitles_path,
+               table.timestamp)
+        .where(and_(table.action == MANUAL_SCORE_ACTION,
+                    table.video_path.in_({row.video_path for row in rows})))).all()
+
+    pinned = set()
+    for row in rows:
+        for override in overrides:
+            if (override.video_path == row.video_path
+                    and override.arr_instance_id == row.arr_instance_id
+                    and override.language == row.language
+                    and override.subtitles_path == row.subtitles_path
+                    and override.timestamp >= row.timestamp):
+                pinned.add(row.id)
+                break
+    return pinned
 
 
 def _find_current_subtitle_for_language(language_string, external_subtitles):
@@ -489,7 +709,7 @@ def get_upgradable_episode_subtitles(history_id_list=None):
                               TableHistory.language,
                               TableHistory.arr_instance_id,
                               func.max(TableHistory.timestamp).label('timestamp')) \
-        .where(TableHistory.action.in_(query_actions)) \
+        .where(TableHistory.action.in_(latest_row_actions(query_actions))) \
         .group_by(TableHistory.video_path, TableHistory.language,
                   TableHistory.arr_instance_id) \
         .distinct() \
@@ -500,6 +720,7 @@ def get_upgradable_episode_subtitles(history_id_list=None):
 
     upgradable_episodes_conditions = [(TableHistory.action.in_(query_actions)),
                                       (TableHistory.timestamp > minimum_timestamp),
+                                      ~newer_embedded_source(TableHistory),
                                       ]
     episode_score_conditions = [and_(TableHistory.score.is_(None), TableHistory.action == 6),
                                 (TableHistory.score < TableHistory.score_out_of - 3)]
@@ -513,7 +734,9 @@ def get_upgradable_episode_subtitles(history_id_list=None):
                TableHistory.video_path,
                TableHistory.language,
                TableHistory.arr_instance_id,
-               TableHistory.upgradedFromId)
+               TableHistory.upgradedFromId,
+               TableHistory.subtitles_path,
+               TableHistory.timestamp)
         .select_from(TableHistory)
         .join(TableShows, onclause=and_(TableHistory.sonarrSeriesId == TableShows.sonarrSeriesId,
                                   TableHistory.arr_instance_id == TableShows.arr_instance_id))
@@ -531,7 +754,8 @@ def get_upgradable_episode_subtitles(history_id_list=None):
                   f"each of them.")
 
     retired_translated_ids = _retired_translated_rows(
-        TableHistory, subtitles_to_upgrade, _provider_sourced_actions(query_actions), minimum_timestamp)
+        TableHistory, subtitles_to_upgrade, _retirement_evidence_actions(query_actions), minimum_timestamp)
+    pinned_ids = _manually_pinned_rows(TableHistory, subtitles_to_upgrade)
 
     upgradable_episode_subtitles = {}
     # The history page passes every id of one show. Membership against the
@@ -547,6 +771,11 @@ def get_upgradable_episode_subtitles(history_id_list=None):
         if subtitle_to_upgrade.id in retired_translated_ids:
             logging.debug(f"TableHistory ID {subtitle_to_upgrade.id} is a translation a real subtitle has already "  # noqa: G004
                           f"replaced for language {subtitle_to_upgrade.language} so we'll skip it.")
+            continue
+
+        # exclude a subtitle whose score the user set by hand
+        if subtitle_to_upgrade.id in pinned_ids:
+            logging.debug(f"TableHistory ID {subtitle_to_upgrade.id} has a manual score so we'll skip it.")  # noqa: G004
             continue
 
         # exclude subtitles with ID that as been "upgraded from" and shouldn't be considered
@@ -585,7 +814,7 @@ def get_upgradable_movies_subtitles(history_id_list=None):
                               TableHistoryMovie.language,
                               TableHistoryMovie.arr_instance_id,
                               func.max(TableHistoryMovie.timestamp).label('timestamp')) \
-        .where(TableHistoryMovie.action.in_(query_actions)) \
+        .where(TableHistoryMovie.action.in_(latest_row_actions(query_actions))) \
         .group_by(TableHistoryMovie.video_path, TableHistoryMovie.language,
                   TableHistoryMovie.arr_instance_id) \
         .distinct() \
@@ -596,6 +825,7 @@ def get_upgradable_movies_subtitles(history_id_list=None):
 
     upgradable_movies_conditions = [(TableHistoryMovie.action.in_(query_actions)),
                                     (TableHistoryMovie.timestamp > minimum_timestamp),
+                                    ~newer_embedded_source(TableHistoryMovie),
                                     ]
     movie_score_conditions = [and_(TableHistoryMovie.score.is_(None), TableHistoryMovie.action == 6),
                               (TableHistoryMovie.score < TableHistoryMovie.score_out_of - 3)]
@@ -609,7 +839,9 @@ def get_upgradable_movies_subtitles(history_id_list=None):
                TableHistoryMovie.video_path,
                TableHistoryMovie.language,
                TableHistoryMovie.arr_instance_id,
-               TableHistoryMovie.upgradedFromId)
+               TableHistoryMovie.upgradedFromId,
+               TableHistoryMovie.subtitles_path,
+               TableHistoryMovie.timestamp)
         .select_from(TableHistoryMovie)
         .join(TableMovies, onclause=and_(TableHistoryMovie.radarrId == TableMovies.radarrId,
                                   TableHistoryMovie.arr_instance_id == TableMovies.arr_instance_id))
@@ -625,7 +857,8 @@ def get_upgradable_movies_subtitles(history_id_list=None):
                   f"each of them.")
 
     retired_translated_ids = _retired_translated_rows(
-        TableHistoryMovie, subtitles_to_upgrade, _provider_sourced_actions(query_actions), minimum_timestamp)
+        TableHistoryMovie, subtitles_to_upgrade, _retirement_evidence_actions(query_actions), minimum_timestamp)
+    pinned_ids = _manually_pinned_rows(TableHistoryMovie, subtitles_to_upgrade)
 
     upgradable_movie_subtitles = {}
     # The history page passes every id of one movie. Membership against the
@@ -641,6 +874,11 @@ def get_upgradable_movies_subtitles(history_id_list=None):
         if subtitle_to_upgrade.id in retired_translated_ids:
             logging.debug(f"TableHistoryMovie ID {subtitle_to_upgrade.id} is a translation a real subtitle has "  # noqa: G004
                           f"already replaced for language {subtitle_to_upgrade.language} so we'll skip it.")
+            continue
+
+        # exclude a subtitle whose score the user set by hand
+        if subtitle_to_upgrade.id in pinned_ids:
+            logging.debug(f"TableHistoryMovie ID {subtitle_to_upgrade.id} has a manual score so we'll skip it.")  # noqa: G004
             continue
 
         # exclude subtitles with ID that as been "upgraded from" and shouldn't be considered

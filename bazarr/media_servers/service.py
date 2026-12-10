@@ -1,6 +1,8 @@
 # coding=utf-8
 """Validated instance operations, publishing only durable saved snapshots."""
 
+import logging
+
 from .http import MediaServerError
 from .instances import VALID_KINDS, validate_fields
 from .repository import MediaServerInstanceRepository, atomic, to_safe_dict
@@ -101,13 +103,38 @@ def get_instance(session, instance_id):
     return (_shown(row), 200) if row else ({'error_code': 'not_found'}, 404)
 
 
-def _write(session, operation, instance_id=None, body=None):
+def _refuse_mask_key(repo, operation, instance_id, body):
+    """Refuse the mask text as a new key, so it never replaces the stored one.
+
+    A key equal to the stored one is not new. Only a key the request carries is
+    checked: leaving it out keeps the stored one, and clearing it is not a value.
+    A short key is allowed: it is registered with the scrub layer once saved,
+    which masks it as a whole token.
+    """
+    from secret_store.scrub import mask_credential_refusal
+    submitted = body.get('api_key')
+    if not submitted:
+        return
+    if operation == 'update':
+        row = repo.get(instance_id)
+        if row is None:
+            return
+        kind, stored = row.kind, repo.retained_api_key(instance_id) or None
+    else:
+        kind, stored = body['kind'], None
+    refusal = mask_credential_refusal(f'{kind}.api_key', submitted, stored)
+    if refusal:
+        raise MediaServerError('invalid_credential', refusal)
+
+
+def _write(session, operation, instance_id=None, body=None, *, removed_sources=None):
     from app.config import settings
     from .dispatcher import get_native_configuration
     repo = MediaServerInstanceRepository(session)
     try:
         if operation != 'delete':
             validate_fields(body, create=operation == 'create')
+            _refuse_mask_key(repo, operation, instance_id, body)
         configuration = get_native_configuration()
         # No staged changes are visible to workers, and failed writes retain
         # the old revision. Other destination operations resume unchanged.
@@ -123,6 +150,21 @@ def _write(session, operation, instance_id=None, body=None):
                     if row is None:
                         return {'error_code': 'not_found'}, 404
                 else:
+                    if removed_sources is not None:
+                        from app.database import TableMediaSources, TableSourceHistory, select
+                        linked_ids = session.scalars(
+                            select(TableMediaSources.id).where(
+                                TableMediaSources.media_server_instance_id == instance_id
+                            )
+                        ).all()
+                        if linked_ids:
+                            removed_sources['found'] = True
+                            removed_sources['source_ids'] = list(linked_ids)
+                            removed_sources['kinds'] = sorted(session.scalars(
+                                select(TableSourceHistory.item_kind)
+                                .where(TableSourceHistory.source_id.in_(linked_ids))
+                                .distinct()
+                            ).all())
                     if not repo.delete(instance_id):
                         return {'error_code': 'not_found'}, 404
                 # The snapshot is built with the account row held rather than
@@ -142,10 +184,24 @@ def _write(session, operation, instance_id=None, body=None):
                 configuration.publish(snapshot)
             else:
                 configuration.delete(instance_id)
+            if operation != 'delete' and body.get('api_key'):
+                # After the durable commit above. This runs inside the destination
+                # lock, and update_instance holds the account and config locks as
+                # well, so it must not wait on anything those locks guard. It
+                # registers the key the request carried with
+                # add_database_secret_values, which takes only the scrubber's leaf
+                # publish lock (held for nothing but building a regex from values
+                # in memory) and reads no database, so it cannot take part in a
+                # lock cycle with the refresh that does.
+                from secret_store.scrub import add_database_secret_values
+                add_database_secret_values([body['api_key']])
         return (None, 204) if operation == 'delete' else (result, 201 if operation == 'create' else 200)
     except MediaServerError as error:
         session.rollback()
-        return {'error_code': error.code}, 400
+        refusal = {'error_code': error.code}
+        if error.message:
+            refusal['message'] = error.message
+        return refusal, 400
     except Exception:
         session.rollback()
         return {'error_code': 'persistence_failed'}, 500
@@ -202,7 +258,22 @@ def delete_instance(session, instance_id):
         # The next startup would rebuild it from the signed-in account, so it is
         # removed by disconnecting from Plex rather than by a delete.
         return {'error_code': 'account_owned'}, 409
-    return _write(session, 'delete', instance_id)
+    removed_sources = {'found': False, 'kinds': [], 'source_ids': []}
+    result = _write(session, 'delete', instance_id, removed_sources=removed_sources)
+    if result[1] == 204:
+        from media_sources.scanner import cancel_scans_for_source
+        from media_sources.schedule import refresh_tasks
+
+        for source_id in removed_sources['source_ids']:
+            cancel_scans_for_source(source_id)
+        refresh_tasks()
+        if removed_sources['found']:
+            from app.event_handler import event_stream
+            try:
+                event_stream('source-removed', payload={'kinds': removed_sources['kinds']})
+            except (AttributeError, RuntimeError):
+                logging.debug('BAZARR could not notify clients of the removed media source', exc_info=True)
+    return result
 
 
 def probe_instance(session, instance_id, body, *, libraries=False):
@@ -229,8 +300,6 @@ def probe_instance(session, instance_id, body, *, libraries=False):
         _refuse_account_row_destination(session, row, body, probe=True, account_owned=account_owned)
         if row.api_key and _destination_changed(body, row) and not body.get('api_key'):
             raise MediaServerError('reenter_key')
-        if libraries and row.kind == 'emby':
-            raise MediaServerError('invalid_kind')
         # The credential the probe sends comes from the row snapshot the
         # comparison used, never a fresh read: an address-and-key replacement
         # landing after the row was fetched cannot pair its key with the
@@ -292,8 +361,6 @@ def probe_connection(body, *, libraries=False):
             raise MediaServerError('missing_credentials')
         validate_server_url(url)
         verify_ssl = parse_verify_ssl(body.get('verify_ssl', True))
-        if libraries and kind == 'emby':
-            raise MediaServerError('invalid_kind')
     except MediaServerError as error:
         return dict(empty, error_code=error.code), 400
     return _probe(kind, url, key, verify_ssl, libraries), 200
@@ -301,8 +368,8 @@ def probe_connection(body, *, libraries=False):
 
 def _probe(kind, url, key, verify_ssl, libraries):
     if kind == 'emby':
-        from emby.operations import emby_test_connection
-        return emby_test_connection(url, key, verify_ssl)
+        from emby.operations import emby_get_libraries, emby_test_connection
+        return (emby_get_libraries if libraries else emby_test_connection)(url, key, verify_ssl)
     if kind == 'jellyfin':
         return _jellyfin_probe(url, key, verify_ssl, libraries)
     if kind == 'plex':

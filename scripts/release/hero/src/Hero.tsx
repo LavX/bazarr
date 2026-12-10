@@ -24,6 +24,7 @@ import {
 
 import { drawAtlasGlobe } from "./AtlasGlobe";
 import { drawClockwork } from "./Clockwork";
+import { drawCortex } from "./Cortex";
 import { Ctx, getBackdrop, Geometry, paintGrade, paintGrain, paintText, paintVignette } from "./brand";
 import { FONT_FAMILY } from "./theme";
 
@@ -88,10 +89,10 @@ export const Hero: React.FC<HeroProps> = ({ version, codename, seed, loopFrames 
         // machine, which is the exact failure loading Geist explicitly exists to
         // prevent, and it would look like a successful render. The likeliest
         // cause is that `public/` has not been populated: it is gitignored, and
-        // the font is copied in from site/fonts/ by render.sh or `npm run font`.
+        // the font is copied in from site/fonts/ by render.sh or `pnpm run font`.
         cancelRender(
           new Error(
-            `Could not load the Geist brand font. Run "npm run font" to copy it ` +
+            `Could not load the Geist brand font. Run "pnpm run font" to copy it ` +
               `from site/fonts/ into public/, then render again. Cause: ${String(error)}`,
           ),
         );
@@ -119,6 +120,8 @@ export const Hero: React.FC<HeroProps> = ({ version, codename, seed, loopFrames 
     // 2. motif
     if (codename.toLowerCase() === "atlas") {
       drawAtlasGlobe(c, geo, { frame, dur });
+    } else if (codename.toLowerCase() === "cortex") {
+      drawCortex(c, geo, { frame, dur, seed });
     } else {
       drawClockwork(c, geo, { frame, dur });
     }

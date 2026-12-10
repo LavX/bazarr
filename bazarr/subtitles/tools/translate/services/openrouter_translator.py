@@ -11,8 +11,6 @@ from media_servers.events import publication_callback
 import requests
 from typing import List, Dict, Any
 
-from retry.api import retry
-from deep_translator.exceptions import TooManyRequests, RequestError
 from dynaconf.validator import ValidationError
 
 from app.config import settings, normalize_openrouter_provider_order
@@ -22,9 +20,12 @@ from radarr.history import history_log_movie
 from sonarr.history import history_log
 from app.jobs_queue import jobs_queue, JobCancelled, JobFailed
 
-from ..core.translator_utils import (add_translator_info, create_process_result, get_title,
-                                     translation_write_kwargs)
+from ..core.translator_utils import (
+    load_translation_input, validate_source_translation_input, EmptySourceTranslation, add_translator_info,
+    create_process_result, get_title, record_source_translation, require_source_translation,
+    translation_write_kwargs)
 from .auth import get_translator_auth_headers
+from .sidecar_errors import describe_sidecar_refusal, redact_service_text, MAX_REFUSAL_LENGTH
 
 logger = logging.getLogger(__name__)
 
@@ -232,10 +233,6 @@ def build_routing_config():
     return _strip_routing_suffixes(model), {'sort': routing}
 
 
-def build_provider_config():
-    return build_routing_config()[1]
-
-
 def _cancel_remote_job(remote_job_id, base_url):
     if not remote_job_id or not base_url:
         return
@@ -255,7 +252,7 @@ class OpenRouterTranslatorService:
     def __init__(self, source_srt_file, dest_srt_file, lang_obj, to_lang, from_lang, media_type,
                  video_path, orig_to_lang, forced, hi, sonarr_series_id, sonarr_episode_id,
                  radarr_id, arr_instance_id=None, sports_operation=None, cancel=None,
-                 expected_destination_versions=()):
+                 expected_destination_versions=(), source=None, source_video_version=None):
         self.source_srt_file = source_srt_file
         self.dest_srt_file = dest_srt_file
         self.lang_obj = lang_obj
@@ -273,6 +270,8 @@ class OpenRouterTranslatorService:
         # unique together with it, so every media lookup below carries it.
         self.arr_instance_id = arr_instance_id
         self.sports_operation = sports_operation
+        self.source = source
+        self.source_video_version = source_video_version
         self.cancel = cancel
         # The destination's versions as the queueing sighting found them; an
         # empty tuple means this translation was not queued by an auto path and
@@ -309,7 +308,13 @@ class OpenRouterTranslatorService:
         }
 
     def _get_api_key_value(self):
-        """Get the API key, encrypted if an encryption key is configured."""
+        """Get the API key, encrypted if an encryption key is configured.
+
+        A blank encryption key is not a misconfiguration: the translator's
+        documented encryption-off mode expects the key in plaintext and no
+        X-Auth-Token. A translator that has encryption on refuses the request,
+        and the refusal names the encryption key.
+        """
         api_key = settings.translator.openrouter_api_key
         encryption_key = settings.translator.openrouter_encryption_key
         if encryption_key:
@@ -327,12 +332,13 @@ class OpenRouterTranslatorService:
         try:
             with staged_subtitle_write(self.video_path, self.dest_srt_file,
                                        on_publish=publication_callback(self.media_type, self.video_path,
-                                                                       'translate', self.arr_instance_id),
+                                                                       'translate', self.arr_instance_id,
+                                                                       **({'source': self.source} if self.source else {})),
                                        source_paths=(self.source_srt_file,),
                                        before_publish=lambda: jobs_queue.update_job_progress(job_id=job_id),
-                                       allow_empty=not bool(self.sports_operation),
+                                       allow_empty=self.sports_operation is None and self.source is None,
                                        **translation_write_kwargs(self, job_id)) as temporary:
-                subs = pysubs2.load(self.source_srt_file, encoding='utf-8')
+                subs = load_translation_input(self, pysubs2.load)
                 lines_list: List[str] = [x.plaintext for x in subs]
                 lines_list_len = len(lines_list)
 
@@ -361,6 +367,7 @@ class OpenRouterTranslatorService:
                     if i in translation_map and translation_map[i].strip():
                         line.text = translation_map[i]
 
+                require_source_translation(self.source, lines_list, (line.plaintext for line in subs))
                 subs.save(temporary)
                 translated = 'partially translated' if self.partial_error else 'translated'
                 add_translator_info(temporary, f"# Subtitles {translated} with AI Subtitle Translator #")
@@ -370,9 +377,10 @@ class OpenRouterTranslatorService:
                 message += f' Some lines may remain in the source language. {self.partial_error}'
             result = create_process_result(message, self.video_path, self.orig_to_lang, self.forced, self.hi, self.dest_srt_file, self.media_type,
                                            **({"sports_context": self.sports_operation.context}
-                                              if self.sports_operation else {}))
+                                              if self.sports_operation else {}),
+                                           **({"source": self.source} if self.source else {}))
 
-            if finish_translation(self, result):
+            if record_source_translation(self.source, result) or finish_translation(self, result):
                 return self.dest_srt_file
             if self.media_type == 'episode':
                 history_log(action=6,
@@ -388,7 +396,7 @@ class OpenRouterTranslatorService:
 
             return self.dest_srt_file
 
-        except (JobCancelled, SubtitleDestinationChanged, TranslationServiceError):
+        except (JobCancelled, SubtitleDestinationChanged, TranslationServiceError, EmptySourceTranslation):
             raise
         except Exception as e:
             if self.sports_operation:
@@ -432,11 +440,12 @@ class OpenRouterTranslatorService:
             sonarr_episode_id=self.sonarr_episode_id,
             arr_instance_id=self.arr_instance_id,
             **({"sports_context": self.sports_operation.context}
-               if self.sports_operation else {})
+               if self.sports_operation else {}),
+            **({"source": self.source} if self.source else {}),
         )
 
         api_media_type = "Episode" if self.media_type == 'episode' else "Movie"
-        arr_media_id = self.sonarr_series_id if self.media_type == 'episode' else self.radarr_id or 0
+        arr_media_id = (self.sonarr_series_id if self.media_type == 'episode' else self.radarr_id) or 0
 
         extra = {} if self.sports_operation else {"arrMediaId": arr_media_id, "mediaType": api_media_type}
         return self.submit_content(lines_list, source_lang, target_lang, title,
@@ -481,6 +490,7 @@ class OpenRouterTranslatorService:
 
             # Submit job
             logger.debug(f'BAZARR submitting {len(lines_payload)} lines to AI Subtitle Translator')  # noqa: G004
+            validate_source_translation_input(self)
             submit_response = requests.post(
                 f"{base_url}/api/v1/jobs/translate/content",
                 json=payload,
@@ -490,9 +500,13 @@ class OpenRouterTranslatorService:
             check_cancelled(self.cancel)
 
             if submit_response.status_code != 200:
-                # Fallback to sync endpoint if job queue not available
-                logger.debug('Job queue not available, falling back to sync endpoint')
-                return self._translate_sync(lines_list, payload)
+                # The refusal is the answer. Retrying it on the sync endpoint
+                # sent the same unusable request again, so a missing encryption
+                # key produced two refusals and the reason that reached the job
+                # was the second endpoint's status code, not the service's.
+                logger.error('AI Subtitle Translator refused the job: HTTP %s',
+                             submit_response.status_code)
+                raise TranslationServiceError(describe_sidecar_refusal(submit_response))
 
             job_data = submit_response.json()
             job_id = job_data.get("jobId")
@@ -538,7 +552,8 @@ class OpenRouterTranslatorService:
             raise TranslationServiceError(f'AI translation failed: {e}') from e
 
     def _mark_partial(self, detail):
-        self.partial_error = ' '.join(str(detail).split())[:500] or 'Some translation batches failed.'
+        self.partial_error = (redact_service_text(' '.join(str(detail).split()))[:MAX_REFUSAL_LENGTH]
+                              or 'Some translation batches failed.')
         logger.warning("Translation partially completed: %s", self.partial_error)
 
     def _poll_job(self, base_url: str, job_id: str, total_lines: int, bazarr_job_id=None) -> List[Any]:
@@ -616,12 +631,13 @@ class OpenRouterTranslatorService:
                     raise TranslationServiceError('The AI Subtitle Translator finished without returning any translated lines.')
 
                 elif status == "failed":
-                    error = job_status.get("error", "Unknown error")
+                    error = redact_service_text(str(job_status.get("error") or "Unknown error"))[:MAX_REFUSAL_LENGTH]
                     logger.error(f"Translation job failed: {error}")  # noqa: G004
                     raise TranslationServiceError(f"Translation failed: {error}")
 
                 elif status == "partial":
                     error = job_status.get("error") or message or "Partial translation"
+                    error = redact_service_text(str(error))[:MAX_REFUSAL_LENGTH]
                     lines = self._validated_result_lines(job_status.get("result"), total_lines)
                     if lines is not None:
                         self._mark_partial(error)
@@ -662,30 +678,3 @@ class OpenRouterTranslatorService:
             positions.add(position)
             has_translation = has_translation or bool(line.strip())
         return result if has_translation else None
-
-    @retry(exceptions=(TooManyRequests, RequestError, requests.exceptions.RequestException), tries=3, delay=1, backoff=2, jitter=(0, 1))
-    def _translate_sync(self, lines_list: List[str], payload: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Fallback synchronous translation (Lingarr-compatible)"""
-        base_url = settings.translator.openrouter_url.rstrip('/')
-        check_cancelled(self.cancel)
-
-        response = requests.post(
-            f"{base_url}/api/v1/translate/content",
-            json=payload,
-            headers={"Content-Type": "application/json", **get_translator_auth_headers()},
-            timeout=1800
-        )
-        check_cancelled(self.cancel)
-
-        if response.status_code == 200:
-            lines = self._validated_result_lines(response.json(), len(lines_list))
-            if lines is None:
-                raise TranslationServiceError('The AI Subtitle Translator returned no usable translated lines.')
-            return lines
-        elif response.status_code == 429:
-            raise TooManyRequests("Rate limit exceeded")
-        elif response.status_code >= 500:
-            raise RequestError(f"Server error: {response.status_code}")
-        else:
-            logger.error(f'API error: {response.status_code} - {response.text}')  # noqa: G004
-            raise TranslationServiceError(f'The AI Subtitle Translator refused the request (HTTP {response.status_code}).')

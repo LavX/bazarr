@@ -5,6 +5,7 @@ import { AxiosError } from "axios";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import type {
+  ArrInstance,
   ArrInstanceCreate,
   ArrInstanceDeleteConflict,
   ArrInstanceTest,
@@ -12,11 +13,18 @@ import type {
   ArrInstanceUpdate,
   ArrKind,
 } from "@/apis/raw/arrInstances";
+import { inlineWhen } from "@/apis/raw/inlineWrites";
 // Imported from the defining module, not the barrel: index re-exports this
 // file, so going through "." would close an import cycle.
 import { useSystemSettings } from "./system";
 
 const arrKey = [QueryKeys.ArrInstances];
+const mixedBadgesKey = [QueryKeys.System, QueryKeys.Badges, true];
+const wantedBadgeFields = {
+  radarr: ["movies", "source_movies"],
+  sonarr: ["episodes", "source_episodes"],
+  sportarr: ["sports"],
+} as const;
 
 export function getArrInstanceErrorMessage(error: unknown, fallback: string) {
   if (error instanceof AxiosError) {
@@ -45,11 +53,40 @@ export function getArrInstanceDeleteConflict(
     : null;
 }
 
-export function useArrInstances() {
+export function useArrInstances(enabled = true) {
   return useQuery({
     queryKey: arrKey,
     queryFn: () => api.arrInstances.list(),
+    enabled,
   });
+}
+
+// An absent list or kind leaves the connection's availability unknown.
+export function getArrInstanceAvailability(
+  kind: ArrKind,
+  instances: ArrInstance[] | undefined,
+) {
+  const records = instances?.filter((instance) => instance.kind === kind);
+  return records?.length
+    ? records.some((instance) => instance.enabled)
+    : undefined;
+}
+
+export function isArrMediaRouteEnabled(
+  kind: ArrKind,
+  settings: Settings | undefined,
+  instances: ArrInstance[] | undefined,
+) {
+  if (!settings?.general?.[`use_${kind}`]) return false;
+  if (!instances) return false;
+
+  const available = getArrInstanceAvailability(kind, instances);
+  if (available !== undefined) return available;
+  if (kind === "sportarr") return false;
+
+  // A legacy Sonarr or Radarr connection can predate instance records.
+  const legacy = settings[kind];
+  return Boolean(legacy?.ip?.trim() && legacy.apikey?.trim());
 }
 
 /**
@@ -92,6 +129,9 @@ export function useArrInstanceLabels(kind: ArrKind) {
       // are shown as a dim dash so only 2nd-instance items stand out.
       defaultId: ofKind.find((i) => i.is_default)?.id ?? null,
       options: ofKind.map((i) => ({ value: String(i.id), label: i.name })),
+      enabledOptions: ofKind
+        .filter((i) => i.enabled)
+        .map((i) => ({ value: i.id, label: i.name })),
     };
   }, [data, kind]);
 }
@@ -103,11 +143,23 @@ export function useArrInstance(id: number) {
   });
 }
 
-export function useCreateArrInstance() {
+// A caller that shows a failure next to the control that caused it says so,
+// and neither this hook's toast nor the API client's "Error <code>" one is
+// shown: the wizard's arr step had both, and the toast was the one drawn
+// 750px from the button.
+interface ArrInstanceMutationOptions {
+  inlineErrors?: boolean;
+}
+
+export function useCreateArrInstance({
+  inlineErrors = false,
+}: ArrInstanceMutationOptions = {}) {
   const client = useQueryClient();
   return useMutation({
     mutationKey: [...arrKey, QueryKeys.Actions, "create"],
-    mutationFn: (body: ArrInstanceCreate) => api.arrInstances.create(body),
+    mutationFn: inlineWhen(inlineErrors, (body: ArrInstanceCreate) =>
+      api.arrInstances.create(body),
+    ),
     onSuccess: (created) => {
       showNotification({
         color: "green",
@@ -115,60 +167,113 @@ export function useCreateArrInstance() {
       });
       client.invalidateQueries({ queryKey: arrKey });
     },
-    onError: (error) =>
+    onError: (error) => {
+      if (inlineErrors) {
+        return;
+      }
       showNotification({
         color: "red",
         message: getArrInstanceErrorMessage(
           error,
           "Failed to create the instance",
         ),
-      }),
+      });
+    },
   });
 }
 
-export function useUpdateArrInstance() {
+export function useUpdateArrInstance({
+  inlineErrors = false,
+}: ArrInstanceMutationOptions = {}) {
   const client = useQueryClient();
   return useMutation({
     mutationKey: [...arrKey, QueryKeys.Actions, "update"],
-    mutationFn: ({ id, body }: { id: number; body: ArrInstanceUpdate }) =>
-      api.arrInstances.update(id, body),
-    onSuccess: () => {
-      client.invalidateQueries({ queryKey: arrKey });
+    mutationFn: inlineWhen(
+      inlineErrors,
+      ({ id, body }: { id: number; body: ArrInstanceUpdate }) =>
+        api.arrInstances.update(id, body),
+    ),
+    onSuccess: async (updated, { id, body }) => {
+      if (
+        typeof body.enabled === "boolean" &&
+        typeof updated?.enabled === "boolean"
+      ) {
+        const { enabled } = updated;
+        // A confirmed disable must reach route guards before a list refresh.
+        await Promise.all([
+          client.cancelQueries({ queryKey: arrKey, exact: true }),
+          client.cancelQueries({ queryKey: mixedBadgesKey, exact: true }),
+        ]);
+        // The previous subtotal may include the old Arr owner or exclude its shadows.
+        client.setQueryData<Partial<Badge>>(mixedBadgesKey, (badge) => {
+          if (!badge) return undefined;
+          const current = { ...badge };
+          for (const field of wantedBadgeFields[updated.kind]) {
+            delete current[field];
+          }
+          return current;
+        });
+        client.setQueryData<ArrInstance[]>(arrKey, (instances) =>
+          instances?.map((instance) =>
+            instance.id === id ? { ...instance, enabled } : instance,
+          ),
+        );
+        void client.invalidateQueries({
+          queryKey: mixedBadgesKey,
+          exact: true,
+        });
+      }
+      void client.invalidateQueries({ queryKey: arrKey });
     },
-    onError: (error) =>
+    onError: (error) => {
+      if (inlineErrors) {
+        return;
+      }
       showNotification({
         color: "red",
         message: getArrInstanceErrorMessage(
           error,
           "Failed to update the instance",
         ),
-      }),
+      });
+    },
   });
 }
 
-export function useDeleteArrInstance() {
+export function useDeleteArrInstance({
+  inlineErrors = false,
+}: ArrInstanceMutationOptions = {}) {
   const client = useQueryClient();
   return useMutation({
     mutationKey: [...arrKey, QueryKeys.Actions, "delete"],
-    mutationFn: ({
-      id,
-      removeLibrary,
-    }: {
-      id: number;
-      removeLibrary?: boolean;
-    }) => api.arrInstances.remove(id, removeLibrary),
-    onSuccess: () => {
+    mutationFn: inlineWhen(
+      inlineErrors,
+      ({
+        id,
+        removeLibrary,
+      }: {
+        id: number;
+        kind: ArrKind;
+        removeLibrary?: boolean;
+      }) => api.arrInstances.remove(id, removeLibrary),
+    ),
+    onSuccess: async (_, { kind }) => {
       showNotification({ color: "green", message: "Instance deleted" });
-      client.invalidateQueries({ queryKey: arrKey });
       // Deleting a kind's last instance switches that kind off on the server.
-      void client.invalidateQueries({
-        queryKey: [QueryKeys.System, QueryKeys.Settings],
-      });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: arrKey }),
+        client.invalidateQueries({
+          queryKey: [QueryKeys.System, QueryKeys.Settings],
+        }),
+        ...(kind === "sportarr"
+          ? [client.invalidateQueries({ queryKey: [QueryKeys.Sports] })]
+          : []),
+      ]);
     },
     onError: (error) => {
       // A 409 (the instance still owns synced media, or its library sync is
       // running) is surfaced inline by the delete confirmation dialog.
-      if (isArrInstanceConflict(error)) {
+      if (inlineErrors || isArrInstanceConflict(error)) {
         return;
       }
       showNotification({
@@ -199,12 +304,15 @@ export interface ArrTestConnection {
 
 export function useTestArrInstanceConnection(
   connection: ArrTestConnection = {},
+  { inlineErrors = false }: ArrInstanceMutationOptions = {},
 ) {
   const mutation = useMutation({
     // The key never appears here: mutation keys are static strings and the
     // request body is the only place credentials travel.
     mutationKey: [...arrKey, QueryKeys.Actions, "test"],
-    mutationFn: (body: ArrInstanceTest) => api.arrInstances.test(body),
+    mutationFn: inlineWhen(inlineErrors, (body: ArrInstanceTest) =>
+      api.arrInstances.test(body),
+    ),
   });
   const { reset } = mutation;
   const { ip, port, baseUrl, ssl, apiKey } = connection;

@@ -9,7 +9,7 @@
  * What: Renders Search with a mocked useServerSearch hook that records its
  * arguments, then asserts the enabled flag and available options.
  *
- * Test: Run with `cd frontend && npx vitest run src/components/__tests__/Search.test.tsx`.
+ * Test: Run with `cd frontend && pnpm exec vitest run src/components/__tests__/Search.test.tsx`.
  */
 
 import userEvent from "@testing-library/user-event";
@@ -77,7 +77,7 @@ function makeMovieResult(
 // Tests
 // ---------------------------------------------------------------------------
 
-describe("Search component — server query enabled flag", () => {
+describe("Search component - server query enabled flag", () => {
   it("calls useServerSearch with enabled=false when the input is empty", () => {
     mockUseServerSearch.mockReturnValue({ data: undefined });
 
@@ -128,7 +128,7 @@ describe("Search component — server query enabled flag", () => {
   });
 });
 
-describe("Search component — options filter is case-insensitive", () => {
+describe("Search component - options filter is case-insensitive", () => {
   it("shows a result whose label starts with uppercase when the search is all lowercase", async () => {
     mockUseServerSearch.mockReturnValue({
       data: [makeMovieResult(1, "Batman Begins", 2005)],
@@ -162,7 +162,7 @@ describe("Search component — options filter is case-insensitive", () => {
   });
 });
 
-describe("Search component — options filter is diacritic-insensitive", () => {
+describe("Search component - options filter is diacritic-insensitive", () => {
   it("matches a title with accented characters when the search omits the accent", async () => {
     mockUseServerSearch.mockReturnValue({
       data: [makeMovieResult(3, "Amélie", 2001)],
@@ -197,7 +197,7 @@ describe("Search component — options filter is diacritic-insensitive", () => {
   });
 });
 
-describe("Search component — result routing", () => {
+describe("Search component - result routing", () => {
   it("renders a show result from sonarrSeriesId data", async () => {
     mockUseServerSearch.mockReturnValue({
       data: [makeSeriesResult(10, "The Wire", 2002)],

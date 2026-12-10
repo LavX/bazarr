@@ -6,7 +6,10 @@ import os
 import logging
 import datetime
 import socket
+import contextvars
+import threading
 import traceback
+import weakref
 import time
 import operator
 import unicodedata
@@ -14,21 +17,25 @@ import itertools
 import rarfile
 import requests
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 from os import scandir
 from collections import defaultdict
 from bs4 import UnicodeDammit
 from babelfish import Language as BabelfishLanguage, LanguageReverseError
+from guessit import guessit
 from guessit.jsonutils import GuessitEncoder
 from subliminal import refiner_manager
 from concurrent.futures import as_completed
 
 from .extensions import provider_registry
-from .exceptions import APIThrottled, MustGetBlacklisted, SubtitleCandidateRejected
+from .exceptions import (APIThrottled, ForbiddenError, IPAddressBlocked, MustGetBlacklisted,
+                         SearchLimitReached, SubtitleCandidateRejected, TooManyRequests)
 from .score import compute_score, MAX_SCORES
+from subliminal.exceptions import DownloadLimitExceeded, GuessingError
 from subliminal.video import VIDEO_EXTENSIONS, Video, Episode, Movie
-from subliminal.core import guessit, ProviderPool, ThreadPoolExecutor, check_video
+from subliminal.core import ProviderPool, ThreadPoolExecutor, check_video
 
 try:
     from subliminal.core import is_windows_special_path
@@ -36,7 +43,7 @@ except ImportError:
     is_windows_special_path = False
 
 from subliminal_patch.hashes import hash_napiprojekt, hash_opensubtitles, hash_shooter, hash_thesubdb
-from subzero.language import Language, ENDSWITH_LANGUAGECODE_RE, FULL_LANGUAGE_LIST
+from subzero.language import Language, ENDSWITH_LANGUAGECODE_RE, FULL_LANGUAGE_LIST, REGIONAL_LANGUAGE_ALIASES
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +59,7 @@ REMOVE_CRAP_FROM_FILENAME = re.compile(r"(?i)(?:([\s_-]+(?:obfuscated|scrambled|
                                        r"|asrequested)(?:\[.+\])?)|([\s_-]\w{2,})(\[.+\]))(?=\.\w+$|$)")
 
 SUBTITLE_EXTENSIONS = ('.srt', '.sub', '.smi', '.txt', '.ssa', '.ass', '.mpl', '.vtt')
+EXTERNAL_SUBTITLE_MODIFIERS = ('forced', 'normal', 'default', 'embedded', 'embedded-forced', 'custom', 'hi', 'cc', 'sdh')
 
 _POOL_LIFETIME = datetime.timedelta(hours=12)
 
@@ -72,8 +80,7 @@ class ProviderSearchResult:
 
 
 def provider_search_failure(provider, error):
-    from subliminal.exceptions import AuthenticationError, ConfigurationError, ServiceUnavailable, DownloadLimitExceeded
-    from .exceptions import TooManyRequests
+    from subliminal.exceptions import AuthenticationError, ConfigurationError, ServiceUnavailable
 
     # Worker envelopes retain provider exception names even when the legacy
     # transport deliberately leaves the exception as a generic WorkerError.
@@ -262,62 +269,73 @@ def _nested_update(item, to_update):
     return item
 
 
+class ConfigSnapshot(dict):
+    """The configuration of every provider as it was read, stamped with the registry's ownership counts of that moment.
+
+    A pool that is handed one skips the entries of a provider whose id changed hands between a plugin and a built-in
+    since (a plugin detached while Bazarr+ runs gives its id back to the built-in it replaced): they are the old
+    class's settings, read before the change and merged after it. Only a handover moves the stamp; a settings save does
+    not, so the new settings of a built-in are never dropped. ``ownership`` is None when nothing stamped it, and then
+    nothing is skipped.
+    """
+
+    ownership = None
+
+
 class _ProviderConfigs(dict):
     def __init__(self, pool, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._pool = pool
 
+    @staticmethod
+    def _stale(name, items):
+        stamp = getattr(items, 'ownership', None)
+        if stamp is not None and provider_registry.ownership_generation(name) != stamp.get(name, 0):
+            logger.debug('Not merging settings read before %s changed hands', name)
+            return True
+        return False
+
     def update(self, items):
         updated = set()
-        # Restart providers with new configs
-        for key, val in items.items():
-            # Don't restart providers that are not enabled
-            if key not in self._pool.providers:
+        for name, config in items.items():
+            # Check ownership and write together. A restart can do network work,
+            # so it runs after both locks have been released.
+            with getattr(provider_registry, 'lock', nullcontext()), self._pool._store_lock:
+                if self._stale(name, items):
+                    continue
+                current = self.get(name)
+                restart = name in self._pool.providers and current is not None and current != config
+                if restart:
+                    cached = self._pool.initialized_providers.get(name)
+                    current.update(config)
+                    # Refuse an instance that started building with the old settings.
+                    bump_provider_generation(name)
+                else:
+                    _nested_update(self, {name: config})
+            if not restart:
                 continue
 
-            # key: provider's name; val: config dict
-            registered_val = self.get(key)
-
-            if registered_val is None or registered_val == val:
+            updated.add(name)
+            logger.debug("Config changed. Restarting provider: %s", name)
+            # Tear down before rebuilding: EmbeddedSubtitles removes a cache
+            # directory its replacement needs to create, and a Hub proxy owns
+            # a worker that dropping a reference cannot stop.
+            # A handover or another settings save may already have replaced it.
+            self._pool.retire_provider(name, accept=lambda instance: instance is cached)
+            if self._stale(name, items):
                 continue
-
-            updated.add(key)
-
-            # The new dict might be a partial dict
-            registered_val.update(val)
-
-            logger.debug("Config changed. Restarting provider: %s", key)
-
-            # Tear the old instance down before building its replacement.
-            # Dropping the reference releases nothing it owns, and a Provider
-            # Hub provider owns a worker process and the threads pumping its
-            # stdio, so a settings save that touched a config used to leak one
-            # for the life of the process. Order matters as much as the call
-            # does: EmbeddedSubtitles.terminate() removes a cache directory
-            # every instance of it shares, so tearing the old one down last
-            # would delete what the replacement had just created.
-            self._pool.retire_provider(key)
 
             try:
-                provider = provider_registry[key](**registered_val)  # type: ignore
-                provider.initialize()
+                self._pool._build_and_install(name, lambda: self.get(name, {}))
             except Exception as error:
-                # Nothing is installed. The pool initializes on next access, so
-                # a provider that is merely unreachable right now comes back on
-                # its own, with the new config rather than the one the user
-                # just changed away from.
-                self._pool._notify_throttle(key, error)
-            else:
-                self._pool._install_provider(key, provider)
+                # Nothing is installed. The next access retries initialization
+                # with the current settings.
+                self._pool._notify_throttle(name, error)
 
         if updated:
             logger.debug("Providers with config updates: %s", updated)
         else:
             logger.debug("No provider config updates")
-
-        _nested_update(self, items)
-
-        return None
 
 
 class _Banlist:
@@ -342,8 +360,16 @@ class _Banlist:
 
 
 class _Blacklist(list):
+    def __init__(self, entries=(), *, catalog_aliases=()):
+        super().__init__(entries)
+        self._catalog_aliases = frozenset(catalog_aliases)
+
     def is_valid(self, provider, subtitle):
-        blacklisted = (str(provider), str(subtitle.id)) in self
+        key = str(provider), str(subtitle.id)
+        blacklisted = key in self
+        if not blacklisted and key in self._catalog_aliases and getattr(subtitle, "source_provider", None) == key[0]:
+            allowed = getattr(subtitle, "_official_catalog_ids_allowed", None)
+            blacklisted = callable(allowed) and allowed()
         if blacklisted:
             logger.debug("Blacklisted subtitle: %s", subtitle)
 
@@ -420,11 +446,47 @@ class ProviderExcludedWhileQueuedError(ProviderExcludedError):
     provider excluded once it got there. Handled like any exclusion."""
 
 
+class ProviderItemExcludedError(ProviderExcludedError):
+    """A provider cannot serve this item, but remains usable for others."""
+
+    def __init__(self, provider, reason):
+        super().__init__(provider)
+        self.reason = reason
+
+
 class ProviderBusyError(Exception):
     """A request that could not get its turn on the provider's worker within
     its own timeout. Deliberately not a ProviderExcludedError: an excluded
     provider is discarded for the pool, and a busy one is healthy, so this
     records no backoff and no discard."""
+
+
+class ProviderRetiredError(Exception):
+    """The provider instance was replaced (its environment was repaired) before
+    the call reached its worker. Nothing was sent: the caller asks the pool for
+    the current instance and calls that one. Never a provider failure, so it
+    records no backoff and no discard."""
+
+
+class ProviderCallInterruptedError(Exception):
+    """The host refused or interrupted an operation across provider retirement."""
+
+
+class ListingStopped(Exception):
+    """A listing's stop check raised, so the listing ended without asking any more provider.
+
+    ``original`` is what the check gave as its reason, for the caller to raise in its own terms. The
+    check raises this to stop and returns to go on, so a provider's own error is never mistaken for it,
+    and neither is an error the check hit while reading its answer.
+    """
+
+    def __init__(self, original):
+        super().__init__(repr(original))
+        self.original = original
+
+
+#: How often a stoppable listing looks at its stop check while a provider's request is in flight.
+LISTING_STOP_POLL_SECONDS = 0.2
 
 
 def _outcome_recorded(provider):
@@ -436,6 +498,49 @@ def _outcome_recorded(provider):
     recorded = getattr(provider, "outcome_recorded", None)
     if recorded is not None:
         recorded()
+
+
+def _source_kwargs(carrier):
+    """The media source item a video or subtitle belongs to, as a throttle callback keyword. Passed only when
+    there is one, so a callback that predates sources sees the call it always saw."""
+    context = getattr(carrier, 'source_context', None)
+    return {} if context is None else {'source_context': context}
+
+
+_provider_attempt_observer = contextvars.ContextVar('provider_attempt_observer', default=None)
+
+
+def _provider_owner(name, instance=None):
+    if instance is not None and hasattr(instance, '_registry_owner'):
+        return instance._registry_owner
+    owner = getattr(provider_registry, 'owner', None)
+    if owner is None:
+        return None
+    provider_class, generation = owner(name)
+    return (type(instance) if instance is not None else provider_class), generation
+
+
+def _matches_provider_owner(name, owner):
+    return owner is None or provider_registry.owner(name) == owner
+
+
+_UPSTREAM_LIMITS = (APIThrottled, TooManyRequests, DownloadLimitExceeded, SearchLimitReached,
+                    IPAddressBlocked, ForbiddenError)
+_UPSTREAM_LIMIT_NAMES = {cls.__name__ for cls in _UPSTREAM_LIMITS} | {"RateLimited", "CloudflareBlockedError"}
+
+
+def owns_provider_backoff(registry, name, owner, error):
+    if owner is None or registry.owner(name) == owner:
+        return True
+    # A catalog default and its built-in fallback still answer to the same upstream.
+    remote = getattr(error, "remote_class_name", None) if getattr(error, "code", None) == "provider" else None
+    retry_after = getattr(error, "retry_after", None)
+    limit = (isinstance(error, _UPSTREAM_LIMITS)
+             or (isinstance(error, requests.exceptions.HTTPError)
+                 and getattr(error.response, "status_code", None) == 429)
+             or (isinstance(remote, str) and remote in _UPSTREAM_LIMIT_NAMES)
+             or (isinstance(retry_after, (int, float)) and retry_after > 0))
+    return limit and registry.shares_backoff(name, owner)
 
 
 def _adapt_throttle_callback(callback):
@@ -457,7 +562,7 @@ def _adapt_throttle_callback(callback):
     if any(item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values()):
         return callback
 
-    unsupported = [name for name in ("sports_context", "operation", "announce")
+    unsupported = [name for name in ("sports_context", "source_context", "operation", "announce", "provider_owner")
                    if not (name in parameters
                            and parameters[name].kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD,
                                                          inspect.Parameter.KEYWORD_ONLY))]
@@ -467,9 +572,10 @@ def _adapt_throttle_callback(callback):
     unset = object()
 
     @wraps(callback)
-    def legacy(*args, sports_context=unset, operation=unset, announce=unset, **kwargs):
-        for name, value in (("sports_context", sports_context), ("operation", operation),
-                            ("announce", announce)):
+    def legacy(*args, sports_context=unset, source_context=unset, operation=unset, announce=unset,
+               provider_owner=unset, **kwargs):
+        for name, value in (("sports_context", sports_context), ("source_context", source_context),
+                            ("operation", operation), ("announce", announce), ("provider_owner", provider_owner)):
             if value is not unset and name not in unsupported:
                 kwargs[name] = value
         return callback(*args, **kwargs)
@@ -513,6 +619,92 @@ def _format_callback_failure(exc, error):
     return "".join(lines)
 
 
+def _hub_candidate_fails_forced_hi(subtitle, hearing_impaired):
+    """Whether a forced hearing-impaired request must refuse this candidate.
+
+    Under "force HI" a hub candidate is kept only when the worker flags it as
+    hearing-impaired. Test the parsed flag, not the match set: scoring keeps
+    worker-supplied matches, so a worker could list "hearing_impaired" there
+    while reporting the subtitle as not hearing-impaired. Every download path,
+    the Whisper fallback included, applies this one rule.
+    """
+    return (hearing_impaired == "force HI" and getattr(subtitle, "hub_proxy", False)
+            and subtitle.hearing_impaired is not True)
+
+
+# Verified standalone inputs for legacy providers. A provider can require a
+# hash and still perform coordinate-based searches, as NapiProjekt does.
+_UNLOCATED_EPISODE_FILE_SEARCH = frozenset(('embeddedsubtitles', 'whisperai'))
+_UNLOCATED_EPISODE_HASH_SEARCH = {'shooter': 'shooter', 'napisy24': 'napisy24'}
+
+
+def _accepts_unlocated_episode(provider, provider_class, video):
+    if getattr(provider_class, 'hub_proxy', False):
+        return False
+    hash_key = _UNLOCATED_EPISODE_HASH_SEARCH.get(provider)
+    if hash_key:
+        return bool(video.hashes.get(hash_key))
+    return provider in _UNLOCATED_EPISODE_FILE_SEARCH
+
+
+def _hub_search_languages(provider_class, languages):
+    """Return the languages to request from a provider.
+
+    Hub manifests cannot declare hearing-impaired variants, so a hearing-impaired request never
+    matches the languages a hub provider lists. For a hub provider, such a request is searched as
+    its base language unless the provider lists that exact variant. The candidates the worker
+    returns keep the hearing-impaired flag the worker reports. Any other provider gets the same
+    set back, and the caller's set is never changed.
+    """
+
+    if not getattr(provider_class, "hub_proxy", False):
+        return languages
+
+    listed = set(provider_class.languages)
+    search = set()
+    for lang in languages:
+        hearing_impaired = bool(getattr(lang, "hi", False) or getattr(lang, "hearing_impaired", False))
+        search.add(Language.rebuild(lang, hi=False) if hearing_impaired and lang not in listed else lang)
+    return search
+
+
+# Every pool that is alive, so a caller that replaces what a provider runs on
+# (a repaired plugin environment) can reach the instances the pools have cached.
+_LIVE_POOLS = weakref.WeakSet()
+# Registration and the snapshot a retirement walks share this lock: a pool
+# created while another thread retires would otherwise change the set under the
+# iteration.
+_LIVE_POOLS_LOCK = threading.Lock()
+
+
+def live_provider_pools():
+    """A list copy of the pools that are alive, taken under the registration lock."""
+    with _LIVE_POOLS_LOCK:
+        return list(_LIVE_POOLS)
+
+
+def _register_live_pool(pool):
+    with _LIVE_POOLS_LOCK:
+        _LIVE_POOLS.add(pool)
+
+
+# Bumped when what a provider name runs on is replaced. A pool that was building
+# an instance while it happened sees the number change before it stores the
+# instance, and builds again from the registry.
+_PROVIDER_GENERATIONS = {}
+_PROVIDER_GENERATIONS_LOCK = threading.Lock()
+
+
+def provider_generation(name):
+    with _PROVIDER_GENERATIONS_LOCK:
+        return _PROVIDER_GENERATIONS.get(name, 0)
+
+
+def bump_provider_generation(name):
+    with _PROVIDER_GENERATIONS_LOCK:
+        _PROVIDER_GENERATIONS[name] = _PROVIDER_GENERATIONS.get(name, 0) + 1
+
+
 class SZProviderPool(ProviderPool):
     @staticmethod
     def _dedupe_provider_names(providers):
@@ -521,6 +713,19 @@ class SZProviderPool(ProviderPool):
     def __init__(self, providers=None, provider_configs=None, blacklist=None, ban_list=None, throttle_callback=None,
                  pre_download_hook=None, post_download_hook=None, language_hook=None, language_equals=None,
                  adoption_gate=None, throttle_announce=None):
+        #: Held while an instance is stored or detached, so a built instance is
+        #: either seen by a detach that follows or checked against a replacement
+        #: that came first.
+        self._store_lock = threading.RLock()
+        # Operation counts and pending cleanup for detached built-ins, by instance.
+        self._active_built_in_calls = {}
+        self._retiring_built_ins = defaultdict(set)
+        self._built_in_retirement_ended = threading.Condition(self._store_lock)
+
+        #: One lock per provider name, held while an instance of it is built, so
+        #: two lookups that arrive together build one instance between them.
+        self._build_locks = {}
+
         #: Name of providers to use
         self.providers = self._dedupe_provider_names(providers)
 
@@ -530,7 +735,7 @@ class SZProviderPool(ProviderPool):
         #: Discarded providers
         self.discarded_providers = set()
 
-        self.blacklist = _Blacklist(blacklist or [])
+        self.blacklist = blacklist if isinstance(blacklist, _Blacklist) else _Blacklist(blacklist or [])
 
         #: Should be a dict of 2 lists of strings
         self.ban_list = _Banlist(**(ban_list or {'must_contain': [], 'must_not_contain': []}))
@@ -565,13 +770,16 @@ class SZProviderPool(ProviderPool):
             # returning nothing, so a pool without a real callback records no
             # backoff and has nothing to announce.
             self.throttle_callback = lambda x, y, ids=None, language=None, sports_context=None, \
-                operation=None, announce=None: None
+                operation=None, announce=None, source_context=None: None
 
         self.throttle_callback = _adapt_throttle_callback(self.throttle_callback)
 
         #: Provider configuration
         self.provider_configs = _ProviderConfigs(self)
         self.provider_configs.update(provider_configs or {})
+
+        # Last, so a retirement never walks a pool that is half built.
+        _register_live_pool(self)
 
     def update(self, providers, provider_configs, blacklist, ban_list, language_equals=None):
         # Check if the pool was initialized enough hours ago
@@ -584,11 +792,14 @@ class SZProviderPool(ProviderPool):
         updated = providers != self.providers or ban_list != self.ban_list
         removed_providers = set(self.providers) - provider_names
 
-        logger.debug("Discarded providers: %s | New providers: %s", self.discarded_providers, providers)
-        self.discarded_providers.difference_update(provider_names)
-        logger.debug("Updated discarded providers: %s", self.discarded_providers)
-
-        removed_providers.update(self.discarded_providers)
+        # One step under the lock every discard takes, and the walk is over a
+        # snapshot: a search thread discarding a provider meanwhile waits for it
+        # instead of changing the set under the iteration.
+        with self._store_lock:
+            logger.debug("Discarded providers: %s | New providers: %s", self.discarded_providers, providers)
+            self.discarded_providers.difference_update(provider_names)
+            logger.debug("Updated discarded providers: %s", self.discarded_providers)
+            removed_providers.update(tuple(self.discarded_providers))
 
         logger.debug("Removed providers: %s", removed_providers)
 
@@ -608,7 +819,7 @@ class SZProviderPool(ProviderPool):
         # self.provider_configs = provider_configs
         self.provider_configs.update(provider_configs)
 
-        self.blacklist = _Blacklist(blacklist or [])
+        self.blacklist = blacklist if isinstance(blacklist, _Blacklist) else _Blacklist(blacklist or [])
         self.ban_list = _Banlist(**ban_list or {'must_contain': [], 'must_not_contain': []})
         self.lang_equals = _LanguageEquals(language_equals or [])
 
@@ -627,7 +838,7 @@ class SZProviderPool(ProviderPool):
     def __exit__(self, exc_type, exc_value, traceback):
         self.terminate()
 
-    def adopt_provider(self, name, provider_config=None):
+    def adopt_provider(self, name, provider_configs=None):
         """Adopt an eligible member without initializing it or clearing discards."""
         if name not in self.providers:
             # A download can name a provider the pool was not built with, for
@@ -650,28 +861,139 @@ class SZProviderPool(ProviderPool):
                 raise ProviderExcludedError(name)
             if self.adoption_gate is not None and not self.adoption_gate(name):
                 raise ProviderExcludedError(name)
-            if provider_config is not None:
-                # Restore the current complete configuration, including removed
-                # options, without initializing outside the bounded search.
-                self.provider_configs[name] = dict(provider_config)
-            self.providers.append(name)
+            with getattr(provider_registry, 'lock', nullcontext()), self._store_lock:
+                if name not in provider_registry:
+                    raise KeyError(name)
+                if name in self.discarded_providers:
+                    raise ProviderExcludedError(name)
+                if name in self.providers:
+                    return
+                if provider_configs is not None and not self.provider_configs._stale(name, provider_configs):
+                    # Replace the complete configuration so removed options are
+                    # dropped, while leaving initialization to the bounded search.
+                    self.provider_configs[name] = dict(provider_configs.get(name, {}))
+                self.providers.append(name)
 
     def __getitem__(self, name):
         self.adopt_provider(name)
-        if name not in self.initialized_providers:
+        # Looked up under the lock a repair detaches under, and the instance
+        # that was found (or just built) is returned itself: a detach that
+        # follows never turns this call into a missing-key error.
+        with self._store_lock:
+            provider = self.initialized_providers.get(name)
+        if provider is None:
             logger.info('Initializing provider %s', name)
-            provider = provider_registry[name](**self.provider_configs.get(name, {}))
-            provider.initialize()
-            self._install_provider(name, provider)
+            provider = self._build_and_install(name, lambda: self.provider_configs.get(name, {}))
 
-        return self.initialized_providers[name]
+        return provider
 
-    def _install_provider(self, name, provider):
+    def _call_current(self, name, provider, call, invoked=None):
+        """Run ``call(provider)``; if the instance was replaced before the call
+        reached its worker, run it on the current one instead (once).
+
+        ``invoked`` receives each attempted instance and its registry ownership,
+        so the caller can acknowledge the right worker and scope the outcome.
+        """
+        def attempt(instance):
+            owner = _provider_owner(name, instance)
+            if invoked is not None:
+                invoked.append((instance, owner))
+            observe = _provider_attempt_observer.get()
+            if observe is not None:
+                observe(name, owner)
+            if getattr(instance, 'hub_proxy', False):
+                return call(instance)
+
+            token = id(instance)
+            with self._store_lock:
+                if self.initialized_providers.get(name) is not instance:
+                    raise ProviderRetiredError(name)
+                calls = self._active_built_in_calls
+                calls[token] = calls.get(token, 0) + 1
+            try:
+                return call(instance)
+            finally:
+                terminate = False
+                with self._store_lock:
+                    calls[token] -= 1
+                    if calls[token] == 0:
+                        del calls[token]
+                        terminate = token in self._retiring_built_ins.get(name, ())
+                if terminate:
+                    self._finish_built_in_retirement(name, instance)
+
+        try:
+            return attempt(provider)
+        except ProviderRetiredError:
+            pass
+        try:
+            return attempt(self[name])
+        except ProviderRetiredError as error:
+            raise ProviderBusyError(f"{name} was being replaced") from error
+
+    def _discard_provider(self, name, provider_owner=None):
+        """Discard a provider for this pool while its ownership still matches the failure."""
+        registry_guard = provider_registry.lock if provider_owner is not None else nullcontext()
+        with registry_guard, self._store_lock:
+            if _matches_provider_owner(name, provider_owner):
+                self.discarded_providers.add(name)
+
+    def _build_lock(self, name):
+        with self._store_lock:
+            return self._build_locks.setdefault(name, threading.Lock())
+
+    def _build_and_install(self, name, config):
+        """Build an instance of the registered class and store it, or return the one already stored.
+
+        Only one thread builds a given provider at a time. A thread that waited
+        for the build finds the stored instance and returns it, so every caller
+        ends up on the same instance and a later replacement retires the one
+        every caller holds. If the provider was replaced while the instance was
+        being built (a repaired environment), the instance belongs to the old
+        class: it is dropped and a new one is built from the registry as it is
+        now.
+        """
+        with self._build_lock(name):
+            while True:
+                with self._built_in_retirement_ended:
+                    # Some built-ins delete a shared cache when terminated.
+                    # Let the detached instance finish cleanup before building a replacement.
+                    self._built_in_retirement_ended.wait_for(lambda: name not in self._retiring_built_ins)
+                    stored = self.initialized_providers.get(name)
+                if stored is not None:
+                    return stored
+                generation = provider_generation(name)
+                # Looked up once. A plugin detached while Bazarr+ runs leaves the registry, and a name with no
+                # class is excluded (the quiet answer), never a call on None.
+                owner = _provider_owner(name)
+                provider_class = owner[0] if owner is not None else provider_registry[name]
+                if provider_class is None:
+                    raise ProviderExcludedError(name)
+                provider = provider_class(**config())
+                provider._registry_owner = owner
+                provider.initialize()
+                if self._install_provider(name, provider, generation):
+                    return provider
+                logger.info('Provider %s was replaced while it was being initialized; building it again', name)
+                try:
+                    provider.terminate()
+                except Exception:
+                    logger.exception('Provider %r terminated unexpectedly', name)
+
+    def _install_provider(self, name, provider, generation=None):
         """Store an instance this pool built, with the pool's admission check
         attached, so a provider rebuilt by a settings save is gated like the
-        one it replaced."""
-        provider.admit = partial(self._admits, name)
-        self.initialized_providers[name] = provider
+        one it replaced. With ``generation``, nothing is stored when the
+        provider was replaced since that number was read, or when another
+        instance already holds the name (a cached instance is never
+        overwritten); the answer says whether it was stored."""
+        with self._store_lock:
+            if generation is not None:
+                if provider_generation(name) != generation or name in self.initialized_providers:
+                    return False
+            provider.admit = partial(self._admits, name)
+            self.initialized_providers[name] = provider
+            return True
 
     def _admits(self, name):
         """Whether this pool may call the provider now: not discarded here,
@@ -690,7 +1012,7 @@ class SZProviderPool(ProviderPool):
             logger.warning('Admission check for provider %r failed, calling it anyway', name, exc_info=True)
             return True
 
-    def _notify_throttle(self, name, error, **context):
+    def _notify_throttle(self, name, error, *, provider_owner=None, **context):
         """Pass a provider failure to throttle_callback from an error handler.
 
         Returns what the callback returned: for the production callback,
@@ -704,6 +1026,11 @@ class SZProviderPool(ProviderPool):
         the provider, dropping a torn-down instance) would be skipped. The
         call is never retried; see _adapt_throttle_callback.
         """
+        if not owns_provider_backoff(provider_registry, name, provider_owner, error):
+            logger.info('Provider %r reported %s after changing ownership', name, type(error).__name__)
+            return False
+        if provider_owner is not None:
+            context['provider_owner'] = provider_owner
         try:
             return self.throttle_callback(name, error, **context)
         except Exception as callback_error:
@@ -737,7 +1064,22 @@ class SZProviderPool(ProviderPool):
             logger.error('Throttle announce failed for provider %r while naming the %s it recorded',
                          name, type(error).__name__)
 
-    def retire_provider(self, name):
+    def forget_provider_config(self, name, config=None, *, preserve_discard=False):
+        """Replace what this pool holds as the configuration of a provider with ``config`` (nothing, by default).
+
+        The configs are merged into, never replaced, so a provider whose id was taken over by another class (a
+        plugin detached while Bazarr+ runs gives its id back to the built-in it replaced) would otherwise keep the
+        keys of the class that left. With ``config`` the new class is built from its own settings at once, without
+        waiting for the next ``update``. A discard this pool recorded for the id is normally lifted.
+        """
+        with self._store_lock:
+            self.provider_configs.pop(name, None)
+            if config is not None:
+                self.provider_configs[name] = dict(config)
+            if not preserve_discard:
+                self.discarded_providers.discard(name)
+
+    def retire_provider(self, name, accept=None):
         """Terminate an initialized provider without throttling its name.
 
         Teardown failures are logged rather than routed to throttle_callback:
@@ -745,23 +1087,73 @@ class SZProviderPool(ProviderPool):
         and the instance being discarded misbehaving on its way out is no
         reason to do that to the one replacing it.
         """
-        provider = self.initialized_providers.pop(name, None)
-        if provider is None:
-            return
+        provider = self.detach_provider(name, accept)
+        if provider is not None:
+            self._terminate_provider(name, provider)
 
+    def retire_built_in(self, name):
+        """Detach a built-in and terminate it once its admitted calls finish."""
+        with self._store_lock:
+            provider = self.detach_provider(name, lambda cached: not getattr(cached, 'hub_proxy', False))
+            if provider is None:
+                return
+            token = id(provider)
+            self._retiring_built_ins[name].add(token)
+            if token in self._active_built_in_calls:
+                return
+        self._finish_built_in_retirement(name, provider)
+
+    def _finish_built_in_retirement(self, name, provider):
+        try:
+            self._terminate_provider(name, provider)
+        finally:
+            with self._built_in_retirement_ended:
+                pending = self._retiring_built_ins[name]
+                pending.remove(id(provider))
+                if not pending:
+                    del self._retiring_built_ins[name]
+                    self._built_in_retirement_ended.notify_all()
+
+    @staticmethod
+    def _terminate_provider(name, provider):
         try:
             logger.info('Terminating provider %s', name)
             provider.terminate()
         except Exception:
             logger.exception('Provider %r terminated unexpectedly', name)
 
+    def detach_provider(self, name, accept=None):
+        """Take an initialized provider out of the pool and hand it back, untouched.
+
+        Unlike ``retire_provider`` nothing is terminated: the caller drains the
+        instance, which may be serving a request. The pool builds a fresh one
+        from the registry the next time the name is used. With ``accept``, the
+        instance is detached only if ``accept(instance)`` is true: the check and
+        the detach are one step under the lock a store takes, so an instance
+        that is being stored is either seen here or refused by the generation
+        it carries.
+        """
+        with self._store_lock:
+            provider = self.initialized_providers.get(name)
+            if provider is None or (accept is not None and not accept(provider)):
+                return None
+            del self.initialized_providers[name]
+            # Marked in the same step, so a call that is already on its way to
+            # this instance is refused rather than starting its worker.
+            retire = getattr(provider, "retire", None)
+            if retire is not None:
+                retire()
+            return provider
+
     def __delitem__(self, name):
-        if name not in self.initialized_providers:
+        with self._store_lock:
+            provider = self.initialized_providers.get(name)
+        if provider is None:
             raise KeyError(name)
 
         try:
             logger.info('Terminating provider %s', name)
-            self.initialized_providers[name].terminate()
+            provider.terminate()
         except (requests.Timeout, socket.timeout) as e:
             logger.error('Provider %r timed out, improperly terminated', name)
             self._notify_throttle(name, e)
@@ -769,7 +1161,11 @@ class SZProviderPool(ProviderPool):
             logger.exception('Provider %r terminated unexpectedly', name)
             self._notify_throttle(name, e)
         finally:
-            del self.initialized_providers[name]
+            with self._store_lock:
+                # Only the instance that was terminated: a replacement stored
+                # in the meantime stays.
+                if self.initialized_providers.get(name) is provider:
+                    del self.initialized_providers[name]
 
     def list_subtitles_provider(self, provider, video, languages, detailed=False, discard_on_failure=False):
         """List subtitles with a single provider.
@@ -783,22 +1179,28 @@ class SZProviderPool(ProviderPool):
         :type video: :class:`~subliminal.video.Video`
         :param languages: languages to search for.
         :type languages: set of :class:`~babelfish.language.Language`
-        :param bool discard_on_failure: the listing loops discard a provider
-            that returns None. With this set it is discarded here, before the
-            outcome is reported to the provider, so a request queued behind
-            this one already sees the discard when it rechecks admission.
+        :param bool discard_on_failure: discard the failed provider before
+            acknowledging its outcome, so queued calls see the discard.
         :return: found subtitles.
         :rtype: list of :class:`~subliminal.subtitle.Subtitle` or None
 
         """
+        observe = _provider_attempt_observer.get()
+        if observe is not None:
+            observe(provider, None)
+        invoked = []
+
         def finish(subtitles=None, status="empty", reason=None):
             if detailed:
                 return ProviderSearchResult(provider, subtitles or [], status, reason)
             return subtitles
 
+        def failure_owner():
+            return invoked[-1][1] if invoked else owner
+
         def discard():
             if discard_on_failure:
-                self.discarded_providers.add(provider)
+                self._discard_provider(provider, failure_owner())
 
         logger.debug("Languages requested: %r", languages)
 
@@ -806,8 +1208,25 @@ class SZProviderPool(ProviderPool):
         if excluded_languages is None:
             excluded_languages = set()
 
+        # The class this search runs on, read once: every check below uses it, so a plugin detached while the
+        # search is running is never looked up again and found missing half way through.
+        owner = _provider_owner(provider)
+        provider_class = owner[0] if owner is not None else provider_registry[provider]
+        if provider_class is None:
+            logger.info('Skipping provider %r: it is no longer registered', provider)
+            discard()
+            return finish(None, "skipped", "provider_excluded")
+
+        # A source episode can be present without a single season/episode pair.
+        # Providers that search from the file or its hash can still list results.
+        if (isinstance(video, Episode) and getattr(video, 'source_context', None) is not None
+                and (video.season is None or video.episode is None)
+                and not _accepts_unlocated_episode(provider, provider_class, video)):
+            logger.info('Skipping provider %r: source episode has no unique season and episode', provider)
+            return finish([], "skipped", "unsupported_media")
+
         # check video validity
-        if not provider_registry[provider].check(video):
+        if not provider_class.check(video):
             logger.info('Skipping provider %r: not a valid video', provider)
             return finish([], "skipped", "unsupported_media")
 
@@ -830,7 +1249,8 @@ class SZProviderPool(ProviderPool):
             return finish([], "skipped", "excluded_language")
 
         # check supported languages
-        provider_languages = self.lang_equals.check_set(set(provider_registry[provider].languages)) & use_languages
+        search_languages = _hub_search_languages(provider_class, use_languages)
+        provider_languages = self.lang_equals.check_set(set(provider_class.languages)) & search_languages
         if not provider_languages:
             logger.info('Skipping provider %r: no language to search for', provider)
             return finish([], "skipped", "unsupported_language")
@@ -838,7 +1258,7 @@ class SZProviderPool(ProviderPool):
         # list subtitles
         results = []
 
-        to_request = self.lang_equals.translate(provider_languages) & set(provider_registry[provider].languages)
+        to_request = self.lang_equals.translate(provider_languages) & set(provider_class.languages)
 
         logger.info('Listing subtitles with provider %r and languages %r', provider, to_request)
 
@@ -859,7 +1279,9 @@ class SZProviderPool(ProviderPool):
                             'throttled or discarded); not searching it', provider)
                 discard()
                 return finish(None, "skipped", "provider_excluded")
-            results = initialized_provider.list_subtitles(video, to_request)
+            results = self._call_current(
+                provider, initialized_provider, lambda current: current.list_subtitles(video, to_request), invoked
+            )
             seen = []
             out = []
             for s in results:
@@ -897,6 +1319,8 @@ class SZProviderPool(ProviderPool):
                     # callback needs it at download time, when only the
                     # subtitle is in scope.
                     s.sports_context = getattr(video, 'sports_context', None)
+                    # A media source item travels beside it, never through it.
+                    s.source_context = getattr(video, 'source_context', None)
 
                     s.plex_media_fps = float(video.fps) if video.fps else None
                     out.append(s)
@@ -907,6 +1331,10 @@ class SZProviderPool(ProviderPool):
 
             return finish(out, "success" if out else "empty")
 
+        except ProviderItemExcludedError as error:
+            logger.info('Provider %r was excluded for this item: %s', provider, error.reason)
+            return finish([], "skipped", "provider_excluded")
+
         except ProviderExcludedError:
             # Refused by the worker once the request got its turn: the provider
             # went on backoff or was discarded while it waited. Nothing reached
@@ -915,6 +1343,9 @@ class SZProviderPool(ProviderPool):
                         'waited for its turn; not searching it', provider)
             discard()
             return finish(None, "skipped", "provider_excluded")
+
+        except ProviderCallInterruptedError:
+            return finish([], "skipped", "provider_excluded")
 
         except ProviderBusyError:
             # A healthy provider serving other searches: no backoff, no
@@ -934,10 +1365,10 @@ class SZProviderPool(ProviderPool):
             # same event two records.
             self._notify_throttle(provider, e, ids=ids, language=list(languages)[0] if len(languages) else None,
                                   sports_context=getattr(video, 'sports_context', None), operation="search",
-                                  announce=True)
+                                  announce=True, provider_owner=failure_owner(), **_source_kwargs(video))
+            discard()
             if detailed:
                 return provider_search_failure(provider, e)
-            discard()
 
         except Exception as e:
             ids = {
@@ -952,15 +1383,15 @@ class SZProviderPool(ProviderPool):
                 _log_unexpected_provider_error(provider, e)
             self._notify_throttle(provider, e, ids=ids, language=list(languages)[0] if len(languages) else None,
                                   sports_context=getattr(video, 'sports_context', None), operation="search",
-                                  announce=True)
+                                  announce=True, provider_owner=failure_owner(), **_source_kwargs(video))
+            discard()
             if detailed:
                 return provider_search_failure(provider, e)
-            discard()
 
         finally:
             # After the throttle callback and the discard, so the next request
             # queued on this provider sees them.
-            _outcome_recorded(initialized_provider)
+            _outcome_recorded(invoked[-1][0] if invoked else initialized_provider)
 
     def list_subtitles(self, video, languages):
         """List subtitles.
@@ -990,13 +1421,8 @@ class SZProviderPool(ProviderPool):
                 logger.exception("Unexpected language reverse error in %s, skipping", name)
                 continue
 
-            if provider_subtitles is None:
-                logger.info('Discarding provider %s', name)
-                self.discarded_providers.add(name)
-                continue
-
-            # add the subtitles
-            subtitles.extend(provider_subtitles)
+            if provider_subtitles is not None:
+                subtitles.extend(provider_subtitles)
 
         return subtitles
 
@@ -1019,8 +1445,48 @@ class SZProviderPool(ProviderPool):
         return ({"season", "episode"}.issubset(orig_matches)
                 and ("series" in orig_matches or "imdb_id" in orig_matches))
 
+    def _list_provider_stoppable(self, name, video, languages, cancel):
+        """List one provider, ending early when ``cancel`` raises ``ListingStopped``.
+
+        ``cancel`` is called before the provider is asked and every ``LISTING_STOP_POLL_SECONDS`` while
+        its request is in flight. The request runs on a thread of its own so that a stop does not have
+        to wait for it: it is abandoned, finishes when the provider answers or times out, and its
+        answer is dropped. That one request is all that outlives the stop.
+        """
+        def check():
+            try:
+                cancel()
+            except ListingStopped:
+                raise
+            except Exception:
+                # The check could not read its answer, which is not the answer "stop". A database that is
+                # locked for a moment must not end a search; the next poll asks again.
+                logger.debug('The stop check of the listing failed; the listing goes on', exc_info=True)
+
+        check()
+        outcome = {}
+        done = threading.Event()
+
+        def ask():
+            try:
+                outcome['value'] = SZProviderPool.list_subtitles_provider(self, name, video, languages,
+                                                                          discard_on_failure=True)
+            except BaseException as error:
+                outcome['error'] = error
+            finally:
+                done.set()
+
+        worker = threading.Thread(target=contextvars.copy_context().run, args=(ask,), name=f'listing-{name}',
+                                  daemon=True)
+        worker.start()
+        while not done.wait(LISTING_STOP_POLL_SECONDS):
+            check()
+        if 'error' in outcome:
+            raise outcome['error']
+        return outcome['value']
+
     def list_subtitles_prioritized(self, video, languages, min_score=0, provider_order=None, compute_score=None,
-                                   exhaustive=False, report_stop=False):
+                                   exhaustive=False, report_stop=False, cancel=None):
         """List subtitles with priority-based provider search.
 
         Search providers in priority order. Stop only when every requested
@@ -1035,6 +1501,11 @@ class SZProviderPool(ProviderPool):
         the name of the provider that satisfied every language, or None when
         the listing ran to the end. A caller resumes after that provider when
         what it listed could not be downloaded.
+
+        ``cancel``, when given, is a callable that raises ``ListingStopped`` to stop the listing and
+        returns to go on. It is consulted before every provider and while a provider's request is in
+        flight, and the ``ListingStopped`` ends the listing, carrying the reason the check gave. Any other
+        error from it is logged at debug and the listing goes on.
         """
         from .score import compute_score as default_compute_score
         compute_score = compute_score or default_compute_score
@@ -1050,13 +1521,11 @@ class SZProviderPool(ProviderPool):
                 continue
 
             # Search this provider
-            provider_subtitles = SZProviderPool.list_subtitles_provider(self, name, video, languages,
-                                                                        discard_on_failure=True)
-
-            if provider_subtitles is None:
-                logger.info('Discarding provider %s', name)
-                self.discarded_providers.add(name)
-                continue
+            if cancel is None:
+                provider_subtitles = SZProviderPool.list_subtitles_provider(self, name, video, languages,
+                                                                            discard_on_failure=True)
+            else:
+                provider_subtitles = self._list_provider_stoppable(name, video, languages, cancel)
 
             if not provider_subtitles:
                 continue
@@ -1126,6 +1595,28 @@ class SZProviderPool(ProviderPool):
             subtitle.skip_reason = 'provider_excluded'
             return False
 
+        # A candidate a plugin found is downloaded by that plugin. When the plugin was detached while Bazarr+ ran
+        # and the id now names a built-in provider, the built-in cannot read the candidate: it is
+        # refused quietly, not handed over to fail and be recorded against a provider that did nothing wrong.
+        owner = _provider_owner(subtitle.provider_name)
+        registered = owner[0] if owner is not None else provider_registry[subtitle.provider_name]
+        plugin_candidate = getattr(subtitle, 'hub_proxy', False)
+        if plugin_candidate and registered is not None and not getattr(
+                registered, 'hub_proxy', False):
+            # Plain fields only: a log line must never raise, and the repr of a subtitle reads attributes a
+            # candidate may not have.
+            logger.info('Provider %r no longer serves the plugin that found subtitle %r; not downloading it',
+                        subtitle.provider_name, getattr(subtitle, 'id', None))
+            subtitle.skip_reason = 'provider_excluded'
+            return False
+
+        def download_from(instance):
+            # Both the initial lookup and the retry of a retired instance may
+            # have reached the built-in after the registry check above.
+            if plugin_candidate and not getattr(instance, 'hub_proxy', False):
+                raise ProviderCallInterruptedError(subtitle.provider_name)
+            return instance.download_subtitle(subtitle)
+
         logger.info('Downloading subtitle %r', subtitle)
         tries = 0
 
@@ -1147,29 +1638,47 @@ class SZProviderPool(ProviderPool):
         # now holds.
         recorded = False
         recorded_error = None
+        recorded_owner = None
+
+        def failure_owner():
+            return invoked[-1][1] if invoked else owner
 
         # retry downloading on failure until settings' download retry limit hit
         try:
             while True:
                 tries += 1
                 initialized_provider = None
+                invoked = []
                 try:
                     if self.pre_download_hook:
                         self.pre_download_hook(subtitle)
 
                     try:
                         initialized_provider = self[subtitle.provider_name]
-                    except ProviderExcludedError:
+                    except KeyError:
+                        # ProviderExcludedError, or a provider that left the registry after the admission check
+                        # above (a plugin detached while Bazarr+ runs): refused quietly either way.
                         logger.info('Provider %r is currently excluded (disabled, '
                                     'throttled or discarded); not downloading from it',
                                     subtitle.provider_name)
                         subtitle.skip_reason = 'provider_excluded'
                         return False
-                    initialized_provider.download_subtitle(subtitle)
+                    self._call_current(
+                        subtitle.provider_name, initialized_provider, download_from, invoked,
+                    )
                     if self.post_download_hook:
                         self.post_download_hook(subtitle)
 
                     break
+                except ProviderItemExcludedError as error:
+                    logger.info('Provider %r was excluded for this item: %s', subtitle.provider_name, error.reason)
+                    subtitle.skip_reason = 'provider_excluded'
+                    return False
+
+                except ProviderCallInterruptedError:
+                    subtitle.skip_reason = 'provider_excluded'
+                    return False
+
                 except ProviderExcludedError:
                     # Refused by the worker once the request got its turn.
                     logger.info('Provider %r was excluded (throttled or discarded) while its request '
@@ -1200,16 +1709,20 @@ class SZProviderPool(ProviderPool):
                     subtitle.download_error = e
                     if self._notify_throttle(subtitle.provider_name, e, ids=ids, language=subtitle.language,
                                              sports_context=getattr(subtitle, 'sports_context', None),
-                                             operation="download", announce=False):
+                                             operation="download", announce=False, provider_owner=failure_owner(),
+                                             **_source_kwargs(subtitle)):
                         recorded = True
                         recorded_error = e
+                        recorded_owner = failure_owner()
 
                 except (rarfile.BadRarFile, MustGetBlacklisted) as e:
                     if self._notify_throttle(subtitle.provider_name, e, ids=ids, language=subtitle.language,
                                              sports_context=getattr(subtitle, 'sports_context', None),
-                                             operation="download", announce=False):
+                                             operation="download", announce=False, provider_owner=failure_owner(),
+                                             **_source_kwargs(subtitle)):
                         recorded = True
                         recorded_error = e
+                        recorded_owner = failure_owner()
                     return False
 
                 except Exception as e:
@@ -1220,19 +1733,24 @@ class SZProviderPool(ProviderPool):
                     subtitle.download_error = e
                     if self._notify_throttle(subtitle.provider_name, e, ids=ids, language=subtitle.language,
                                              sports_context=getattr(subtitle, 'sports_context', None),
-                                             operation="download", announce=False):
+                                             operation="download", announce=False, provider_owner=failure_owner(),
+                                             **_source_kwargs(subtitle)):
                         recorded = True
                         recorded_error = e
-                    self.discarded_providers.add(subtitle.provider_name)
+                        recorded_owner = failure_owner()
+                    self._discard_provider(subtitle.provider_name, failure_owner())
                     return False
 
                 finally:
                     # After the throttle callback and the discard, so the next
                     # request queued on this provider sees them.
-                    _outcome_recorded(initialized_provider)
+                    _outcome_recorded(invoked[-1][0] if invoked else initialized_provider)
+
+                if not _matches_provider_owner(subtitle.provider_name, failure_owner()):
+                    return False
 
                 if tries == DOWNLOAD_TRIES:
-                    self.discarded_providers.add(subtitle.provider_name)
+                    self._discard_provider(subtitle.provider_name, failure_owner())
                     # The one line already says the provider is out of rotation,
                     # and the discard itself is unchanged, so this stays below
                     # the default filter.
@@ -1244,6 +1762,8 @@ class SZProviderPool(ProviderPool):
                 logger.debug('Errors while downloading subtitle, retrying provider %r in %s seconds',
                              subtitle.provider_name, DOWNLOAD_RETRY_SLEEP)
                 time.sleep(DOWNLOAD_RETRY_SLEEP)
+                if not _matches_provider_owner(subtitle.provider_name, failure_owner()):
+                    return False
 
             # check subtitle validity
             if not subtitle.is_valid():
@@ -1262,7 +1782,8 @@ class SZProviderPool(ProviderPool):
             # whose calls recorded nothing announces nothing, even when the
             # table holds an older entry some other search left for the
             # provider.
-            if recorded and recorded_error is not None:
+            if (recorded and recorded_error is not None
+                    and _matches_provider_owner(subtitle.provider_name, recorded_owner)):
                 self._announce_throttle(subtitle.provider_name, recorded_error, operation="download")
 
     @classmethod
@@ -1382,6 +1903,11 @@ class SZProviderPool(ProviderPool):
                              score, hearing_impaired)
                 continue
 
+            if _hub_candidate_fails_forced_hi(subtitle, hearing_impaired):
+                logger.debug('%r: Skipping hub subtitle with score %d because it is not flagged hearing-impaired '
+                             'and hearing-impaired set to %s', subtitle, score, hearing_impaired)
+                continue
+
             if is_episode and not self._episode_candidate_is_valid(subtitle, orig_matches, matches):
                 logger.debug("%r: Skipping subtitle with score %d, because it doesn't match our series/episode",
                              subtitle, score)
@@ -1463,6 +1989,10 @@ class SZProviderPool(ProviderPool):
         whisper_subtitles = [s for s in subtitles if s.provider_name == 'whisperai']
         for subtitle, score, _score_without_hash, matches, orig_matches in self._score_subtitles(
                 whisper_subtitles, video, languages, hearing_impaired):
+            if _hub_candidate_fails_forced_hi(subtitle, hearing_impaired):
+                logger.debug('%r: Skipping hub fallback subtitle because it is not flagged hearing-impaired '
+                             'and hearing-impaired set to %s', subtitle, hearing_impaired)
+                continue
             logger.info('BAZARR Bulk Task: Falling back to Whisper for %r', video.name)
             subtitle.use_original_format = use_original_format
             if self.download_subtitle(subtitle):
@@ -1572,13 +2102,17 @@ class SZAsyncProviderPool(SZProviderPool):
 
     def list_subtitles_provider(self, provider, video, languages, detailed=False, discard_on_failure=False):
         provider_subtitles = None
+        owner = _provider_owner(provider) if discard_on_failure else None
         try:
             if detailed:
-                return super().list_subtitles_provider(provider, video, languages, detailed=True)
+                return super().list_subtitles_provider(provider, video, languages, detailed=True,
+                                                       discard_on_failure=discard_on_failure)
             provider_subtitles = super().list_subtitles_provider(provider, video, languages,
                                                                  discard_on_failure=discard_on_failure)
         except LanguageReverseError:
             logger.exception("Unexpected language reverse error in %s, skipping", provider)
+            if discard_on_failure:
+                self._discard_provider(provider, owner)
             if detailed:
                 return ProviderSearchResult(provider, status="error", reason="language_conversion")
 
@@ -1591,18 +2125,12 @@ class SZAsyncProviderPool(SZProviderPool):
         subtitles = []
 
         with ThreadPoolExecutor(self.max_workers) as executor:
-            for provider, provider_subtitles in executor.map(partial(self.list_subtitles_provider,
+            for _, provider_subtitles in executor.map(partial(self.list_subtitles_provider,
                                                                      discard_on_failure=True), self.providers,
                                                              itertools.repeat(video, len(self.providers)),
                                                              itertools.repeat(languages, len(self.providers))):
-                # discard provider that failed
-                if provider_subtitles is None:
-                    logger.info('Discarding provider %s', provider)
-                    self.discarded_providers.add(provider)
-                    continue
-
-                # add subtitles
-                subtitles.extend(provider_subtitles)
+                if provider_subtitles is not None:
+                    subtitles.extend(provider_subtitles)
 
         return subtitles
 
@@ -1670,7 +2198,8 @@ if is_windows_special_path:
     SZAsyncProviderPool = SZProviderPool
 
 
-def scan_video(path, dont_use_actual_file=False, hints=None, providers=None, skip_hashing=False, hash_from=None):
+def scan_video(path, dont_use_actual_file=False, hints=None, providers=None, skip_hashing=False,
+               hash_from=None, fallback_guess=None):
     """Scan a video from a `path`.
 
     patch:
@@ -1704,7 +2233,12 @@ def scan_video(path, dont_use_actual_file=False, hints=None, providers=None, ski
     guessed_result = guessit(path, options=hints)
 
     logger.debug('GuessIt found: %s', json.dumps(guessed_result, cls=GuessitEncoder, indent=4, ensure_ascii=False))
-    video = Video.fromguess(path, guessed_result)
+    try:
+        video = Video.fromguess(path, guessed_result)
+    except GuessingError:
+        if fallback_guess is None:
+            raise
+        video = Video.fromguess(path, {**fallback_guess, **guessed_result})
     video.hints = hints  # ?
 
     if dont_use_actual_file and not hash_from:
@@ -1751,17 +2285,34 @@ def scan_video(path, dont_use_actual_file=False, hints=None, providers=None, ski
     return video
 
 
-def _search_external_subtitles(path, languages=None, only_one=False, match_strictness="strict"):
+def external_subtitle_base(stem):
+    """Strip a recognized language tag from a subtitle filename stem."""
+    base, separator, suffix = stem.rpartition('.')
+    if separator and suffix.lower() in REGIONAL_LANGUAGE_ALIASES:
+        return base
+    return ENDSWITH_LANGUAGECODE_RE.sub(
+        lambda match: "" if match.group(1).lower() in FULL_LANGUAGE_LIST else match.group(0), stem)
+
+
+def is_vobsub_pair(filename, regular_names):
+    """A .sub with a companion .idx is a bitmap subtitle."""
+    stem, extension = os.path.splitext(filename.lower())
+    return extension == ".sub" and stem + ".idx" in regular_names
+
+
+def search_external_subtitles_in_directory(path, languages=None, only_one=False, match_strictness="strict"):
     dirpath, filename = os.path.split(path)
     dirpath = dirpath or '.'
     fn_no_ext, fileext = os.path.splitext(filename)
     fn_no_ext_lower = fn_no_ext.lower() # unicodedata.normalize('NFC', fn_no_ext.lower())
     subtitles = {}
 
-    for entry in scandir(dirpath):
-        if not entry.is_file(follow_symlinks=False):
-            continue
+    entries = [entry for entry in scandir(dirpath) if entry.is_file(follow_symlinks=False)]
+    # A VobSub pair: the .sub is image data its .idx indexes, not a text
+    # subtitle, so it is never listed or language-guessed.
+    names = {entry.name.lower() for entry in entries}
 
+    for entry in entries:
         p = entry.name # unicodedata.normalize('NFC', entry.name)
 
         # keep only valid subtitle filenames
@@ -1772,6 +2323,9 @@ def _search_external_subtitles(path, languages=None, only_one=False, match_stric
 
         p_root, p_ext = os.path.splitext(p)
         if not INCLUDE_EXOTIC_SUBS and p_ext not in (".srt", ".ass", ".ssa", ".vtt"):
+            continue
+
+        if is_vobsub_pair(p, names):
             continue
 
         if p_root.lower() == fn_no_ext_lower:
@@ -1785,7 +2339,7 @@ def _search_external_subtitles(path, languages=None, only_one=False, match_stric
         adv_tag = None
         if len(split_tag) > 1:
             adv_tag = split_tag[1].lower()
-            if adv_tag in ['forced', 'normal', 'default', 'embedded', 'embedded-forced', 'custom', 'hi', 'cc', 'sdh']:
+            if adv_tag in EXTERNAL_SUBTITLE_MODIFIERS:
                 p_root = split_tag[0]
 
         forced = False
@@ -1805,8 +2359,7 @@ def _search_external_subtitles(path, languages=None, only_one=False, match_stric
         p_root = p_root.replace('zh-TW', 'zht')
 
         # remove possible language code for matching
-        p_root_bare = ENDSWITH_LANGUAGECODE_RE.sub(
-            lambda m: "" if str(m.group(1)).lower() in FULL_LANGUAGE_LIST else m.group(0), p_root)
+        p_root_bare = external_subtitle_base(p_root)
 
         p_root_lower = p_root_bare.lower()
         # comparing to both unicode normalization forms to prevent broking stuff and improve indexing on some platforms.
@@ -1871,8 +2424,8 @@ def search_external_subtitles(path, languages=None, only_one=False, match_strict
         logger.debug("external subs: scanning path %s", abspath)
 
         if os.path.isdir(os.path.dirname(abspath)):
-            subtitles.update(_search_external_subtitles(abspath, languages=languages, only_one=only_one,
-                                                        match_strictness=match_strictness))
+            subtitles.update(search_external_subtitles_in_directory(
+                abspath, languages=languages, only_one=only_one, match_strictness=match_strictness))
     logger.debug("external subs: found %s", subtitles)
     return subtitles
 
@@ -2038,7 +2591,7 @@ SUBTITLE_FORMAT_EXTENSIONS = {
 
 
 def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=None, formats=("srt",),
-                   tags=None, path_decoder=None, debug_mods=False, write_subtitle=None):
+                   tags=None, path_decoder=None, debug_mods=False, write_subtitle=None, *, write_selected_subtitle=None):
     """Save subtitles on filesystem.
 
     Subtitles are saved in the order of the list. If a subtitle with a language has already been saved, other subtitles
@@ -2053,7 +2606,9 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
     :type subtitles: list of :class:`~subliminal.subtitle.Subtitle`
     :param bool single: save a single subtitle, default is to save one subtitle per language.
     :param str directory: path to directory where to save the subtitles, default is next to the video.
-    :param write_subtitle: optional callback receiving each exact destination and encoded content
+    :param write_subtitle: optional callback receiving each exact destination and encoded content.
+        Returning False declines that file.
+    :param write_selected_subtitle: alternative writer that also receives the selected subtitle as a keyword.
     :return: the saved subtitles
     :rtype: list of :class:`~subliminal.subtitle.Subtitle`
 
@@ -2075,7 +2630,14 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
             continue
 
         # create subtitle path
-        if (subtitle.text and subtitle.format == 'srt' and (hasattr(subtitle.language, 'hi') and
+        # Explicit, verifiable non-HI metadata takes precedence over punctuation.
+        # Missing metadata must still use the heuristic; a default False on the
+        # legacy hearing_impaired flag is not an explicit provider declaration.
+        reports_verified_non_hi = (
+            getattr(subtitle, 'hearing_impaired_verifiable', False) is True
+            and getattr(subtitle, '_reported_hearing_impaired', None) is False
+        )
+        if (not reports_verified_non_hi and subtitle.text and subtitle.format == 'srt' and (hasattr(subtitle.language, 'hi') and
                                                             not subtitle.language.hi) and
                 parse_for_hi_regex(subtitle_text=subtitle.text, alpha3_language=subtitle.language.alpha3 if
                                    (hasattr(subtitle, 'language') and hasattr(subtitle.language, 'alpha3')) else None)):
@@ -2103,6 +2665,10 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
 
         subtitle.storage_path = subtitle_path
 
+        writer = (partial(write_selected_subtitle, selected_subtitle=subtitle)
+                  if write_selected_subtitle is not None else write_subtitle)
+        written_path = None
+        declined = False
         for format in formats:
             extension = SUBTITLE_FORMAT_EXTENSIONS.get(format, format)
             if extension != "srt":
@@ -2111,20 +2677,27 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
             logger.debug(u"Saving %r to %r", subtitle, subtitle_path)
             content = subtitle.get_modified_content(format=format, debug=debug_mods)
             if content:
-                if write_subtitle is not None:
-                    write_subtitle(subtitle_path, content)
+                if writer is not None:
+                    # A writer can reject a destination after the provider has returned.
+                    if writer(subtitle_path, content) is False:
+                        declined = True
+                        continue
                 else:
                     if os.path.exists(subtitle_path):
                         os.remove(subtitle_path)
                     with open(subtitle_path, 'wb') as f:
                         f.write(content)
-                subtitle.storage_path = subtitle_path
+                written_path = subtitle.storage_path = subtitle_path
             else:
                 logger.error(u"Something went wrong when getting modified subtitle for %s", subtitle)
 
+        if declined and written_path is None:
+            subtitle.storage_path = None
+            continue
+
         # change chmod if requested
-        if chmod:
-            os.chmod(subtitle_path, chmod)
+        if chmod and written_path is not None:
+            os.chmod(written_path, chmod)
 
         saved_subtitles.append(subtitle)
 

@@ -10,12 +10,13 @@ from time import sleep
 from datetime import datetime, timezone
 from collections import deque
 from typing import Union
-from threading import Thread, Lock, RLock
+from threading import Thread, Lock, RLock, current_thread, main_thread
 
 from app import activity
 from app.event_handler import event_stream
+from app.process_session import PROCESS_SESSION
 from app.config import settings
-from secret_store.scrub import scrub_text, scrub_value
+from secret_store.scrub import scrub_leaf, scrub_text, scrub_value
 
 # The package directory, i.e. the one holding subtitles/, sonarr/, app/ and the
 # rest. add_job_from_function derives a job's module from its filename relative
@@ -32,6 +33,40 @@ from secret_store.scrub import scrub_text, scrub_value
 # worker subprocess per pool and provider, so the split also bought a second
 # worker fleet on any warm install.
 bazarr_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+# How many failed and how many completed jobs the queue remembers, each. Ten
+# was enough for a drawer nobody scrolled; with more actions on the standard
+# path it dropped a job before its owner had read how it ended. The client
+# keeps its own cache at least this deep for both histories plus whatever is
+# still active, so a trimmed cache never drops an active job first.
+JOB_HISTORY_DEPTH = 50
+
+# How many of the most recent ended jobs may still hold a published result. A
+# result can be the rows of a whole search, so the history keeps them for the
+# searches a person is likely to come back to and drops them from older jobs.
+JOB_RESULTS_KEPT = 10
+
+# Jobs a person starts by pressing a button are forced to run at once, past the
+# general limit, because they are waiting on them. Each one is a thread, so a
+# lane caps how many such jobs run together. A job over its lane's cap is not
+# refused: it stays on the pending queue and runs in its turn.
+USER_SEARCH_LANE = "user_search"
+USER_ACTION_LANE = "user_action"
+LANE_LIMITS = {USER_SEARCH_LANE: 4, USER_ACTION_LANE: 4}
+LANE_FULL_MESSAGE = "Waiting for your other requests to finish"
+# How often the consumer loop logs an error it survived, so a fault that repeats every pass is not a flood.
+CONSUMER_ERROR_LOG_SECONDS = 60
+
+
+def _job_event(action: str, payload: dict):
+    """Send one jobs event, stamped with the backend session it belongs to.
+
+    Job ids restart with the backend, so the stamp is what lets a client tell
+    an event about one of its own jobs from one about a new job that reuses the
+    id after a restart.
+    """
+    event_stream(type='jobs', action=action, payload={**payload, "session": PROCESS_SESSION})
 
 
 class JobCancelled(Exception):
@@ -72,6 +107,10 @@ class JobFailed(Exception):
 UNEXPECTED_JOB_ERROR = {"reason": "unexpected_error",
                         "message": "The job failed unexpectedly. Check the logs for details."}
 
+# What a user sees for a job whose thread the operating system would not start.
+COULD_NOT_START_JOB_ERROR = {"reason": "could_not_start",
+                             "message": "The job could not be started. Check the logs for details."}
+
 # The jobs that call the AI Subtitle Translator, by the module and function
 # they run: a library translation and an editor translation. They share the
 # translation lane. A job's name cannot decide that: it carries titles and
@@ -99,6 +138,9 @@ class Job:
 
     :ivar job_id: Unique identifier of the job.
     :type job_id: int
+    :ivar session: The backend run that created the job. Ids restart with the backend, so a job is only
+        named by its id together with this.
+    :type session: str
     :ivar job_name: Descriptive name of the job.
     :type job_name: str
     :ivar module: Name of the module where the job function resides.
@@ -130,6 +172,11 @@ class Job:
     :ivar action: What the user can do with the finished job, set by the job itself:
         ``{"kind", "label", ...}``. The frontend knows how to run each kind.
     :type action: dict, optional
+    :ivar result: What the job offers its caller beyond ``job_returned_value``: a JSON-safe value the job
+        published on purpose, such as the rows of a search. It is never part of a job's listing or of its events,
+        and is read through ``get_job_result`` only. The job may publish it again while it runs, so a caller can
+        follow a partial result. None until the job publishes one.
+    :type result: Any
     :ivar retryable: Whether a failed job may be queued again with the same arguments.
     :type retryable: bool
     :ivar retry_of: The id of the failed job this one retries, or None.
@@ -143,16 +190,28 @@ class Job:
         for one the scheduler's task pool enqueued, None when nothing knows. Sent with the job, so the
         client can announce the user's own work and leave routine work quiet.
     :type origin: str, optional
+    :ivar lane: The lane a job a person starts is counted in, one of ``LANE_LIMITS``, or None. Forcing a
+        job to start at once is held to its lane's cap.
+    :type lane: str, optional
     """
     def __init__(self, job_id: int, job_name: str, module: str, func: str, args: list = None, kwargs: dict = None,
                  is_progress: bool = False, is_signalr: bool = False, progress_max: int = 0, job_returned_value=None,
-                 retryable: bool = False, retry_of: int = None):
+                 retryable: bool = False, retry_of: int = None, lane: str = None):
         self.job_id = job_id
-        self.job_name = job_name
+        self.session = PROCESS_SESSION
+        # A name is built from a media title or an uploaded filename and the jobs API returns it
+        # as is, so a credential-shaped title is masked where the name is set.
+        # Trade-off: the name is scrubbed against every registered value of
+        # six or more characters, so a username that is also a word in a title
+        # or a path (a Postgres user "bazarr") is masked there too. A leak in
+        # a name reaches the API and the logs; a masked title only costs
+        # readability.
+        self.job_name = scrub_text(job_name)
         self.module = module
         self.func = func
         self.args = args
         self.kwargs = kwargs
+        self.exclude_from_deduplication = False
         self.status = 'pending'
         self.last_run_time = datetime.now(timezone.utc)
         self.is_progress = is_progress
@@ -163,8 +222,14 @@ class Job:
         self.job_returned_value = job_returned_value
         self.error = None
         self.action = None
+        self.link = None
+        self.result = None
         self.retryable = retryable
         self.retry_of = retry_of
+        self.lane = lane
+        # Set when a person started the job and its lane was full, so it sits on pending
+        # waiting for a lane slot. The queue starts such a job as soon as the lane has room.
+        self.lane_waiting = False
         self.cancelled = False
         self.stopped = False
         # Who started the job, read from the enqueuing thread: an
@@ -191,6 +256,19 @@ class Job:
         return self.job_id == other.job_id
 
 
+def _release_database_session():
+    if current_thread() is main_thread():
+        return
+    try:
+        from app.database import database
+
+        remove = getattr(database, "remove", None)
+        if callable(remove):
+            remove()
+    except Exception:
+        logging.exception("BAZARR failed to release database session after job")
+
+
 class JobsQueue:
     """
     Manages a queue of jobs, tracks their states, and processes them.
@@ -205,10 +283,10 @@ class JobsQueue:
     :ivar jobs_running_queue: Queue containing jobs that are currently being executed.
     :type jobs_running_queue: deque
     :ivar jobs_failed_queue: Queue containing jobs that failed during execution. It maintains a
-        maximum size of 10 entries.
+        maximum size of ``JOB_HISTORY_DEPTH`` entries.
     :type jobs_failed_queue: deque
     :ivar jobs_completed_queue: Queue containing jobs that were executed successfully. It maintains
-        a maximum size of 10 entries.
+        a maximum size of ``JOB_HISTORY_DEPTH`` entries.
     :type jobs_completed_queue: deque
     :ivar current_job_id: Identifier of the latest job, incremented with each new job added to the queue.
     :type current_job_id: int
@@ -216,8 +294,8 @@ class JobsQueue:
     def __init__(self):
         self.jobs_pending_queue = deque()
         self.jobs_running_queue = deque()
-        self.jobs_failed_queue = deque(maxlen=10)
-        self.jobs_completed_queue = deque(maxlen=10)
+        self.jobs_failed_queue = deque(maxlen=JOB_HISTORY_DEPTH)
+        self.jobs_completed_queue = deque(maxlen=JOB_HISTORY_DEPTH)
         self.current_job_id = 0
         
         # Add locks for thread safety
@@ -239,7 +317,8 @@ class JobsQueue:
 
     def feed_jobs_pending_queue(self, job_name, module, func, args: list = None, kwargs: dict = None,
                                 is_progress=False, is_signalr=False, progress_max: int = 0,
-                                retryable: bool = False, retry_of: int = None, return_existing: bool = False):
+                                retryable: bool = False, retry_of: int = None, return_existing: bool = False,
+                                lane: str = None, *, return_created: bool = False):
         """
         Adds a new job to the pending jobs queue with specified details and triggers an event
         to notify about the queue update. Each job is uniquely identified by a job ID,
@@ -271,9 +350,13 @@ class JobsQueue:
             match, under the queue lock, so the caller gets a job to follow even when that job finishes a
             moment later.
         :type return_existing: bool
+        :param lane: The lane a job a person starts is counted in, one of ``LANE_LIMITS``. Forcing the job to
+            start at once is held to that lane's cap.
+        :type lane: str
+        :param return_created: Also return whether this call created the queue job.
         :return: The unique job ID assigned to the newly queued job, or False when an identical job is already
-            pending or running.
-        :rtype: int | bool
+            pending or running. With ``return_created`` the result is a tuple of the ID and creation flag.
+        :rtype: int | bool | tuple[int | bool, bool]
         """
         if args is None:
             args = []
@@ -282,9 +365,14 @@ class JobsQueue:
 
         with self._queue_lock:
             existing = self._find_existing_job(module, func, args, kwargs)
+            if existing is not None and existing.cancelled and return_existing:
+                # A caller that wants to follow the running job has nothing to gain from one that was told
+                # to stop and only ends at its next check: it would read as stopped. It gets a job of its own.
+                existing = None
             if existing is not None:
                 logging.debug(f"Task {job_name} already exists in pending and running queue")  # noqa: G004
-                return existing.job_id if return_existing else False
+                job_id = existing.job_id if return_existing else False
+                return (job_id, False) if return_created else job_id
 
             claim = self._find_inline_claim(module, func, args, kwargs)
             if claim is not None:
@@ -292,7 +380,8 @@ class JobsQueue:
                 # request that would queue the same work follows that job
                 # instead of starting a second one.
                 logging.debug(f"Task {job_name} runs inline in job {claim['job_id']}")  # noqa: G004
-                return claim['job_id'] if return_existing else False
+                job_id = claim['job_id'] if return_existing else False
+                return (job_id, False) if return_created else job_id
 
             with self._job_id_lock:
                 new_job_id = self.current_job_id = self.current_job_id + 1
@@ -308,13 +397,13 @@ class JobsQueue:
                     is_signalr=is_signalr,
                     progress_max=progress_max,
                     retryable=retryable,
-                    retry_of=retry_of,)
+                    retry_of=retry_of,
+                    lane=lane,)
             )
 
         logging.debug(f"Task {job_name} ({new_job_id}) added to queue")  # noqa: G004
-        event_stream(type='jobs', action='update', payload={"job_id": new_job_id, "progress_value": None,
-                                                            "status": "pending"})
-        return new_job_id
+        _job_event('update', {"job_id": new_job_id, "progress_value": None, "status": "pending"})
+        return (new_job_id, True) if return_created else new_job_id
 
     def list_jobs_from_queue(self, job_id: int = None, status: str = None):
         """
@@ -356,6 +445,14 @@ class JobsQueue:
             return [vars(job) for job in queues if job.job_id == job_id]
         else:
             return [vars(job) for job in queues]
+
+    def matches_active_job(self, job_id, module, func, *, running_only=False, **kwargs):
+        """Match an exact queue record and its requested arguments under the queue lock."""
+        with self._queue_lock:
+            jobs = self.jobs_running_queue if running_only else self.jobs_pending_queue + self.jobs_running_queue
+            return any(job.job_id == job_id and job.module == module and job.func == func
+                       and all((job.kwargs or {}).get(key) == value for key, value in kwargs.items())
+                       for job in jobs)
 
     SNAPSHOT_FIELDS = (
         'job_id', 'job_name', 'module', 'func', 'status', 'is_progress', 'is_signalr',
@@ -459,8 +556,10 @@ class JobsQueue:
         
         for job in queues:
             if job.job_id == job_id:
-                job.job_name = new_job_name
-                event_stream(type='jobs', action='update', payload={"job_id": job.job_id})
+                # Same trade-off as in Job.__init__: a registered value inside
+                # the name is masked, even when it is also an ordinary word.
+                job.job_name = scrub_text(new_job_name)
+                _job_event('update', {"job_id": job.job_id})
                 return True
         return False
 
@@ -483,7 +582,9 @@ class JobsQueue:
         other job text: a filename a provider chose can carry a credential.
         ``kind`` is dispatch, not text, so it is kept as given: a credential
         that happens to equal a handler name must not stop the frontend
-        finding that handler.
+        finding that handler. Every other leaf is masked whole when it equals a
+        registered credential, short or long, and a short credential is masked
+        in a filename where it stands in context.
         """
         action = dict(action)
         kind = action.get('kind')
@@ -496,6 +597,74 @@ class JobsQueue:
                     job.action = scrubbed
                     return True
         return False
+
+    def set_job_link(self, job_id: int, link: dict | None) -> bool:
+        """Attach an in-app navigation link ``{"path", "label"}`` to a pending or running job."""
+        normalized = None
+        if isinstance(link, dict):
+            path = link.get('path')
+            label = link.get('label')
+            if isinstance(path, str) and path.startswith('/') and isinstance(label, str) and label.strip():
+                normalized = {"path": path, "label": scrub_text(label.strip())}
+        with self._queue_lock:
+            for job in list(self.jobs_running_queue) + list(self.jobs_pending_queue):
+                if job.job_id == job_id:
+                    job.link = normalized
+                    break
+            else:
+                return False
+        _job_event('update', {"job_id": job_id})
+        return True
+
+    def get_job_progress(self, job_id: int) -> dict | None:
+        """Snapshot the live queue progress of a pending or running job."""
+        with self._queue_lock:
+            for job in list(self.jobs_running_queue) + list(self.jobs_pending_queue):
+                if job.job_id == job_id:
+                    return {
+                        "queue_job_id": job.job_id,
+                        "status": job.status,
+                        "progress_value": job.progress_value,
+                        "progress_max": job.progress_max,
+                        "progress_message": job.progress_message,
+                    }
+        return None
+
+    def publish_job_result(self, job_id: int, result) -> bool:
+        """Offer ``result`` to whoever follows this running job.
+
+        The value must be JSON-safe and fit to be shown to the user: it is
+        served as is by ``get_job_result``. It replaces any earlier one, so a
+        job may publish a partial result and finish with the whole one. A
+        value that carries anything that must not leave the process belongs in
+        the job's own store instead, as the Discover download keeps its file.
+        Publishing never stops a job: a cancelled job still answers True, and
+        the next progress update is where it learns of the stop.
+
+        :return: False when no running job has this id.
+        """
+        with self._queue_lock:
+            for job in self.jobs_running_queue:
+                if job.job_id == job_id:
+                    job.result = result
+                    return True
+        return False
+
+    def get_job_result(self, job_id: int):
+        """The job's outcome for a caller that wants what it produced, or None for an unknown id.
+
+        ``{"job_id", "session", "status", "error", "result"}``. ``result`` is
+        whatever the job published, which is the partial one while it is still
+        running and the last one once it has ended, or None.
+        """
+        with self._queue_lock:
+            queues = (list(self.jobs_pending_queue) + list(self.jobs_running_queue)
+                      + list(self.jobs_failed_queue) + list(self.jobs_completed_queue))
+            job = next((item for item in queues if item.job_id == job_id), None)
+            if job is None:
+                return None
+            return {"job_id": job.job_id, "session": job.session, "status": job.status,
+                    "error": job.error, "result": job.result}
 
     def retry_job(self, job_id: int) -> Union[int, bool]:
         """Queue a failed, retryable job again with its original arguments.
@@ -540,7 +709,7 @@ class JobsQueue:
                 payloads = list(self._progress_buffer.values())
                 self._progress_buffer.clear()
             for payload in payloads:
-                event_stream(type='jobs', action='update', payload=payload)
+                _job_event('update', payload)
 
     def update_job_progress(self, job_id: int, progress_value: Union[int, str, None] = None,
                             progress_max: Union[int, None] = None, progress_message: str = "", *,
@@ -635,12 +804,13 @@ class JobsQueue:
         for job in self.jobs_running_queue:
             if job.job_id == job_id:
                 job.is_progress = is_progress
-                event_stream(type='jobs', action='update', payload={"job_id": job.job_id})
+                _job_event('update', {"job_id": job.job_id})
                 return True
         return False
 
     def add_job_from_function(self, job_name: str, is_progress: bool, progress_max: int = 0,
-                              wait_for_completion: bool = False, return_existing: bool = False) -> int | bool:
+                              wait_for_completion: bool = False, return_existing: bool = False, *,
+                              return_created: bool = False) -> int | bool | tuple[int | bool, bool]:
         """
         Adds a job to the pending queue using the details of the calling function. The job is then executed.
 
@@ -654,8 +824,9 @@ class JobsQueue:
         :type wait_for_completion: bool
         :param return_existing: Return the matching active job's id when this call is already queued.
         :type return_existing: bool
-        :return: ID of the added job.
-        :rtype: int | bool
+        :param return_created: Also return whether this call created the queue job.
+        :return: ID of the added job, or a tuple of the ID and creation flag when requested.
+        :rtype: int | bool | tuple[int | bool, bool]
         """
         # Get the current frame
         current_frame = inspect.currentframe()
@@ -686,19 +857,22 @@ class JobsQueue:
         del current_frame, caller_frame, caller_code, caller_signature, caller_locals, bound_arguments
 
         # Feed the job to the pending queue
-        job_id = self.feed_jobs_pending_queue(job_name=job_name, module=parent_function_path, func=parent_function_name,
-                                              kwargs=arguments, is_progress=is_progress, progress_max=progress_max,
-                                              return_existing=return_existing)
+        result = self.feed_jobs_pending_queue(job_name=job_name, module=parent_function_path,
+                                              func=parent_function_name, kwargs=arguments,
+                                              is_progress=is_progress, progress_max=progress_max,
+                                              return_existing=return_existing,
+                                              **({'return_created': True} if return_created else {}))
+        job_id = result[0] if return_created else result
 
         if not job_id:
-            return False
+            return result if return_created else False
 
         if wait_for_completion:
             time.sleep(1)
             while jobs_queue.get_job_status(job_id) in ['pending', 'running']:
                 time.sleep(1)
 
-        return job_id
+        return result
 
     def remove_job_from_pending_queue(self, job_id: int):
         """
@@ -716,17 +890,20 @@ class JobsQueue:
                  True if the job was removed, otherwise False.
         :rtype: bool
         """
-        for job in self.jobs_pending_queue:
-            if job.job_id == job_id and job.status == 'pending':
-                try:
-                    self.jobs_pending_queue.remove(job)
-                except ValueError:
-                    return False
-                else:
-                    logging.debug(f"Task {job.job_name} ({job.job_id}) removed from queue")  # noqa: G004
-                    event_stream(type='jobs', action='delete', payload={"job_id": job.job_id})
-                    return True
-        return False
+        # The consumer scans pending under this lock, so an edit made without it can end that scan with
+        # "deque mutated during iteration". The event goes out after the lock is let go.
+        with self._queue_lock:
+            job = next((item for item in list(self.jobs_pending_queue)
+                        if item.job_id == job_id and item.status == 'pending'), None)
+            if job is None:
+                return False
+            try:
+                self.jobs_pending_queue.remove(job)
+            except ValueError:
+                return False
+        logging.debug(f"Task {job.job_name} ({job.job_id}) removed from queue")  # noqa: G004
+        _job_event('delete', {"job_id": job.job_id})
+        return True
 
     def move_job_in_pending_queue(self, job_id: int, move_destination: str) -> bool:
         """
@@ -744,30 +921,31 @@ class JobsQueue:
         :return: A boolean indicating whether the operation was successful.
         :rtype: bool
         """
-        for job in self.jobs_pending_queue:
-            if job.job_id == job_id and job.status == 'pending':
-                try:
-                    self.jobs_pending_queue.remove(job)
-                except ValueError:
-                    return False
-                except Exception as e:
-                    logging.exception(f"Unhandled exception while trying to move job {job.job_name} ({job.job_id}) in "  # noqa: G004
-                                      f"pending queue: {e}")
-                    return False
-                else:
-                    if move_destination == 'top':
-                        self.jobs_pending_queue.appendleft(job)
-                    elif move_destination == 'bottom':
-                        self.jobs_pending_queue.append(job)
-                    else:
-                        logging.error(f"Invalid move destination: {move_destination}. Accepted values are 'top' and "  # noqa: G004
-                                      f"'bottom'")
-                        return False
-                    logging.debug(f"Task {job.job_name} ({job.job_id}) moved to {move_destination} of the pending "  # noqa: G004
-                                  f"queue")
-                    event_stream(type='jobs', action='update', payload={"job_id": job.job_id})
-                    return True
-        return False
+        with self._queue_lock:
+            job = next((item for item in list(self.jobs_pending_queue)
+                        if item.job_id == job_id and item.status == 'pending'), None)
+            if job is None:
+                return False
+            if move_destination not in ('top', 'bottom'):
+                logging.error(f"Invalid move destination: {move_destination}. Accepted values are 'top' and "  # noqa: G004
+                              f"'bottom'")
+                return False
+            try:
+                self.jobs_pending_queue.remove(job)
+            except ValueError:
+                return False
+            except Exception as e:
+                logging.exception(f"Unhandled exception while trying to move job {job.job_name} ({job.job_id}) in "  # noqa: G004
+                                  f"pending queue: {e}")
+                return False
+            if move_destination == 'top':
+                self.jobs_pending_queue.appendleft(job)
+            else:
+                self.jobs_pending_queue.append(job)
+        logging.debug(f"Task {job.job_name} ({job.job_id}) moved to {move_destination} of the pending "  # noqa: G004
+                      f"queue")
+        _job_event('update', {"job_id": job.job_id})
+        return True
 
     def cancel_running_job(self, job_id: int) -> bool:
         """
@@ -786,6 +964,21 @@ class JobsQueue:
                 return True
         return False
 
+    def raise_if_cancelled(self, job_id: int) -> None:
+        """
+        Raises ``JobCancelled`` when the running job was told to stop. It reads the flag and nothing
+        else: unlike ``update_job_progress`` it publishes no progress, so work that checks often may
+        call it as often as it likes.
+
+        :param job_id: The unique identifier of the running job.
+        :type job_id: int
+        :raises JobCancelled: If Stop was pressed on the job.
+        """
+        with self._queue_lock:
+            job = next((item for item in self.jobs_running_queue if item.job_id == job_id), None)
+            if job is not None and job.cancelled:
+                raise JobCancelled(f"Job {job.job_name} ({job.job_id}) was cancelled", job_id=job_id)
+
     def force_start_pending_job(self, job_id: int, user_start: bool = False) -> bool:
         """
         Forces the execution of a job currently in the pending queue. Only jobs with
@@ -799,7 +992,8 @@ class JobsQueue:
             scheduled it, so its origin is written here and not at creation. Internal
             callers leave it off and the origin stays as it was.
         :type user_start: bool
-        :return: A boolean value indicating whether the job was successfully initiated.
+        :return: A boolean value indicating whether the job was successfully initiated. False as well when
+            the job's lane is full: it stays pending, says so in its progress message, and runs in its turn.
         :rtype: bool
         """
         with self._queue_lock:
@@ -808,18 +1002,74 @@ class JobsQueue:
             if job is None:
                 return False
 
-            # Deliberately without a capacity check: forcing a job is an
-            # explicit user action. It still reserves the same way, so the job
-            # is counted exactly once and never sits in neither queue.
-            self.jobs_pending_queue.remove(job)
-            self.jobs_running_queue.append(job)
+            # Deliberately past the general limit: forcing a job is an explicit
+            # user action. Its lane still caps how many run together, and a
+            # job over the cap stays pending and runs in its turn. It reserves
+            # the same way otherwise, so the job is counted exactly once and
+            # never sits in neither queue.
+            #
+            # The lane's free slots go to the searches that have waited longest first. A press that
+            # finds a slot free does not take it from an older search waiting for it: that one starts,
+            # and the press joins the line unless the lane has room for it as well.
             if user_start:
                 job.origin = 'user'
+            starting = self._starting_with(job)
+            for item in starting:
+                self.jobs_pending_queue.remove(item)
+                self.jobs_running_queue.append(item)
+                self._clear_lane_wait(item)
+            started = job in starting
+            waits_for_lane = not started
+            if waits_for_lane:
+                job.progress_message = LANE_FULL_MESSAGE
+                job.lane_waiting = True
 
-        job_thread = Thread(target=self._run_job, args=(job,))
-        job_thread.daemon = True
-        job_thread.start()
-        return True
+        # A press whose own job could not get a thread has failed, which its own event announces.
+        for item in starting:
+            if not self._start_job_thread(item) and item is job:
+                started = False
+        if waits_for_lane:
+            _job_event('update', {"job_id": job.job_id})
+        return started
+
+    def _start_job_thread(self, job) -> bool:
+        """Start the thread that runs ``job``, which the caller already moved from pending to running.
+
+        The operating system can refuse a thread. The job then has nothing behind it, and it would sit on
+        running holding its general and lane slots for good, so repeated refusals would fill all the
+        capacity. It fails instead, with a reason the user can read, and its slots are free again.
+        """
+        try:
+            job_thread = Thread(target=self._run_job, args=(job,))
+            job_thread.daemon = True
+            job_thread.start()
+            return True
+        except Exception:
+            logging.exception("BAZARR could not start a thread for job %s (id %s)", job.job_name, job.job_id)
+            job.error = dict(COULD_NOT_START_JOB_ERROR)
+            self._mark_failed(job)
+            try:
+                _job_event('update', {"job_id": job.job_id, "status": job.status, "progress_value": None,
+                                      "error": job.error, "action": job.action})
+            except Exception:
+                logging.exception("BAZARR could not announce that job %s failed to start", job.job_id)
+            return False
+
+    def _starting_with(self, job) -> list:
+        """The jobs a press on ``job`` starts now, in pending order, ``job`` among them when it is its turn.
+
+        An unlaned job, or one in a lane with room for it and every search already waiting there, starts
+        at once. A lane that cannot take them all starts the waiters in the order the consumer promotes
+        them, which is the order of the pending queue: the longest waiter first until someone moves a
+        search to the top or the bottom. Call with ``_queue_lock`` held.
+        """
+        limit = LANE_LIMITS.get(job.lane)
+        if limit is None:
+            return [job]
+        waiting = [item for item in self.jobs_pending_queue
+                   if item.lane == job.lane and item.status == 'pending' and (item.lane_waiting or item is job)]
+        free = limit - sum(1 for running in self.jobs_running_queue if running.lane == job.lane)
+        return waiting[:max(free, 0)]
 
     def empty_jobs_queue(self, queue_name: str):
         """
@@ -835,7 +1085,8 @@ class JobsQueue:
         """
         if queue_name in ['pending', 'failed', 'completed']:
             logging.debug(f"Emptying jobs queue for {queue_name} jobs")  # noqa: G004
-            getattr(self, f'jobs_{queue_name}_queue').clear()
+            with self._queue_lock:
+                getattr(self, f'jobs_{queue_name}_queue').clear()
             return True
         return False
 
@@ -844,23 +1095,43 @@ class JobsQueue:
         Continuously consumes jobs from the pending jobs queue and processes them by starting a new thread
         for each job, subject to the limit of concurrent jobs allowed in the running queue.
 
-        The function will terminate in response to a KeyboardInterrupt or SystemExit exception.
+        The function will terminate in response to a KeyboardInterrupt or SystemExit exception. Any other
+        error ends only the pass it happened in: this thread is the only one that starts queued jobs, so
+        it is logged (with its traceback, at most once a minute) and the loop goes on.
 
         :raises KeyboardInterrupt: If the execution is interrupted manually.
         :raises SystemExit: If the execution is interrupted by a system exit event.
         """
+        last_logged = None
         while True:
             try:
+                self._warm_translation_runtime_check()
                 job = self._reserve_next_job()
                 if job is None:
                     sleep(0.5)
                     continue
 
-                job_thread = Thread(target=self._run_job, args=(job,))
-                job_thread.daemon = True
-                job_thread.start()
+                self._start_job_thread(job)
             except (KeyboardInterrupt, SystemExit):
                 break
+            except Exception:
+                now = time.monotonic()
+                if last_logged is None or now - last_logged >= CONSUMER_ERROR_LOG_SECONDS:
+                    last_logged = now
+                    logging.exception("BAZARR the jobs queue consumer hit an error and goes on")
+                sleep(0.5)
+
+    @staticmethod
+    def _warm_translation_runtime_check():
+        """With the v2 runtime switch on, look for its tables here, outside the queue lock.
+
+        The answer is remembered by the runtime, so the check the reservation makes under the lock is
+        served from memory. With the switch off this is one setting read and nothing else.
+        """
+        if getattr(settings.translator, "runtime_v2", False) is not True:
+            return
+        from subtitles.tools.translate.runtime import runtime_v2_enabled
+        runtime_v2_enabled()
 
     def _has_capacity_for(self, job) -> bool:
         """Whether ``job`` may start now. Call with ``_queue_lock`` held.
@@ -881,6 +1152,27 @@ class JobsQueue:
         running_translations = sum(1 for running in self.jobs_running_queue if is_translation_job(running))
         return running_translations < settings.translator.openrouter_max_concurrent
 
+    def _translation_lane_is_full_only(self, job) -> bool:
+        """Whether ``job`` waits only because the translation lane is full, and the v2 runtime says to pass it over.
+
+        This is the one place the queue looks at the translation runtime switch. With the switch off it
+        is always False and a translation at the front holds the line, as it always did. With it on, a
+        translation that is held back by its lane alone does not hold up the jobs behind it: a mass
+        translation's batch of children no longer keeps a search or a download from starting while the
+        general limit has room. Call with ``_queue_lock`` held.
+        """
+        if not is_translation_job(job):
+            return False
+        if len(self.jobs_running_queue) >= settings.general.concurrent_jobs:
+            return False
+        # The raw setting first, the way the kind registration reads it: with the switch off the runtime
+        # package is never imported here. With it on the table check is answered from memory; the consumer
+        # loop refreshes it outside the lock (_warm_translation_runtime_check).
+        if getattr(settings.translator, "runtime_v2", False) is not True:
+            return False
+        from subtitles.tools.translate.runtime import runtime_v2_enabled
+        return runtime_v2_enabled()
+
     def translation_lane_counts(self) -> dict:
         """The translations waiting and the ones holding a lane slot, counted the way the lane counts them."""
         with self._queue_lock:
@@ -888,6 +1180,13 @@ class JobsQueue:
                 'pending': sum(1 for job in self.jobs_pending_queue if is_translation_job(job)),
                 'running': sum(1 for job in self.jobs_running_queue if is_translation_job(job)),
             }
+
+    def translation_queue_positions(self) -> dict:
+        """Where each waiting translation stands: its job id mapped to its place among the waiting translations,
+        0 for the one at the front. Read under the queue lock, as the lane counts are."""
+        with self._queue_lock:
+            waiting = [job for job in self.jobs_pending_queue if is_translation_job(job)]
+        return {job.job_id: place for place, job in enumerate(waiting)}
 
     def _reserve_next_job(self):
         """Take the next runnable job off pending and put it on running, or None.
@@ -905,13 +1204,47 @@ class JobsQueue:
             if not self.jobs_pending_queue:
                 return None
 
-            job = self.jobs_pending_queue[0]
-            if not self._has_capacity_for(job):
-                return None
+            # A job a person started that waited for its lane goes first once the lane has room.
+            # Like any started job it is past the general limit, and the lane cap is its only gate.
+            # Scans walk a copy: nothing may end one by changing the queue underneath it.
+            pending = list(self.jobs_pending_queue)
+            waiting = next((item for item in pending
+                            if item.lane_waiting and item.status == 'pending' and self._lane_has_room(item)), None)
+            if waiting is not None:
+                self.jobs_pending_queue.remove(waiting)
+                self.jobs_running_queue.append(waiting)
+                self._clear_lane_wait(waiting)
+                return waiting
 
-            self.jobs_pending_queue.popleft()
-            self.jobs_running_queue.append(job)
-            return job
+            # The oldest job that may start. A job whose lane is full is passed over, not waited
+            # for: the lane caps its own jobs, and library work queued behind it runs meanwhile.
+            # Any other job that cannot start holds the line, as it always did.
+            for job in pending:
+                if not self._lane_has_room(job):
+                    continue
+                if not self._has_capacity_for(job):
+                    if self._translation_lane_is_full_only(job):
+                        continue
+                    return None
+
+                self.jobs_pending_queue.remove(job)
+                self.jobs_running_queue.append(job)
+                self._clear_lane_wait(job)
+                return job
+            return None
+
+    def _lane_has_room(self, job) -> bool:
+        """Whether the lane ``job`` is counted in can take one more running job. Call with ``_queue_lock`` held."""
+        limit = LANE_LIMITS.get(job.lane)
+        return limit is None or sum(1 for running in self.jobs_running_queue if running.lane == job.lane) < limit
+
+    @staticmethod
+    def _clear_lane_wait(job):
+        """Drop the waiting-for-the-lane note once the job starts, so it never reads as still waiting."""
+        if job.lane_waiting:
+            job.lane_waiting = False
+            if job.progress_message == LANE_FULL_MESSAGE:
+                job.progress_message = ""
 
     def _run_job(self, job_instance=None) -> bool:
         """
@@ -946,7 +1279,7 @@ class JobsQueue:
                 payload["progress_value"] = None
                 payload["progress_max"] = job.progress_max
                 payload["progress_message"] = job.progress_message
-            event_stream(type='jobs', action='update', payload=payload)
+            _job_event('update', payload)
 
             # Never the arguments: they can hold API keys or a whole uploaded
             # package, and an f-string formatted them even with debug off.
@@ -971,6 +1304,7 @@ class JobsQueue:
             with self._queue_lock:
                 self.jobs_running_queue.remove(job)
             self.jobs_completed_queue.append(job)
+            self._trim_results()
             return False
         except JobFailed as e:
             logging.debug(f"Job {job.job_name} ({job.job_id}) failed: {e}")  # noqa: G004
@@ -978,8 +1312,10 @@ class JobsQueue:
             # The message is whatever the raising code built, often from a
             # provider's own error body, so a credential can be inside it: it
             # is stored on the job, sent over the socket and read by the API,
-            # so it is scrubbed once, here, before any of them.
-            job.error = {"reason": e.reason, "message": scrub_text(str(e))}
+            # so it is scrubbed once, here, before any of them. It stands alone
+            # as a value, so it takes the leaf rule: a message that is exactly a
+            # short credential is masked whole, as in the translator's job rows.
+            job.error = {"reason": e.reason, "message": scrub_leaf(str(e))}
             if e.retryable is not None:
                 job.retryable = e.retryable
             self._mark_failed(job)
@@ -999,8 +1335,10 @@ class JobsQueue:
             with self._queue_lock:
                 self.jobs_running_queue.remove(job)
             self.jobs_completed_queue.append(job)
+            self._trim_results()
             return True
         finally:
+            _release_database_session()
             try:
                 # Discard any buffered progress for this job so the completion
                 # event is always the last thing the client sees for it.
@@ -1015,9 +1353,25 @@ class JobsQueue:
                     "error": job.error,
                     "action": job.action,
                 }
-                event_stream(type='jobs', action='update', payload=payload)
+                _job_event('update', payload)
             except Exception as e:
                 logging.exception(f"Exception raised while sending event: {e}")  # noqa: G004
+
+    def _trim_results(self):
+        """Keep a published result on only the most recent ended jobs.
+
+        The history is ``JOB_HISTORY_DEPTH`` deep for each outcome, but a
+        result can be the rows of a whole search. Older jobs keep their row in
+        the list and lose the rows they once offered.
+        """
+        with self._queue_lock:
+            holders = [job for job in (*self.jobs_failed_queue, *self.jobs_completed_queue)
+                       if job.result is not None]
+            if len(holders) <= JOB_RESULTS_KEPT:
+                return
+            holders.sort(key=lambda job: job.observed_finished_at or datetime.min.replace(tzinfo=timezone.utc))
+            for job in holders[:-JOB_RESULTS_KEPT]:
+                job.result = None
 
     def _mark_failed(self, job):
         job.status = 'failed'
@@ -1027,6 +1381,7 @@ class JobsQueue:
         with self._queue_lock:
             self.jobs_running_queue.remove(job)
         self.jobs_failed_queue.append(job)
+        self._trim_results()
 
     def _is_an_existing_job(self, module, func, args, kwargs):
         """
@@ -1056,6 +1411,8 @@ class JobsQueue:
             queues_to_check = list(self.jobs_pending_queue) + list(self.jobs_running_queue)
 
             for job in queues_to_check:
+                if job.exclude_from_deduplication:
+                    continue
                 cleaned_job_kwargs = job.kwargs.copy()
                 cleaned_job_kwargs.pop('job_id', None)
                 if (job.module == module and
@@ -1064,6 +1421,43 @@ class JobsQueue:
                         cleaned_job_kwargs == cleaned_kwargs):
                     return job
             return None
+
+    def invalidate_running_job_matches(self, module, func, matches):
+        """Keep running jobs visible, but stop treating work using outdated settings as a duplicate."""
+        with self._queue_lock:
+            for job in self.jobs_running_queue:
+                if job.module == module and job.func == func and matches(job.kwargs):
+                    job.exclude_from_deduplication = True
+
+    def cancel_running_job_matches(self, module, func, matches) -> int:
+        """Cancel matching running jobs and remove matching pending jobs from the queue."""
+        removed_pending = []
+        count = 0
+        with self._queue_lock:
+            for job in self.jobs_running_queue:
+                if job.module == module and job.func == func and matches(job.args, job.kwargs):
+                    job.cancelled = True
+                    job.exclude_from_deduplication = True
+                    count += 1
+            for job in list(self.jobs_pending_queue):
+                if (
+                    job.module == module
+                    and job.func == func
+                    and job.status == 'pending'
+                    and matches(job.args, job.kwargs)
+                ):
+                    try:
+                        self.jobs_pending_queue.remove(job)
+                    except ValueError:
+                        continue
+                    removed_pending.append(job)
+                    count += 1
+        for job in removed_pending:
+            try:
+                _job_event('delete', {"job_id": job.job_id})
+            except (AttributeError, RuntimeError):
+                logging.debug("Could not emit job delete event for cancelled job %s", job.job_id, exc_info=True)
+        return count
 
     def claim_inline_job(self, module, func, args=None, kwargs=None, job_id=None):
         """Claim an inline run of work the queue would refuse to duplicate.

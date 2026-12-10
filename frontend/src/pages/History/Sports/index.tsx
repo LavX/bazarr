@@ -19,23 +19,26 @@ import {
   faRecycle,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { ColumnDef } from "@tanstack/react-table";
+import { CellContext, ColumnDef } from "@tanstack/react-table";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
 import {
+  sportsActivityLink,
   SportsActivityRow,
+  sportsRowOwner,
   useSportsAction,
+  useSportsActivityScope,
   useSportsAvailability,
   useSportsHistoryPagination,
 } from "@/apis/hooks/sports";
-import {
-  HistoryIcon,
-  InstanceBadge,
-  SportsJobFeedback,
-} from "@/components/bazarr";
+import sports from "@/apis/raw/sports";
+import { HistoryIcon, SportsJobFeedback } from "@/components/bazarr";
 import HistoryProvider from "@/components/bazarr/HistoryProvider";
 import Language from "@/components/bazarr/Language";
+import SourceBadge from "@/components/bazarr/SourceBadge";
+import PlayOnMenu from "@/components/PlayOnMenu";
 import StateIcon from "@/components/StateIcon";
 import TextPopover from "@/components/TextPopover";
+import { sourceError, useSourceWrite } from "@/pages/SourceDetail/api";
 import HistoryView from "@/pages/views/HistoryView";
 import SportsActivityFilters from "@/pages/views/SportsActivityFilters";
 
@@ -50,6 +53,8 @@ export const SPORTS_HISTORY_ACTIONS: [string, string][] = [
   ["4", "Uploaded"],
   ["5", "Synced"],
   ["6", "Translated"],
+  ["8", "Extracted"],
+  ["9", "Manual score"],
 ];
 
 // An exclusion deletes a file, so it asks first. Same wording the old combined
@@ -59,12 +64,25 @@ const EXCLUDE_PROMPT =
   "The saved subtitle is deleted only when it still matches this download. " +
   "An unproven or newer file is preserved.";
 
+// Defined once, so the columns being rebuilt never remount an open menu.
+const SportsPlayCell = ({
+  row: { original },
+}: CellContext<SportsActivityRow, unknown>) =>
+  original.origin === "source" ? null : (
+    <PlayOnMenu
+      mediaType="sports"
+      id={original.event_id}
+      itemLabel={original.title}
+      variant="action"
+    />
+  );
+
 const SportsHistoryView: FunctionComponent = () => {
-  const { enabled, isLoading } = useSportsAvailability();
+  const { activity, arrEnabled, sourceActivity, isLoading } =
+    useSportsAvailability();
   const [params] = useSearchParams();
-  const owner = params.get("instance")
-    ? Number(params.get("instance"))
-    : undefined;
+  const { owner, includeSources, sourceKeys, labels } =
+    useSportsActivityScope(true);
   const eventId = params.get("event_id")
     ? Number(params.get("event_id"))
     : undefined;
@@ -84,6 +102,8 @@ const SportsHistoryView: FunctionComponent = () => {
 
   const query = useSportsHistoryPagination({
     owner,
+    includeSources,
+    sourceKeys,
     eventId,
     leagueId,
     language,
@@ -92,6 +112,7 @@ const SportsHistoryView: FunctionComponent = () => {
     includeEmbedded,
   });
   const run = useSportsAction();
+  const excludeSource = useSourceWrite();
   const {
     multiInstance,
     nameById: instanceNameById,
@@ -107,26 +128,28 @@ const SportsHistoryView: FunctionComponent = () => {
       {
         header: "Name",
         accessorKey: "title",
-        cell: ({ row: { original } }) => (
-          <Anchor
-            className="table-primary"
-            component={Link}
-            to={`/sports/${original.league_id}?instance=${original.arr_instance_id}`}
-          >
-            {original.title}
-          </Anchor>
-        ),
+        cell: ({ row: { original } }) => {
+          const link = sportsActivityLink(original);
+          if (!link) return <Text size="sm">{original.title}</Text>;
+          return (
+            <Anchor className="table-primary" component={Link} to={link}>
+              {original.title}
+            </Anchor>
+          );
+        },
       },
-      ...(multiInstance
+      { id: "play", cell: SportsPlayCell },
+      ...(multiInstance || sourceActivity
         ? [
             {
               id: "instance",
-              header: "Instance",
+              header: sourceActivity ? "Source" : "Instance",
               cell: ({ row: { original } }) => (
-                <InstanceBadge
-                  instanceId={original.arr_instance_id}
-                  defaultId={instanceDefaultId}
-                  nameById={instanceNameById}
+                <SourceBadge
+                  row={sportsRowOwner(original)}
+                  labels={labels}
+                  defaultArr={instanceDefaultId}
+                  arrNames={instanceNameById}
                 />
               ),
             } as ColumnDef<SportsActivityRow>,
@@ -181,12 +204,22 @@ const SportsHistoryView: FunctionComponent = () => {
       {
         header: "Info",
         accessorKey: "description",
-        cell: ({ row: { original } }) =>
-          original.description ? (
-            <TextPopover text={original.description}>
+        cell: ({ row: { original } }) => {
+          const {
+            action,
+            description,
+            subtitles_path: subtitlesPath,
+          } = original;
+          const text =
+            action === 9 && subtitlesPath
+              ? [description, subtitlesPath].filter(Boolean).join(" ")
+              : description;
+          return text ? (
+            <TextPopover text={text}>
               <FontAwesomeIcon size="sm" icon={faInfoCircle} />
             </TextPopover>
-          ) : null,
+          ) : null;
+        },
       },
       {
         header: "Upgradable",
@@ -207,7 +240,11 @@ const SportsHistoryView: FunctionComponent = () => {
           if (
             ![1, 2, 3].includes(original.action ?? -1) ||
             !original.provider ||
-            !original.subs_id
+            !original.subs_id ||
+            (original.origin === "source" &&
+              (!original.source_id ||
+                !original.source_item_id ||
+                !original.language_key))
           ) {
             return null;
           }
@@ -228,11 +265,17 @@ const SportsHistoryView: FunctionComponent = () => {
         },
       },
     ],
-    [multiInstance, instanceNameById, instanceDefaultId],
+    [
+      multiInstance,
+      sourceActivity,
+      labels,
+      instanceNameById,
+      instanceDefaultId,
+    ],
   );
 
   if (isLoading) return null;
-  if (!enabled) {
+  if (!activity) {
     return (
       <Container px={0} fluid>
         <Text p="md">
@@ -248,6 +291,7 @@ const SportsHistoryView: FunctionComponent = () => {
         name="Sports"
         query={query}
         columns={columns}
+        getRowId={(row) => `${row.origin ?? "arr"}:${row.id}`}
         toolbar={
           <Stack gap="xs" mb="xs">
             <SportsActivityFilters
@@ -267,7 +311,7 @@ const SportsHistoryView: FunctionComponent = () => {
                   }))}
                 />
               }
-              actionLabel="Search upgrades"
+              actionLabel={arrEnabled ? "Search upgrades" : undefined}
               actionLoading={run.isPending}
               onAction={(selected) =>
                 run.mutate({ path: "/upgrade", owner: selected })
@@ -293,24 +337,56 @@ const SportsHistoryView: FunctionComponent = () => {
         centered
       >
         <Stack>
-          <Text>{EXCLUDE_PROMPT}</Text>
+          <Text>
+            {pending?.origin === "source"
+              ? "Exclude this provider release for source sports events? The current subtitle file will stay on disk."
+              : EXCLUDE_PROMPT}
+          </Text>
+          {excludeSource.isError && (
+            <Text c="red">{sourceError(excludeSource.error)}</Text>
+          )}
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setPending(null)}>
               Cancel
             </Button>
             <Button
               color="red"
-              loading={run.isPending}
-              onClick={() =>
-                pending &&
+              loading={run.isPending || excludeSource.isPending}
+              onClick={() => {
+                if (!pending) return;
+                if (pending.origin === "source") {
+                  const {
+                    source_item_id: itemId,
+                    source_id: sourceId,
+                    language_key: language,
+                    provider,
+                    subs_id: releaseId,
+                  } = pending;
+                  if (itemId && sourceId && language && provider && releaseId) {
+                    excludeSource.mutate(
+                      () =>
+                        sports.excludeSourceHistory(pending.id, {
+                          source_id: sourceId,
+                          source_item_id: itemId,
+                          language,
+                          provider,
+                          subs_id: releaseId,
+                        }),
+                      {
+                        onSuccess: () => setPending(null),
+                      },
+                    );
+                  }
+                  return;
+                }
                 run.mutate(
                   {
                     path: `/history/${pending.id}/blacklist`,
                     owner: pending.arr_instance_id,
                   },
                   { onSuccess: () => setPending(null) },
-                )
-              }
+                );
+              }}
             >
               Exclude release
             </Button>

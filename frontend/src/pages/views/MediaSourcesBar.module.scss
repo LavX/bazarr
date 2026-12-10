@@ -1,0 +1,97 @@
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--bz-border-divider);
+  background: var(--bz-surface-base);
+}
+
+.label {
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bz-text-tertiary);
+}
+
+.chips {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 240px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--bz-border-card);
+  border-radius: var(--bz-radius-sm);
+  background: var(--bz-surface-card);
+  color: var(--bz-text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+
+  &:hover {
+    background: var(--bz-surface-card-hover);
+    border-color: var(--bz-border-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--bz-focus-ring);
+    outline-offset: 2px;
+  }
+
+  &[data-disabled="true"] {
+    color: var(--bz-text-tertiary);
+  }
+}
+
+.chipIcon {
+  flex: 0 0 auto;
+  color: var(--bz-text-secondary);
+}
+
+.chipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mantine-color-green-6);
+
+  &[data-tone="gray"] {
+    background: var(--bz-text-tertiary);
+  }
+
+  &[data-tone="yellow"] {
+    background: var(--mantine-color-yellow-6);
+  }
+
+  &[data-tone="red"] {
+    background: var(--mantine-color-red-6);
+  }
+}
+
+.actions {
+  flex: 0 0 auto;
+  margin-left: auto;
+}

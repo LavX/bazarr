@@ -1,11 +1,71 @@
 # coding=utf-8
 """Native Silo authentication, library selection and observed file scans."""
 
+import re
+
 from media_servers import resolution
 from media_servers.http import MediaServerError, MediaServerHTTP
 from typing import Callable
 
 from .scans import refresh_file, refresh_library
+
+# Silo anchors a content id on the first provider tag it holds, in a frozen
+# precedence per type. Series ids from Bazarr carry no tmdb, so tvdb and imdb.
+_ANCHORS = {"movie": ("tmdb", "imdb"), "series": ("tvdb", "imdb"), "episode": ("tvdb", "imdb")}
+# Only ids that cannot change the shape of a content id or its URL path.
+_ID_SHAPES = {"tmdb": re.compile(r"[0-9]+"), "tvdb": re.compile(r"[0-9]+"), "imdb": re.compile(r"tt[0-9]+")}
+# Silo stores a library's kind as free text and classifies it in one package
+# (internal/librarykind): Go's strings.TrimSpace, then strings.ToLower. Python
+# is not a drop-in for either. strip() also trims U+001C to U+001F, which Go
+# does not, and lower() maps some non-ASCII letters differently (a dotted
+# capital I becomes "i" plus a combining dot where Go answers "i"). This
+# reproduces both steps: trim Go's unicode.IsSpace set, lowercase A to Z,
+# U+0130 (dotted capital I) to "i" and U+212A (Kelvin sign) to "k", and reject
+# any other non-ASCII character. A kind spelled any other way is left out of
+# the selector rather than sending a refresh Silo refuses.
+_GO_SPACE = (
+    " \t\n\r\v\f"
+    "\u0085\u00a0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+# Only these kinds hold video. A mixed library holds movies and series
+# together, and since Silo has no sports kind, a Sports folder is a mixed
+# library too.
+_LIBRARY_KINDS = {
+    "movie": "movies", "movies": "movies",
+    "series": "series", "show": "series", "tv": "series", "tvshows": "series",
+    "mixed": "mixed",
+}
+
+
+def _go_lower(value: str) -> str | None:
+    """Lowercase the way Go's strings.ToLower does for kind spellings.
+
+    Only A to Z, U+0130 and U+212A can lowercase into an ASCII letter. Any
+    other non-ASCII character means Silo's librarykind package does not read
+    the kind as a video library, so return None.
+    """
+    lowered = []
+    for char in value:
+        if "A" <= char <= "Z":
+            lowered.append(chr(ord(char) + 32))
+        elif char == "\u0130":
+            lowered.append("i")
+        elif char == "\u212a":
+            lowered.append("k")
+        elif char.isascii():
+            lowered.append(char)
+        else:
+            return None
+    return "".join(lowered)
+
+
+def _library_kind(value: str) -> str | None:
+    lowered = _go_lower(value.strip(_GO_SPACE))
+    if lowered is None:
+        return None
+    return _LIBRARY_KINDS.get(lowered)
 
 
 class SiloClient:
@@ -16,10 +76,12 @@ class SiloClient:
     # and library, so the path is the first rung Silo can actually climb.
     REFRESH_STEPS = (resolution.PATH, resolution.LIBRARY)
 
-    def __init__(self, url: str, apikey: str, verify_ssl: bool = True):
+    def __init__(self, url: str, apikey: str, verify_ssl: bool = True, *,
+                 guard: Callable[[], None] | None = None):
         if not isinstance(apikey, str) or not apikey.strip() or any(ord(char) < 32 for char in apikey):
             raise MediaServerError("missing_credentials")
-        self.http = MediaServerHTTP(url, verify_ssl=verify_ssl, headers={"Authorization": f"Bearer {apikey}"})
+        self.http = MediaServerHTTP(url, verify_ssl=verify_ssl, headers={"Authorization": f"Bearer {apikey}"},
+                                    guard=guard)
 
     def close(self):
         self.http.close()
@@ -52,8 +114,9 @@ class SiloClient:
                     or type(row.get("enabled")) is not bool):
                 raise MediaServerError("invalid_response")
             seen.add(row["id"])
-            if row["enabled"] and row["type"] in {"movies", "series"}:
-                result.append({"id": str(row["id"]), "name": row["name"], "type": row["type"], "paths": row["paths"]})
+            kind = _library_kind(row["type"])
+            if row["enabled"] and kind:
+                result.append({"id": str(row["id"]), "name": row["name"], "type": kind, "paths": row["paths"]})
         return result
 
     def refresh_file(self, library_id: str, video_path: str, *, timeout: float = 90.0,
@@ -64,3 +127,42 @@ class SiloClient:
                         ensure_current: Callable[[], None] | None = None,
                         coalesce: Callable[[str], bool] | None = None) -> dict:
         return refresh_library(self.http, library_id, ensure_current=ensure_current, coalesce=coalesce)
+
+    def catalog_item_exists(self, content_id: str) -> bool:
+        status, _body = self.http.request_result("GET", f"/api/v1/catalog/items/{content_id}")
+        if status == 200:
+            return True
+        if status == 404:
+            return False
+        raise MediaServerError({401: "unauthorized", 403: "forbidden"}.get(
+            status, "server_error" if status >= 500 else "request_rejected"))
+
+    def locate(self, media_type: str, metadata, *,
+               ensure_current: Callable[[], None] | None = None) -> str | None:
+        """The native content id of the item a library row names, confirmed.
+
+        Content ids are natural keys, so every candidate can be built without a
+        search and is confirmed with one GET, in Silo's own precedence. An item
+        Silo never matched carries a hashed local id nothing here can derive,
+        so it is reported as not found. ``ensure_current`` runs before each
+        GET, as it does before a scan request.
+        """
+        anchors = _ANCHORS.get(media_type)
+        if anchors is None:
+            raise MediaServerError("internal_error")
+        if not metadata.locatable(media_type):
+            return None
+        values = {"tmdb": metadata.tmdb_id, "tvdb": metadata.tvdb_id, "imdb": metadata.imdb_id}
+        for provider in anchors:
+            value = values[provider]
+            if value in (None, "") or not _ID_SHAPES[provider].fullmatch(str(value)):
+                continue
+            if media_type == "episode":
+                content_id = f"episode-{provider}-{value}-{metadata.season}-{metadata.episode}"
+            else:
+                content_id = f"{media_type}-{provider}-{value}"
+            if ensure_current:
+                ensure_current()
+            if self.catalog_item_exists(content_id):
+                return content_id
+        return None

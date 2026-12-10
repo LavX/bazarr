@@ -1,7 +1,9 @@
 import { FunctionComponent, useEffect, useMemo, useState } from "react";
+import { useInRouterContext, useNavigate } from "react-router";
 import TimeAgo from "react-timeago";
 import {
   ActionIcon,
+  Anchor,
   Card,
   Collapse,
   Drawer,
@@ -15,6 +17,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import {
+  faArrowUpRightFromSquare,
   faChevronDown,
   faChevronUp,
   faEllipsis,
@@ -41,6 +44,53 @@ interface NotificationDrawerProps {
   opened: boolean;
   onClose: () => void;
 }
+
+const RouterJobLink: FunctionComponent<{
+  link: System.JobLink;
+  onNavigate: () => void;
+}> = ({ link, onNavigate }) => {
+  const navigate = useNavigate();
+  return (
+    <Anchor
+      component="button"
+      type="button"
+      size="xs"
+      style={{ alignSelf: "flex-start" }}
+      onClick={() => {
+        void navigate(link.path);
+        onNavigate();
+      }}
+    >
+      <Group gap={6} wrap="nowrap" display="inline-flex">
+        <span>{link.label}</span>
+        <FontAwesomeIcon icon={faArrowUpRightFromSquare} size="xs" />
+      </Group>
+    </Anchor>
+  );
+};
+
+const JobLink: FunctionComponent<{
+  link: System.JobLink;
+  onNavigate: () => void;
+}> = ({ link, onNavigate }) => {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <RouterJobLink link={link} onNavigate={onNavigate} />;
+  }
+  return (
+    <Anchor
+      href={link.path}
+      size="xs"
+      style={{ alignSelf: "flex-start" }}
+      onClick={onNavigate}
+    >
+      <Group gap={6} wrap="nowrap" display="inline-flex">
+        <span>{link.label}</span>
+        <FontAwesomeIcon icon={faArrowUpRightFromSquare} size="xs" />
+      </Group>
+    </Anchor>
+  );
+};
 
 // A job the user stopped never finished, so it must not wear the completed
 // ring; its card still shows the queue's "Cancelled by user" line. A progress
@@ -553,6 +603,12 @@ const NotificationDrawer: FunctionComponent<NotificationDrawerProps> = ({
                                           {job.error.message}
                                         </Text>
                                       )}
+                                    {job?.link?.path && job?.link?.label && (
+                                      <JobLink
+                                        link={job.link}
+                                        onNavigate={onClose}
+                                      />
+                                    )}
                                     {job && <JobActions job={job} />}
                                   </Stack>
                                 </Group>

@@ -57,8 +57,8 @@
   {
     "@context": "https://schema.org",
     "@type": "CollectionPage",
-    "name": "Bazarr+ Guides - Install, Provider Hub, AI Translation & Migration",
-    "description": "Setup guides for Bazarr+. Learn how to install, use Provider Hub, configure External Integration, set up AI translation, and migrate from upstream Bazarr.",
+    "name": "Bazarr+ Guides - Install, Plugin Hub, Managed Services, AI Translation & Migration",
+    "description": "Setup guides for Bazarr+. Learn how to install, use Subtitle Hub and Plugin Hub, set up Managed Services, configure Distribution Hub, run standalone media sources, set up AI translation, and migrate from upstream Bazarr.",
     "url": "https://lavx.github.io/bazarr/guides/",
     "isPartOf": {
       "@type": "WebSite",
@@ -97,7 +97,7 @@
       <a href="../">Home</a><span class="sep">/</span><span>Guides</span>
     </nav>
     <h1>Guides</h1>
-    <p class="guide-intro">Step-by-step setup guides for Bazarr+: install with Docker, add subtitle providers through Provider Hub, connect Jellyfin and VLSub over the External Integration endpoint, translate subtitles with AI, run actions in bulk across your whole library, and migrate from upstream Bazarr without losing your database or config.</p>
+    <p class="guide-intro">Step-by-step setup guides for Bazarr+: install with Docker, manage subtitle providers and plugins in Subtitle Hub and Plugin Hub, run shared FlareSolverr and AI Harness containers, serve clients from Distribution Hub, translate subtitles with AI and Auto Translate, run standalone media sources or bulk actions, and migrate from upstream Bazarr without losing your database or config.</p>
 
     <div class="guide-grid">
       <a href="getting-started.html" class="guide-card">
@@ -118,8 +118,16 @@
 
       <a href="provider-hub.html" class="guide-card">
         <div>
-          <div class="guide-card-title">Provider Hub <span class="badge-new" aria-label="New in v2.4">v2.4</span></div>
-          <div class="guide-card-desc">Install provider plugins from the catalog, replace shipped providers, and auto-install your enabled built-ins on startup. Local package installs supported.</div>
+          <div class="guide-card-title">Plugin Hub &amp; Provider Hub <span class="badge-new" aria-label="Updated in v2.8">v2.8</span></div>
+          <div class="guide-card-desc">Install subtitle providers, translators and services from split official catalogs or community sources, with consent dialogs, live attach and rollback across all plugin kinds, worker sandbox protection, and local .zip installs.</div>
+        </div>
+        <span class="guide-card-arrow">Read guide &rarr;</span>
+      </a>
+
+      <a href="managed-services.html" class="guide-card">
+        <div>
+          <div class="guide-card-title">Managed Services &amp; FlareSolverr <span class="badge-new" aria-label="New in v2.8">v2.8</span></div>
+          <div class="guide-card-desc">Share one FlareSolverr service across eligible providers and run Claude Code, Codex CLI, and OpenCode through the isolated AI Harness container in managed or standalone mode.</div>
         </div>
         <span class="guide-card-arrow">Read guide &rarr;</span>
       </a>
@@ -134,16 +142,16 @@
 
       <a href="subtitle-processing.html" class="guide-card">
         <div>
-          <div class="guide-card-title">Subtitle Processing <span class="badge-new" aria-label="New in v2.4">v2.4</span></div>
-          <div class="guide-card-desc">Compose bilingual and trilingual combined subtitles, score and translate from embedded tracks, and sync with multiple engines.</div>
+          <div class="guide-card-title">Subtitle Processing <span class="badge-new" aria-label="Updated in v2.8">v2.8</span></div>
+          <div class="guide-card-desc">Compose bilingual and trilingual combined subtitles, work with embedded tracks, OCR image tracks into text, and sync with multiple engines.</div>
         </div>
         <span class="guide-card-arrow">Read guide &rarr;</span>
       </a>
 
       <a href="media-servers.html" class="guide-card">
         <div>
-          <div class="guide-card-title">Media Servers (Emby &amp; Silo) <span class="badge-new" aria-label="New in v2.7">v2.7</span></div>
-          <div class="guide-card-desc">Connect any number of Emby and Silo servers so a new subtitle shows up without a full rescan. Path mappings, the refresh states, and what each server can and cannot match on.</div>
+          <div class="guide-card-title">Media Servers &amp; Sources <span class="badge-new" aria-label="Updated in v2.8">v2.8</span></div>
+          <div class="guide-card-desc">Connect Plex, Jellyfin, Emby and Silo for item refreshes and Play on links with Browser URL, plus standalone local, Jellyfin and Emby media sources without an *arr stack.</div>
         </div>
         <span class="guide-card-arrow">Read guide &rarr;</span>
       </a>
@@ -174,8 +182,8 @@
 
       <a href="ai-translation.html" class="guide-card">
         <div>
-          <div class="guide-card-title">AI Translation Setup</div>
-          <div class="guide-card-desc">Connect to OpenRouter, pick a model, and translate subtitles in bulk or one at a time from the editor.</div>
+          <div class="guide-card-title">AI Translation Setup <span class="badge-new" aria-label="Updated in v2.8">v2.8</span></div>
+          <div class="guide-card-desc">Connect OpenRouter, OpenAI-compatible endpoints, Gemini, CLI AI Harnesses (Claude Code, Codex CLI, OpenCode) or Google Translate in failover order, plus built-in Auto Translate.</div>
         </div>
         <span class="guide-card-arrow">Read guide &rarr;</span>
       </a>
@@ -201,6 +209,7 @@
       <li><a href="getting-started.html">Getting Started</a></li>
       <li><a href="migration.html">Migration</a></li>
       <li><a href="provider-hub.html">Provider Hub</a></li>
+      <li><a href="managed-services.html">Managed Services</a></li>
       <li><a href="ai-translation.html">AI Translation</a></li>
       <li><a href="bulk-operations.html">Bulk Operations</a></li>
       <li><a href="external-integration.html">External Integration</a></li>

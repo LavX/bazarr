@@ -6,10 +6,13 @@ from importlib import metadata
 import logging
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+import tempfile
 
 from literals import ENV_RESTARTFILE, EXIT_NORMAL, EXIT_REQUIREMENTS_ERROR
+from utilities.cpu_features import numpy_engines_usable
 
 
 RUNTIME_IMPORTS = (
@@ -75,7 +78,6 @@ RUNTIME_IMPORTS = (
     "sqlalchemy",
     "srt",
     "subliminal",
-    "textdistance",
     "tld",
     "tomlkit",
     "tzlocal",
@@ -88,6 +90,11 @@ RUNTIME_IMPORTS = (
     "yaml",
 )
 
+# Importing these loads numpy. On a CPU numpy cannot run on, that import ends the
+# process with an illegal instruction rather than raising, so the probe must not
+# do it there. They are checked through their installed metadata instead.
+NUMPY_RUNTIME_IMPORTS = frozenset({"numpy", "ffsubsync", "autosubsync", "json_tricks"})
+
 WINDOWS_RUNTIME_IMPORTS = (
     "win32api",
     "win32con",
@@ -96,14 +103,14 @@ WINDOWS_RUNTIME_IMPORTS = (
 RUNTIME_REQUIREMENTS = {
     "setuptools": ("setuptools", ">=84.0.0"),
     "aiohttp": ("aiohttp", ">=3.14.3"),
-    "alembic": ("alembic", "==1.20.0"),
+    "alembic": ("alembic", "==1.20.1"),
     "apprise": ("apprise", "==2.0.1"),
     "apscheduler": ("apscheduler", "==3.11.3"),
     "babelfish": ("babelfish", "==0.6.1"),
     "bs4": ("beautifulsoup4", "==4.15.0"),
-    "cachetools": ("cachetools", ">=7.2.1"),
+    "cachetools": ("cachetools", ">=7.2.6"),
     "certifi": ("certifi", "==2026.7.22"),
-    "chardet": ("chardet", "==7.6.0"),
+    "chardet": ("chardet", "==7.7.0"),
     "charset_normalizer": ("charset-normalizer", "==3.5.2"),
     "click_option_group": ("click-option-group", ">=0.5.9"),
     "cloudscraper": ("cloudscraper", "<=1.2.71"),
@@ -123,11 +130,11 @@ RUNTIME_REQUIREMENTS = {
     "autosubsync": ("autosubsync", "==1.0.1"),
     "filetype": ("filetype", "==1.2.0"),
     "flask": ("Flask", "==3.1.3"),
-    "flask_compress": ("Flask-Compress", "==1.25"),
+    "flask_compress": ("Flask-Compress", "==1.26"),
     "flask_cors": ("flask-cors", "==6.0.5"),
     "flask_migrate": ("Flask-Migrate", "==4.1.0"),
     "flask_restx": ("flask-restx", "==1.3.2"),
-    "flask_socketio": ("Flask-SocketIO", "==5.6.1"),
+    "flask_socketio": ("Flask-SocketIO", "==5.7.0"),
     "flask_sqlalchemy": ("flask_sqlalchemy", "==3.1.1"),
     "ftfy": ("ftfy", "==6.3.1"),
     "guess_language": ("guess_language-spirit", "==0.5.4"),
@@ -138,13 +145,13 @@ RUNTIME_REQUIREMENTS = {
     "knowit": ("knowit", "==0.7.0"),
     "lxml": ("lxml", ">=6.1.3"),
     "msgpack": ("msgpack", "==1.2.3"),  # signalrcore over-pins ==1.1.2; we install signalrcore --no-deps
-    "numpy": ("numpy", ">=2.5.3,<2.6.0"),
-    "PIL": ("Pillow", ">=12.3.0"),
+    "numpy": ("numpy", ">=2.5.4,<2.6.0"),
+    "PIL": ("Pillow", ">=13.0.0"),
     "plexapi": ("plexapi", ">=4.18.3"),
     "py7zr": ("py7zr", "==1.1.3"),
     "pycountry": ("pycountry", "==26.2.16"),
     "pysrt": ("pysrt", "==1.1.2"),
-    "pysubs2": ("pysubs2", "==1.9.0"),
+    "pysubs2": ("pysubs2", "==1.9.1"),
     "python_anticaptcha": ("python-anticaptcha", "==2.0.0"),
     "rarfile": ("rarfile", "==4.5"),
     "requests": ("requests", "==2.34.2"),
@@ -154,8 +161,7 @@ RUNTIME_REQUIREMENTS = {
     "six": ("six", "==1.17.0"),
     "sqlalchemy": ("sqlalchemy", "==2.1.4"),
     "srt": ("srt", "==3.5.3"),
-    "subliminal": ("subliminal", "==2.6.0"),
-    "textdistance": ("textdistance", "==4.6.3"),
+    "subliminal": ("subliminal", "==2.7.1"),
     "tld": ("tld", "==0.13.2"),
     "tomlkit": ("tomlkit", ">=0.15.1"),
     "tzlocal": ("tzlocal", "==5.4.4"),
@@ -171,6 +177,19 @@ RUNTIME_REQUIREMENTS = {
 WINDOWS_RUNTIME_REQUIREMENTS = {
     "win32api": ("pywin32", ">=312"),
     "win32con": ("pywin32", ">=312"),
+}
+
+# Native packages one feature needs and startup does not. They are never
+# probed, so a missing one does not trigger an install, and when requirements
+# are installed they go in after the required set, each on its own, and a
+# failure is logged instead of stopping Bazarr+: a platform that cannot
+# install them runs without that feature, which then reports itself
+# unavailable.
+OPTIONAL_RUNTIME_REQUIREMENTS = {
+    # OCR of bitmap subtitle tracks. tesserocr 2.11.0 needs cysignals 1.12.6
+    # or later without saying so (see requirements.txt).
+    "cysignals": ("cysignals", ">=1.12.6"),
+    "tesserocr": ("tesserocr", "==2.11.0"),
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -256,7 +275,15 @@ def missing_runtime_requirements():
         probes.extend(WINDOWS_RUNTIME_IMPORTS)
         requirements.update(WINDOWS_RUNTIME_REQUIREMENTS)
 
+    numpy_importable = numpy_engines_usable()
+
     for module in probes:
+        if module in NUMPY_RUNTIME_IMPORTS and not numpy_importable:
+            requirement = requirements.get(module)
+            if requirement and not _requirement_is_satisfied(*requirement):
+                missing.add(module)
+            continue
+
         try:
             importlib.import_module(module)
         except ImportError:
@@ -274,6 +301,44 @@ def missing_runtime_requirements():
     return sorted(missing)
 
 
+def _canonical_name(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def split_requirement_lines(text):
+    """requirements.txt as (required lines, optional lines)."""
+    optional_names = {_canonical_name(distribution) for distribution, _ in OPTIONAL_RUNTIME_REQUIREMENTS.values()}
+    required, optional = [], []
+    for line in text.splitlines():
+        match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line)
+        if match and _canonical_name(match.group(1)) in optional_names:
+            optional.append(line)
+        else:
+            required.append(line)
+    return required, optional
+
+
+def _requirements_file(lines):
+    handle = tempfile.NamedTemporaryFile("w", suffix=".txt", prefix="bazarr-requirements-", delete=False,
+                                         encoding="utf-8")
+    with handle:
+        handle.write("\n".join(lines) + "\n")
+    return handle.name
+
+
+def _install_optional_requirements(lines, base_command):
+    for line in lines:
+        path = _requirements_file([line])
+        try:
+            subprocess.check_output(base_command + ["-r", path], stderr=subprocess.STDOUT)
+        except subprocess.CalledProcessError as error:
+            logging.warning("BAZARR could not install the optional requirement %s, so the feature that "
+                            "needs it stays unavailable on this system: %s",
+                            line.split(";", 1)[0].strip(), error.stdout)
+        finally:
+            os.remove(path)
+
+
 def install_requirements(missing_modules=None):
     if importlib.util.find_spec("pip") is None:
         logging.info("BAZARR unable to install requirements because pip is not installed.")
@@ -285,7 +350,10 @@ def install_requirements(missing_modules=None):
 
     logging.info("BAZARR installing requirements. Missing imports: %s", ", ".join(missing_modules or []))
 
-    pip_command = [
+    requirements_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "requirements.txt")
+    with open(requirements_path, encoding="utf-8") as handle:
+        required_lines, optional_lines = split_requirement_lines(handle.read())
+    base_command = [
         sys.executable,
         "-m",
         "pip",
@@ -293,11 +361,11 @@ def install_requirements(missing_modules=None):
         "--upgrade",
         "-qq",
         "--disable-pip-version-check",
-        "-r",
-        os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "requirements.txt"),
     ]
     if not is_virtualenv():
-        pip_command.insert(4, "--user")
+        base_command.insert(4, "--user")
+    required_path = _requirements_file(required_lines)
+    pip_command = base_command + ["-r", required_path]
 
     # signalrcore is kept out of requirements.txt because its metadata hard-pins
     # the vulnerable msgpack==1.1.2 (GHSA-6v7p-g79w-8964), which the resolver
@@ -325,7 +393,10 @@ def install_requirements(missing_modules=None):
     except subprocess.CalledProcessError as e:
         logging.exception("BAZARR requirements.txt installation result: %s", e.stdout)
         os._exit(EXIT_REQUIREMENTS_ERROR)
+    finally:
+        os.remove(required_path)
 
+    _install_optional_requirements(optional_lines, base_command)
     logging.info("BAZARR requirements installed.")
     return True
 

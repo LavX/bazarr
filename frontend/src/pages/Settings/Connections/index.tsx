@@ -14,6 +14,7 @@ import {
 } from "@mantine/core";
 import { showNotification } from "@mantine/notifications";
 import {
+  faFolderOpen,
   faPaperPlane,
   faPlus,
   faRotateRight,
@@ -44,6 +45,7 @@ import SportarrSection from "@/pages/Settings/Sportarr/SportarrSection";
 import InstanceCard from "./InstanceCard";
 import InstanceFormModal from "./InstanceFormModal";
 import { ARR_META } from "./meta";
+import SourceSection from "./SourceSection";
 import { isConnectionTab, parseTabFromHash } from "./tabs";
 import styles from "./Connections.module.scss";
 
@@ -245,7 +247,7 @@ const SettingsConnectionsView: FunctionComponent = () => {
     const removedName = deleteTarget.name;
     setRefusal(null);
     deleteInstance.mutate(
-      { id: deleteTarget.id, removeLibrary },
+      { id: deleteTarget.id, kind: deleteTarget.kind, removeLibrary },
       {
         onSuccess: () => {
           // Nothing about the kind switching off: the dialog said it would,
@@ -322,6 +324,12 @@ const SettingsConnectionsView: FunctionComponent = () => {
             Sportarr
           </Tabs.Tab>
           <Tabs.Tab
+            value="folders"
+            leftSection={<FontAwesomeIcon icon={faFolderOpen} />}
+          >
+            Local folders
+          </Tabs.Tab>
+          <Tabs.Tab
             value="plex"
             leftSection={<FontAwesomeIcon icon={faServer} />}
           >
@@ -384,6 +392,10 @@ const SettingsConnectionsView: FunctionComponent = () => {
               onDelete={openDelete}
             />
           </SportarrSection>
+        </Tabs.Panel>
+
+        <Tabs.Panel value="folders">
+          <SourceSection />
         </Tabs.Panel>
 
         <Tabs.Panel value="plex">

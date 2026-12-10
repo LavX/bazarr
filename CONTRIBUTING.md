@@ -78,10 +78,10 @@ All frontend code must pass ESLint before submitting a PR.
 cd frontend
 
 # Check for lint errors
-npm run check
+pnpm run check
 
 # Auto-fix import sorting and formatting
-npx eslint --fix --ext .ts,.tsx src/
+pnpm exec eslint --fix --ext .ts,.tsx src/
 ```
 
 Fix all errors before submitting. Warnings should be addressed when practical.
@@ -99,10 +99,10 @@ pytest tests/
 
 # Run frontend tests
 cd frontend
-npm test
+pnpm test
 
 # Run a specific test file
-npm test -- Translator
+pnpm test Translator
 ```
 
 Before you open a pull request, run the checks CI will run, in parallel:
@@ -156,14 +156,23 @@ cd bazarr
 
 # Backend
 pip install -r requirements.txt
+# pip stops at the OCR lines (cysignals and tesserocr) where tesserocr has no
+# wheel: Alpine or another musl Linux on ARM64, or a 32-bit ARM system on a
+# 64-bit kernel. On ARM64 it compiles cysignals, which needs a C compiler and
+# the Python headers. Where either stops it, install the rest instead, and OCR
+# stays unavailable:
+#   grep -Ev '^(cysignals|tesserocr)' requirements.txt > /tmp/requirements-no-ocr.txt
+#   pip install -r /tmp/requirements-no-ocr.txt
 # Only when testing against PostgreSQL: the driver is kept in a separate file
 pip install -r postgres-requirements.txt
 python bazarr.py --no-update --config ./config
 
 # Frontend (separate terminal)
 cd frontend
-npm ci
-npm start
+# pnpm comes with Node through Corepack: run corepack enable once
+corepack enable
+pnpm install --frozen-lockfile
+pnpm start
 ```
 
 PostgreSQL backups and restores also need the PostgreSQL client tools (`pg_dump` and `pg_restore`,

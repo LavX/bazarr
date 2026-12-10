@@ -10,6 +10,7 @@ from .history import api_ns_list_history
 from .movies import api_ns_list_movies
 from .providers import api_ns_list_providers
 from .series import api_ns_list_series
+from .sources import api_ns_list_sources
 from .sports import api_ns_list_sports
 from .subtitles import api_ns_list_subtitles
 from .system import api_ns_list_system
@@ -21,6 +22,7 @@ from .silo import api_ns_list_silo
 from .translator import api_ns_list_translator
 from .editor import api_ns_list_editor
 from .provider_hub import api_ns_list_provider_hub
+from .plugins import api_ns_list_plugins
 from .distribution_hub import api_ns_list_distribution_hub
 from .discover import api_ns_list_discover
 from .seerr import api_ns_list_seerr
@@ -34,6 +36,7 @@ api_ns_list = [
     api_ns_list_movies,
     api_ns_list_providers,
     api_ns_list_series,
+    api_ns_list_sources,
     api_ns_list_sports,
     api_ns_list_subtitles,
     api_ns_list_system,
@@ -45,10 +48,20 @@ api_ns_list = [
     api_ns_list_translator,
     api_ns_list_editor,
     api_ns_list_provider_hub,
+    api_ns_list_plugins,
     api_ns_list_distribution_hub,
     api_ns_list_discover,
     api_ns_list_seerr,
 ]
+
+# The v2 translation runtime's routes exist only while its switch is on, and a switched-off boot does not
+# import them. Each route also answers 404 on its own while the runtime is off or its tables are missing.
+from app.config import settings  # noqa: E402
+
+if getattr(settings.translator, "runtime_v2", False) is True:
+    from .translation import api_ns_list_translation
+
+    api_ns_list.append(api_ns_list_translation)
 
 authorizations = {
     'apikey': {

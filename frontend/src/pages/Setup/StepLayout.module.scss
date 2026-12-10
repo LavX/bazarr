@@ -27,6 +27,12 @@
   min-width: 0;
 }
 
+// Focused from script on a step change, never by Tab. It is not a control,
+// and a ring around the heading reads as one.
+.heading:focus {
+  outline: none;
+}
+
 .controls {
   display: flex;
   flex-direction: column;
@@ -77,4 +83,10 @@
   z-index: 1;
   padding-top: 12px;
   background: var(--bz-surface-card);
+}
+
+.stickySkip {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
 }

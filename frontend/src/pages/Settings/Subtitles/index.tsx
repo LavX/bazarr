@@ -7,6 +7,7 @@ import {
   Layout,
   Message,
   MultiSelector,
+  Number,
   Section,
   Selector,
   Slider,
@@ -238,6 +239,18 @@ const SettingsSubtitlesView: FunctionComponent = () => {
             Hide Embedded Subtitles for languages that are not currently
             desired.
           </Message>
+          <Text
+            label="OCR Language Packs Folder"
+            placeholder="tessdata in the config folder"
+            settingKey="settings-ocr-tessdata_dir"
+          ></Text>
+          <Message>
+            OCR to text downloads the Tesseract language pack it needs into this
+            folder the first time it reads a language. Leave it empty to use the
+            tessdata folder in the config folder. Without internet access, put
+            the pack (for example hun.traineddata from tessdata_fast 4.1.0) here
+            yourself.
+          </Message>
         </CollapseBox>
       </Section>
       <Section header="Whisper As Fallback">
@@ -290,6 +303,20 @@ const SettingsSubtitlesView: FunctionComponent = () => {
           default.
         </Message>
       </Section>
+      <Section header="Local Subtitle Score">
+        <Number
+          label="Local subtitle score (%)"
+          settingKey="settings-general-local_subtitle_score"
+          min={0}
+          max={100}
+          step={1}
+        />
+        <Message>
+          Score from 0 to 100 for subtitles that have no provider score: files a
+          disk scan finds next to a video, and subtitles uploaded by hand. 0
+          keeps the current behaviour.
+        </Message>
+      </Section>
       <Section header="Upgrading Subtitles">
         <Check
           label="Upgrade Previously Downloaded Subtitles"
@@ -308,13 +335,14 @@ const SettingsSubtitlesView: FunctionComponent = () => {
             Number of days to go back in history to upgrade subtitles.
           </Message>
           <Check
-            label="Upgrade Manually Downloaded or Uploaded Subtitles"
+            label="Upgrade Manually Downloaded Subtitles"
             settingKey="settings-general-upgrade_manual"
           ></Check>
           <Message>
-            Upgrade subtitles that were downloaded from a manual search or
-            uploaded. Off by default on a new install. Existing installs keep
-            this on if they already had it on.
+            Upgrade subtitles that were downloaded from a manual search.
+            Subtitles you upload yourself are never upgraded. Off by default on
+            a new install. Existing installs keep this on if they already had it
+            on.
           </Message>
           <Check
             label="Upgrade Translated Subtitles"
@@ -609,8 +637,8 @@ const SettingsSubtitlesView: FunctionComponent = () => {
               settingKey="settings-subsync-no_fix_framerate"
             ></Check>
             <Message>
-              If specified, subsync will not attempt to correct a framerate
-              mismatch between reference and subtitles.
+              When enabled, FFsubsync will not correct a framerate mismatch, and
+              ALASS will not guess the framerate.
             </Message>
             <Check
               label="Golden-Section Search"

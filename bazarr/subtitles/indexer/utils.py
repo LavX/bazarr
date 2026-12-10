@@ -1,10 +1,13 @@
 # coding=utf-8
 
+import ast
 import os
 import logging
 import unicodedata
+from pathlib import Path
 
 from guess_language import guess_language
+from sqlalchemy import delete
 from subliminal_patch import core
 from subzero.language import Language
 from charset_normalizer import detect
@@ -13,7 +16,9 @@ from constants import MAXIMUM_SUBTITLE_SIZE
 from app.config import settings
 from utilities.path_mappings import path_mappings
 from languages.custom_lang import CustomLanguage
-from subtitles.tools.subsync_engines import SYNC_ENGINES, sync_engine_from_output_path, sync_output_owner_is_unique
+from subtitles.indexer.entries import entry_codec, normalize_codec
+from subtitles.tools.subsync_engines import (SYNC_ENGINES, SyncOutputOwnerIndex, sync_engine_from_output_path,
+                                             sync_output_owner_is_unique)
 
 import re as _re_combine
 
@@ -89,6 +94,149 @@ def normalize_subtitle_language_variant(language, forced=False, hi=False):
     return ':'.join([base] + normalized_variants)
 
 
+def embedded_history_language(language):
+    """The language an Embedded Source history row records for a track.
+
+    Forced wins over HI here, unlike the language code a download is stored
+    under: a forced track covers only part of the dialogue, so a forced and HI
+    track must not be recorded as plain HI, where it would stand in for the
+    full-dialogue subtitles of that language.
+    """
+    base, *variants = normalize_subtitle_language_variant(language).split(':')
+    return base + (':forced' if 'forced' in variants else ':hi' if 'hi' in variants else '')
+
+
+def embedded_codecs_by_language(stored):
+    """The codecs of the embedded entries of a stored listing, by history language.
+
+    A codec is None for an entry indexed before codecs were stored, or whose
+    format could not be named. An unreadable listing has no entries.
+    """
+    try:
+        listing = ast.literal_eval(stored) if stored else []
+    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+        return {}
+    found = {}
+    for entry in listing if isinstance(listing, list) else []:
+        if not isinstance(entry, (list, tuple)) or not entry or not isinstance(entry[0], str):
+            continue
+        if len(entry) > 1 and entry[1]:
+            continue
+        found.setdefault(embedded_history_language(entry[0]), set()).add(entry_codec(entry))
+    return found
+
+
+# Stands in the codecs of an uncounted language for a track the user hid.
+HIDDEN = "hidden"
+
+
+def note_uncounted_track(uncounted, key, codec, hidden=False):
+    """Record a track of this file that the indexer does not count.
+
+    It is hidden, or skipped by an ignore switch for its codec. A hide is the
+    user naming the language, whatever codec the listing held for it.
+    """
+    codecs = uncounted.setdefault(embedded_history_language(key), set())
+    codecs.add(HIDDEN if hidden else normalize_codec(codec))
+
+
+def retract_embedded_history(session, table, video_path, uncounted, counted, previous, arr_instance_id=None,
+                             guard=True):
+    """Delete the Embedded Source rows of a video for tracks the indexer stopped counting.
+
+    A track the user hid, or that an ignore switch now skips, stops covering its
+    language, so the row that recorded it must stop ending the upgrades of that
+    language. ``uncounted`` maps the history language of each such track seen on
+    this pass to its codecs (see ``note_uncounted_track``), ``counted`` holds the
+    track keys the pass did list, and ``previous`` the codecs the last stored
+    listing counted for each language (``embedded_codecs_by_language``).
+
+    A language is retracted only when no counted track still covers it and
+    either the user hid it and the last listing counted it, or a codec the last
+    listing counted is the one an ignore switch now skips. A track that is merely
+    gone from the container is never retracted, nor is one whose codec is not the
+    skipped one: another tool may have copied it out next to the video and
+    stripped it, leaving a hidden or ignored track of the same language behind,
+    and the row is the only trace of the copy.
+
+    Embedded rows of a forced and HI track are written under the forced code,
+    ``en:forced``, so hiding that track retracts them. Extraction rows of such a
+    track are written under the HI code, ``en:hi``, where a plain HI track's
+    rows sit too. This function deletes action 7 (embedded) rows only, so
+    hiding the plain HI track leaves those extraction rows in place. Embedded
+    rows an older version wrote for a forced and HI track under ``en:hi`` go
+    with the plain HI track's rows when it is hidden, since nothing in a row
+    tells the two apart (language, description, provider and score are the
+    same). While an action 7 row under ``en:hi`` stands, it also ends the
+    upgrades of a plain download of that language, as plain and HI count as one
+    language there. It does so only when the row is newer than that download,
+    and only while embedded subtitles are switched on.
+
+    The index on (video_path, language) serves the delete on the series and
+    movies history tables. The sports history table has no such index: its
+    delete reads the owner's rows, and it runs only when a track stops counting.
+
+    The caller runs it before it stores the new listing. A delete that fails
+    returns None, and the caller then leaves the stored listing as it is, so the
+    next pass sees the track in the old listing and tries again. Without
+    ``guard`` the error is raised instead, for a caller inside a transaction
+    that a failed statement would abort and roll back, which also leaves the old
+    listing in place.
+    """
+    try:
+        covered = {embedded_history_language(key) for key in counted or ()}
+        previous = previous or {}
+
+        def counted_before(language, codecs):
+            if HIDDEN in codecs and language in previous:
+                return True
+            return bool(codecs & previous.get(language, set()))
+
+        languages = sorted(language for language, codecs in (uncounted or {}).items()
+                           if language not in covered and counted_before(language, codecs))
+        if not languages or not video_path:
+            return 0
+        statement = delete(table).where(table.action == 7, table.video_path == video_path,
+                                        table.language.in_(languages))
+        if arr_instance_id is not None:
+            statement = statement.where(table.arr_instance_id == arr_instance_id)
+        return session.execute(statement).rowcount or 0
+    except Exception:
+        if not guard:
+            raise
+        logging.exception("BAZARR error retracting embedded subtitle history for %s", video_path)
+        return None
+
+
+def partition_embedded_entries(stored, hidden=()):
+    """Split the embedded entries of a stored listing into those a new listing
+    should keep and those it drops.
+
+    For an indexer that could not read the file's tracks this time. A failed
+    read says nothing about the tracks, and a listing stored without them makes
+    every embedded language wanted again. Hidden keys and codecs the ignore
+    switches now skip are dropped, as a good read would drop them.
+    """
+    try:
+        listing = ast.literal_eval(stored) if stored else []
+    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+        return [], []
+    kept, dropped = [], []
+    for entry in listing if isinstance(listing, list) else []:
+        if not isinstance(entry, (list, tuple)) or not entry or not isinstance(entry[0], str):
+            continue
+        if len(entry) > 1 and entry[1]:
+            continue
+        codec = entry_codec(entry)
+        if entry[0] in hidden or (codec and ((settings.general.ignore_pgs_subs and codec == 'pgs') or
+                                             (settings.general.ignore_vobsub_subs and codec == 'vobsub') or
+                                             (settings.general.ignore_ass_subs and codec == 'ass'))):
+            dropped.append(list(entry))
+            continue
+        kept.append(list(entry))
+    return kept, dropped
+
+
 def sync_engine_from_subtitle_name(subtitle):
     return sync_engine_from_output_path(subtitle)
 
@@ -148,17 +296,35 @@ def add_sync_engine_outputs(dest_folder, subtitles, video_filename=None, video_p
     media_stems = set()
     if video_path is not None:
         video_filename = os.path.basename(video_path)
+        if ownership_index is None:
+            ownership_index = SyncOutputOwnerIndex()
     if video_filename is not None:
         video_stem = _normalized_video_stem(os.path.splitext(video_filename)[0])
-        media_folder = (os.path.dirname(video_path) or '.') if video_path is not None else dest_folder
-        with os.scandir(media_folder) as media_files:
-            media_stems = {_normalized_video_stem(os.path.splitext(entry.name)[0])
-                           for entry in media_files
-                           if entry.is_file() and entry.name.lower().endswith(core.VIDEO_EXTENSIONS)}
+        if video_path is None:
+            # Filename-only callers can see local basenames. A full video path
+            # uses the shared ownership check, which also pairs alias destinations.
+            with os.scandir(dest_folder) as media_files:
+                media_stems = {_normalized_video_stem(os.path.splitext(entry.name)[0])
+                               for entry in media_files
+                               if entry.is_file() and entry.name.lower().endswith(core.VIDEO_EXTENSIONS)}
+
+    with os.scandir(dest_folder) as entries:
+        names = []
+        vobsub_indexes = set()
+        for entry in entries:
+            names.append(entry.name)
+            if entry.name.lower().endswith('.idx') and entry.is_file(follow_symlinks=False):
+                vobsub_indexes.add(entry.name.lower())
 
     ownership = {}
-    for subtitle in os.listdir(dest_folder):
+    for subtitle in names:
         if not sync_engine_from_subtitle_name(subtitle):
+            continue
+        stem, extension = os.path.splitext(subtitle)
+        if extension.lower() not in core.SUBTITLE_EXTENSIONS:
+            continue
+        if core.is_vobsub_pair(subtitle, vobsub_indexes):
+            subtitles.pop(subtitle, None)
             continue
 
         subtitle_path = os.path.join(dest_folder, subtitle)
@@ -166,7 +332,13 @@ def add_sync_engine_outputs(dest_folder, subtitles, video_filename=None, video_p
             continue
 
         if video_path is not None:
-            stem, extension = os.path.splitext(subtitle)
+            if not sync_output_owner_is_unique(video_path, subtitle_path, ownership_index=ownership_index):
+                subtitles.pop(subtitle, None)
+                continue
+            if _normalized_video_stem(stem) == video_stem:
+                # A registered video can include the engine name in its own basename.
+                subtitles.setdefault(subtitle, None)
+                continue
             source_path = os.path.join(dest_folder, stem.rsplit('.', 1)[0] + extension)
             if source_path not in ownership:
                 ownership[source_path] = sync_output_owner_is_unique(video_path, source_path,
@@ -178,9 +350,6 @@ def add_sync_engine_outputs(dest_folder, subtitles, video_filename=None, video_p
             continue
 
         if video_stem is not None:
-            stem, extension = os.path.splitext(subtitle)
-            if extension.lower() not in core.SUBTITLE_EXTENSIONS:
-                continue
             owner_stem = _normalized_video_stem(stem.rsplit('.', 1)[0])
             if owner_stem == video_stem:
                 # The complete basename owns an untagged output. Detect its
@@ -309,7 +478,8 @@ def subtitle_language_with_combined_modifier(language_str, subtitle):
 
 
 def guess_external_subtitles(dest_folder, subtitles, media_type, previously_indexed_subtitles_to_exclude=None,
-                             path_reverse=None):
+                             path_reverse=None, read_bytes=None):
+    read_bytes = read_bytes or (lambda path: Path(path).read_bytes())
     for subtitle, language in subtitles.items():
         subtitle_path = os.path.join(dest_folder, subtitle)
         reverse = path_reverse or (path_mappings.path_replace_reverse if media_type == "series"
@@ -341,8 +511,9 @@ def guess_external_subtitles(dest_folder, subtitles, media_type, previously_inde
                                   f"{subtitle_path}")
                     continue
 
-                with open(subtitle_path, 'rb') as f:
-                    text = f.read()
+                text = read_bytes(subtitle_path)
+                if not text:
+                    continue
 
                 encoding = detect(text)
                 if encoding and 'encoding' in encoding and encoding['encoding']:
@@ -392,8 +563,9 @@ def guess_external_subtitles(dest_folder, subtitles, media_type, previously_inde
                                   f"{subtitle_path}")
                     continue
 
-                with open(subtitle_path, 'rb') as f:
-                    text = f.read()
+                text = read_bytes(subtitle_path)
+                if not text:
+                    continue
 
                 encoding = detect(text)
                 if encoding and 'encoding' in encoding and encoding['encoding']:

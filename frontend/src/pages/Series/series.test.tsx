@@ -269,7 +269,9 @@ describe("Series subtitles filter", () => {
     user: ReturnType<typeof userEvent.setup>,
     option: string,
   ) {
-    const input = screen.getByRole("combobox", { name: "Subtitles" });
+    // The filter panel opens over animation frames, so the control is not in the
+    // accessibility tree the instant the toggle click resolves.
+    const input = await screen.findByRole("combobox", { name: "Subtitles" });
     await user.click(input);
     if (input.getAttribute("aria-expanded") !== "true")
       await user.keyboard("{ArrowDown}");
@@ -447,7 +449,9 @@ describe("Series score filter", () => {
     user: ReturnType<typeof userEvent.setup>,
     option: string,
   ) {
-    const input = screen.getByRole("combobox", { name: "Score" });
+    // The filter panel opens over animation frames, so the control is not in the
+    // accessibility tree the instant the toggle click resolves.
+    const input = await screen.findByRole("combobox", { name: "Score" });
     await user.click(input);
     if (input.getAttribute("aria-expanded") !== "true")
       await user.keyboard("{ArrowDown}");
@@ -591,4 +595,93 @@ describe("Series score filter", () => {
       screen.queryByRole("columnheader", { name: "Lowest score" }),
     ).toBeNull();
   });
+});
+
+describe("Series audio language options", () => {
+  it.each([
+    { library: "standalone", native: false, sources: true },
+    { library: "mixed", native: true, sources: true },
+    { library: "native-only", native: true, sources: false },
+  ])(
+    "shows the available audio languages in a $library library",
+    async ({ native, sources }) => {
+      const requests: (string | null)[] = [];
+      server.use(
+        http.get("/api/system/settings", () =>
+          HttpResponse.json({
+            general: { use_sonarr: native },
+            media_sources: { visible: sources },
+          }),
+        ),
+        http.get("/api/system/arr-instances", () =>
+          HttpResponse.json(
+            native
+              ? [{ id: 1, kind: "sonarr", name: "Native", enabled: true }]
+              : [],
+          ),
+        ),
+        http.get("/api/system/media-sources", () =>
+          HttpResponse.json({
+            data: sources
+              ? [
+                  {
+                    id: 3,
+                    name: "Folder",
+                    kind: "folder",
+                    enabled: true,
+                    libraries: [
+                      { id: 11, enabled: true, content_kind: "series" },
+                    ],
+                  },
+                ]
+              : [],
+          }),
+        ),
+        http.get("/api/series", () =>
+          HttpResponse.json({ data: [], total: 0 }),
+        ),
+        http.get("/api/system/languages/audio", ({ request }) => {
+          const sourceFlag = new URL(request.url).searchParams.get("sources");
+          requests.push(sourceFlag);
+          return HttpResponse.json([
+            ...(native ? [{ code2: "en", name: "English" }] : []),
+            ...(sourceFlag === "1" && sources
+              ? [{ code2: "ja", name: "Japanese" }]
+              : []),
+          ]);
+        }),
+      );
+      const user = userEvent.setup();
+      customRender(<SeriesView />);
+      await user.click(
+        await screen.findByRole("button", { name: "Toggle filters" }),
+      );
+      const listbox = await openSelect(user, "Select languages to include...");
+      if (sources) {
+        expect(
+          await within(listbox).findByRole("option", {
+            name: "Japanese",
+            hidden: true,
+          }),
+        ).toBeInTheDocument();
+        expect(requests).toContain("1");
+      } else {
+        expect(
+          within(listbox).queryByRole("option", {
+            name: "Japanese",
+            hidden: true,
+          }),
+        ).toBeNull();
+        expect(requests.length).toBeGreaterThan(0);
+        expect(requests.every((flag) => flag === null)).toBe(true);
+      }
+      if (native)
+        expect(
+          within(listbox).getByRole("option", {
+            name: "English",
+            hidden: true,
+          }),
+        ).toBeInTheDocument();
+    },
+  );
 });

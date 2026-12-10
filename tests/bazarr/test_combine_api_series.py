@@ -11,6 +11,8 @@ import sys
 import types
 from unittest.mock import MagicMock, patch
 
+from flask_restx.reqparse import Argument
+
 # Snapshot sys.modules so we can fully restore it after importing the module
 # under test, preventing mock/transitive-import leakage into later test files.
 from tests.bazarr import _module_isolation
@@ -54,7 +56,7 @@ _fake_flask_restx = MagicMock()
 _fake_flask_restx.Namespace = _FakeNamespace
 _fake_flask_restx.Resource = _FakeResource
 _fake_flask_restx.fields = MagicMock()
-_fake_flask_restx.reqparse = MagicMock()
+_fake_flask_restx.reqparse = MagicMock(Argument=Argument)
 
 _api_utils_mock = MagicMock()
 _api_utils_mock.authenticate = lambda fn: fn
@@ -88,7 +90,6 @@ _patches = {
     'subtitles.mass_download.series': MagicMock(),
     'subtitles.download': MagicMock(),
     'subtitles.tools.delete': MagicMock(),
-    'subtitles.tools.combine': MagicMock(),
     'subtitles.tools.combine.main': MagicMock(),
     'subtitles.indexer.series': MagicMock(),
     'subtitles.upgrade': MagicMock(),
@@ -170,6 +171,7 @@ def test_series_combine_queues_one_job(mock_db, mock_jobs, mock_list):
                                 'arr_instance_id': 8}
     assert kwargs['is_progress'] is True
     assert kwargs['progress_max'] == 2
+    assert kwargs['return_existing'] is True
 
 
 @patch.object(series_module, '_list_series_episodes')

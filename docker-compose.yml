@@ -47,11 +47,24 @@ services:
     environment:
       # User/Group ID for file permissions
       # Match these to your media user on the host
+      # The image starts as root and drops to PUID/PGID itself. Do not set
+      # user: on this service, put the ids here. If you must run non-root,
+      # PUID/PGID are ignored and /config must already be writable by that user.
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
       
       # Timezone (e.g., Europe/Budapest, America/New_York)
       - TZ=${TZ:-UTC}
+
+      # Optional: read the official provider catalog from a fork of it. The fork
+      # replaces the upstream catalog: its plugins are trusted and may replace
+      # built-in providers. Its catalog.json is read unsigned, since a fork cannot
+      # sign with the upstream key. Use a branch without "/" in the URL; pick any
+      # other branch with Dev mode on the official source. Leave unset to use the
+      # upstream catalog.
+      # - BAZARR_PROVIDER_HUB_CATALOG_URL=https://github.com/<owner>/bazarr-provider-catalog/blob/beta/catalog.json
+      # Optional: read the official plugin catalog from a fork (translators and services).
+      # - BAZARR_PLUGIN_HUB_CATALOG_URL=https://github.com/<owner>/bazarr-plugin-catalog/blob/beta/catalog.json
 
     volumes:
       # Configuration directory - contains database, logs, and settings

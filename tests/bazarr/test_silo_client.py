@@ -11,6 +11,9 @@ LIBRARIES = [
     {"id": 8, "name": "Shows", "type": "series", "paths": ["/media/shows"], "enabled": True},
     {"id": 9, "name": "Music", "type": "music", "paths": ["/media/music"], "enabled": True},
     {"id": 10, "name": "Offline", "type": "movies", "paths": ["/offline"], "enabled": False},
+    # Silo has no sports kind: a Sports folder is a mixed library, because the
+    # recordings are neither a movie nor a series library on their own.
+    {"id": 11, "name": "Sports", "type": "mixed", "paths": ["/media/sports"], "enabled": True},
 ]
 
 
@@ -40,7 +43,45 @@ def test_library_selector_uses_native_shapes_string_ids_and_enabled_media_types(
     assert silo_get_libraries(base, "synthetic-key") == {"data": [
         {"id": "7", "name": "Movies", "type": "movies", "paths": ["/media/movies"]},
         {"id": "8", "name": "Shows", "type": "series", "paths": ["/media/shows"]},
+        {"id": "11", "name": "Sports", "type": "mixed", "paths": ["/media/sports"]},
     ], "error_code": None}
+
+
+@pytest.mark.parametrize(("stored", "canonical"), [
+    ("Mixed", "mixed"), (" MOVIES ", "movies"), ("movie", "movies"),
+    ("TV", "series"), ("tvshows", "series"),
+    # Silo's Unicode lowercasing reads these as mixed, and its TrimSpace set
+    # includes NBSP and the ideographic space. The helper reproduces both, so
+    # the row stays selectable.
+    ("M\u0130XED", "mixed"), ("\u00a0mixed\u00a0", "mixed"),
+    ("\u3000mixed", "mixed"),
+], ids=["mixed", "spaced-movies", "movie", "tv", "tvshows",
+        "dotted-capital-i", "nbsp-padded", "ideographic-space"])
+def test_a_video_library_kind_is_normalised_the_way_silo_normalises_it(http_fixture, stored, canonical):
+    """Silo stores media_folders.type as free text and matches it case and
+    space insensitively (internal/librarykind), so the selector has to apply
+    the same rule rather than an exact string comparison."""
+    from silo.operations import silo_get_libraries
+    base, _records = http_fixture([(200, [{"id": 7, "name": "Library", "type": stored,
+                                          "paths": ["/media"], "enabled": True}], {})])
+    assert silo_get_libraries(base, "synthetic-key") == {"data": [
+        {"id": "7", "name": "Library", "type": canonical, "paths": ["/media"]},
+    ], "error_code": None}
+
+
+@pytest.mark.parametrize("stored", [
+    "\u001cmixed", "\u001fmixed", "mixed\u001c", "mixed\u0000",
+    # U+200B is not in Go's TrimSpace set, so it must not be trimmed into a kind.
+    "\u200bmixed",
+], ids=["unit-separator", "unit-separator-trailing", "suffix", "nul",
+        "zero-width-space"])
+def test_a_control_character_does_not_become_a_video_kind(http_fixture, stored):
+    """Python's strip() trims U+001C to U+001F and Go's TrimSpace does not, so
+    a control character must not be trimmed into a kind Silo would refuse."""
+    from silo.operations import silo_get_libraries
+    base, _records = http_fixture([(200, [{"id": 7, "name": "Library", "type": stored,
+                                          "paths": ["/media"], "enabled": True}], {})])
+    assert silo_get_libraries(base, "synthetic-key") == {"data": [], "error_code": None}
 
 
 @pytest.mark.parametrize("body", [[], {}, {**HEALTH, "status": "unhealthy"},
@@ -173,3 +214,40 @@ def test_library_scan_is_bracketed_by_the_revision_guard(http_fixture):
     with SiloClient(base, "synthetic-key") as client, pytest.raises(MediaServerError, match="configuration_changed"):
         client.refresh_library("7", ensure_current=guard)
     assert calls == [0, 1]
+
+
+def test_catalog_item_exists_is_200_true_404_false_and_anything_else_raises(http_fixture):
+    from media_servers.http import MediaServerError
+    from silo.client import SiloClient
+    base, records = http_fixture([(200, {"content_id": "movie-tmdb-1"}, {}), (404, b"", {}), (401, b"", {})])
+    with SiloClient(base, "synthetic-key") as client:
+        assert client.catalog_item_exists("movie-tmdb-1") is True
+        assert client.catalog_item_exists("movie-tmdb-2") is False
+        with pytest.raises(MediaServerError, match="unauthorized"):
+            client.catalog_item_exists("movie-tmdb-3")
+    assert records[0]["path"] == "/api/v1/catalog/items/movie-tmdb-1"
+    assert records[0]["headers"]["Authorization"] == "Bearer synthetic-key"
+
+
+def test_locate_tries_silos_own_precedence_and_embeds_the_series_anchor(http_fixture):
+    from media_servers.resolution import MediaMetadata
+    from silo.client import SiloClient
+    base, records = http_fixture([(404, b"", {}), (200, {}, {}), (200, {}, {}), (200, {}, {})])
+    with SiloClient(base, "synthetic-key") as client:
+        assert client.locate("movie", MediaMetadata(imdb_id="tt1", tmdb_id="19")) == "movie-imdb-tt1"
+        assert client.locate("series", MediaMetadata(tvdb_id=78874, imdb_id="tt2")) == "series-tvdb-78874"
+        assert client.locate("episode", MediaMetadata(tvdb_id=78874, season=1, episode=1)) == (
+            "episode-tvdb-78874-1-1")
+    assert [record["path"].rsplit("/", 1)[1] for record in records] == [
+        "movie-tmdb-19", "movie-imdb-tt1", "series-tvdb-78874", "episode-tvdb-78874-1-1"]
+
+
+def test_locate_never_asks_with_an_id_that_could_change_the_path(http_fixture):
+    from media_servers.resolution import MediaMetadata
+    from silo.client import SiloClient
+    base, records = http_fixture([])
+    with SiloClient(base, "synthetic-key") as client:
+        assert client.locate("movie", MediaMetadata(imdb_id="tt1/../x", tmdb_id="1;2")) is None
+        assert client.locate("movie", MediaMetadata(title="No identifiers")) is None
+        assert client.locate("episode", MediaMetadata(tvdb_id=1)) is None
+    assert records == []

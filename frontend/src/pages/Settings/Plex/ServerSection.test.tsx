@@ -11,7 +11,7 @@
  * server so the automatic single-server selection runs, and a selection
  * mutation that rejects with each refusal code.
  *
- * Test: Run with `cd frontend && npx vitest run --reporter=verbose`.
+ * Test: Run with `cd frontend && pnpm exec vitest run --reporter=verbose`.
  */
 
 import { AxiosError } from "axios";
@@ -110,6 +110,24 @@ describe("ServerSection, a refused selection", () => {
     await waitFor(() => {
       expect(
         screen.getByText(/Plex could not be reached/i),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("passes any other refusal on in the backend's own words", async () => {
+    // account_changed asks the reader to choose the server again; the generic
+    // line hid that once the client's toast no longer carried it.
+    mockSelect.mockRejectedValue(
+      refusal(
+        "account_changed",
+        "The Plex account changed. Choose the server again.",
+      ),
+    );
+    customRender(<ServerSection />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("The Plex account changed. Choose the server again."),
       ).toBeInTheDocument();
     });
   });

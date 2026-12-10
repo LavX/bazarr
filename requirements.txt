@@ -2,14 +2,14 @@ setuptools>=84.0.0
 
 # Bazarr runtime dependencies
 aiohttp>=3.14.3
-alembic==1.20.0
+alembic==1.20.1
 apprise==2.0.1
 apscheduler==3.11.3
 babelfish==0.6.1
 beautifulsoup4==4.15.0
-cachetools>=7.2.1
+cachetools>=7.2.6
 certifi==2026.7.22
-chardet==7.6.0
+chardet==7.7.0
 charset-normalizer==3.5.2
 click-option-group>=0.5.9
 # Ceiling, not a floor: subliminal_patch CFSession relies on cloudscraper to
@@ -32,11 +32,11 @@ ffsubsync==0.5.1
 autosubsync==1.0.1
 filetype==1.2.0
 Flask==3.1.3
-Flask-Compress==1.25
+Flask-Compress==1.26
 flask-cors==6.0.5
 flask-migrate==4.1.0
 flask-restx==1.3.2
-Flask-SocketIO==5.6.1
+Flask-SocketIO==5.7.0
 flask_sqlalchemy==3.1.1
 ftfy==6.3.1
 guess_language-spirit==0.5.4
@@ -46,14 +46,14 @@ json_tricks==3.17.3
 knowit==0.7.0
 lxml>=6.1.3  # XXE fix in iterparse / ETCompatXMLParser
 msgpack==1.2.3  # GHSA-6v7p-g79w-8964 fix. signalrcore 1.0.2 over-pins msgpack==1.1.2 in its metadata, so it is installed with --no-deps (see Dockerfile, .github/workflows/ci.yml, bazarr/app/requirements.py). Bazarr forces the JSON SignalR protocol, so msgpack's MessagePack path is never used, and 1.2.1 is runtime-compatible with signalrcore 1.0.2 (verified).
-numpy>=2.5.3,<2.6.0  # cap excludes entire 2.4.x line: it raised the x86-64 baseline to v2, crashing pre-2009 CPUs (SIGILL on import). 2.4.0 itself is also yanked for an unrelated BC bug.
-Pillow>=12.3.0 --only-binary=Pillow
+numpy>=2.5.4,<2.6.0  # needs an x86-64-v2 CPU (SSE4.2 and POPCNT, roughly 2009 and later) since numpy 2.4 raised the baseline; older x86-64 CPUs die with an illegal instruction on import. Kept on purpose, see the README. 2.4.0 itself is also yanked for an unrelated BC bug.
+Pillow>=13.0.0 --only-binary=Pillow
 plexapi>=4.18.3
 py7zr==1.1.3  # GHSA-q6rc-2cgv-63h7 arbitrary-file-write fix (latest)
 pycountry==26.2.16
 PyJWT>=2.15.1  # CVE-2026-32597 fix for unknown crit headers
 pysrt==1.1.2
-pysubs2==1.9.0
+pysubs2==1.9.1
 python-dateutil==2.9.0.post0
 PyYAML>=6.0.3
 rarfile==4.5
@@ -68,8 +68,26 @@ semver==3.1.0
 six==1.17.0
 sqlalchemy==2.1.4
 srt==3.5.3
-subliminal[rar]==2.6.0
-textdistance==4.6.3
+subliminal[rar]==2.7.1
+# OCR of bitmap subtitle tracks. Only the OCR worker process imports tesserocr
+# (bazarr/subtitles/tools/ocr/tesseract_worker.py): since 2.10.0 it loads
+# cysignals, which must be imported in a main thread and takes over the
+# SIGINT, SIGHUP, SIGALRM and crash signal handlers of its process.
+# Wheels exist for Linux x86_64 and aarch64 (glibc 2.27+, musl on x86_64 only)
+# and macOS 15+; the sdist needs Tesseract's headers. The marker cannot test
+# the macOS version: platform_release is a kernel string on Linux, and pip
+# 24.2 to 25.3 raise InvalidVersion when a marker compares it. Nor can it see
+# musl or a 32-bit userland on a 64-bit ARM kernel, so a hand-run pip install
+# on those stops at these lines (README gives the fallback).
+# tesserocr 2.11.0 asks for any cysignals but imports a C function that only
+# 1.12.6 and later export, hence the floor. 1.12.6 has Linux wheels for x86_64
+# only, so on aarch64 pip compiles it, which needs a C compiler and the Python
+# headers (the image's builder stage has both). No --only-binary on this line:
+# pip applies that option to the whole install, whatever the marker says.
+# bazarr/app/requirements.py installs these lines after the required set and
+# carries on without OCR if they fail.
+cysignals>=1.12.6; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64")
+tesserocr==2.11.0; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64") --only-binary=tesserocr
 tld==0.13.2
 tomlkit>=0.15.1
 tzlocal==5.4.4

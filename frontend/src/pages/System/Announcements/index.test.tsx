@@ -16,6 +16,7 @@ const RUN_ON =
 
 function serve(announcements: unknown[]) {
   server.use(
+    http.get("/api/system/status", () => HttpResponse.json({ data: {} })),
     http.get("/api/system/announcements", () =>
       HttpResponse.json({ data: announcements }),
     ),
@@ -196,6 +197,77 @@ describe("System Announcements", () => {
     expect(card).toBeInTheDocument();
     expect(within(card).queryByRole("heading")).not.toBeInTheDocument();
     expect(within(card).getByText(RUN_ON)).toBeVisible();
+  });
+
+  it("confirms the stopped sidecar using the current notice token", async () => {
+    const notice = {
+      text: "AI translation is paused\n\nThe old translator is still draining.",
+      dismissible: false,
+      hash: "drain",
+      link: "",
+      timestamp: "now",
+      action: "confirm_legacy_translator_stopped",
+      action_token: "current-notice", // eslint-disable-line camelcase -- API field name
+    };
+    serve([notice]);
+    const post = vi.fn();
+    server.use(
+      http.post(
+        "/api/system/announcements/legacy-translator-stopped",
+        async ({ request }) => {
+          const form = await request.formData();
+          post(Object.fromEntries(form.entries()));
+          serve([]);
+          return new HttpResponse(null, { status: 204 });
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<SystemAnnouncementsView />);
+    expect(await screen.findByLabelText("Dismiss announcement")).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", {
+        name: "Confirm sidecar is stopped for good",
+      }),
+    );
+    expect(await screen.findByText(/No announcements for now/i)).toBeVisible();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith({ notice: "current-notice" });
+  });
+
+  it("keeps the notice visible when confirmation fails", async () => {
+    serve([
+      {
+        text: "AI translation is paused",
+        dismissible: false,
+        hash: "drain",
+        link: "",
+        timestamp: "now",
+        action: "confirm_legacy_translator_stopped",
+        action_token: "stale-notice", // eslint-disable-line camelcase -- API field name
+      },
+    ]);
+    server.use(
+      http.post("/api/system/announcements/legacy-translator-stopped", () =>
+        HttpResponse.json(
+          { message: "The translator notice changed" },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<SystemAnnouncementsView />);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Confirm sidecar is stopped for good",
+      }),
+    );
+    expect(
+      await screen.findByText("Could not confirm the old translator stopped"),
+    ).toBeVisible();
+    expect(screen.getByText("AI translation is paused")).toBeVisible();
   });
 
   it("dismisses an announcement by its hash", async () => {

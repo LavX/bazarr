@@ -7,10 +7,14 @@ declare namespace SocketIO {
     | "episode"
     | "episode-history"
     | "episode-wanted"
-    | "movie-wanted";
+    | "movie-wanted"
+    | "source-item"
+    | "source-group"
+    | "source-sports";
 
   type NullEventType =
     | "sports"
+    | "sports-blacklist"
     | "connect"
     | "connect_error"
     | "disconnect"
@@ -25,11 +29,11 @@ declare namespace SocketIO {
     | "settings"
     | "languages";
 
-  type SpecialEventType = "jobs";
+  type SpecialEventType = "jobs" | "session" | "source-removed";
 
   type ActionType = "update" | "delete";
 
-  type PayloadType = number | string;
+  type PayloadType = number | string | CustomEvent.SourceRemoved;
 
   type ReducerGroup<
     E extends EventType,
@@ -57,7 +61,9 @@ declare namespace SocketIO {
   type Reducer =
     | ReducerGroup<NumEventType, number>
     | ReducerGroup<NullEventType, undefined>
-    | ReducerGroup<"jobs", CustomEvent.Jobs, string>;
+    | ReducerGroup<"jobs", CustomEvent.Jobs>
+    | ReducerGroup<"session", string>
+    | ReducerGroup<"source-removed", CustomEvent.SourceRemoved>;
 
   type ActionRecord = {
     [P in EventType]?: {
@@ -67,5 +73,6 @@ declare namespace SocketIO {
 
   namespace CustomEvent {
     type Jobs = Manager.Jobs;
+    type SourceRemoved = { kinds: ("movie" | "episode" | "sports_event")[] };
   }
 }

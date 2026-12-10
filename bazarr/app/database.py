@@ -5,12 +5,13 @@ import json
 import logging
 import os
 import sqlite3
+import uuid
 import flask_migrate
 
 from dogpile.cache import make_region
 from datetime import datetime
 
-from sqlalchemy import event, create_engine, inspect, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint, Index, Integer, LargeBinary, Text, Boolean, func, text, BigInteger
+from sqlalchemy import event, create_engine, inspect, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint, Index, Integer, LargeBinary, Text, Boolean, Float, func, text, BigInteger, JSON
 # importing here to be indirectly imported in other modules later
 from sqlalchemy import update, delete, select, func  # noqa: F401, F811
 from sqlalchemy.orm import scoped_session, sessionmaker, mapped_column, close_all_sessions, declarative_base
@@ -53,6 +54,10 @@ def configure_sqlite_connection(dbapi_connection, connection_record):
     # or tooling) - PRAGMA is invalid SQL on PostgreSQL.
     if not isinstance(dbapi_connection, sqlite3.Connection):
         return
+    # SQLite's lower() only folds ASCII. Windows paths also compare non-ASCII letters without case.
+    from utilities.path_case import windows_path_casefold
+
+    dbapi_connection.create_function('unicode_path_casefold', 1, windows_path_casefold, deterministic=True)
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute("PRAGMA journal_mode=WAL")
@@ -118,6 +123,9 @@ if postgresql:
         pool_pre_ping=True,
         pool_recycle=1800,
         isolation_level="AUTOCOMMIT",
+        # Statements bind credentials (the plugin state document); a failed one
+        # must not print its values into the log.
+        hide_parameters=True,
     )
 else:
     # insert is different between database types
@@ -129,7 +137,7 @@ else:
     # across threads, so the safest pattern is one fresh connection per
     # statement and let the WAL / busy_timeout PRAGMAs below absorb
     # contention. Do NOT switch this to QueuePool.
-    engine = create_engine(url, poolclass=NullPool, isolation_level="AUTOCOMMIT")
+    engine = create_engine(url, poolclass=NullPool, isolation_level="AUTOCOMMIT", hide_parameters=True)
 
     from sqlalchemy.engine import Engine
     from sqlalchemy import event
@@ -215,6 +223,10 @@ class TableMediaServerInstances(Base):
     # through path_mappings and leave this empty.
     options = mapped_column(Text, nullable=False, default='{}', server_default='{}')
     revision = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    # The address a browser opens this server at, when it is not ``url``: a
+    # container name Bazarr reaches is not one a browser can. Every kind has
+    # one, so it is a column rather than an option. NULL means use ``url``.
+    external_url = mapped_column(Text, nullable=True)
 
 
 class TableMediaServerImports(Base):
@@ -278,7 +290,7 @@ class TableArrInstances(Base):
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
     def to_dict(self):
-        return {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        return {column.name: getattr(self, column.name) for column in self.__table__.columns if column.name != 'api_key'}
 
 
 class TableArrInstanceRetiredIds(Base):
@@ -396,6 +408,11 @@ class TableEpisodes(Base):
         Index('ix_table_episodes_wanted', 'sonarrEpisodeId',
               sqlite_where=text("missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"),
               postgresql_where=text("missing_subtitles IS NOT NULL AND missing_subtitles != '[]'")),
+        # Search runs look up the few episodes with a pending forced search
+        # request; the index holds only those rows.
+        Index('ix_table_episodes_forced_search', 'id',
+              sqlite_where=text('forced_search_requested_at IS NOT NULL'),
+              postgresql_where=text('forced_search_requested_at IS NOT NULL')),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -408,6 +425,9 @@ class TableEpisodes(Base):
     episode = mapped_column(Integer, nullable=False)
     episode_file_id = mapped_column(Integer, index=True)
     failedAttempts = mapped_column(Text)
+    # When the user asked for a forced duplicate search of this episode; NULL
+    # means no request is pending. Only the search runs clear it.
+    forced_search_requested_at = mapped_column(DateTime)
     ffprobe_cache = mapped_column(LargeBinary)
     file_size = mapped_column(BigInteger)
     format = mapped_column(Text)
@@ -648,6 +668,38 @@ class TableReleaseTypeMismatch(Base):
     release_info = mapped_column(Text)
     score = mapped_column(Integer)
     detected_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class TableEmbeddedTrackHidden(Base):
+    """An embedded subtitle track the user hid on one media row.
+
+    The indexers skip a hidden track, so it is neither listed nor counted as
+    satisfying its language, and that language becomes wanted again. The media
+    file itself is never touched.
+
+    ``media_id`` is the LOCAL id of a movie, episode or sports event row, and
+    ``arr_instance_id`` its owner, stored as 0 when the row has none so the
+    unique index covers every row (NULL never equals NULL). ``language`` is
+    the key the indexer stores for the track (``en``, ``en:hi``,
+    ``en:forced``, ``en:hi:forced``). ``codec`` records what the track was
+    when it was hidden, for display only.
+    """
+
+    __tablename__ = 'table_embedded_track_hidden'
+    __table_args__ = (
+        Index('ux_embedded_track_hidden_item',
+              'media_type', 'media_id', 'arr_instance_id', 'language', unique=True),
+        CheckConstraint("media_type IN ('movie', 'episode', 'sports', 'source')",
+                        name='ck_embedded_track_hidden_media_type'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    media_type = mapped_column(Text, nullable=False)
+    media_id = mapped_column(Integer, nullable=False)
+    arr_instance_id = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    language = mapped_column(Text, nullable=False)
+    codec = mapped_column(Text)
+    hidden_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 
 class TableSettingsLanguages(Base):
@@ -893,95 +945,676 @@ class TableSportsLeaguesRootfolder(Base):
         return {column.name: getattr(self, column.name) for column in self.__table__.columns}
 
 
-class TableProviderHubCatalogSource(Base):
-    __tablename__ = 'provider_hub_catalog_sources'
+class TableMediaSources(Base):
+    """A configured origin of library items that is not an arr: a set of local folders, or one Jellyfin or
+    Emby server. Its libraries say what it supplies; its items live in ``table_source_items``."""
+    __tablename__ = 'media_sources'
+    __table_args__ = (
+        CheckConstraint("kind IN ('folder', 'jellyfin', 'emby')", name='ck_media_sources_kind'),
+        CheckConstraint('enabled IN (0, 1)', name='ck_media_sources_enabled'),
+        CheckConstraint("(kind = 'folder' AND media_server_instance_id IS NULL) "
+                        "OR (kind IN ('jellyfin', 'emby') AND media_server_instance_id IS NOT NULL)",
+                        name='ck_media_sources_server'),
+        Index('ux_media_sources_name', 'name', unique=True),
+    )
 
-    id = mapped_column(Integer, primary_key=True)
-    name = mapped_column(Text, nullable=False, unique=True)
-    type = mapped_column(Text, nullable=False)
-    url = mapped_column(Text, nullable=False)
-    enabled = mapped_column(Integer, nullable=False, default=1)
-    trust_key = mapped_column(Text)
-    etag = mapped_column(Text)
-    last_checked_at = mapped_column(DateTime)
-    last_error = mapped_column(Text)
-
-
-class TableProviderHubCatalogEntry(Base):
-    __tablename__ = 'provider_hub_catalog_entries'
-
-    id = mapped_column(Integer, primary_key=True)
-    source_id = mapped_column(Integer, ForeignKey('provider_hub_catalog_sources.id', ondelete='CASCADE'), index=True)
-    provider_id = mapped_column(Text, nullable=False, index=True)
-    version = mapped_column(Text, nullable=False)
-    manifest_json = mapped_column(Text, nullable=False)
-    bundle_url = mapped_column(Text)
-    sha256 = mapped_column(Text)
-    signature = mapped_column(Text)
-    compatibility = mapped_column(Text)
-    published_at = mapped_column(DateTime)
-    deprecated = mapped_column(Integer, nullable=False, default=0)
-
-
-class TableProviderHubInstallation(Base):
-    __tablename__ = 'provider_hub_installations'
-
-    provider_id = mapped_column(Text, primary_key=True)
-    active_version = mapped_column(Text)
-    staged_version = mapped_column(Text)
-    active_path = mapped_column(Text)
-    staged_path = mapped_column(Text)
-    state = mapped_column(Text, nullable=False, default='inactive')
-    pending_restart = mapped_column(Integer, nullable=False, default=0)
-    installed_at = mapped_column(DateTime)
-    activated_at = mapped_column(DateTime)
-    last_error = mapped_column(Text)
-    manifest_json = mapped_column(Text)
-
-
-class TableProviderHubConfig(Base):
-    __tablename__ = 'provider_hub_config'
-
-    provider_id = mapped_column(Text, primary_key=True)
-    enabled = mapped_column(Integer, nullable=False, default=0)
-    priority = mapped_column(Integer)
-    config_json = mapped_column(Text, nullable=False, default='{}')
-    schema_version = mapped_column(Integer, nullable=False, default=1)
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind = mapped_column(Text, nullable=False)
+    name = mapped_column(Text, nullable=False)
+    enabled = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    # The connection a server source reuses (its URL and key, never its path mappings). Text, like
+    # media_server_instances.id, which is a UUID string.
+    media_server_instance_id = mapped_column(Text, ForeignKey('media_server_instances.id', ondelete='CASCADE'))
+    scan_frequency_hours = mapped_column(Integer, nullable=False, default=12, server_default='12')
+    last_scan_started_at = mapped_column(DateTime)
+    last_scan_finished_at = mapped_column(DateTime)
+    last_scan_status = mapped_column(Text)
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 
-class TableProviderHubSecret(Base):
-    __tablename__ = 'provider_hub_secrets'
+class TableMediaSourceLibraries(Base):
+    """One folder (folder kind) or one server library (server kinds) of a source, of a single content kind."""
+    __tablename__ = 'media_source_libraries'
+    __table_args__ = (
+        CheckConstraint("content_kind IN ('movie', 'series', 'sports')", name='ck_media_source_libraries_content_kind'),
+        CheckConstraint('enabled IN (0, 1)', name='ck_media_source_libraries_enabled'),
+        Index('ux_media_source_libraries_locator', 'source_id', 'locator', unique=True),
+    )
 
-    id = mapped_column(Integer, primary_key=True)
-    provider_id = mapped_column(Text, nullable=False, index=True)
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id = mapped_column(Integer, ForeignKey('media_sources.id', ondelete='CASCADE'), nullable=False)
+    content_kind = mapped_column(Text, nullable=False)
+    # Folder kind: the Bazarr-visible absolute path. Server kinds: the server's library id.
+    locator = mapped_column(Text, nullable=False)
+    name = mapped_column(Text)
+    profile_id = mapped_column(Integer, ForeignKey('table_languages_profiles.profileId', ondelete='SET NULL'),
+                               index=True)
+    enabled = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    last_scan_status = mapped_column(Text)
+    last_scan_message = mapped_column(Text)
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class TableMediaSourceLibraryRoots(Base):
+    """Where a library's files are. A server library can have several locations."""
+    __tablename__ = 'media_source_library_roots'
+    __table_args__ = (
+        Index('ux_media_source_library_roots_local', 'library_id', 'local_path', unique=True),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    library_id = mapped_column(Integer, ForeignKey('media_source_libraries.id', ondelete='CASCADE'),
+                               nullable=False)
+    # The location as the server reports it; NULL for a folder library.
+    server_path = mapped_column(Text)
+    # The same location as Bazarr+ sees it; for a folder library, equal to the library's locator.
+    local_path = mapped_column(Text, nullable=False)
+    # The root directory's st_dev at the last scan, as an unsigned decimal string.
+    last_dev = mapped_column(Text)
+
+
+class TableSourceGroups(Base):
+    """The parent of episodes or events: a show (series library) or a league (sports library)."""
+    __tablename__ = 'table_source_groups'
+    __table_args__ = (
+        CheckConstraint("kind IN ('show', 'league')", name='ck_source_groups_kind'),
+        CheckConstraint("identity_source IN ('filename', 'tmdb', 'media_server', 'user')",
+                        name='ck_source_groups_identity_source'),
+        CheckConstraint("identity_state IN ('identified', 'parsed', 'ambiguous', 'unmatched')",
+                        name='ck_source_groups_identity_state'),
+        CheckConstraint('monitored IN (0, 1)', name='ck_source_groups_monitored'),
+        CheckConstraint('identify_pending IN (0, 1)', name='ck_source_groups_identify_pending'),
+        Index('ux_source_groups_key', 'library_id', 'group_key', unique=True),
+        Index('ix_source_groups_source_id', 'source_id'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id = mapped_column(Integer, ForeignKey('media_sources.id', ondelete='CASCADE'), nullable=False)
+    library_id = mapped_column(Integer, ForeignKey('media_source_libraries.id', ondelete='CASCADE'),
+                               nullable=False)
+    kind = mapped_column(Text, nullable=False)
+    # The show or league directory path, or the server's series id.
+    group_key = mapped_column(Text, nullable=False)
+    # st_dev and st_ino of the group directory at the last scan, unsigned decimal strings (folder kind).
+    dir_dev = mapped_column(Text)
+    dir_ino = mapped_column(Text)
+    resolution_note = mapped_column(Text)
+    # The server's series item id; NULL for folders and for leagues.
+    external_id = mapped_column(Text)
+    title = mapped_column(Text, nullable=False)
+    sort_title = mapped_column(Text, nullable=False)
+    parsed_title = mapped_column(Text)
+    year = mapped_column(Text)
+    # The show's own ids, never an episode's. tmdb_id is Text like table_movies.tmdbId.
+    tvdb_id = mapped_column(Integer)
+    tmdb_id = mapped_column(Text)
+    imdb_id = mapped_column(Text)
+    poster = mapped_column(Text)
+    identity_source = mapped_column(Text, nullable=False)
+    identity_state = mapped_column(Text, nullable=False)
+    identity_candidates = mapped_column(Text)
+    profile_id = mapped_column(Integer, ForeignKey('table_languages_profiles.profileId', ondelete='SET NULL'),
+                               index=True)
+    monitored = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    identify_pending = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class TableSourceItems(Base):
+    """One video file a source supplies: a movie, an episode or a sports event."""
+    __tablename__ = 'table_source_items'
+    __table_args__ = (
+        CheckConstraint("kind IN ('movie', 'episode', 'sports_event')", name='ck_source_items_kind'),
+        CheckConstraint("(kind = 'movie' AND group_id IS NULL) "
+                        "OR (kind IN ('episode', 'sports_event') AND group_id IS NOT NULL)",
+                        name='ck_source_items_parent'),
+        CheckConstraint("identity_source IN ('filename', 'tmdb', 'media_server', 'user')",
+                        name='ck_source_items_identity_source'),
+        CheckConstraint("identity_state IN ('identified', 'parsed', 'ambiguous', 'unmatched')",
+                        name='ck_source_items_identity_state'),
+        CheckConstraint('monitored IN (0, 1)', name='ck_source_items_monitored'),
+        CheckConstraint('arr_shadow IN (0, 1)', name='ck_source_items_arr_shadow'),
+        CheckConstraint('server_missing IN (0, 1)', name='ck_source_items_server_missing'),
+        CheckConstraint('identify_pending IN (0, 1)', name='ck_source_items_identify_pending'),
+        CheckConstraint("shadow_arr_table IN ('movie', 'episode', 'sports_event')",
+                        name='ck_source_items_shadow_arr_table'),
+        CheckConstraint("shadow_rung IN ('path', 'inode', 'attributes')", name='ck_source_items_shadow_rung'),
+        Index('ux_source_items_path', 'path', unique=True),
+        # Not unique: device numbers of network mounts can change across remounts. The inode leads because a
+        # lookup after a device change compares it alone.
+        Index('ix_source_items_file_identity', 'file_ino', 'file_dev'),
+        Index('ix_source_items_source_id', 'source_id'),
+        Index('ix_source_items_library_id', 'library_id'),
+        Index('ix_source_items_group_id', 'group_id'),
+        Index('ix_source_items_kind', 'kind'),
+        Index('ix_source_items_file_size', 'file_size'),
+        # Same shape as ix_table_movies_wanted: the wanted job walks it.
+        Index('ix_source_items_wanted', 'id',
+              sqlite_where=text("missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"),
+              postgresql_where=text("missing_subtitles IS NOT NULL AND missing_subtitles != '[]'")),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id = mapped_column(Integer, ForeignKey('media_sources.id', ondelete='CASCADE'), nullable=False)
+    library_id = mapped_column(Integer, ForeignKey('media_source_libraries.id', ondelete='CASCADE'),
+                               nullable=False)
+    group_id = mapped_column(Integer, ForeignKey('table_source_groups.id', ondelete='CASCADE'))
+    kind = mapped_column(Text, nullable=False)
+    # Bazarr-visible, as found. A floor: one item per physical file is decided by the same-file rules.
+    path = mapped_column(Text, nullable=False)
+    # st_dev and st_ino as unsigned decimal strings. Both are unsigned 64-bit, and a filesystem that hashes
+    # inodes returns values above 2**63 - 1, which a signed integer column would refuse. They are only
+    # compared for equality, so text is exact on both dialects.
+    file_dev = mapped_column(Text)
+    file_ino = mapped_column(Text)
+    last_seen_at = mapped_column(DateTime)
+    missing_scans = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    server_missing = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    title = mapped_column(Text, nullable=False)
+    sort_title = mapped_column(Text, nullable=False)
+    parsed_title = mapped_column(Text)
+    # For a sports event, the season year, or the provider year when the event has no date.
+    year = mapped_column(Text)
+    episode_title = mapped_column(Text)
+    # Episode: season and episode number. Sports: season and round.
+    season = mapped_column(Integer)
+    episode = mapped_column(Integer)
+    part_number = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    part_name = mapped_column(Text)
+    # Sports only, ISO YYYY-MM-DD.
+    event_date = mapped_column(Text)
+    # The item's own ids: a movie's, or an episode's episode-level ids. Show ids live on the group.
+    imdb_id = mapped_column(Text)
+    tmdb_id = mapped_column(Text)
+    tvdb_id = mapped_column(Integer)
+    poster = mapped_column(Text)
+    # The server item id (server kinds); NULL for folders.
+    external_id = mapped_column(Text)
+    identity_source = mapped_column(Text, nullable=False)
+    identity_state = mapped_column(Text, nullable=False)
+    identity_candidates = mapped_column(Text)
+    scene_name = mapped_column(Text)
+    file_size = mapped_column(BigInteger)
+    file_mtime_ns = mapped_column(BigInteger)
+    ffprobe_cache = mapped_column(LargeBinary)
+    audio_language = mapped_column(Text)
+    audio_codec = mapped_column(Text)
+    video_codec = mapped_column(Text)
+    resolution = mapped_column(Text)
+    format = mapped_column(Text)
+    subtitles = mapped_column(Text)
+    missing_subtitles = mapped_column(Text)
+    failed_attempts = mapped_column(Text)
+    profile_id = mapped_column(Integer, ForeignKey('table_languages_profiles.profileId', ondelete='SET NULL'),
+                               index=True)
+    monitored = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    # An arr row of an enabled owner holds the same file; the arr side manages it.
+    arr_shadow = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    shadow_instance_id = mapped_column(Integer, ForeignKey('arr_instances.id', ondelete='SET NULL'))
+    shadow_owner = mapped_column(Text)
+    # The arr row that set the shadow. No foreign key: it points into one of three tables.
+    shadow_arr_table = mapped_column(Text)
+    shadow_arr_row_id = mapped_column(Integer)
+    # What that row held when it matched: its mapped path and its arr file id.
+    shadow_arr_path = mapped_column(Text)
+    shadow_arr_file_id = mapped_column(Integer)
+    shadow_rung = mapped_column(Text)
+    identify_pending = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    indexed_at = mapped_column(DateTime)
+
+
+class TableSourceHistory(Base):
+    """The history of a source item. The snapshots keep the row meaningful after its item or its source is
+    gone, which sets the two links to NULL."""
+    __tablename__ = 'table_source_history'
+    __table_args__ = (
+        CheckConstraint("item_kind IN ('movie', 'episode', 'sports_event')",
+                        name='ck_table_source_history_item_kind'),
+        CheckConstraint('ai_translated IN (0, 1)', name='ck_table_source_history_ai_translated'),
+        Index('ix_table_source_history_video_path_language_timestamp', 'video_path', 'language', 'timestamp'),
+        Index('ix_table_source_history_timestamp', 'timestamp'),
+        Index('ix_table_source_history_events', 'timestamp',
+              sqlite_where=text('action != 7'), postgresql_where=text('action != 7')),
+        Index('ix_table_source_history_upgraded_from_id', 'upgradedFromId'),
+        Index('ix_table_source_history_item_id', 'item_id'),
+        Index('ix_table_source_history_kind_timestamp', 'item_kind', 'timestamp'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    item_id = mapped_column(Integer, ForeignKey('table_source_items.id', ondelete='SET NULL'))
+    source_id = mapped_column(Integer, ForeignKey('media_sources.id', ondelete='SET NULL'))
+    item_kind = mapped_column(Text, nullable=False)
+    item_title = mapped_column(Text)
+    group_title = mapped_column(Text)
+    source_name = mapped_column(Text)
+    action = mapped_column(Integer, nullable=False)
+    description = mapped_column(Text, nullable=False)
+    language = mapped_column(Text)
+    provider = mapped_column(Text)
+    ai_translated = mapped_column(Integer)
+    score = mapped_column(Integer)
+    score_out_of = mapped_column(Integer)
+    subs_id = mapped_column(Text)
+    subtitles_path = mapped_column(Text)
+    published_file_version = mapped_column(JSON(none_as_null=True))
+    timestamp = mapped_column(DateTime, nullable=False, default=datetime.now)
+    video_path = mapped_column(Text)
+    matched = mapped_column(Text)
+    not_matched = mapped_column(Text)
+    upgradedFromId = mapped_column(Integer, ForeignKey('table_source_history.id'))
+
+
+class TableSourceBlacklist(Base):
+    """A subtitle release excluded for a source item. SET NULL for the same reason as the history: the source
+    pool loads every pair of its kind, so a moved file keeps its exclusions."""
+    __tablename__ = 'table_source_blacklist'
+    __table_args__ = (
+        CheckConstraint("item_kind IN ('movie', 'episode', 'sports_event')",
+                        name='ck_table_source_blacklist_item_kind'),
+        Index('ix_table_source_blacklist_item_id', 'item_id'),
+        Index('ix_table_source_blacklist_subs_id', 'subs_id'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    removal_key = mapped_column(Text, nullable=False, default=lambda: uuid.uuid4().hex)
+    item_id = mapped_column(Integer, ForeignKey('table_source_items.id', ondelete='SET NULL'))
+    source_id = mapped_column(Integer, ForeignKey('media_sources.id', ondelete='SET NULL'))
+    item_kind = mapped_column(Text, nullable=False)
+    video_path = mapped_column(Text)
+    item_title = mapped_column(Text)
+    group_title = mapped_column(Text)
+    source_name = mapped_column(Text)
+    provider = mapped_column(Text)
+    subs_id = mapped_column(Text)
+    language = mapped_column(Text)
+    timestamp = mapped_column(DateTime, default=datetime.now)
+
+
+class TableProviderHubState(Base):
+    """The Plugin Hub state as one versioned JSON document.
+
+    A single row (id is always 1). ``revision`` is the compare-and-swap token
+    every write checks, ``schema_version`` the shape of ``document``.
+    """
+    __tablename__ = 'provider_hub_state'
+    __table_args__ = (CheckConstraint('id = 1', name='ck_provider_hub_state_single_row'),)
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=False)
+    schema_version = mapped_column(Integer, nullable=False, default=1)
+    revision = mapped_column(Integer, nullable=False, default=1)
+    document = mapped_column(Text, nullable=False)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class TableProviderHubRelease(Base):
+    """One release of a Plugin Hub plugin: a version of its code with the bundle, environment and manifest it runs from.
+
+    An installation (in the state document) has at most one ``active`` and one ``staged`` release, which the
+    partial unique index enforces, and keeps the release it replaced (``retired``) and the last one that did not
+    activate (``failed``). ``plugin_id`` names an installation in the state document, which is not a table, so it
+    is not a foreign key. Timestamps are the ISO 8601 text the Hub writes everywhere else.
+    """
+    __tablename__ = 'provider_hub_releases'
+    __table_args__ = (
+        CheckConstraint("state IN ('staged', 'active', 'draining', 'retired', 'failed')",
+                        name='ck_provider_hub_releases_state'),
+        Index('ix_provider_hub_releases_plugin_id', 'plugin_id'),
+        Index('ux_provider_hub_releases_slot', 'plugin_id', 'state', unique=True,
+              sqlite_where=text("state IN ('staged', 'active')"),
+              postgresql_where=text("state IN ('staged', 'active')")),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    plugin_id = mapped_column(Text, nullable=False)
+    version = mapped_column(Text, nullable=False)
+    state = mapped_column(Text, nullable=False)
+    bundle_path = mapped_column(Text)
+    python_path = mapped_column(Text)
+    bundle_digest = mapped_column(Text)
+    env_key = mapped_column(Text)
+    manifest = mapped_column(Text)
+    error = mapped_column(Text)
+    source_id = mapped_column(Text)
+    origin = mapped_column(Text)
+    created_at = mapped_column(Text, nullable=False)
+    activated_at = mapped_column(Text)
+    retired_at = mapped_column(Text)
+    ended_seq = mapped_column(Integer)
+    fields = mapped_column(Text)
+
+
+class TableProviderHubReleaseBinding(Base):
+    """Which plugin supplies a capability a release needs, recorded with the release."""
+    __tablename__ = 'provider_hub_release_bindings'
+
+    release_id = mapped_column(Integer, ForeignKey('provider_hub_releases.id', ondelete='CASCADE'),
+                               primary_key=True)
+    capability = mapped_column(Text, primary_key=True)
+    supplier_id = mapped_column(Text, nullable=False)
+
+
+class TableTranslatorEngineInstance(Base):
+    """One configured translator plugin: its settings, an on/off state and a revision.
+
+    ``plugin_id`` names an installation in the Provider Hub state, which is kept in
+    the Provider Hub state document rather than a table of its own, so it is not a foreign key. ``revision``
+    counts saves of ``settings_json``; it is part of a translation checkpoint key,
+    so a changed prompt starts pending jobs afresh. ``plugin_version`` is the
+    version of the plugin that declares these settings.
+    """
+
+    __tablename__ = 'translator_engine_instances'
+    __table_args__ = (
+        # An engine Bazarr+ serves itself has one instance, however many requests first list it at once. The
+        # runtime tables are created by their migration, which declares this same index. The runtime's own check
+        # inside its write transaction is the main guard; the index holds across processes.
+        Index('ux_translator_engine_instances_legacy', 'plugin_id', unique=True,
+              sqlite_where=text("plugin_id IN ('lingarr')"), postgresql_where=text("plugin_id IN ('lingarr')")),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    plugin_id = mapped_column(Text, nullable=False, index=True)
+    name = mapped_column(Text, nullable=False, default='', server_default='')
+    enabled = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    settings_json = mapped_column(Text, nullable=False, default='{}', server_default='{}')
+    settings_version = mapped_column(Integer)
+    plugin_version = mapped_column(Text)
+    revision = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    awaiting_secrets = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class TableTranslatorConnection(Base):
+    """One back-end connection of an engine instance, tried in ``position`` order.
+
+    ``plugin_id`` is the plugin that declares this connection's settings: the
+    engine's own plugin for a built-in back-end type, or the extension that
+    serves the type. Prices are per million tokens, and 0 means free.
+    """
+
+    __tablename__ = 'translator_connections'
+    __table_args__ = (
+        UniqueConstraint('instance_id', 'position', name='ux_translator_connections_position'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    instance_id = mapped_column(Integer, ForeignKey('translator_engine_instances.id', ondelete='CASCADE'),
+                                nullable=False, index=True)
+    position = mapped_column(Integer, nullable=False)
+    plugin_id = mapped_column(Text, nullable=False, default='', server_default='')
+    backend_type = mapped_column(Text, nullable=False)
+    model = mapped_column(Text, nullable=False, default='', server_default='')
+    settings_json = mapped_column(Text, nullable=False, default='{}', server_default='{}')
+    settings_version = mapped_column(Integer)
+    plugin_version = mapped_column(Text)
+    # Display prices per million tokens, for a cost estimate a person reads. A float is fine for that.
+    # Money that is reserved, summed or compared against a budget must not be computed from these as
+    # floats: convert to integer micro-units or Decimal first.
+    price_input_per_million = mapped_column(Float, nullable=False, default=0, server_default='0')
+    price_output_per_million = mapped_column(Float, nullable=False, default=0, server_default='0')
+    enabled = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    # Goes up on every change to the connection, so two saves that read the same state cannot both win.
+    revision = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    awaiting_secrets = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class TableTranslatorSecret(Base):
+    """An encrypted secret of an engine instance or a connection, bound to the
+    destinations it was entered under (``destinations_json``).
+
+    ``owner_id`` points at the instance or the connection by ``owner_kind``, so
+    it cannot be a foreign key; the store deletes a row's secrets with it.
+    """
+
+    __tablename__ = 'translator_secrets'
+    __table_args__ = (
+        UniqueConstraint('owner_kind', 'owner_id', 'field', name='ux_translator_secrets_owner_field'),
+        CheckConstraint("owner_kind IN ('instance', 'connection')", name='ck_translator_secrets_owner_kind'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_kind = mapped_column(Text, nullable=False)
+    owner_id = mapped_column(Integer, nullable=False)
     field = mapped_column(Text, nullable=False)
     encrypted_value = mapped_column(Text, nullable=False)
+    destinations_json = mapped_column(Text, nullable=False, default='[]', server_default='[]')
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 
-class TableProviderHubJob(Base):
-    __tablename__ = 'provider_hub_jobs'
+class TableTranslatorLegacyMigration(Base):
+    """Receipts for the legacy settings import and the sidecar drain."""
 
-    id = mapped_column(Text, primary_key=True)
-    provider_id = mapped_column(Text, index=True)
-    action = mapped_column(Text, nullable=False)
-    state = mapped_column(Text, nullable=False)
-    message = mapped_column(Text)
+    __tablename__ = 'translator_legacy_migration'
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=False)
+    receipt = mapped_column(Text, nullable=False)
+
+
+class TableTranslatorJob(Base):
+    """One translation of a source subtitle into a target, from the request to its end.
+
+    At most one row per ``source_path`` and ``target`` is active (queued, running or
+    awaiting a retry); the partial unique index holds that against two requests that
+    arrive together. Ended rows stay as the record of what happened.
+    ``queue_job_id`` is the in-memory jobs queue's id and means nothing after a restart.
+    The engine fields are filled in when the job starts, because the engine is chosen
+    at dispatch.
+    """
+
+    __tablename__ = 'translator_jobs'
+    __table_args__ = (
+        CheckConstraint("state IN ('queued', 'running', 'awaiting_retry', 'completed', 'failed', 'cancelled', "
+                        "'superseded')", name='ck_translator_jobs_state'),
+        Index('ux_translator_jobs_active', 'source_path', 'target', unique=True,
+              sqlite_where=text("state IN ('queued', 'running', 'awaiting_retry')"),
+              postgresql_where=text("state IN ('queued', 'running', 'awaiting_retry')")),
+        Index('ix_translator_jobs_state', 'state'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_path = mapped_column(Text, nullable=False)
+    target = mapped_column(Text, nullable=False)
+    state = mapped_column(Text, nullable=False, default='queued', server_default='queued')
+    queue_job_id = mapped_column(Integer)
+    manual = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    pinned_connection_id = mapped_column(Integer)
+    engine_instance_id = mapped_column(Integer)
+    settings_revision = mapped_column(Integer)
+    release_digest = mapped_column(Text)
+    source_digest = mapped_column(Text)
+    error_class = mapped_column(Text)
+    error_message = mapped_column(Text)
+    retry_at = mapped_column(DateTime)
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    started_at = mapped_column(DateTime)
+    finished_at = mapped_column(DateTime)
+
+
+class TableTranslatorCheckpoint(Base):
+    """The batches of one translation that are already done, so a restart resumes after them.
+
+    The key is the source path, a digest of its normalized lines, the target, the engine
+    instance, that instance's settings revision and the engine release digest. The
+    connection that served a batch is not part of it. ``batches_json`` maps a batch
+    index to its translated lines. ``expires_at`` is set only while a failed job waits
+    for a retry.
+    """
+
+    __tablename__ = 'translator_checkpoints'
+    __table_args__ = (
+        UniqueConstraint('source_path', 'source_digest', 'target', 'engine_instance_id', 'settings_revision',
+                         'release_digest', name='ux_translator_checkpoints_key'),
+        Index('ix_translator_checkpoints_source', 'source_path', 'target'),
+        Index('ix_translator_checkpoints_expires_at', 'expires_at'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_path = mapped_column(Text, nullable=False)
+    source_digest = mapped_column(Text, nullable=False)
+    target = mapped_column(Text, nullable=False)
+    engine_instance_id = mapped_column(Integer, nullable=False)
+    settings_revision = mapped_column(Integer, nullable=False)
+    release_digest = mapped_column(Text, nullable=False, default='', server_default='')
+    batches_json = mapped_column(Text, nullable=False, default='{}', server_default='{}')
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    expires_at = mapped_column(DateTime)
+
+
+class TableTranslationHistory(Base):
+    """One row per translation job: what it was for, what it cost and how it ended.
+
+    Money is whole micro-dollars (millionths of a dollar) in every table of the
+    ledger, so reserving and settling never add floating-point fractions.
+
+    ``job_id`` is the job's own id, so every attempt of one job writes the same
+    row. ``engine_instance_id``, ``declined_by_instance_id`` and
+    ``taken_over_by_instance_id`` name engine instances, which can be deleted later,
+    so they are plain integers and not foreign keys.
+    """
+
+    __tablename__ = 'translation_history'
+    __table_args__ = (
+        UniqueConstraint('job_id', name='ux_translation_history_job_id'),
+        Index('ix_translation_history_created_at', 'created_at'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id = mapped_column(Text, nullable=False)
+    media_type = mapped_column(Text)
+    media_id = mapped_column(Integer)
+    media_title = mapped_column(Text)
+    arr_instance_id = mapped_column(Integer, index=True)
+    source_language = mapped_column(Text)
+    target_language = mapped_column(Text)
+    plugin_id = mapped_column(Text)
+    plugin_version = mapped_column(Text)
+    engine_instance_id = mapped_column(Integer)
+    status = mapped_column(Text, nullable=False, default='running', server_default='running', index=True)
+    input_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    output_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    cost_micros = mapped_column(BigInteger, nullable=False, default=0, server_default='0')
+    error_class = mapped_column(Text)
+    error_detail = mapped_column(Text)
+    failovers = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    declined_by_instance_id = mapped_column(Integer)
+    declined_reason = mapped_column(Text)
+    taken_over_by_instance_id = mapped_column(Integer)
+    started_at = mapped_column(DateTime)
+    finished_at = mapped_column(DateTime)
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 
-class TableProviderHubInstallEvent(Base):
-    __tablename__ = 'provider_hub_install_events'
+class TableTranslationHistoryConnection(Base):
+    """What one connection contributed to one job, including a connection that
+    failed over before it produced a batch.
 
-    id = mapped_column(Integer, primary_key=True)
-    provider_id = mapped_column(Text, nullable=False, index=True)
-    job_id = mapped_column(Text, index=True)
-    action = mapped_column(Text, nullable=False)
-    state = mapped_column(Text, nullable=False)
-    message = mapped_column(Text)
+    ``connection_id`` is the connection's id when the job ran. The connection can be
+    deleted afterwards, so it is not a foreign key; ``backend_type`` keeps the row
+    readable on its own.
+    """
+
+    __tablename__ = 'translation_history_connections'
+    __table_args__ = (
+        UniqueConstraint('history_id', 'connection_id', name='ux_translation_history_connections_job'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    history_id = mapped_column(Integer, ForeignKey('translation_history.id', ondelete='CASCADE'),
+                               nullable=False, index=True)
+    connection_id = mapped_column(Integer, nullable=False)
+    backend_type = mapped_column(Text, nullable=False, default='', server_default='')
+    models_json = mapped_column(Text, nullable=False, default='[]', server_default='[]')
+    attempts = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    batches = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    input_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    output_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    cost_micros = mapped_column(BigInteger, nullable=False, default=0, server_default='0')
+    failed_over = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    last_error_class = mapped_column(Text)
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class TableTranslationUsage(Base):
+    """One paid call: reserved at its worst-case charge, then settled against what it used.
+
+    A row that is never settled (the process died between the call and its
+    settlement) keeps counting at its worst-case charge, so a retry cannot push a
+    job or the month past its cap. ``month`` is the month the call was made in.
+    ``connection_id`` is empty for an engine that has no connections.
+    """
+
+    __tablename__ = 'translation_usage'
+    __table_args__ = (
+        UniqueConstraint('job_id', 'call_id', name='ux_translation_usage_call'),
+        Index('ix_translation_usage_month', 'month'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id = mapped_column(Text, nullable=False, index=True)
+    call_id = mapped_column(Text, nullable=False)
+    connection_id = mapped_column(Integer)
+    backend_type = mapped_column(Text, nullable=False, default='', server_default='')
+    model = mapped_column(Text, nullable=False, default='', server_default='')
+    month = mapped_column(Text, nullable=False)
+    worst_case_micros = mapped_column(BigInteger, nullable=False, default=0, server_default='0')
+    input_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    output_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    actual_micros = mapped_column(BigInteger)
+    state = mapped_column(Text, nullable=False, default='reserved', server_default='reserved')
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    settled_at = mapped_column(DateTime)
+
+
+class TableTranslationBudget(Base):
+    """The budget a job holds against a month. ``budget_micros`` empty means no cap applies.
+
+    ``budget_micros`` is the job's whole allowance, what it has already counted included, so
+    what it still holds is ``budget_micros`` less its counted usage. ``month`` is the month
+    that hold is taken from.
+    """
+
+    __tablename__ = 'translation_budgets'
+    __table_args__ = (
+        UniqueConstraint('job_id', name='ux_translation_budgets_job_id'),
+        Index('ix_translation_budgets_month_state', 'month', 'state'),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id = mapped_column(Text, nullable=False)
+    month = mapped_column(Text, nullable=False)
+    budget_micros = mapped_column(BigInteger)
+    state = mapped_column(Text, nullable=False, default='active', server_default='active')
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+# Tables that only a migration creates: init_db() leaves them out of create_all, and the migration that
+# builds them runs on every install, whether or not the translation runtime is switched on, so a boot reaches the same
+# tables however it started. The runtime reads and writes them only with its switch on.
+MIGRATION_ONLY_TABLES = frozenset({
+    TableTranslatorEngineInstance.__tablename__,
+    TableTranslatorConnection.__tablename__,
+    TableTranslatorSecret.__tablename__,
+    TableTranslatorLegacyMigration.__tablename__,
+    TableTranslatorJob.__tablename__,
+    TableTranslatorCheckpoint.__tablename__,
+    TableTranslationHistory.__tablename__,
+    TableTranslationHistoryConnection.__tablename__,
+    TableTranslationUsage.__tablename__,
+    TableTranslationBudget.__tablename__,
+})
 
 
 # Database triggers include direct SQL and bulk native imports in publication checks.
@@ -1014,7 +1647,8 @@ def init_db():
     # a created-then-verified history table aborted every fresh install. The
     # guard is a subset test now, so this can create every table like any
     # other and the special case is gone.
-    metadata.create_all(engine)
+    metadata.create_all(engine, tables=[table for table in metadata.sorted_tables
+                                        if table.name not in MIGRATION_ONLY_TABLES])
 
     # Resolve the DB engine/version and current migration revision once, at startup, and
     # stash them in env vars for /system/status to read. The status endpoint used to open a
@@ -1142,6 +1776,12 @@ def migrate_db(app):
     except Exception:
         database.rollback()
         logging.exception("Multi-instance default backfill failed; continuing startup")
+
+    # The instance keys live in the database, and only the default Sonarr and
+    # Radarr keys are mirrored into the settings, so the log scrubber learns the
+    # rest here. A short key is masked only once it is registered.
+    from secret_store.scrub import refresh_database_secret_values
+    refresh_database_secret_values(database)
 
     # A library row can name an instance that is gone: deleting an instance
     # keeps its rows, and a one-item write past its owner lookup still lands

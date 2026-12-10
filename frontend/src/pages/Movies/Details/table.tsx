@@ -1,4 +1,12 @@
-import React, { FunctionComponent, useMemo, useState } from "react";
+import {
+  createContext,
+  Dispatch,
+  FunctionComponent,
+  SetStateAction,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 import { useNavigate } from "react-router";
 import { Badge, Group, Text, TextProps, Tooltip } from "@mantine/core";
 import {
@@ -10,18 +18,22 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { ColumnDef } from "@tanstack/react-table";
 import { isString } from "lodash";
 import {
+  useEmbeddedTrackVisibility,
   useMovieSubtitleModification,
   useSubtitleFileDownload,
   useSubtitleSyncStatus,
+  useSystemSettings,
 } from "@/apis/hooks";
 import { useCombineSubtitles } from "@/apis/hooks/combine";
 import { useShowOnlyDesired } from "@/apis/hooks/site";
 import { Action } from "@/components";
 import { CombinedSubtitleBadge, HistoryIcon } from "@/components/bazarr";
 import Language from "@/components/bazarr/Language";
+import HiddenTracks from "@/components/HiddenTracks";
 import SyncOutputCompareModal from "@/components/modals/SyncOutputCompareModal";
 import SubtitleToolsMenu from "@/components/SubtitleToolsMenu";
 import SimpleTable from "@/components/tables/SimpleTable";
+import { subtitleEditorUrl } from "@/pages/SubtitleEditor/editorScope";
 import { filterSubtitleBy, toPython } from "@/utilities";
 import { basename } from "@/utilities/files";
 import { useProfileItemsToLanguages } from "@/utilities/languages";
@@ -29,12 +41,17 @@ import {
   buildSubtitleLanguageKey,
   canSynchronizeSubtitle,
   combineRequestForSubtitle,
+  describeEmbeddedTrack,
+  embeddedTrackLabel,
+  embeddedTracksSharingKey,
   getSubtitleSyncStatusPresentation,
   getSyncEngineLabel,
+  isBitmapCodec,
   isCombinedOutputSubtitle,
   isCompatibleSyncOutputSubtitle,
   isSyncOutputSubtitle,
   sortSyncOutputSubtitles,
+  subtitleCodecLabel,
 } from "@/utilities/subtitles";
 import styles from "./table.module.scss";
 
@@ -46,6 +63,7 @@ interface Props {
   disabled?: boolean;
   profile?: Language.Profile;
   history?: History.Movie[];
+  metadataPending?: boolean;
 }
 
 const ScoreBadge: React.FC<{ score?: string | number | null }> = ({
@@ -83,11 +101,11 @@ function newestFirst(history: History.Movie[] | undefined) {
   });
 }
 
-// Deletion, the downloads and upgrades, upload and translation each put a
-// different file at the path, or none. Sync (5) rewrites the same file and
-// embedded tracks (7) have no path.
+// Deletion, the downloads and upgrades, upload, translation and extraction
+// from an embedded track (8) each put a different file at the path, or none.
+// Sync (5) rewrites the same file and embedded tracks (7) have no path.
 function replacesFile(action: number) {
-  return [0, 1, 2, 3, 4, 6].includes(action);
+  return [0, 1, 2, 3, 4, 6, 8].includes(action);
 }
 
 function isSubtitleTrack(path: string | undefined | null) {
@@ -120,19 +138,6 @@ export function buildMovieSubtitleToolSelections(
       arr_instance_id: movie.arr_instance_id,
     },
   ];
-}
-
-function subtitleEditorUrl(
-  action: "preview" | "edit",
-  mediaType: "movie",
-  mediaId: number,
-  language: string,
-  arrInstanceId?: number | null,
-) {
-  const path = `/subtitles/${action}/${mediaType}/${mediaId}/${encodeURIComponent(language)}`;
-  return arrInstanceId != null
-    ? `${path}?arr_instance_id=${arrInstanceId}`
-    : path;
 }
 
 const SyncEngineBadge: FunctionComponent<{ subtitle: Subtitle }> = ({
@@ -170,11 +175,43 @@ const SubtitleLanguageBadges: FunctionComponent<{
     return <CombinedSubtitleBadge subtitle={subtitle} />;
   }
 
+  const trackTitle = subtitle.title?.trim() ?? "";
+  const languageName = (subtitle.name ?? "").trim();
+  let shortTitle = trackTitle;
+  if (
+    languageName &&
+    trackTitle.toLowerCase().startsWith(languageName.toLowerCase())
+  ) {
+    const rest = trackTitle.slice(languageName.length);
+    // Only a whole-word prefix is the language; "Englishman" is a title.
+    if (!rest || /^[\s:\u2013\u2014-]/.test(rest)) {
+      shortTitle = rest.replace(/^[\s:\u2013\u2014-]+/, "");
+    }
+  }
+  if (subtitle.forced && shortTitle.toLowerCase() === "forced") {
+    shortTitle = "";
+  }
+  const shownTitle =
+    Array.from(shortTitle).length > 40
+      ? `${Array.from(shortTitle).slice(0, 40).join("")}…`
+      : shortTitle;
+
   return (
     <Group gap={4} wrap="nowrap">
       <Badge style={{ whiteSpace: "nowrap" }}>
         <Language.Text value={subtitle} long></Language.Text>
       </Badge>
+      {shownTitle && (
+        <Badge
+          size="xs"
+          variant="light"
+          color="gray"
+          title={trackTitle}
+          style={{ whiteSpace: "nowrap" }}
+        >
+          {shownTitle}
+        </Badge>
+      )}
       <SyncEngineBadge subtitle={subtitle} />
     </Group>
   );
@@ -306,23 +343,471 @@ function buildHistoryLanguageKey(sub: {
   return sub.code2;
 }
 
+// An Embedded Source row records a forced and HI track as forced, so a track
+// with both flags is looked up under that key first. The HI key follows for the
+// rows an older version wrote.
+function embeddedHistoryLanguageKeys(sub: {
+  code2: string;
+  hi?: boolean;
+  forced?: boolean;
+}): string[] {
+  return sub.hi && sub.forced
+    ? [`${sub.code2}:forced`, `${sub.code2}:hi`]
+    : [buildHistoryLanguageKey(sub)];
+}
+
+type CompareSelection = { original: Subtitle; outputs: Subtitle[] } | null;
+
+// What the cells read from the table. The cells and the columns live at module
+// scope and take the movie from here: a cell component declared inside the
+// table's render is a new component type on every render, so each refetch
+// remounted every cell and closed any menu a row had open, even on a row whose
+// own subtitle had not changed.
+interface MovieTableValue {
+  movie: Item.Movie | null;
+  disabled?: boolean;
+  availableSources: Subtitle[];
+  historyMap: Map<string, History.Movie>;
+  embeddedScoreMap: Map<string, History.Movie>;
+  // The score of a file by its path, for the files a record replaced or
+  // pinned: undefined when that record carries none. A path that is not in
+  // the map has no record at all.
+  fileScoreMap: Map<string, string | undefined>;
+  // general.local_subtitle_score: the percentage a hand upload or a file with
+  // no history record is scored at, 0 for none. The subtitle lists use it too.
+  localScore: number;
+  statusMap: Map<string, Set<number>>;
+  setCompareSelection: Dispatch<SetStateAction<CompareSelection>>;
+}
+
+const MovieTableContext = createContext<MovieTableValue | null>(null);
+
+function useMovieTable(): MovieTableValue {
+  const value = useContext(MovieTableContext);
+  if (value === null) {
+    throw new Error("Movie subtitle cells render only inside the table");
+  }
+  return value;
+}
+
+function historyRecordFor(
+  subtitle: Subtitle,
+  historyMap: Map<string, History.Movie>,
+  embeddedScoreMap: Map<string, History.Movie>,
+) {
+  if (!isSubtitleTrack(subtitle.path)) return historyMap.get(subtitle.path!);
+  for (const key of embeddedHistoryLanguageKeys(subtitle)) {
+    const record = embeddedScoreMap.get(key);
+    if (record) return record;
+  }
+  return undefined;
+}
+
+const ScoreCell: FunctionComponent<{ subtitle: Subtitle }> = ({ subtitle }) => {
+  const { historyMap, embeddedScoreMap, fileScoreMap, localScore } =
+    useMovieTable();
+  if (isSubtitleTrack(subtitle.path)) {
+    const record = historyRecordFor(subtitle, historyMap, embeddedScoreMap);
+    return <ScoreBadge score={record?.score} />;
+  }
+  if (isSubtitleMissing(subtitle.path)) {
+    return <ScoreBadge />;
+  }
+  const path = subtitle.path!;
+  if (fileScoreMap.has(path)) {
+    return <ScoreBadge score={fileScoreMap.get(path)} />;
+  }
+  // A file with no history record is scored at the local score, as in the
+  // movie list. 0 leaves it unscored.
+  return <ScoreBadge score={localScore > 0 ? `${localScore}%` : undefined} />;
+};
+
+const ProviderCell: FunctionComponent<{ subtitle: Subtitle }> = ({
+  subtitle,
+}) => {
+  const { historyMap, embeddedScoreMap } = useMovieTable();
+  const record = historyRecordFor(subtitle, historyMap, embeddedScoreMap);
+  if (!record?.provider)
+    return (
+      <Text c="dimmed" size="xs">
+        -
+      </Text>
+    );
+  return <Text size="xs">{record.provider}</Text>;
+};
+
+const StatusCell: FunctionComponent<{ subtitle: Subtitle }> = ({
+  subtitle,
+}) => {
+  const { movie, statusMap } = useMovieTable();
+  const actions = !isSubtitleTrack(subtitle.path)
+    ? statusMap.get(
+        JSON.stringify([subtitle.path, buildHistoryLanguageKey(subtitle)]),
+      )
+    : undefined;
+  if (!actions?.size)
+    return (
+      <Text c="dimmed" size="xs">
+        -
+      </Text>
+    );
+  return (
+    <SubtitleStatusCell
+      actions={actions}
+      mediaId={movie?.radarrId}
+      arrInstanceId={movie?.arr_instance_id}
+      subtitle={subtitle}
+    />
+  );
+};
+
+const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
+  const { movie, disabled, availableSources, setCompareSelection } =
+    useMovieTable();
+  const navigate = useNavigate();
+  const { download, remove } = useMovieSubtitleModification();
+  const { hide } = useEmbeddedTrackVisibility();
+  const combine = useCombineSubtitles();
+  const fileDownload = useSubtitleFileDownload();
+
+  const { code2, path, hi, forced } = item;
+
+  // View, Edit and Download of an embedded row read the track inside the
+  // video; nothing is written next to it until the editor saves. The row's
+  // codec picks between two text tracks that share a language key.
+  const source = isSubtitleTrack(path) ? ("embedded" as const) : undefined;
+  const codec = source ? (item.codec ?? undefined) : undefined;
+
+  const selections = useMemo(() => {
+    return buildMovieSubtitleToolSelections(movie, item);
+  }, [item, movie]);
+
+  if (movie === null) {
+    return null;
+  }
+
+  const { radarrId } = movie;
+  const syncOutputs = sortSyncOutputSubtitles(
+    (movie.subtitles ?? []).filter((subtitle) =>
+      isCompatibleSyncOutputSubtitle(item, subtitle),
+    ),
+  );
+  const canCompareSyncOutputs =
+    syncOutputs.length > 0 &&
+    !isSyncOutputSubtitle(item) &&
+    !!path &&
+    !isSubtitleMissing(path);
+
+  if (isCombinedOutputSubtitle(item)) {
+    return (
+      <SubtitleToolsMenu
+        selections={selections}
+        isCombinedOutput
+        onAction={async (action) => {
+          if (action === "rebuild") {
+            combine.mutate({
+              scope: {
+                kind: "movie",
+                radarrId,
+                arrInstanceId: movie.arr_instance_id ?? undefined,
+              },
+              body: combineRequestForSubtitle(item) ?? {},
+            });
+          } else if (action === "view") {
+            navigate(
+              subtitleEditorUrl(
+                "preview",
+                "movie",
+                radarrId,
+                buildSubtitleLanguageKey(item),
+                { arrInstanceId: movie.arr_instance_id },
+              ),
+            );
+          } else if (action === "edit") {
+            navigate(
+              subtitleEditorUrl(
+                "edit",
+                "movie",
+                radarrId,
+                buildSubtitleLanguageKey(item),
+                { arrInstanceId: movie.arr_instance_id },
+              ),
+            );
+          } else if (action === "download") {
+            fileDownload.mutate({
+              type: "movie",
+              mediaId: radarrId,
+              language: buildSubtitleLanguageKey(item),
+              arrInstanceId: movie.arr_instance_id,
+            });
+          } else if (action === "delete" && path) {
+            await remove.mutateAsync({
+              radarrId,
+              arrInstanceId: movie.arr_instance_id,
+              form: {
+                language: code2,
+                forced,
+                hi,
+                path,
+              },
+            });
+          }
+        }}
+      >
+        <Action
+          label="Combined Subtitle Actions"
+          icon={faEllipsis}
+          disabled={disabled}
+        />
+      </SubtitleToolsMenu>
+    );
+  }
+
+  if (isSubtitleMissing(path)) {
+    return (
+      <SubtitleToolsMenu
+        selections={[]}
+        missingLanguage={item}
+        translationSources={availableSources}
+        mediaId={radarrId}
+        mediaType="movie"
+        arrInstanceId={movie.arr_instance_id}
+        onAction={async (action) => {
+          if (action === "edit") {
+            navigate(
+              subtitleEditorUrl(
+                "edit",
+                "movie",
+                radarrId,
+                buildSubtitleLanguageKey(item),
+                { arrInstanceId: movie.arr_instance_id },
+              ),
+            );
+          } else if (action === "search") {
+            await download.mutateAsync({
+              radarrId,
+              arrInstanceId: movie.arr_instance_id,
+              form: {
+                language: code2,
+                forced,
+                hi,
+              },
+            });
+          }
+        }}
+      >
+        <Action
+          label="Subtitle Actions"
+          icon={faEllipsis}
+          disabled={disabled}
+        ></Action>
+      </SubtitleToolsMenu>
+    );
+  }
+
+  return (
+    <SubtitleToolsMenu
+      selections={selections}
+      embeddedTrack={
+        isSubtitleTrack(path) ? { codec: item.codec ?? null } : undefined
+      }
+      trackLabel={embeddedTrackLabel(item)}
+      coveredTracks={
+        isSubtitleTrack(path)
+          ? embeddedTracksSharingKey(item, movie.subtitles).map((track) =>
+              embeddedTrackLabel(track),
+            )
+          : undefined
+      }
+      canSync={canSynchronizeSubtitle(item)}
+      canCompareSyncOutputs={canCompareSyncOutputs}
+      onAction={async (action) => {
+        if (action === "view") {
+          navigate(
+            subtitleEditorUrl(
+              "preview",
+              "movie",
+              radarrId,
+              buildSubtitleLanguageKey(item),
+              { arrInstanceId: movie.arr_instance_id, source, codec },
+            ),
+          );
+        } else if (action === "edit") {
+          navigate(
+            subtitleEditorUrl(
+              "edit",
+              "movie",
+              radarrId,
+              buildSubtitleLanguageKey(item),
+              { arrInstanceId: movie.arr_instance_id, source, codec },
+            ),
+          );
+        } else if (action === "compare-sync") {
+          setCompareSelection({ original: item, outputs: syncOutputs });
+        } else if (action === "download") {
+          fileDownload.mutate({
+            type: "movie",
+            mediaId: radarrId,
+            language: buildSubtitleLanguageKey(item),
+            arrInstanceId: movie.arr_instance_id,
+            source,
+            codec,
+          });
+        } else if (action === "delete" && path) {
+          await remove.mutateAsync({
+            radarrId,
+            arrInstanceId: movie.arr_instance_id,
+            form: {
+              language: code2,
+              forced,
+              hi,
+              path,
+            },
+          });
+        } else if (action === "hide" && isSubtitleTrack(path)) {
+          // mutate, not mutateAsync: the hook reports a refusal, and the
+          // menu does not await this callback.
+          hide.mutate({
+            /* eslint-disable camelcase */
+            media_type: "movie",
+            media_id: movie.id,
+            arr_instance_id: movie.arr_instance_id,
+            /* eslint-enable camelcase */
+            language: code2,
+            hi: toPython(hi),
+            forced: toPython(forced),
+          });
+        }
+      }}
+    >
+      <Action
+        label="Subtitle Actions"
+        icon={faEllipsis}
+        disabled={disabled}
+      ></Action>
+    </SubtitleToolsMenu>
+  );
+};
+
+const columns = (metadataPending: boolean): ColumnDef<Subtitle>[] => [
+  {
+    header: "Subtitle Path",
+    accessorKey: "path",
+    meta: { className: styles.pathCell },
+    cell: ({
+      row: {
+        original: { path, codec, codec_pending: codecPending },
+      },
+    }) => {
+      const props: TextProps = {
+        className: "table-primary",
+      };
+
+      if (isSubtitleTrack(path)) {
+        const codecLabel = subtitleCodecLabel(codec);
+        return (
+          <Group gap={6} wrap="nowrap">
+            <Text className="table-primary">Video File Subtitle Track</Text>
+            {codecLabel ? (
+              <Badge
+                size="xs"
+                variant="light"
+                color={isBitmapCodec(codec) ? "gray" : undefined}
+                title={describeEmbeddedTrack("Subtitle format", codec)}
+              >
+                {codecLabel}
+              </Badge>
+            ) : (
+              metadataPending &&
+              codecPending && (
+                <Badge size="xs" variant="light" color="gray">
+                  Reading track metadata…
+                </Badge>
+              )
+            )}
+          </Group>
+        );
+      } else if (isSubtitleMissing(path)) {
+        return (
+          <Text {...props} c="var(--bz-text-tertiary)">
+            {path}
+          </Text>
+        );
+      } else {
+        // Real file rows: show only the file name and reveal the full path
+        // in a hover tooltip. The .pathCell ellipsis still handles very long
+        // file names.
+        return (
+          <Tooltip
+            label={path}
+            multiline
+            w={480}
+            maw="90vw"
+            style={{ overflowWrap: "anywhere" }}
+            events={{ hover: true, focus: false, touch: true }}
+          >
+            <Text {...props}>{basename(path!)}</Text>
+          </Tooltip>
+        );
+      }
+    },
+  },
+  {
+    header: "Language",
+    accessorKey: "name",
+    meta: { className: styles.fixedCell },
+    cell: ({ row }) => {
+      return (
+        <SubtitleLanguageBadges
+          subtitle={row.original}
+          missing={row.original.path === missingText}
+        />
+      );
+    },
+  },
+  {
+    id: "score",
+    header: "Score",
+    meta: { className: styles.fixedCell },
+    cell: ({ row: { original } }) => <ScoreCell subtitle={original} />,
+  },
+  {
+    id: "provider",
+    header: "Provider",
+    meta: { className: styles.fixedCell },
+    cell: ({ row: { original } }) => <ProviderCell subtitle={original} />,
+  },
+  {
+    id: "status",
+    header: "Status",
+    meta: { className: styles.fixedCell },
+    cell: ({ row: { original } }) => <StatusCell subtitle={original} />,
+  },
+  {
+    id: "code2",
+    meta: { className: styles.fixedCell },
+    cell: ({ row: { original } }) => <CodeCell item={original} />,
+  },
+];
+
 const Table: FunctionComponent<Props> = ({
   movie,
   profile,
   history,
   disabled,
+  metadataPending = false,
 }) => {
   const onlyDesired = useShowOnlyDesired();
-  const [compareSelection, setCompareSelection] = useState<{
-    original: Subtitle;
-    outputs: Subtitle[];
-  } | null>(null);
+  const { data: settings } = useSystemSettings();
+  const localScore = settings?.general?.local_subtitle_score ?? 0;
+  const [compareSelection, setCompareSelection] =
+    useState<CompareSelection>(null);
+  const tableColumns = useMemo(
+    () => columns(metadataPending),
+    [metadataPending],
+  );
 
   const profileItems = useProfileItemsToLanguages(profile);
-
-  const { download, remove } = useMovieSubtitleModification();
-  const combine = useCombineSubtitles();
-  const fileDownload = useSubtitleFileDownload();
 
   // Available subtitles for translate-from source, include embedded tracks
   // (backend handles bitmap exclusion at extraction time)
@@ -339,7 +824,8 @@ const Table: FunctionComponent<Props> = ({
   // Score and provider belong to whatever last wrote the file on disk. A
   // sync rewrites it in place and keeps where it came from, so only the
   // newest record that replaced or removed the file counts, and only a
-  // download, manual download or upgrade has a score to show.
+  // download, manual download, upgrade or extraction (whose score is the
+  // track's) has a score to show.
   const historyMap = useMemo(() => {
     const map = new Map<string, History.Movie>();
     const settled = new Set<string>();
@@ -347,10 +833,30 @@ const Table: FunctionComponent<Props> = ({
       if (!h.subtitles_path || settled.has(h.subtitles_path)) return;
       if (!replacesFile(h.action)) return;
       settled.add(h.subtitles_path);
-      if ([1, 2, 3].includes(h.action)) map.set(h.subtitles_path, h);
+      if ([1, 2, 3, 8].includes(h.action)) map.set(h.subtitles_path, h);
     });
     return map;
   }, [history]);
+
+  // The score a file shows: that of the newest record that replaced the file
+  // or pinned a score on it (action 9). An upload takes the local score.
+  const fileScoreMap = useMemo(() => {
+    const map = new Map<string, string | undefined>();
+    newestFirst(history).forEach((h) => {
+      if (!h.subtitles_path || map.has(h.subtitles_path)) return;
+      if (h.action === 9 || [1, 2, 3, 8].includes(h.action)) {
+        map.set(h.subtitles_path, h.score || undefined);
+      } else if (h.action === 4) {
+        map.set(
+          h.subtitles_path,
+          localScore > 0 ? `${localScore}%` : undefined,
+        );
+      } else if (replacesFile(h.action)) {
+        map.set(h.subtitles_path, undefined);
+      }
+    });
+    return map;
+  }, [history, localScore]);
 
   const embeddedScoreMap = useMemo(() => {
     const map = new Map<string, History.Movie>();
@@ -384,335 +890,12 @@ const Table: FunctionComponent<Props> = ({
         if (!map.has(key)) map.set(key, new Set());
         map.get(key)!.add(record.action);
       }
-      // A replacement or deletion ends this file's history. Translation also
-      // writes a new file, so only syncs after that translation still apply.
+      // A replacement or deletion ends this file's history. Translation and
+      // extraction also write a new file, so only syncs after them still apply.
       if (replacesFile(record.action)) completed.add(record.subtitles_path);
     });
     return map;
   }, [history, movie]);
-
-  const navigate = useNavigate();
-
-  const CodeCell = React.memo(({ item }: { item: Subtitle }) => {
-    const { code2, path, hi, forced } = item;
-
-    const selections = useMemo(() => {
-      return buildMovieSubtitleToolSelections(movie, item);
-    }, [item, movie]);
-
-    if (movie === null) {
-      return null;
-    }
-
-    const { radarrId } = movie;
-    const syncOutputs = sortSyncOutputSubtitles(
-      (movie.subtitles ?? []).filter((subtitle) =>
-        isCompatibleSyncOutputSubtitle(item, subtitle),
-      ),
-    );
-    const canCompareSyncOutputs =
-      syncOutputs.length > 0 &&
-      !isSyncOutputSubtitle(item) &&
-      !!path &&
-      !isSubtitleMissing(path);
-
-    if (isCombinedOutputSubtitle(item)) {
-      return (
-        <SubtitleToolsMenu
-          selections={selections}
-          isCombinedOutput
-          onAction={async (action) => {
-            if (action === "rebuild") {
-              combine.mutate({
-                scope: {
-                  kind: "movie",
-                  radarrId,
-                  arrInstanceId: movie.arr_instance_id ?? undefined,
-                },
-                body: combineRequestForSubtitle(item) ?? {},
-              });
-            } else if (action === "view") {
-              navigate(
-                subtitleEditorUrl(
-                  "preview",
-                  "movie",
-                  radarrId,
-                  buildSubtitleLanguageKey(item),
-                  movie.arr_instance_id,
-                ),
-              );
-            } else if (action === "edit") {
-              navigate(
-                subtitleEditorUrl(
-                  "edit",
-                  "movie",
-                  radarrId,
-                  buildSubtitleLanguageKey(item),
-                  movie.arr_instance_id,
-                ),
-              );
-            } else if (action === "download") {
-              fileDownload.mutate({
-                type: "movie",
-                mediaId: radarrId,
-                language: buildSubtitleLanguageKey(item),
-                arrInstanceId: movie.arr_instance_id,
-              });
-            } else if (action === "delete" && path) {
-              await remove.mutateAsync({
-                radarrId,
-                arrInstanceId: movie.arr_instance_id,
-                form: {
-                  language: code2,
-                  forced,
-                  hi,
-                  path,
-                },
-              });
-            }
-          }}
-        >
-          <Action
-            label="Combined Subtitle Actions"
-            icon={faEllipsis}
-            disabled={disabled}
-          />
-        </SubtitleToolsMenu>
-      );
-    }
-
-    if (isSubtitleMissing(path)) {
-      return (
-        <SubtitleToolsMenu
-          selections={[]}
-          missingLanguage={item}
-          translationSources={availableSources}
-          mediaId={radarrId}
-          mediaType="movie"
-          arrInstanceId={movie.arr_instance_id}
-          onAction={async (action) => {
-            if (action === "edit") {
-              navigate(
-                subtitleEditorUrl(
-                  "edit",
-                  "movie",
-                  radarrId,
-                  buildSubtitleLanguageKey(item),
-                  movie.arr_instance_id,
-                ),
-              );
-            } else if (action === "search") {
-              await download.mutateAsync({
-                radarrId,
-                arrInstanceId: movie.arr_instance_id,
-                form: {
-                  language: code2,
-                  forced,
-                  hi,
-                },
-              });
-            }
-          }}
-        >
-          <Action
-            label="Subtitle Actions"
-            icon={faEllipsis}
-            disabled={disabled}
-          ></Action>
-        </SubtitleToolsMenu>
-      );
-    }
-
-    return (
-      <SubtitleToolsMenu
-        selections={selections}
-        embeddedTrack={isSubtitleTrack(path)}
-        canSync={canSynchronizeSubtitle(item)}
-        canCompareSyncOutputs={canCompareSyncOutputs}
-        onAction={async (action) => {
-          if (action === "view") {
-            navigate(
-              subtitleEditorUrl(
-                "preview",
-                "movie",
-                radarrId,
-                buildSubtitleLanguageKey(item),
-                movie.arr_instance_id,
-              ),
-            );
-          } else if (action === "edit") {
-            navigate(
-              subtitleEditorUrl(
-                "edit",
-                "movie",
-                radarrId,
-                buildSubtitleLanguageKey(item),
-                movie.arr_instance_id,
-              ),
-            );
-          } else if (action === "compare-sync") {
-            setCompareSelection({ original: item, outputs: syncOutputs });
-          } else if (action === "download") {
-            fileDownload.mutate({
-              type: "movie",
-              mediaId: radarrId,
-              language: buildSubtitleLanguageKey(item),
-              arrInstanceId: movie.arr_instance_id,
-            });
-          } else if (action === "delete" && path) {
-            await remove.mutateAsync({
-              radarrId,
-              arrInstanceId: movie.arr_instance_id,
-              form: {
-                language: code2,
-                forced,
-                hi,
-                path,
-              },
-            });
-          }
-        }}
-      >
-        <Action
-          label="Subtitle Actions"
-          icon={faEllipsis}
-          disabled={disabled}
-        ></Action>
-      </SubtitleToolsMenu>
-    );
-  });
-
-  const columns = useMemo<ColumnDef<Subtitle>[]>(
-    () => [
-      {
-        header: "Subtitle Path",
-        accessorKey: "path",
-        meta: { className: styles.pathCell },
-        cell: ({
-          row: {
-            original: { path },
-          },
-        }) => {
-          const props: TextProps = {
-            className: "table-primary",
-          };
-
-          if (isSubtitleTrack(path)) {
-            return (
-              <Text className="table-primary">Video File Subtitle Track</Text>
-            );
-          } else if (isSubtitleMissing(path)) {
-            return (
-              <Text {...props} c="var(--bz-text-tertiary)">
-                {path}
-              </Text>
-            );
-          } else {
-            // Real file rows: show only the file name and reveal the full path
-            // in a hover tooltip. The .pathCell ellipsis still handles very long
-            // file names.
-            return (
-              <Tooltip
-                label={path}
-                multiline
-                w={480}
-                maw="90vw"
-                style={{ overflowWrap: "anywhere" }}
-                events={{ hover: true, focus: false, touch: true }}
-              >
-                <Text {...props}>{basename(path!)}</Text>
-              </Tooltip>
-            );
-          }
-        },
-      },
-      {
-        header: "Language",
-        accessorKey: "name",
-        meta: { className: styles.fixedCell },
-        cell: ({ row }) => {
-          return (
-            <SubtitleLanguageBadges
-              subtitle={row.original}
-              missing={row.original.path === missingText}
-            />
-          );
-        },
-      },
-      {
-        id: "score",
-        header: "Score",
-        meta: { className: styles.fixedCell },
-        cell: ({ row: { original } }) => {
-          const record = !isSubtitleTrack(original.path)
-            ? historyMap.get(original.path!)
-            : embeddedScoreMap.get(buildHistoryLanguageKey(original));
-          return <ScoreBadge score={record?.score} />;
-        },
-      },
-      {
-        id: "provider",
-        header: "Provider",
-        meta: { className: styles.fixedCell },
-        cell: ({ row: { original } }) => {
-          const record = !isSubtitleTrack(original.path)
-            ? historyMap.get(original.path!)
-            : embeddedScoreMap.get(buildHistoryLanguageKey(original));
-          if (!record?.provider)
-            return (
-              <Text c="dimmed" size="xs">
-                -
-              </Text>
-            );
-          return <Text size="xs">{record.provider}</Text>;
-        },
-      },
-      {
-        id: "status",
-        header: "Status",
-        meta: { className: styles.fixedCell },
-        cell: ({ row: { original } }) => {
-          const actions = !isSubtitleTrack(original.path)
-            ? statusMap.get(
-                JSON.stringify([
-                  original.path,
-                  buildHistoryLanguageKey(original),
-                ]),
-              )
-            : undefined;
-          if (!actions?.size)
-            return (
-              <Text c="dimmed" size="xs">
-                -
-              </Text>
-            );
-          return (
-            <SubtitleStatusCell
-              actions={actions}
-              mediaId={movie?.radarrId}
-              arrInstanceId={movie?.arr_instance_id}
-              subtitle={original}
-            />
-          );
-        },
-      },
-      {
-        id: "code2",
-        meta: { className: styles.fixedCell },
-        cell: ({ row: { original } }) => {
-          return <CodeCell item={original} />;
-        },
-      },
-    ],
-    [
-      CodeCell,
-      historyMap,
-      embeddedScoreMap,
-      movie?.radarrId,
-      movie?.arr_instance_id,
-      statusMap,
-    ],
-  );
 
   const data: Subtitle[] = useMemo(() => {
     const missing =
@@ -729,11 +912,55 @@ const Table: FunctionComponent<Props> = ({
     return [...subtitles, ...missing];
   }, [movie, onlyDesired, profileItems]);
 
+  // One file can carry two tracks with the same key, an SRT and a PGS English
+  // track on a remux. Numbering only the tracks that share a key keeps them
+  // apart, while a row added or removed elsewhere leaves a track's id, and so
+  // its mounted row, unchanged.
+  const embeddedRowIds = useMemo(() => {
+    const seen = new Map<string, number>();
+    const ids = new Map<Subtitle, string>();
+    for (const sub of data) {
+      if (!isSubtitleTrack(sub.path)) continue;
+      const key = buildLanguageKey(sub);
+      const count = seen.get(key) ?? 0;
+      seen.set(key, count + 1);
+      ids.set(
+        sub,
+        count === 0 ? `embedded-${key}` : `embedded-${key}-${count}`,
+      );
+    }
+    return ids;
+  }, [data]);
+
+  const tableValue = useMemo<MovieTableValue>(
+    () => ({
+      movie,
+      disabled,
+      availableSources,
+      historyMap,
+      embeddedScoreMap,
+      fileScoreMap,
+      localScore,
+      statusMap,
+      setCompareSelection,
+    }),
+    [
+      movie,
+      disabled,
+      availableSources,
+      historyMap,
+      embeddedScoreMap,
+      fileScoreMap,
+      localScore,
+      statusMap,
+    ],
+  );
+
   return (
-    <>
+    <MovieTableContext.Provider value={tableValue}>
       <SimpleTable
         className={styles.table}
-        columns={columns}
+        columns={tableColumns}
         data={data}
         getRowId={(sub) => {
           // Missing rows all share the sentinel path "Missing Subtitles" and
@@ -744,12 +971,20 @@ const Table: FunctionComponent<Props> = ({
             return `missing-${buildLanguageKey(sub)}`;
           }
           if (isSubtitleTrack(sub.path)) {
-            return `embedded-${buildLanguageKey(sub)}`;
+            return embeddedRowIds.get(sub)!;
           }
           return sub.path!;
         }}
         tableStyles={{ emptyText: "No subtitles found for this movie" }}
       ></SimpleTable>
+      {movie && (
+        <HiddenTracks
+          mediaType="movie"
+          mediaId={movie.id}
+          disabled={disabled}
+          align="end"
+        />
+      )}
       {movie && compareSelection && (
         <SyncOutputCompareModal
           opened={compareSelection !== null}
@@ -760,7 +995,7 @@ const Table: FunctionComponent<Props> = ({
           outputs={compareSelection.outputs}
         />
       )}
-    </>
+    </MovieTableContext.Provider>
   );
 };
 

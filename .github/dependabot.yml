@@ -37,3 +37,9 @@ updates:
       prefix: "[bot]"
     open-pull-requests-limit: 5
     target-branch: "development"
+    ignore:
+      # pytest 9.2.0 monkeypatch.setattr undo deletes attributes that live in
+      # dict items (the settings sections), failing the compat and backend
+      # fixtures. Lift together with the dev-requirements.txt pin.
+      - dependency-name: "pytest"
+        versions: [">=9.2.0"]

@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import queryClient from "@/apis/queries";
 import App from "@/App";
 import { latestWhatsNewVersion } from "@/data/whatsNew";
+import RunSetupAgain from "@/pages/Settings/General/RunSetupAgain";
 import { useFormActions } from "@/pages/Settings/utilities/FormValues";
 import { AllProviders } from "@/providers";
 import { act, customRender, rawRender, screen, waitFor } from "@/tests";
@@ -108,6 +109,65 @@ describe("Settings layout", () => {
       ).toBeInTheDocument();
     });
     expect(screen.getByLabelText("1 unsaved change")).toHaveTextContent("1");
+  });
+
+  it("tells the page's own actions that edits are pending", async () => {
+    // Run first-time setup writes a flag and then navigates, and the prompt
+    // this layout raises can stop that navigation, so the control has to know
+    // before it writes.
+    customRender(
+      <Layout name="Test Settings">
+        <StageChangeButton />
+        <RunSetupAgain />
+      </Layout>,
+    );
+    const run = () =>
+      screen.getByRole("button", { name: /run first-time setup/i });
+    expect(run()).not.toHaveAttribute("aria-disabled");
+
+    await userEvent.click(screen.getByRole("button", { name: "Stage change" }));
+
+    await waitFor(() => expect(run()).toHaveAttribute("aria-disabled", "true"));
+    expect(run()).toHaveAccessibleDescription(/save or discard/i);
+  });
+
+  it("names the refresh retry, not unsaved edits, when only a failed refresh is pending", async () => {
+    // A save kept after its application refresh failed leaves nothing staged,
+    // so telling the reader to save or discard edits pointed at nothing. The
+    // one thing that clears it is the Retry refresh button.
+    cleanNotifications();
+    server.use(
+      http.get("/api/system/settings", () =>
+        HttpResponse.json({ general: { theme: "auto" } }),
+      ),
+      http.post("/api/system/settings", () =>
+        HttpResponse.json(
+          {
+            code: "discover_settings_refresh_failed",
+            message: "Settings were saved, but application refresh failed.",
+          },
+          { status: 503 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    customRender(
+      <Layout name="Test Settings">
+        <StageChangeButton />
+        <RunSetupAgain />
+      </Layout>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Stage change" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Save 1 pending change" }),
+    );
+    await screen.findByRole("button", { name: "Retry application refresh" });
+
+    const run = screen.getByRole("button", { name: /run first-time setup/i });
+    expect(run).toHaveAttribute("aria-disabled", "true");
+    expect(run).toHaveAccessibleDescription(/retry the application refresh/i);
+    expect(run).not.toHaveAccessibleDescription(/unsaved changes/i);
   });
 
   it("commits the focused field before a keyboard save submits", async () => {
@@ -744,5 +804,112 @@ describe("Settings layout refetch", () => {
       ).not.toBeInTheDocument();
     });
     expect(screen.getByLabelText("Use SSL")).toBeChecked();
+  });
+
+  it("preserves edits staged on another field while an earlier save and refetch are in flight", async () => {
+    let stored = persisted();
+    const submitted: LooseObject[] = [];
+    serveSettings(() => stored);
+    server.use(
+      http.post("/api/system/settings", async ({ request }) => {
+        const values = Object.fromEntries((await request.formData()).entries());
+        submitted.push(values);
+        stored = {
+          ...stored,
+          sonarr: {
+            ...stored.sonarr,
+            ssl: values["settings-sonarr-ssl"] === "true",
+          },
+        };
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(
+      <Layout name="Test Settings">
+        <Check label="Use SSL" settingKey="settings-sonarr-ssl" />
+        <TextField label="Address" settingKey="settings-sonarr-ip" />
+        <Check label="Use Seerr" settingKey="settings-seerr-enabled" />
+        <TextField label="Seerr URL" settingKey="settings-seerr-url" />
+      </Layout>,
+    );
+
+    await waitForHydration();
+
+    const settings = holdSettings(() => stored);
+    await user.click(screen.getByLabelText("Use SSL"));
+    await user.click(
+      await screen.findByRole("button", { name: "Save 1 pending change" }),
+    );
+
+    await waitFor(() => expect(submitted).toHaveLength(1));
+    await settings.reached;
+
+    await user.click(screen.getByLabelText("Use Seerr"));
+    await user.type(screen.getByLabelText("Seerr URL"), "http://seerr:5055");
+    await user.tab();
+    expect(
+      await screen.findByRole("button", { name: "Save 3 pending changes" }),
+    ).toBeInTheDocument();
+
+    settings.release();
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Save 2 pending changes" }),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText("Use Seerr")).toBeChecked();
+    expect(screen.getByLabelText("Seerr URL")).toHaveValue("http://seerr:5055");
+  });
+
+  it("preserves a newer edit to the same field made while its save reload is in flight", async () => {
+    let stored = persisted();
+    serveSettings(() => stored);
+    server.use(
+      http.post("/api/system/settings", async ({ request }) => {
+        const values = Object.fromEntries((await request.formData()).entries());
+        stored = {
+          ...stored,
+          sonarr: {
+            ...stored.sonarr,
+            ip: String(values["settings-sonarr-ip"] ?? ""),
+          },
+        };
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(
+      <Layout name="Test Settings">
+        <Check label="Use SSL" settingKey="settings-sonarr-ssl" />
+        <TextField label="Address" settingKey="settings-sonarr-ip" />
+      </Layout>,
+    );
+
+    await waitForHydration();
+
+    const settings = holdSettings(() => stored);
+    const address = screen.getByLabelText("Address");
+    await user.clear(address);
+    await user.type(address, "sonarr-first");
+    await user.click(
+      await screen.findByRole("button", { name: "Save 1 pending change" }),
+    );
+
+    await settings.reached;
+    await user.clear(address);
+    await user.type(address, "sonarr-second");
+
+    settings.release();
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Save 1 pending change" }),
+      ).toBeInTheDocument();
+    });
+    expect(address).toHaveValue("sonarr-second");
   });
 });

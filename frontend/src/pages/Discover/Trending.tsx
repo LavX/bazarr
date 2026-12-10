@@ -158,7 +158,7 @@ export default function Trending({
         year: item.year ?? undefined,
         episodeIdentity: undefined,
         manualConfirmed: false,
-        manualEntry: false,
+        manualEntry: undefined,
         season: "",
         episode: "",
       });
@@ -295,8 +295,8 @@ export default function Trending({
                   {featured.title}
                 </Title>
                 <Text className={styles.featureMeta}>
-                  No. {featured.rank} this week ·{" "}
-                  {featured.year ?? "Year unavailable"} ·{" "}
+                  No. {featured.rank} this week,{" "}
+                  {featured.year ?? "Year unavailable"},{" "}
                   {featured.media_type === "series" ? "Series" : "Film"}
                 </Text>
                 <Button

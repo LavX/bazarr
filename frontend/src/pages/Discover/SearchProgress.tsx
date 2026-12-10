@@ -31,9 +31,9 @@ export default function SearchProgress({
         </strong>
         {providers.length > 0 && (
           <span>
-            {pending.length} pending · {done} finished · {found}{" "}
+            {pending.length} pending, {done} finished, {found}{" "}
             {found === 1 ? "result" : "results"}
-            {skipped ? ` · ${skipped} not applicable` : ""}
+            {skipped ? `, ${skipped} not applicable` : ""}
           </span>
         )}
       </div>

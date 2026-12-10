@@ -33,10 +33,13 @@ import {
   faRefresh,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { useSystemHealth, useSystemStatus } from "@/apis/hooks";
+import {
+  useRecheckHealth,
+  useSystemHealth,
+  useSystemStatus,
+} from "@/apis/hooks";
 import { useArrKindAvailability } from "@/apis/hooks/arrInstances";
 import { useAppTitle } from "@/apis/hooks/site";
-import api from "@/apis/raw";
 import { QueryOverlay } from "@/components/async";
 import {
   hasWhatsNew,
@@ -122,6 +125,97 @@ function mediaServerTitle(
     : `${label} Version`;
 }
 
+function sandboxValue(sandbox: System.SandboxStatus): string {
+  // The backend words this: a host that cannot sandbox says so as a plain
+  // fact, and a host that can says what is available and whether workers use
+  // it yet. Never dressed up as protection.
+  return sandbox.label;
+}
+
+function ProviderSandboxValue({
+  providers,
+}: {
+  providers: System.ProviderSandboxStatus;
+}): JSX.Element {
+  const [expanded, setExpanded] = useState(false);
+
+  // A provider that runs without the sandbox is said so plainly, in the colour
+  // of a warning. Nothing here is worded as protection the host does not give.
+  if (providers.state === "unsandboxed" || providers.state === "blocked") {
+    return (
+      <Text component="span" size="sm" c="red" fw="bold">
+        {providers.notice ?? "Subtitle provider plugins run without a sandbox."}
+      </Text>
+    );
+  }
+  if (providers.state === "off") {
+    return (
+      <>
+        Off: subtitle provider plugins run without a sandbox (switched off in
+        the Subtitle Hub settings)
+      </>
+    );
+  }
+
+  const limitations = (providers.limitations ?? []).filter(
+    (item) => item.trim().length > 0,
+  );
+  const summary =
+    providers.state === "partial" ? (
+      <Text component="span" size="sm" c="orange" fw="bold">
+        {(
+          providers.notice ??
+          "Subtitle provider plugins are sandboxed with gaps on this kernel."
+        ).replace(/\.$/, "")}
+        .
+      </Text>
+    ) : (
+      <>
+        On: subtitle provider plugins cannot read the configuration or the
+        database, and media is read-only to them.
+      </>
+    );
+
+  return (
+    <>
+      <Group gap="xs" wrap="wrap" align="baseline">
+        <span>{summary}</span>
+        {limitations.length > 0 ? (
+          <Anchor
+            component="button"
+            type="button"
+            size="xs"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            {expanded
+              ? "Hide scope details"
+              : `Scope details (${limitations.length})`}
+          </Anchor>
+        ) : null}
+      </Group>
+      {expanded && limitations.length > 0 ? (
+        <ul
+          style={{
+            marginTop: "0.4rem",
+            marginBottom: 0,
+            paddingLeft: "1.15rem",
+            listStyleType: "disc",
+          }}
+        >
+          {limitations.map((item) => (
+            <li key={item} style={{ marginBottom: "0.2rem" }}>
+              <Text component="span" size="xs" c="dimmed">
+                {item}
+              </Text>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
 function mediaServerValue(server: System.MediaServerStatus): string {
   if (server.state === "checking") {
     // No probe has answered yet. The page polls until one does.
@@ -185,6 +279,7 @@ const InfoContainer: FunctionComponent<
 
 const SystemStatusView: FunctionComponent = () => {
   const health = useSystemHealth();
+  const { mutate: recheckHealth, isPending: isRechecking } = useRecheckHealth();
   const statusQuery = useSystemStatus();
   const { data: status } = statusQuery;
   const { enabled: sonarrEnabled } = useArrKindAvailability("sonarr");
@@ -209,10 +304,20 @@ const SystemStatusView: FunctionComponent = () => {
   // could be something new: while a probe is running, and once a cached
   // answer has expired. Between those it waits, because every request in
   // that window returns exactly what the page already shows.
+  const sandboxPending = status?.sandbox?.pending === true;
   const pollDelay = useMemo(() => {
+    // The worker sandbox check runs once, in the background, after boot. It
+    // outranks a media server's own schedule: a server holding a fresh answer
+    // for minutes must not keep the page on "Checking" for as long.
+    if (sandboxPending) {
+      return probePollMs;
+    }
     const soonest = Math.min(...mediaServers.map(mediaServerPollDelay));
-    return Number.isFinite(soonest) ? Math.max(soonest, probePollMs) : null;
-  }, [mediaServers]);
+    if (Number.isFinite(soonest)) {
+      return Math.max(soonest, probePollMs);
+    }
+    return null;
+  }, [mediaServers, sandboxPending]);
   const { refetch: refetchStatus } = statusQuery;
   const pollVersions = useCallback(() => {
     if (pollDelay !== null) {
@@ -261,11 +366,9 @@ const SystemStatusView: FunctionComponent = () => {
                   <ActionIcon
                     variant="subtle"
                     size="sm"
-                    onClick={async () => {
-                      await api.system.recheckHealth();
-                      health.refetch();
-                    }}
-                    loading={health.isFetching}
+                    aria-label="Re-check health"
+                    onClick={() => recheckHealth()}
+                    loading={health.isFetching || isRechecking}
                   >
                     <FontAwesomeIcon icon={faRefresh} size="sm" />
                   </ActionIcon>
@@ -279,7 +382,7 @@ const SystemStatusView: FunctionComponent = () => {
           <Space />
         </Stack>
         <InfoContainer title="About">
-          <Row title="Bazarr Version">
+          <Row title="Bazarr+ Version">
             <Group gap="sm">
               {status?.bazarr_version}
               {showWhatsNew && (
@@ -327,10 +430,31 @@ const SystemStatusView: FunctionComponent = () => {
           ))}
           <Row title="Operating System">{status?.operating_system}</Row>
           <Row title="Python Version">{status?.python_version}</Row>
+          {status?.sandbox ? (
+            <Row title="Plugin Worker Sandbox">
+              {sandboxValue(status.sandbox)}
+            </Row>
+          ) : null}
+          {status?.sandbox?.providers &&
+          status.sandbox.providers.state !== "pending" ? (
+            <Row title="Subtitle Provider Sandbox">
+              <ProviderSandboxValue providers={status.sandbox.providers} />
+            </Row>
+          ) : null}
+          {status?.dev_plugin_source ? (
+            <Row title="Development Plugin Source">
+              <Text component="span" size="sm" c="red" fw="bold">
+                {status.dev_plugin_source}
+              </Text>
+              {
+                ": plugins of every kind can be installed from this source. It is not checked like the official catalog."
+              }
+            </Row>
+          ) : null}
           <Row title="Database Engine">{status?.database_engine}</Row>
           <Row title="Database Version">{status?.database_migration}</Row>
-          <Row title="Bazarr Directory">{status?.bazarr_directory}</Row>
-          <Row title="Bazarr Config Directory">
+          <Row title="Bazarr+ Directory">{status?.bazarr_directory}</Row>
+          <Row title="Bazarr+ Config Directory">
             {status?.bazarr_config_directory}
           </Row>
           <Row title="Uptime">{uptime}</Row>

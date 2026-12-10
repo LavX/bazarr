@@ -40,6 +40,7 @@ function row(
     refresh_movies: true,
     refresh_episodes: true,
     options: {},
+    external_url: "",
   };
 }
 
@@ -152,6 +153,9 @@ describe("ConnectedServerRow", () => {
         }),
       ),
     );
+    // That message and nothing else: the shared settings hook used to add
+    // its own "Save failed" toast beside it.
+    expect(shown).toHaveBeenCalledTimes(1);
   });
 
   it("keeps quiet when the switch goes back on", async () => {

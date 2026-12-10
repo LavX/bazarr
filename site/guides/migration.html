@@ -145,6 +145,7 @@ fi</code></pre>
 
       <h2 id="container-swap-process">Container swap process</h2>
       <p>Bazarr is still stopped from the backup step. The actual swap is just changing the Docker image name in your compose file.</p>
+      <p>Bazarr+ starts as root and drops to <code>PUID</code> and <code>PGID</code> itself. Do not set <code>user:</code> on the service: put your ids in <code>PUID</code> and <code>PGID</code> instead. If you must run non-root, <code>PUID</code> and <code>PGID</code> are ignored and <code>/config</code> has to be writable by that user already.</p>
 
       <ol class="steps">
         <li>
@@ -163,16 +164,17 @@ image: ghcr.io/lavx/bazarr:latest</code></pre>
           </div>
         </li>
         <li>
-          <strong>Add the companion services.</strong> The only companion service recommended now is FlareSolverr, plus the optional AI translator. OpenSubtitles.org is a native <a href="provider-hub.html">Provider Hub</a> plugin in v2.4: install it from the Marketplace, then point its <strong>FlareSolverr URL</strong> setting at the flaresolverr service below (<code>http://flaresolverr:8191/v1</code> on a shared Docker network, or <code>http://localhost:8191/v1</code> with host networking, in which case also publish FlareSolverr's <code>8191:8191</code> port or run it on host networking too so 8191 is reachable on the host). There is no separate scraper container anymore.
+          <strong>Add the companion service.</strong> The only companion service recommended now is FlareSolverr. OpenSubtitles.org is a native <a href="provider-hub.html">Subtitle Hub</a> plugin: install it from the Marketplace, then enter your FlareSolverr URL once under <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr</strong> (<code>http://flaresolverr:8191/v1</code> on a shared Docker network, or <code>http://localhost:8191/v1</code> with host networking and port <code>8191:8191</code>), or use <a href="managed-services.html">Managed Services</a> so Bazarr+ manages FlareSolverr automatically. AI translation runs in-process inside Bazarr+, and there is no separate scraper or translator container needed.
           <div class="code" style="margin-top: 12px;">
             <div class="code-head">
               <span class="code-lang">docker-compose.yml additions</span>
               <button class="copy" data-copy-from="migration-scraper-code" aria-label="Copy companion services config">Copy</button>
             </div>
             <pre id="migration-scraper-code"><code># Add these services:
-  # Recommended for the OpenSubtitles.org and many other plugins. Set this container's
-  # /v1 URL (http://flaresolverr:8191/v1) in the plugin's FlareSolverr URL. With host
-  # networking use http://localhost:8191/v1 and add a "8191:8191" ports mapping below
+  # Recommended for OpenSubtitles.org and other Cloudflare-protected plugins. Set this
+  # container's /v1 URL (http://flaresolverr:8191/v1) once under
+  # Subtitle Hub > My Providers > FlareSolverr. With host networking use
+  # http://localhost:8191/v1 and add a "8191:8191" ports mapping below
   # (or run flaresolverr on host networking too) so 8191 is reachable on the host.
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:latest
@@ -185,22 +187,7 @@ image: ghcr.io/lavx/bazarr:latest</code></pre>
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 60s
-
-  # AI translation via OpenRouter (free tiers available)
-  # Configure the API key in Settings > AI Translator
-  ai-subtitle-translator:
-    image: ghcr.io/lavx/ai-subtitle-translator:latest
-    container_name: ai-subtitle-translator
-    restart: unless-stopped
-    ports:
-      - 8765:8765
-    healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8765/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s</code></pre>
+      start_period: 60s</code></pre>
           </div>
         </li>
         <li>
@@ -221,10 +208,10 @@ image: ghcr.io/lavx/bazarr:latest</code></pre>
       <p>After the swap, you get all the Bazarr+ additions on top of your existing setup:</p>
 
       <ul>
-        <li><strong>Provider priority.</strong> A toggle in Settings &gt; Subtitle Sources enables priority-ordered querying with early stop.</li>
+        <li><strong>Provider priority.</strong> A toggle in Subtitle Hub &gt; My Providers enables priority-ordered querying with early stop.</li>
         <li><strong>Bulk operations.</strong> Series and Movies pages gain checkboxes and a batch action toolbar.</li>
         <li><strong>Subtitle editor.</strong> A new "Edit" button appears next to each downloaded subtitle.</li>
-        <li><strong>AI translation.</strong> Translate subtitles into any language via OpenRouter models. Configure in Settings &gt; AI Translator.</li>
+        <li><strong>AI translation.</strong> Translate subtitles into any language in-process via OpenRouter, OpenAI-compatible endpoints, Gemini or Google Translate. Configure on the top-level <strong>Translation</strong> page.</li>
         <li><strong>Telemetry removed.</strong> All Google Analytics tracking code is gone. No data leaves your server.</li>
         <li><strong>UI improvements.</strong> Navigation changes, keyboard shortcuts, and various polish throughout.</li>
       </ul>
@@ -288,7 +275,8 @@ fi</code></pre>
 
       <h2 id="next-steps">Next steps</h2>
       <ul>
-        <li><a href="provider-hub.html">Install Provider Hub plugins</a> after your migrated instance is running</li>
+        <li><a href="provider-hub.html">Plugin Hub &amp; Provider Hub</a> after your migrated instance is running</li>
+        <li><a href="managed-services.html">Managed Services</a> to configure FlareSolverr and CLI AI Harnesses</li>
         <li><a href="distribution-hub.html">Set up the Distribution Hub</a> to issue named, tiered API keys for the OpenSubtitles-compatible endpoint</li>
         <li><a href="subtitle-processing.html">Process subtitles</a> with combined output, embedded-track scoring, and multi-engine sync</li>
         <li><a href="ai-translation.html">Set up AI translation</a> to use one of the new features that prompted the switch</li>
@@ -308,6 +296,7 @@ fi</code></pre>
       <li><a href="getting-started.html">Getting Started</a></li>
       <li><a href="migration.html">Migration</a></li>
       <li><a href="provider-hub.html">Provider Hub</a></li>
+      <li><a href="managed-services.html">Managed Services</a></li>
       <li><a href="ai-translation.html">AI Translation</a></li>
       <li><a href="bulk-operations.html">Bulk Operations</a></li>
       <li><a href="external-integration.html">External Integration</a></li>

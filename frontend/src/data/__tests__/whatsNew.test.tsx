@@ -93,3 +93,39 @@ describe("v2.7.1 patch slides", () => {
     expect(slide!.body.toLowerCase()).toContain("back up");
   });
 });
+
+describe("v2.8.0 Cortex slides", () => {
+  const slides = getWhatsNewSlides("2.8.0");
+
+  it("keeps the Cortex tour short enough to read with no placeholders", () => {
+    expect(slides.length).toBeGreaterThan(0);
+    expect(slides.length).toBeLessThanOrEqual(6);
+    slides.forEach((slide) => {
+      expect(slide.title).not.toContain("PLACEHOLDER");
+      expect(slide.body).not.toContain("PLACEHOLDER");
+      expect(slide.body.trim().split(/\s+/).length).toBeLessThanOrEqual(45);
+    });
+  });
+
+  it("leads with the release video preview slide ahead of the feature highlights", () => {
+    expect(slides[0].video).toBeDefined();
+    expect(slides[0].video!.src).toBeTruthy();
+    expect(slides[0].video!.poster).toBeTruthy();
+  });
+
+  it("highlights embedded tracks with OCR, in-process Translation and Plugin Hub", () => {
+    const embedded = slides.find((slide) => slide.cta?.to === "/movies");
+    expect(embedded).toBeDefined();
+    expect(embedded!.body).toContain("OCR");
+
+    const translation = slides.find(
+      (slide) => slide.cta?.to === "/translation",
+    );
+    expect(translation).toBeDefined();
+    expect(translation!.body).toContain("No sidecar container");
+
+    const pluginHub = slides.find((slide) => slide.cta?.to === "/plugin-hub");
+    expect(pluginHub).toBeDefined();
+    expect(pluginHub!.body.toLowerCase()).toContain("without restarting");
+  });
+});

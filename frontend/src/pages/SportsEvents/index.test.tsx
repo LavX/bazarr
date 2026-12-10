@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import queryClient from "@/apis/queries";
 import { QueryKeys } from "@/apis/queries/keys";
 import type { SportsEvent } from "@/apis/raw/sports";
-import { sportarr } from "@/pages/Settings/Connections/__tests__/fixtures";
+import {
+  sportarr,
+  sportarrSibling,
+} from "@/pages/Settings/Connections/__tests__/fixtures";
 import { AllProviders } from "@/providers";
 import { act, rawRender, screen, waitFor, within } from "@/tests";
 import server from "@/tests/mocks/node";
@@ -50,6 +53,59 @@ describe("sports event detail", () => {
       ),
     );
   });
+  it.each([false, true])(
+    "blocks direct access to an inactive owner with the master toggle %s",
+    async (masterEnabled) => {
+      const requests = vi.fn();
+      const absent = { browsable: false, searchable: false, retained: false };
+      server.use(
+        http.get("/api/system/settings", () =>
+          HttpResponse.json({
+            general: { use_sportarr: masterEnabled },
+            media_sources: { visible: true },
+          }),
+        ),
+        http.get("/api/system/arr-instances", () =>
+          HttpResponse.json([
+            { ...sportarr, enabled: !masterEnabled },
+            sportarrSibling,
+          ]),
+        ),
+        http.get("/api/system/media-sources", () =>
+          HttpResponse.json({
+            data: [],
+            availability: {
+              series: absent,
+              movie: absent,
+              sports: { ...absent, browsable: true },
+            },
+          }),
+        ),
+        http.all("/api/sports/leagues/51", ({ request }) => {
+          requests(request.method);
+          return HttpResponse.json({
+            id: 51,
+            arr_instance_id: 42,
+            title: "Inactive League",
+          });
+        }),
+        http.get("/api/sports/leagues/51/events", () => {
+          requests("events");
+          return HttpResponse.json({ data: [], total: 0 });
+        }),
+      );
+      renderDetail();
+      expect(
+        await screen.findByText(/this sportarr instance is unavailable/i),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Sports" })).toHaveAttribute(
+        "href",
+        "/sports",
+      );
+      expect(screen.queryByText("Inactive League")).not.toBeInTheDocument();
+      expect(requests).not.toHaveBeenCalled();
+    },
+  );
   it("refreshes cleared subtitle state when a file becomes unavailable", async () => {
     let unavailable = false;
     server.use(
@@ -994,7 +1050,10 @@ describe("sports event detail", () => {
       ),
       http.post("/api/sports/events/61/search", async ({ request }) => {
         searched = await request.json();
-        return HttpResponse.json({ data: [] });
+        return HttpResponse.json(
+          { job_id: 12, session: "run-sports" },
+          { status: 202 },
+        );
       }),
     );
     renderDetail();
@@ -1208,8 +1267,19 @@ it("queues the sports download as a job and refreshes the event", async () => {
         hi: false,
         forced: false,
       });
-      return HttpResponse.json({
-        data: [
+      // The search runs as a job and its rows are the job's result.
+      return HttpResponse.json(
+        { job_id: 13, session: "run-sports" },
+        { status: 202 },
+      );
+    }),
+    http.get("/api/system/jobs/result", () =>
+      HttpResponse.json({
+        job_id: 13,
+        session: "run-sports",
+        status: "completed",
+        error: null,
+        result: [
           {
             provider: "fixture",
             subtitle: "owned-candidate",
@@ -1225,8 +1295,8 @@ it("queues the sports download as a job and refreshes the event", async () => {
             original_format: false,
           },
         ],
-      });
-    }),
+      }),
+    ),
     http.post("/api/sports/events/61/download", async ({ request }) => {
       const body = (await request.json()) as {
         arr_instance_id: number;
@@ -1238,6 +1308,25 @@ it("queues the sports download as a job and refreshes the event", async () => {
       return HttpResponse.json({ job_id: 9 }, { status: 202 });
     }),
   );
+  act(() => {
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [
+        {
+          job_id: 13,
+          session: "run-sports",
+          job_name: "Searching subtitles for Event",
+          status: "completed",
+          last_run_time: "",
+          is_progress: true,
+          is_signalr: false,
+          progress_value: 2,
+          progress_max: 2,
+          progress_message: "1 subtitle(s) found",
+        },
+      ],
+    );
+  });
   renderDetail();
   await userEvent.click(
     await screen.findByRole("button", { name: "Manual Search" }),

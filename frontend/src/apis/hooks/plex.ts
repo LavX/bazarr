@@ -8,6 +8,8 @@ import {
 import { isAxiosError } from "axios";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
+import { inlineWhen } from "@/apis/raw/inlineWrites";
+import { mediaServerLinksKey } from "./mediaServerLinks";
 import { mediaServerInstancesKey } from "./mediaServers";
 
 const plexValidationKey = [QueryKeys.Plex, "auth", "validate"];
@@ -115,11 +117,15 @@ export const usePlexPinCheckQuery = (
   });
 };
 
-export const usePlexLogoutMutation = () => {
+// A caller that reports a failed sign-out itself says so, and the client's
+// "Error <code>" toast stays away for that request.
+export const usePlexLogoutMutation = ({
+  inlineErrors = false,
+}: { inlineErrors?: boolean } = {}) => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: () => api.plex.logout(),
+    mutationFn: inlineWhen(inlineErrors, () => api.plex.logout()),
     onSuccess: () => {
       // Remove all Plex queries from cache to prevent any refetch attempts after logout
       // This is intentional - on logout we want to completely clear Plex state
@@ -135,6 +141,8 @@ export const usePlexLogoutMutation = () => {
       void queryClient.invalidateQueries({
         queryKey: mediaServerInstancesKey("plex"),
       });
+      // A switched-off destination is not one a Play on menu can offer.
+      void queryClient.invalidateQueries({ queryKey: mediaServerLinksKey });
     },
   });
 };
@@ -170,6 +178,8 @@ export const usePlexServerSelectionMutation = () => {
       void queryClient.invalidateQueries({
         queryKey: mediaServerInstancesKey("plex"),
       });
+      // So is every Play on menu that offers it.
+      void queryClient.invalidateQueries({ queryKey: mediaServerLinksKey });
       // And so is plex.instance_id, which is the only thing that says which
       // row the account owns. The settings query never goes stale on its own,
       // so without this the wizard's picker reads the row the account has just

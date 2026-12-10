@@ -2,12 +2,24 @@
 
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { whenJobFinishes } from "@/apis/hooks/jobWatch";
+import { mediaServerLinksKey } from "@/apis/hooks/mediaServerLinks";
+import {
+  linkedServerRemovalScope,
+  refreshMediaSources,
+  serverSourceLibraryChoicesKey,
+} from "@/apis/hooks/mediaSources";
+import { invalidateNonSportsSourceViews } from "@/apis/queries/sourceDetails";
+import { invalidateSourceHistory } from "@/apis/queries/sourceHistory";
 import api from "@/apis/raw";
+import { inlineWhen } from "@/apis/raw/inlineWrites";
 import type {
   ConnectionOverrides,
+  MediaServerInstance,
   MediaServerKind,
   MediaServerUpdate,
 } from "@/apis/raw/mediaServers";
+import { isServerSourceKind } from "@/apis/raw/mediaSources";
 
 /**
  * The instance list for one kind. Exported because the Plex account flow writes
@@ -62,35 +74,49 @@ export type SaveMediaServerInput = MediaServerUpdate & {
 
 export type SaveMediaServerPayload = () => SaveMediaServerInput;
 
+// A caller that shows a failure beside the control that caused it says so,
+// and the API client's "Error <code>" toast stays away for that request.
+export interface MediaServerRequestOptions {
+  inlineErrors?: boolean;
+}
+
 export function useSaveMediaServerInstance(
   kind?: MediaServerKind,
   input?: MediaServerUpdate,
   id?: string,
+  { inlineErrors = false }: MediaServerRequestOptions = {},
 ) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (variables: SaveMediaServerPayload | void) => {
-      const source: SaveMediaServerInput = variables
-        ? variables()
-        : (input ?? {});
-      const { kind: payloadKind, ...payload } = source;
-      const target = payloadKind ?? kind;
-      if (id) {
-        return api.mediaServers.update(id, payload);
-      }
-      if (!target) {
-        return Promise.reject(
-          new Error("A new media server instance needs a kind"),
-        );
-      }
-      return api.mediaServers.create({
-        ...payload,
-        kind: target,
-        name: payload.name ?? "",
-        url: payload.url ?? "",
-      });
-    },
+    mutationFn: inlineWhen(
+      inlineErrors,
+      (
+        variables: SaveMediaServerPayload | void,
+      ): Promise<MediaServerInstance> => {
+        const source: SaveMediaServerInput = variables
+          ? variables()
+          : (input ?? {});
+        const { kind: payloadKind, ...payload } = source;
+        const target = payloadKind ?? kind;
+        if (id) {
+          return api.mediaServers.update(id, payload);
+        }
+        if (!target) {
+          return Promise.reject(
+            new Error("A new media server instance needs a kind"),
+          );
+        }
+        return api.mediaServers.create({
+          ...payload,
+          kind: target,
+          name: payload.name ?? "",
+          url: payload.url ?? "",
+        });
+      },
+    ),
     onSuccess: (_data, variables) => {
+      // A saved name, URL or switch changes what a Play on menu offers.
+      void client.invalidateQueries({ queryKey: mediaServerLinksKey });
       const target = (variables ? variables().kind : undefined) ?? kind;
       if (!target) return;
       void client.invalidateQueries({
@@ -104,16 +130,36 @@ export function useSaveMediaServerInstance(
 export function useDeleteMediaServerInstance(
   kind: MediaServerKind,
   id: string,
+  { inlineErrors = false }: MediaServerRequestOptions = {},
 ) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => api.mediaServers.remove(id),
-    onSuccess: async () => {
+    mutationFn: async () => {
+      const scope = isServerSourceKind(kind)
+        ? await linkedServerRemovalScope(client, id)
+        : undefined;
+      await inlineWhen(inlineErrors, () => api.mediaServers.remove(id))();
+      return scope;
+    },
+    onSuccess: async (scope) => {
       await client.cancelQueries({ queryKey: itemKey(kind, id) });
       client.removeQueries({ queryKey: itemKey(kind, id) });
       void client.invalidateQueries({
         queryKey: mediaServerInstancesKey(kind),
       });
+      // A removed destination is no longer one a Play on menu can offer.
+      void client.invalidateQueries({ queryKey: mediaServerLinksKey });
+      if (isServerSourceKind(kind)) {
+        client.removeQueries({
+          queryKey: serverSourceLibraryChoicesKey(id),
+          exact: true,
+        });
+        await Promise.all([
+          refreshMediaSources(client, scope),
+          invalidateNonSportsSourceViews(client),
+          invalidateSourceHistory(client),
+        ]);
+      }
     },
   });
 }
@@ -122,9 +168,10 @@ export function useMediaServerTest(
   kind: MediaServerKind,
   input: ConnectionOverrides = {},
   id?: string,
+  { inlineErrors = false }: MediaServerRequestOptions = {},
 ) {
   const mutation = useMutation({
-    mutationFn: () =>
+    mutationFn: inlineWhen(inlineErrors, () =>
       id
         ? api.mediaServers.testExisting(id, input)
         : api.mediaServers.testConnection(kind, {
@@ -132,6 +179,7 @@ export function useMediaServerTest(
             apikey: input.api_key ?? "",
             verify_ssl: input.verify_ssl ?? true,
           }),
+    ),
   });
   const { reset } = mutation;
   useEffect(
@@ -153,9 +201,10 @@ export function useMediaServerLibraries(
   kind: MediaServerKind,
   input: ConnectionOverrides,
   id?: string,
+  { inlineErrors = false }: MediaServerRequestOptions = {},
 ) {
   const mutation = useMutation({
-    mutationFn: () =>
+    mutationFn: inlineWhen(inlineErrors, () =>
       id
         ? api.mediaServers.librariesExisting(id, input)
         : api.mediaServers.libraries(kind, {
@@ -163,6 +212,7 @@ export function useMediaServerLibraries(
             apikey: input.api_key ?? "",
             verify_ssl: input.verify_ssl ?? true,
           }),
+    ),
   });
   const { reset } = mutation;
   useEffect(
@@ -207,7 +257,14 @@ export function useRetryPendingMediaServer(kind: MediaServerKind, id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => api.mediaServers.retryPending(id),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: statusKey(kind, id) }),
+    onSuccess: ({ jobId }) => {
+      const refresh = () =>
+        queryClient.invalidateQueries({ queryKey: statusKey(kind, id) });
+      // The retry is a job, and what it drained is only known once it ends, so
+      // the status is read again then as well as now.
+      if (jobId !== null)
+        whenJobFinishes(queryClient, jobId, () => void refresh());
+      return refresh();
+    },
   });
 }

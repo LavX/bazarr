@@ -69,10 +69,22 @@ def _bounded_body(response: requests.Response) -> bytes:
 class JellyfinClient:
     """Thin HTTP client for the Jellyfin REST API."""
 
-    def __init__(self, url: str, api_key: str, verify_ssl: bool | None = None):
+    def __init__(self, url: str, api_key: str, verify_ssl: bool | None = None, *, guard=None):
         self.base_url = url.rstrip('/')
         self.api_key = api_key
+        # Per client, so an interactive lookup can wait less than a refresh.
+        self.timeout = _DEFAULT_TIMEOUT
+        # Run before every request get and post send, and raising leaves it
+        # unsent, so a request a caller adds later cannot go out without it.
+        self.guard = guard
         self.session = requests.Session()
+        if guard is not None:
+            # requests sends a redirect's next hop itself, with the token and
+            # without coming back through get or post, so the guard would
+            # never run for it. A guarded client refuses the redirect instead:
+            # ``max_redirects = 0`` raises TooManyRedirects before the next
+            # hop is contacted.
+            self.session.max_redirects = 0
         # Default to verifying TLS. Users with self-signed certs flip the
         # opt-out validator (`jellyfin.verify_ssl=false`). Never silently
         # disable. Settings read happens lazily so importing this module
@@ -99,8 +111,10 @@ class JellyfinClient:
         return f'{self.base_url}{path}'
 
     def get(self, path: str, params: dict = None) -> requests.Response:
+        if self.guard is not None:
+            self.guard()
         response = self.session.get(self._url(path), params=params,
-                                    timeout=_DEFAULT_TIMEOUT, stream=True)
+                                    timeout=self.timeout, stream=True)
         # `stream=True` keeps the underlying connection open until the body
         # is fully consumed. If raise_for_status() (4xx/5xx) or _bounded_body
         # (>16 MiB hostile payload) raises, the connection would leak back
@@ -117,26 +131,47 @@ class JellyfinClient:
         return response
 
     def post(self, path: str, json: dict = None, params: dict = None) -> requests.Response:
+        if self.guard is not None:
+            self.guard()
         response = self.session.post(self._url(path), json=json, params=params,
-                                     timeout=_DEFAULT_TIMEOUT)
+                                     timeout=self.timeout)
         response.raise_for_status()
         return response
 
     def get_system_info(self) -> dict:
-        """GET /System/Info — returns server name, version, id."""
+        """GET /System/Info: returns server name, version, id."""
         return self.get('/System/Info').json()
 
     def get_libraries(self) -> list:
-        """GET /Library/VirtualFolders — returns all library folders."""
+        """GET /Library/VirtualFolders: returns all library folders."""
         return self.get('/Library/VirtualFolders').json()
 
     def get_items(self, params: dict) -> list:
-        """GET /Items — search/browse items with query parameters."""
+        """GET /Items: search/browse items with query parameters."""
         data = self.get('/Items', params=params).json()
         return data.get('Items', [])
 
+    def _fetch_collection_items(self, params):
+        from media_servers.http import MediaServerError
+
+        try:
+            with self.get('/Items', params=params) as response:
+                return response.json()
+        except (requests.RequestException, ValueError, RecursionError):
+            raise MediaServerError('collection_request_failed') from None
+
+    def get_item_pages(self, parent_id, item_types, *, cancel=None):
+        from media_servers.item_pages import collect_items
+
+        return collect_items(self._fetch_collection_items, parent_id, item_types, cancel)
+
+    def lookup_item_ids(self, ids):
+        from media_servers.item_pages import find_ids
+
+        return find_ids(self._fetch_collection_items, ids)
+
     def get_episodes(self, series_id: str, season: int) -> list:
-        """GET /Shows/{seriesId}/Episodes — list episodes for a season."""
+        """GET /Shows/{seriesId}/Episodes: list episodes for a season."""
         data = self.get(f'/Shows/{_validate_id(series_id)}/Episodes', params={
             'season': season,
             'fields': 'ProviderIds',
@@ -144,7 +179,7 @@ class JellyfinClient:
         return data.get('Items', [])
 
     def refresh_item(self, item_id: str) -> None:
-        """POST /Items/{itemId}/Refresh — trigger metadata refresh for a specific item."""
+        """POST /Items/{itemId}/Refresh: trigger metadata refresh for a specific item."""
         self.post(f'/Items/{_validate_id(item_id)}/Refresh', params={
             'metadataRefreshMode': 'ValidationOnly',
             'imageRefreshMode': 'None',
@@ -153,7 +188,7 @@ class JellyfinClient:
         })
 
     def report_media_updated(self, path: str) -> None:
-        """POST /Library/Media/Updated — notify Jellyfin of filesystem changes.
+        """POST /Library/Media/Updated: notify Jellyfin of filesystem changes.
 
         Triggers filesystem change detection for the given path.
         """

@@ -12,16 +12,24 @@ import sys
 import threading
 import time
 from datetime import datetime
+from typing import NamedTuple
 
 import configparser
 import yaml
 import platform
 
 from urllib.parse import quote_plus
+from provider_hub.endpoints import (
+    AI_HARNESS_SETTING_PATH,
+    AI_HARNESS_TOKEN_SETTING_PATH,
+    FLARESOLVERR_SETTING_PATH,
+    normalize_endpoint_url,
+)
+from provider_hub.runtime.pool import DEFAULT_MAX_RESIDENT
 from utilities.binaries import BinaryNotFound, get_binary
 from literals import (EXIT_VALIDATION_ERROR, LOG_BACKUP_COUNT_DEFAULT, LOG_BACKUP_COUNT_MAX, LOG_BACKUP_COUNT_MIN,
                       LOG_MAX_FILE_SIZE_MB_DEFAULT, LOG_MAX_FILE_SIZE_MB_MAX, LOG_MAX_FILE_SIZE_MB_MIN)
-from utilities.central import stop_bazarr
+from utilities.central import backup_restore_pending, stop_bazarr
 from subliminal.cache import region
 from dynaconf import Dynaconf, Validator as OriginalValidator
 from dynaconf.loaders.yaml_loader import write
@@ -51,6 +59,13 @@ def validate_ip_address(ip_string):
         return True
     except ValueError:
         return False
+
+def validate_endpoint_url(value):
+    # An empty address clears the setting. Nonempty addresses follow the runtime URL rules.
+    if value in (None, ''):
+        return True
+    return bool(normalize_endpoint_url(value)) and value == value.strip()
+
 
 def is_not_bool(value):
     # is_type_of=int accepts True and False, and a form value of 'true' is saved as True.
@@ -163,6 +178,43 @@ def migrate_search_timeout_default(settings) -> bool:
     logging.info("Discover search deadline was the old %d second default; raised it to the new default of "
                  "%d seconds. Change it under Distribution Hub > Settings > Global search timeout.",
                  OLD_DEFAULT_SEARCH_TIMEOUT_SECONDS, DEFAULT_SEARCH_TIMEOUT_SECONDS)
+    return True
+
+
+# What reading the configuration changed in what was stored, for the person to be told. This module is
+# imported before logging is set up, so a line logged here reaches no console and no log file: the changes
+# are kept here and ``log_startup_notices`` says them, once, when init has configured logging.
+_startup_notices: list[str] = []
+
+
+def log_startup_notices() -> None:
+    """Say what startup changed in the stored settings. Each notice is said once."""
+    while _startup_notices:
+        logging.warning("%s", _startup_notices.pop(0))
+
+
+# The score of a translated subtitle is a share of the full score, so 100 is the most it can be.
+TRANSLATED_SUBTITLE_SCORE_MAX = 100
+
+
+def clamp_translated_subtitle_score(settings) -> bool:
+    """Bring a stored ``translator.default_score`` above 100 down to 100.
+
+    A save above 100 is refused, but a config written before that rule can hold more. The validation loop
+    would put such a value back to the default of 50, which is not what a person who asked for 150 meant:
+    they keep the highest score there is. Only a number above the limit is touched; anything else the
+    validator does not accept (a negative number, text) is left for it to judge. The boot write saves the
+    new value, so this happens once. The change is noted for ``log_startup_notices``, because nothing logged
+    this early is seen. Returns True when the stored value was changed.
+    """
+    stored = settings.get('translator.default_score')
+    if isinstance(stored, bool) or not isinstance(stored, (int, float)):
+        return False
+    if not stored > TRANSLATED_SUBTITLE_SCORE_MAX:  # also false for a NaN
+        return False
+    settings['translator.default_score'] = TRANSLATED_SUBTITLE_SCORE_MAX
+    _startup_notices.append(f"The stored score of a translated subtitle was {stored}, above the highest score "
+                            f"there is. It is now {TRANSLATED_SUBTITLE_SCORE_MAX}.")
     return True
 
 
@@ -297,8 +349,12 @@ validators = [
     Validator('general.show_live_badge', must_exist=True, default=True, is_type_of=bool),
     Validator('general.minimum_score_movie', must_exist=True, default=70, is_type_of=int, gte=0, lte=100),
     Validator('general.minimum_score_sports', must_exist=True, default=70, is_type_of=int, gte=0, lte=100),
+    # Percentage given to a subtitle that has no score on record (a sidecar the
+    # disk scan found, or a hand upload). 0 keeps the behaviour unchanged.
+    Validator('general.local_subtitle_score', must_exist=True, default=0, is_type_of=int, gte=0, lte=100),
     Validator('general.use_embedded_subs', must_exist=True, default=True, is_type_of=bool),
     Validator('general.embedded_subs_show_desired', must_exist=True, default=True, is_type_of=bool),
+    Validator('general.mass_embedded_extract_workers', must_exist=True, default=2, is_type_of=int, gte=1, lte=4),
     Validator('general.utf8_encode', must_exist=True, default=True, is_type_of=bool),
     Validator('general.ignore_pgs_subs', must_exist=True, default=False, is_type_of=bool),
     Validator('general.ignore_vobsub_subs', must_exist=True, default=False, is_type_of=bool),
@@ -311,6 +367,7 @@ validators = [
     Validator('general.adaptive_searching_max_age', must_exist=True, default='', is_type_of=str,
               is_in=['', '1m', '3m', '6m', '1y', '2y']),
     Validator('general.enabled_providers', must_exist=True, default=[], is_type_of=list),
+    Validator('general.disabled_providers', must_exist=True, default=[], is_type_of=list),
     Validator('general.provider_priorities', must_exist=True, default={}, is_type_of=dict),
     Validator('general.provider_languages', must_exist=True, default={}, is_type_of=dict),
     Validator('general.provider_score_modifiers', must_exist=True, default={}, is_type_of=dict),
@@ -321,8 +378,13 @@ validators = [
     Validator('general.chmod_enabled', must_exist=True, default=False, is_type_of=bool),
     Validator('general.enable_strm_support', must_exist=True, default=False, is_type_of=bool),
     Validator('general.provider_hub_auto_install', must_exist=True, default=False, is_type_of=bool),
+    Validator('general.provider_hub_allow_fallback', must_exist=True, default=True, is_type_of=bool),
+    # "Sandbox subtitle provider plugins" in the Subtitle Hub.
+    Validator('general.provider_hub_sandbox', must_exist=True, default=True, is_type_of=bool),
     Validator('general.provider_hub_worker_timeout', must_exist=True, default=120, is_type_of=int,
               gte=30, lte=86400),
+    Validator('general.provider_hub_max_resident_workers', must_exist=True, default=DEFAULT_MAX_RESIDENT,
+              is_type_of=int, gte=1, condition=is_not_bool),
     Validator('general.chmod', must_exist=True, default='0640', is_type_of=str),
     Validator('general.subfolder', must_exist=True, default='current', is_type_of=str),
     Validator('general.subfolder_custom', must_exist=True, default='', is_type_of=str),
@@ -335,7 +397,7 @@ validators = [
     Validator('general.upgrade_manual', must_exist=True, default=False, is_type_of=bool),
     Validator('general.upgrade_translated', must_exist=True, default=False, is_type_of=bool),
     Validator('general.anti_captcha_provider', must_exist=True, default=None, is_type_of=(NoneType, str),
-              is_in=[None, 'anti-captcha', 'death-by-captcha', 'captchaai']),
+              is_in=[None, 'anti-captcha', 'death-by-captcha', 'captchaai', '2captcha']),
     Validator('general.wanted_search_frequency', must_exist=True, default=6, is_type_of=int, 
               is_in=[6, 12, 24, 168, ONE_HUNDRED_YEARS_IN_HOURS]),
     Validator('general.wanted_search_frequency_movie', must_exist=True, default=6, is_type_of=int,
@@ -393,6 +455,12 @@ validators = [
     # this instance cannot detect (see general.trusted_proxy).
     Validator('auth.cookie_secure', must_exist=True, default='auto', is_type_of=str,
               is_in=['auto', 'always', 'never']),
+    # Which batch of signed session cookies is still honoured. Logout, a
+    # password change and an auth-type change advance it, and a cookie issued
+    # under an earlier number stops working. Server-owned: the settings read
+    # hides it and the settings save refuses it.
+    Validator('auth.session_generation', must_exist=True, default=0, is_type_of=int, gte=0,
+              condition=is_not_bool),
 
     # cors section
     Validator('cors.enabled', must_exist=True, default=False, is_type_of=bool),
@@ -406,11 +474,18 @@ validators = [
     Validator('backup.day', must_exist=True, default=6, is_type_of=int, gte=0, lte=6),
     Validator('backup.hour', must_exist=True, default=3, is_type_of=int, gte=0, lte=23),
 
+    Validator('media_sources.wanted_search_frequency', must_exist=True, default=6, is_type_of=int, gte=1),
+
     # translating section
     Validator('translator.min_source_score', must_exist=True, default=90, is_type_of=int, gte=0, lte=100),
-    Validator('translator.default_score', must_exist=True, default=50, is_type_of=int, gte=0),
+    Validator('translator.min_source_wait_minutes', must_exist=True, default=0, is_type_of=int, gte=0, lte=10080,
+              condition=is_not_bool),
+    # A share of the full score, like min_source_score above: more than 100 is no score a subtitle can have.
+    # A value above it that is already stored is brought down to 100 at startup, before this is checked.
+    Validator('translator.default_score', must_exist=True, default=50, is_type_of=int, gte=0,
+              lte=TRANSLATED_SUBTITLE_SCORE_MAX),
     Validator('translator.gemini_keys', must_exist=True, default=[], is_type_of=list),
-    Validator('translator.gemini_model', must_exist=True, default='gemini-2.0-flash', is_type_of=str, cast=str),
+    Validator('translator.gemini_model', must_exist=True, default='gemini-3.6-flash', is_type_of=str, cast=str),
     Validator('translator.gemini_batch_size', must_exist=True, default=300, is_type_of=int, gte=1),
     Validator('translator.translator_info', must_exist=True, default=True, is_type_of=bool),
     Validator('translator.translator_type', must_exist=True, default='google_translate', is_type_of=str,
@@ -439,6 +514,22 @@ validators = [
               cast=normalize_openrouter_provider_order),
     Validator('translator.openrouter_encryption_key', must_exist=True, default='', is_type_of=str, cast=str),
     Validator('translator.lingarr_token', must_exist=True, default='', is_type_of=str, cast=str),
+    # The v2 translation runtime. runtime_v2 is the one switch behind which it stays on by default and can
+    # be turned off. engine and fallback_engine hold an engine instance id, or '' for none. All three are
+    # server-owned: the settings API neither shows nor writes them (SERVER_OWNED_SETTING_PATHS), because the
+    # pointers have rules a plain write would skip (the two never name the same instance).
+    Validator('translator.runtime_v2', must_exist=True, default=True, is_type_of=bool),
+    Validator('translator.engine', must_exist=True, default='', is_type_of=str, cast=str),
+    Validator('translator.fallback_engine', must_exist=True, default='', is_type_of=str, cast=str),
+    # The translation cost caps, in whole micro-dollars (millionths of a dollar), None for no cap. They are
+    # server-owned for the same reason as the pointers: the typed limits route checks the revision a client
+    # loaded, and a plain write would skip that. limits_revision goes up on every save of either cap.
+    Validator('translator.month_cap_micros', must_exist=True, default=None, is_type_of=(NoneType, int),
+              condition=lambda value: value is None or (not isinstance(value, bool) and value >= 0)),
+    Validator('translator.job_cap_micros', must_exist=True, default=None, is_type_of=(NoneType, int),
+              condition=lambda value: value is None or (not isinstance(value, bool) and value >= 0)),
+    Validator('translator.limits_revision', must_exist=True, default=1, is_type_of=int, gte=1,
+              condition=is_not_bool),
 
     # sonarr section
     Validator('sonarr.ip', must_exist=True, default='127.0.0.1', is_type_of=str),
@@ -688,6 +779,9 @@ validators = [
     # captchaai section
     Validator('captchaai.captchaai_key', must_exist=True, default='', is_type_of=str, cast=str),
 
+    # twocaptcha section
+    Validator('twocaptcha.twocaptcha_key', must_exist=True, default='', is_type_of=str, cast=str),
+
     # napisy24 section
     Validator('napisy24.username', must_exist=True, default='', is_type_of=str, cast=str),
     Validator('napisy24.password', must_exist=True, default='', is_type_of=str, cast=str),
@@ -717,6 +811,16 @@ validators = [
     Validator('embeddedsubtitles.timeout', must_exist=True, default=600, is_type_of=int, gte=1),
     Validator('embeddedsubtitles.unknown_as_fallback', must_exist=True, default=False, is_type_of=bool),
     Validator('embeddedsubtitles.fallback_lang', must_exist=True, default='en', is_type_of=str, cast=str),
+
+    # autotranslate section
+    Validator('autotranslate.source_priority', must_exist=True, default='external_first',
+              is_in=['external_first', 'embedded_first', 'external_only', 'embedded_only']),
+    Validator('autotranslate.preferred_source_languages', must_exist=True, default=['en'], is_type_of=list),
+    Validator('autotranslate.allow_any_source_language', must_exist=True, default=True, is_type_of=bool),
+    Validator('autotranslate.verify_source_language', must_exist=True, default=True, is_type_of=bool),
+    Validator('autotranslate.hi_fallback', must_exist=True, default=True, is_type_of=bool),
+    Validator('autotranslate.included_codecs', must_exist=True, default=[], is_type_of=list),
+    Validator('autotranslate.timeout', must_exist=True, default=600, is_type_of=int, gte=1),
 
     # karagarga section
     Validator('karagarga.username', must_exist=True, default='', is_type_of=str, cast=str),
@@ -753,6 +857,10 @@ validators = [
               is_type_of=list),
     Validator('subsync.output_mode', must_exist=True, default='overwrite', is_type_of=str,
               is_in=['overwrite', 'keep_all']),
+
+    # ocr section. Where Tesseract language packs are kept; empty means the
+    # tessdata folder in the config directory.
+    Validator('ocr.tessdata_dir', must_exist=True, default='', is_type_of=str, cast=str),
 
     # postgresql section
     Validator('postgresql.enabled', must_exist=True, default=False, is_type_of=bool),
@@ -838,6 +946,14 @@ validators = [
     Validator('omdb.apikey', default='', cast=str),
     # Validate new credential input before assignment, never interpolate a stored secret.
     Validator('discover.tmdb_access_token', default=''),
+    # Host-wide service addresses handed to Provider Hub plugins. One key per
+    # capability, named <capability with dots as underscores>_url, so the
+    # settings save and every validator keep their two-level shape.
+    Validator(FLARESOLVERR_SETTING_PATH, default='', is_type_of=str, cast=str, condition=validate_endpoint_url,
+              messages={'condition': 'Invalid FlareSolverr address. Use HTTP or HTTPS with a host and a valid port if specified.'}),
+    Validator(AI_HARNESS_SETTING_PATH, default='', is_type_of=str, cast=str, condition=validate_endpoint_url,
+              messages={'condition': 'Invalid AI Harness address. Use HTTP or HTTPS with a host and a valid port if specified.'}),
+    Validator(AI_HARNESS_TOKEN_SETTING_PATH, default=''),
     Validator('discover.locale', default='en-US'),
     Validator('general.metadata_language', default=''),
 ]
@@ -917,6 +1033,8 @@ if os.path.getsize(config_yaml_file) > 0:
                          "translator switched off.", stored_translator_type)
     migrate_upgrade_subtitle_toggles(settings, existing_config=True)
     migrate_search_timeout_default(settings)
+    # Before the validation loop below, which would reset a stored score above 100 to the default instead.
+    clamp_translated_subtitle_score(settings)
 
 failed_validator = True
 while failed_validator:
@@ -925,13 +1043,19 @@ while failed_validator:
         failed_validator = False
     except ValidationError as e:
         current_validator_details = e.details[0][0]
-        logging.error(f"Validator failed for {current_validator_details.names[0]}: {e}")  # noqa: G004
+        setting_name = current_validator_details.names[0]
+        logging.error(f"Validator failed for {setting_name}: {e}")  # noqa: G004
         if hasattr(current_validator_details, 'default') and current_validator_details.default is not empty:
-            old_value = settings.get(current_validator_details.names[0], 'undefined')
-            settings[current_validator_details.names[0]] = current_validator_details.default
-            logging.warning(f"VALIDATOR RESET: {current_validator_details.names[0]} from '{old_value}' to '{current_validator_details.default}'")  # noqa: G004
+            # An endpoint URL can contain credentials even when it fails validation.
+            old_value = (
+                '[redacted]'
+                if setting_name in (FLARESOLVERR_SETTING_PATH, AI_HARNESS_SETTING_PATH, AI_HARNESS_TOKEN_SETTING_PATH)
+                else settings.get(setting_name, 'undefined')
+            )
+            settings[setting_name] = current_validator_details.default
+            logging.warning(f"VALIDATOR RESET: {setting_name} from '{old_value}' to '{current_validator_details.default}'")  # noqa: G004
         else:
-            logging.critical(f"Value for {current_validator_details.names[0]} doesn't pass validation and there's no "  # noqa: G004
+            logging.critical(f"Value for {setting_name} doesn't pass validation and there's no "  # noqa: G004
                              f"default value. This issue must be reported to and fixed by the development team. "
                              f"Bazarr won't work until it's been fixed.")
             stop_bazarr(EXIT_VALIDATION_ERROR)
@@ -952,7 +1076,10 @@ from secret_store import (  # noqa: E402
 from secret_store.migration import (LAST_FOUR_MIN_LENGTH, clear_decrypt_failure_path,  # noqa: E402
                                     decrypt_failure_paths, note_replaced_secret)
 from secret_store.registry import (SECRET_DESCRIPTOR_KEY, HubSecretRegistrationError,  # noqa: E402
-                                   at_rest_secret_paths, manifest_boolean_secret_paths)
+                                   at_rest_secret_paths, is_plugin_secret, is_system_secret,
+                                   is_user_visible_secret, is_user_visible_secret_list,
+                                   is_write_only_secret, manifest_boolean_secret_paths)
+from secret_store.scrub import MASK, mask_credential_refusal  # noqa: E402
 
 # Legacy Plex encryption (URLSafeSerializer + plex.encryption_key) used a
 # different at-rest format with no marker prefix. If we hand its
@@ -966,26 +1093,36 @@ migrate_legacy_plex_encryption(settings)
 # pass: the plaintext detection and the in-place decrypt below have to
 # walk them, or a plugin credential stays in the clear (and one left by a
 # removed plugin never decrypts). Reads state.json directly; the service
-# layer is not up while settings load.
+# layer is not up while settings load. The state lives in the database, which
+# cannot be opened until the credentials below are decrypted (its own password
+# is one of them), so until then the state is read from its state.json copy.
+from provider_hub.state import hold_database, release_database  # noqa: E402
+
+_defer_backup_startup = backup_restore_pending(args.config_dir)
+hold_database()
 try:
-    from secret_store.registry import load_plugin_secret_paths
-    load_plugin_secret_paths(settings)
-except HubSecretRegistrationError:
-    # No covering of the plaintext plugin leftovers could be vouched for,
-    # so the boot does not complete while they stay readable. The broad
-    # catch below is for the failures the durable registrations survive.
-    raise
-except Exception:
-    logging.exception("Unable to load the Provider Hub plugin secret registry")
+    try:
+        from secret_store.registry import load_plugin_secret_paths
+        load_plugin_secret_paths(settings)
+    except HubSecretRegistrationError:
+        # No covering of the plaintext plugin leftovers could be vouched for,
+        # so the boot does not complete while they stay readable. The broad
+        # catch below is for the failures the durable registrations survive.
+        raise
+    except Exception:
+        logging.exception("Unable to load the Provider Hub plugin secret registry")
 
-# Detect plaintext credentials BEFORE decrypt_settings_in_place runs - it
-# is a passthrough on plaintext, so afterwards the in-memory state and
-# the on-disk state match for plaintext fields and write_config's
-# comparison would skip the rewrite. Capture the "needs migration" bit
-# now and force a write below.
-_force_first_save_migration = has_plaintext_secrets_on_disk(settings)
+    # Detect plaintext credentials BEFORE decrypt_settings_in_place runs - it
+    # is a passthrough on plaintext, so afterwards the in-memory state and
+    # the on-disk state match for plaintext fields and write_config's
+    # comparison would skip the rewrite. Capture the "needs migration" bit
+    # now and force a write below.
+    _force_first_save_migration = has_plaintext_secrets_on_disk(settings)
 
-decrypt_settings_in_place(settings)
+    decrypt_settings_in_place(settings)
+finally:
+    if not _defer_backup_startup:
+        release_database()
 
 # A stored API key that will not decrypt is the one failure Bazarr can and
 # must repair itself: the key is Bazarr's own, the SPA sends it on every
@@ -1144,6 +1281,21 @@ def migrate_retired_openrouter_model(settings) -> bool:
     return True
 
 
+# Google shut down gemini-2.0-flash, which used to be the default. A saved value of exactly
+# that id means the user never picked another model, so it moves to the current default.
+RETIRED_GEMINI_DEFAULT_MODEL = 'gemini-2.0-flash'
+CURRENT_GEMINI_DEFAULT_MODEL = 'gemini-3.6-flash'
+
+
+def migrate_retired_gemini_model(settings) -> bool:
+    current_model = str(settings.translator.gemini_model).strip()
+    if current_model != RETIRED_GEMINI_DEFAULT_MODEL:
+        return False
+    settings.translator.gemini_model = CURRENT_GEMINI_DEFAULT_MODEL
+    logging.warning(f'Replaced retired Gemini model {current_model} with {CURRENT_GEMINI_DEFAULT_MODEL}')  # noqa: G004
+    return True
+
+
 def remove_settings_section(name):
     """Drop a whole top-level section from the live settings, for good.
 
@@ -1163,9 +1315,11 @@ array_keys = ['excluded_tags',
               'exclude',
               'allowed_hosts',
               'included_codecs',
+              'preferred_source_languages',
               'subzero_mods',
               'excluded_series_types',
               'enabled_providers',
+              'disabled_providers',
               'enabled_integrations',
               'enabled_engines',
               'gemini_keys',
@@ -1227,7 +1381,11 @@ if hasattr(settings.translator, 'gemini_key'):
         settings.translator.gemini_keys = [legacy_key]
     del settings.translator.gemini_key
 
-migrate_retired_openrouter_model(settings)
+# G1 imports the mapped model into the new connection without rewriting the
+# fallback snapshot. The legacy runtime still needs its retired-model fixes.
+if settings.translator.runtime_v2 is not True:
+    migrate_retired_openrouter_model(settings)
+    migrate_retired_gemini_model(settings)
 
 # save updated settings to file. The boot write is what carries the
 # encryption migration to disk, so while a plaintext credential remains
@@ -1263,8 +1421,6 @@ if not write_config():
 # still readable in the clear.
 from secret_store.registry import migrate_installation_config_secrets  # noqa: E402
 
-migrate_installation_config_secrets()
-
 # Register the live credential values before anything can log, store or serve
 # them, and rewrite what an earlier version already left in state.json. The
 # scrub runs after the migration above for the same reason the migration runs
@@ -1272,8 +1428,33 @@ migrate_installation_config_secrets()
 # scrub cannot mistake a stored credential for a leaked one.
 from secret_store.scrub import refresh_secret_values, scrub_persisted_secrets  # noqa: E402
 
-refresh_secret_values(settings)
-scrub_persisted_secrets()
+def _finish_database_secret_startup():
+    migrate_installation_config_secrets()
+    refresh_secret_values(settings)
+    scrub_persisted_secrets()
+
+
+def open_database_after_backup_restore():
+    """Allow inventory reads once the boot restore can no longer replace the database."""
+    if _defer_backup_startup:
+        release_database()
+
+
+def finish_backup_restore_startup():
+    global _defer_backup_startup
+    if _defer_backup_startup:
+        open_database_after_backup_restore()
+        _defer_backup_startup = False
+        _finish_database_secret_startup()
+
+
+if not _defer_backup_startup:
+    _finish_database_secret_startup()
+
+
+# What the settings read shows in place of a stored login password, and what a
+# save may send back to mean "keep the stored one".
+AUTH_PASSWORD_MASK = '***'
 
 
 def get_settings():
@@ -1309,6 +1490,8 @@ def _get_settings():
             secret_descriptors = {}
             for subk, subv in v.items():
                 full_path = f"{k}.{subk.lower()}"
+                if is_server_owned_setting(full_path):
+                    continue
                 if is_write_only_secret(full_path):
                     continue
                 if is_plugin_secret(full_path):
@@ -1353,6 +1536,13 @@ def _get_settings():
                     continue
                 if k == "discover" and subk.lower() in {"tmdb_configured", "tmdb_token_stored",
                                                         "metadata_revision"}:
+                    continue
+                if full_path == 'auth.password':
+                    # The stored login password is a one-way hash, and a hash
+                    # handed to anyone holding the API key is a password they
+                    # can test offline with no throttle. Masked like the
+                    # system secrets; empty stays empty.
+                    settings_to_return[k][subk] = AUTH_PASSWORD_MASK if subv else subv
                     continue
                 if is_system_secret(full_path):
                     # Keep empty values literally empty so the UI can
@@ -1430,30 +1620,11 @@ def _settings_value(parent, keys):
 
 
 def _active_provider_hub_provider_ids():
+    # Which settings sections belong to an active provider plugin is the
+    # subtitle provider kind's knowledge, not the settings module's.
     try:
-        state_module = sys.modules.get("provider_hub.state")
-        if state_module is None:
-            from provider_hub import state as state_module
-        load_state = getattr(state_module, "load_state", None)
-        if callable(load_state):
-            state = load_state()
-            return {
-                str(item.get("provider_id") or provider_id)
-                for provider_id, item in (state.get("installations") or {}).items()
-                if isinstance(item, dict)
-                and item.get("active_version")
-                and item.get("state") != "removed"
-            }
-
-        active_installations = getattr(state_module, "active_installations")
-        return {
-            str(provider_id)
-            for provider_id in (
-                getattr(installation, "provider_id", None)
-                for installation in active_installations()
-            )
-            if provider_id
-        }
+        from provider_hub.kinds.subtitle_provider import settings_section_plugin_ids
+        return settings_section_plugin_ids()
     except Exception:
         logging.exception("Unable to inspect active Provider Hub providers")
         return set()
@@ -1509,6 +1680,94 @@ def _require_provider_order_for_custom_routing(settings_items):
     if not order:
         raise ValidationError('OpenRouter custom routing requires at least one provider slug. '
                               'Choose a provider, or pick another routing option.')
+
+
+def _validate_auth_password(settings_items):
+    """Refuse a new login password that is the mask the settings read hands out.
+
+    The mask stands for "keep the stored password": a save that sends it back
+    leaves the password as it is. With a password stored, that is the only
+    reading it can have, so a caller who really wants the password to be the
+    mask text gets the old one kept. With none stored there is nothing to keep,
+    and hashing the mask would set a password that later saves could never
+    resend as itself, so it is refused instead.
+    """
+    if settings.auth.password:
+        return
+    for key, value in settings_items:
+        if key.lower() != 'settings-auth-password':
+            continue
+        submitted = value[0] if isinstance(value, list) and len(value) == 1 else value
+        if _is_mask(submitted):
+            raise ValidationError(f'The password cannot be {AUTH_PASSWORD_MASK}: that text stands for '
+                                  'the stored password. Choose a different password.')
+
+
+def _is_mask(value):
+    """Whether a submitted value is the mask text, ignoring surrounding spaces.
+
+    A form value arrives as a single-item list or as bare text; either is
+    unwrapped before it is compared."""
+    submitted = value[0] if isinstance(value, list) and len(value) == 1 else value
+    return isinstance(submitted, str) and submitted.strip() == MASK
+
+
+def _validate_new_credentials(settings_items):
+    """Refuse the mask text as a new credential value.
+
+    The settings read shows some credentials as the mask, so a client can send
+    the mask back meaning "keep what is stored". Saved as a value it would
+    replace the stored credential with three asterisks, so it is refused and
+    nothing is applied. The rule covers every registered credential a settings
+    save can write: the user-visible scalars, the Provider Hub plugin secrets,
+    and each entry of a credential list such as the Gemini keys. A mask equal to
+    the stored value, which an earlier save may have left, is not a change and
+    passes, and so does a clear. The login password has its own check
+    (see _validate_auth_password). A key nested under a credential is refused
+    whatever its value, because a value cannot be saved inside a credential.
+
+    Length is not checked. A short credential saves like any other, and the
+    scrub layer masks it where it appears as a whole token.
+
+    Precondition: the submitted value is text, or None for no value, or for a
+    credential list a list of such values. Before this helper runs, _save_settings
+    refuses any scalar credential value that is neither text nor None, and its
+    check unwraps a single-item list only to test the type. This helper unwraps
+    for itself.
+    """
+    for key, value in settings_items:
+        parts = key.split('-') if isinstance(key, str) else []
+        if len(parts) >= 4 and parts[0] == 'settings':
+            nested = f'{parts[1].lower()}.{parts[2].lower()}'
+            if (is_user_visible_secret(nested) or is_plugin_secret(nested) or is_user_visible_secret_list(nested)
+                    or is_system_secret(nested) or is_write_only_secret(nested)):
+                raise ValidationError(f'{key} cannot be saved. A value cannot be saved inside a credential.')
+            continue
+        canonical = _canonical_settings_key(key)
+        if canonical is None:
+            continue
+        _, section, field = canonical.split('-')
+        path = f'{section}.{field}'
+        if path == 'auth.password':
+            continue
+        stored = _settings_value(settings, [section, field])
+        if is_user_visible_secret_list(path):
+            entries = value if isinstance(value, list) else [value]
+            stored_entries = [str(item) for item in stored] if isinstance(stored, (list, tuple)) else []
+            for entry in entries:
+                if entry is None or isinstance(entry, (list, dict)):
+                    continue
+                known = next((item for item in stored_entries if item.strip() == str(entry).strip()), None)
+                refusal = mask_credential_refusal(path, entry, known)
+                if refusal:
+                    raise ValidationError(refusal)
+            continue
+        if not (is_user_visible_secret(path) or is_plugin_secret(path)):
+            continue
+        submitted = value[0] if isinstance(value, list) and len(value) == 1 else value
+        refusal = mask_credential_refusal(path, submitted, stored)
+        if refusal:
+            raise ValidationError(refusal)
 
 
 def _validate_postprocessing_command(settings_items):
@@ -1590,26 +1849,90 @@ def validate_metadata_settings(settings_items):
                 raise ValidationError("Invalid TMDB access token.") from None
         elif not isinstance(values[0], str) or not re.fullmatch(r"[a-z]{2,3}(?:-[A-Z]{2})?", values[0]):
             raise ValidationError("Invalid metadata language.")
+class ReloadedSettings(NamedTuple):
+    """What a reload from disk found in the file, as opposed to what memory then holds.
+
+    `generation` is the session generation the file carries (None when it is not
+    a readable integer) and `login` the login identity it carries.
+    """
+    generation: int | None
+    login: tuple
+
+
 def restore_persisted_settings():
     """Return the live settings object to what is actually saved on disk.
+
+    Returns the ReloadedSettings the file held.
 
     Re-decrypt after reload: settings.reload() pulls the on-disk ciphertext back
     into the live Dynaconf object, so without this second pass downstream code
     would see `enc:v1:` strings for API keys, auth credentials, provider
     passwords, and compat tokens until the next process restart.
+
+    The session generation is the one value a reload never moves backwards:
+    see app.auth.generation.never_going_backwards.
     """
-    settings.reload()
-    migrate_legacy_plex_encryption(settings)
-    decrypt_settings_in_place(settings)
+    from app.auth.generation import current_generation, never_going_backwards
+    with never_going_backwards():
+        settings.reload()
+        migrate_legacy_plex_encryption(settings)
+        decrypt_settings_in_place(settings)
+        # What the file itself held, read before the generation is put back to
+        # the larger of the two: a refused login-change save decides on this
+        # whether its login reached the disk.
+        reloaded = ReloadedSettings(generation=current_generation(), login=_auth_identity())
     # The registry follows the live store: a refused save registered the
     # credential it proposed, and this is where those values are put back as
     # they were. Without this the restored credential would escape scrubbing
     # until the next settings write or boot.
     from secret_store.scrub import refresh_secret_values
     refresh_secret_values(settings)
+    return reloaded
 
 
 _native_settings_save_lock = threading.RLock()
+_subtitle_settings_condition = threading.Condition()
+_subtitle_settings_readers = 0
+_subtitle_settings_writer = None
+
+
+@contextlib.contextmanager
+def pin_subtitle_settings():
+    """Allow concurrent subtitle publications while keeping destination settings stable."""
+    global _subtitle_settings_readers
+    with _subtitle_settings_condition:
+        pinned = _subtitle_settings_writer is None
+        if pinned:
+            _subtitle_settings_readers += 1
+    try:
+        yield pinned
+    finally:
+        if pinned:
+            with _subtitle_settings_condition:
+                _subtitle_settings_readers -= 1
+                _subtitle_settings_condition.notify_all()
+
+
+@contextlib.contextmanager
+def _subtitle_settings_write_guard():
+    """Drain publication readers before taking the configuration write locks."""
+    global _subtitle_settings_writer
+    writer = threading.get_ident()
+    with _subtitle_settings_condition:
+        _subtitle_settings_condition.wait_for(
+            lambda: _subtitle_settings_writer is None or _subtitle_settings_writer == writer)
+        outermost = _subtitle_settings_writer is None
+        _subtitle_settings_writer = writer
+    try:
+        if outermost:
+            with _subtitle_settings_condition:
+                _subtitle_settings_condition.wait_for(lambda: not _subtitle_settings_readers)
+        yield
+    finally:
+        if outermost:
+            with _subtitle_settings_condition:
+                _subtitle_settings_writer = None
+                _subtitle_settings_condition.notify_all()
 
 # What a written save could not finish for the provider logins it changed: the
 # cached logins still to clear, and whether the credential throttles still need
@@ -1819,6 +2142,28 @@ def _usable_plugin_manifest(candidate):
     return isinstance(secrets, list) and all(isinstance(field, str) for field in secrets)
 
 
+def _plugin_destination_fields(manifest):
+    """The plugin's declared URI fields, secret names and effective field defaults."""
+    schema = manifest.get("config_schema")
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    uris = set()
+    secrets = {field.lower() for field in manifest.get("secret_fields", []) if isinstance(field, str)}
+    defaults = {}
+    if not isinstance(properties, dict):
+        return uris, secrets, defaults
+    for name, attribute in properties.items():
+        if not isinstance(name, str) or not isinstance(attribute, dict):
+            continue
+        field = name.lower()
+        if attribute.get("format") == "uri":
+            uris.add(field)
+        if attribute.get("secret") is True:
+            secrets.add(field)
+        if attribute.get("default") is not None:
+            defaults[field] = [attribute["default"]]
+    return uris, secrets, defaults
+
+
 def _installed_provider_hub_manifest_fields():
     """What each installed plugin's manifests declare about its config fields.
 
@@ -1902,41 +2247,86 @@ def _installed_provider_hub_manifest_fields():
             secrets = set()
             defaults = {}
             for manifest in manifests:
-                # The declarations are the union of the active and the staged
-                # manifest, because a pending update swaps the manifest in at
-                # activation and the token a save keeps now travels to the
-                # addresses the staged one declares from then on.
-                schema = manifest.get("config_schema")
-                properties = schema.get("properties") if isinstance(schema, dict) else None
-                secrets.update(field.lower() for field in manifest.get("secret_fields", [])
-                               if isinstance(field, str))
-                if isinstance(properties, dict):
-                    for field, attribute in properties.items():
-                        if not isinstance(field, str) or not isinstance(attribute, dict):
-                            continue
-                        if attribute.get("format") == "uri":
-                            uri_fields.add(field.lower())
-                        # A field may be declared a secret either way, in
-                        # secret_fields or with a secret attribute on its
-                        # property, a spelling the manifest validation
-                        # tolerates. Only an exact true counts, so no truthy
-                        # string stands in for it.
-                        if attribute.get("secret") is True:
-                            secrets.add(field.lower())
-                        if attribute.get("default") is not None:
-                            # The default destination a cleared or empty field
-                            # falls back to, the fallback the provider reader
-                            # applies; a pending update can still swap it, so
-                            # every manifest's default is kept.
-                            field_defaults = defaults.setdefault(field.lower(), [])
-                            if attribute["default"] not in field_defaults:
-                                field_defaults.append(attribute["default"])
+                # The pending update can swap the manifest, so keep the union of both declarations.
+                uris, fields, values = _plugin_destination_fields(manifest)
+                uri_fields |= uris
+                secrets |= fields
+                for field, choices in values.items():
+                    field_defaults = defaults.setdefault(field, [])
+                    field_defaults.extend(choice for choice in choices if choice not in field_defaults)
             hub_config = item.get("config") if isinstance(item.get("config"), dict) else {}
             declared[provider_id] = (uri_fields, secrets, defaults, hub_config)
         return declared, unreadable
     except Exception:
         logging.exception("Unable to inspect installed Provider Hub providers")
         return None, None
+
+
+def _enabled_provider_ids():
+    """The ids in ``enabled_providers``.
+
+    The settings validator guarantees the list exists, so a missing one is not expected. If it is missing it
+    reads as empty, which can only add checks to a save: nothing is switched off that was on, and nothing
+    already on is judged less strictly."""
+    return set(getattr(getattr(settings, 'general', None), 'enabled_providers', None) or [])
+
+
+def _refuse_provider_switch_with_dependencies(settings_items):
+    """The dependency rules for switching subtitle providers on and off in a settings save.
+
+    A subtitle provider is switched on by being in ``enabled_providers``, so this is where it is switched,
+    and the Provider Hub's own switch is not the only one. Switching off a plugin that another one that stays
+    on depends on is refused, and so is switching on a plugin whose supplier would not be running, judged on the
+    list the save would leave. The texts are the ones the Hub's own switch gives. Nothing is refused when the
+    Hub's state cannot be read.
+    """
+    submitted = None
+    for key, values in settings_items:
+        if key == 'settings-general-enabled_providers':
+            submitted = values if isinstance(values, list) else [values]
+    if submitted is None:
+        return
+    try:
+        from provider_hub import closure
+        from provider_hub.service import dependents_refusal_text, revoked_switch_on_refusal, switch_on_refusal
+        from provider_hub.state import load_state
+        hub_state = load_state()
+        installations = hub_state.get('installations') or {}
+    except Exception:
+        return
+    new = {str(item) for item in submitted}
+    current = _enabled_provider_ids()
+    removed, added = current - new, new - current
+    if not removed and not added:
+        return
+    # Judged on the list the save leaves: what is on afterwards must still have something running to rely on,
+    # whatever else the same save switches off or on.
+    override = {pid: True for pid in added} | {pid: False for pid in removed}
+
+    def stays_on(provider_id: str) -> bool:
+        return provider_id in added or (provider_id not in removed
+                                        and closure.is_on(installations.get(provider_id) or {}))
+
+    # Switching off: the Hub's own rule, on the active and the staged release of each dependent and with the
+    # alternative suppliers the saved list leaves on.
+    for provider_id in sorted(removed):
+        names = [name for name in closure.dependents({'installations': installations}, provider_id,
+                                                     enabled=override)
+                 if stays_on(name)]
+        if names:
+            raise ValidationError(dependents_refusal_text(provider_id, names, 'switched off'))
+    # Switching on: a plugin the catalog revoked cannot be, and what the plugin needs has to be running, as it is
+    # judged at boot.
+    if added:
+        for provider_id in sorted(added):
+            revoked = revoked_switch_on_refusal(provider_id, hub_state)
+            if revoked:
+                raise ValidationError(revoked)
+        unmet = closure.unmet_needs(installations, override)
+        for provider_id in sorted(added):
+            if provider_id in unmet:
+                name = (installations.get(provider_id) or {}).get('name') or provider_id
+                raise ValidationError(switch_on_refusal(name, unmet[provider_id]))
 
 
 def _refuse_unverified_plugin_destination(settings_items):
@@ -2470,6 +2860,23 @@ def _refuse_unverified_plex_destination(settings_items):
 
 
 def save_settings(settings_items):
+    # What a save switched on or off is told to the Provider Hub only after the save has let go of its locks:
+    # the Hub's own switch takes its state lock first and then the settings, so taking them the other way
+    # round here would let the two wait on each other.
+    switched = []
+    try:
+        return _save_settings_under_locks(settings_items, switched)
+    finally:
+        for switched_on, switched_off in switched:
+            try:
+                from provider_hub.service import note_switched_providers
+                note_switched_providers(switched_on, switched_off)
+            except Exception:
+                # What a held-back provider shows is a courtesy; the save itself is on disk.
+                logging.exception("Could not update what the switched providers show")
+
+
+def _save_settings_under_locks(settings_items, switched):
     from media_servers.http import MediaServerError, parse_verify_ssl
     from secret_store.registry import IMPORT_ONLY_SECTIONS
 
@@ -2505,7 +2912,7 @@ def save_settings(settings_items):
     if any(key in PLEX_ACCOUNT_KEYS for key, _value in items):
         from media_servers.plex_account import ACCOUNT_LOCK
         account_lock = ACCOUNT_LOCK
-    with account_lock, CONFIG_LOCK:
+    with _subtitle_settings_write_guard(), account_lock, CONFIG_LOCK:
         # The destination checks read the stored settings, so they run inside
         # the write boundary, where the checked settings and the written
         # settings are one state: a save that paused between its check and
@@ -2518,6 +2925,8 @@ def save_settings(settings_items):
             plex_destination_lock_phase()
         _refuse_unverified_scalar_arr_destination(items)
         _refuse_unverified_plugin_destination(items)
+        _refuse_provider_switch_with_dependencies(items)
+        enabled_before = _enabled_provider_ids()
         metadata_submitted = any(key.startswith("settings-discover-") or key == "settings-general-metadata_language"
                                  for key, _ in items)
         changed = False
@@ -2531,7 +2940,7 @@ def save_settings(settings_items):
                     effective_language = values[0]
                 if key.startswith("settings-discover-"):
                     field = key.removeprefix("settings-discover-")
-                    if field != "tmdb_access_token" or values[0] != "***":
+                    if field != "tmdb_access_token" or str(values[0]).strip() != "***":
                         effective[field] = values[0]
             changed = effective != previous or effective_language != previous_language
         persisted = False
@@ -2541,6 +2950,10 @@ def save_settings(settings_items):
             persisted = True
             if changed:
                 invalidate_metadata()
+            # Told to the Provider Hub once the locks are released, which is what a held-back provider shows.
+            enabled_after = _enabled_provider_ids()
+            if enabled_after != enabled_before:
+                switched.append((enabled_after - enabled_before, enabled_before - enabled_after))
 
         try:
             _save_settings_with_native(items, strict_metadata=changed, on_persisted=settings_persisted)
@@ -2564,6 +2977,75 @@ def save_settings(settings_items):
             raise
 
 
+# The server-owned counter behind session revocation. It is never read out by
+# the settings API and never written by it: a client that could set it could
+# bring a revoked cookie back to life.
+SESSION_GENERATION_PATH = 'auth.session_generation'
+
+# Settings only the server writes. The settings API never reads them out and never writes them, so a
+# client cannot revive a revoked cookie or switch on, or repoint, the v2 translation runtime.
+SERVER_OWNED_SETTING_PATHS = frozenset({
+    SESSION_GENERATION_PATH,
+    'translator.runtime_v2',
+    'translator.engine',
+    'translator.fallback_engine',
+    'translator.month_cap_micros',
+    'translator.job_cap_micros',
+    'translator.limits_revision',
+})
+
+# Settings only the server writes while the v2 translation runtime is on. The old settings route could change
+# the Lingarr address without the consent the typed API asks for, so while the runtime owns the engine it does
+# not show or write it.
+RUNTIME_OWNED_SETTING_PATHS = frozenset({
+    'translator.lingarr_url',
+})
+
+
+def is_server_owned_setting(path):
+    """Whether the settings API must leave this setting alone: always for the server's own, and for the
+    runtime's while the runtime is on, which is when the switch is set and its tables exist (the same condition
+    the translation routes use)."""
+    if path in SERVER_OWNED_SETTING_PATHS:
+        return True
+    if path not in RUNTIME_OWNED_SETTING_PATHS or getattr(settings.translator, 'runtime_v2', False) is not True:
+        return False
+    from subtitles.tools.translate.runtime import runtime_v2_enabled
+    return runtime_v2_enabled()
+
+
+def _auth_identity():
+    """The login settings a session depends on: the mode, the account and its password."""
+    return (settings.auth.type, settings.auth.username, settings.auth.password)
+
+
+def _withdraw_login_advance(login_changed, advance, reloaded, identity_before):
+    """A refused login-change save gives back the generation it advanced, if its login is not on disk.
+
+    A refusal does not prove the file is untouched: the write can report failure
+    after the new file is already in place (a rename that fell back to a copy and
+    then failed on the file's mode). Then the new login is on disk, in force
+    after the reload, and every earlier cookie has to stay revoked, so the
+    advance stays. It is given back only when the reloaded file carries neither
+    the advance nor a login other than the one before this save. `reloaded` is
+    what restore_persisted_settings read from the file; None means a caller that
+    has nothing to say about the disk, which is treated as a write that landed
+    nothing.
+    """
+    if not login_changed:
+        return
+    if reloaded is not None:
+        generation_landed = reloaded.generation is None or reloaded.generation >= advance.number
+        login_landed = reloaded.login != identity_before
+        if generation_landed or login_landed:
+            logging.error('A settings save was refused but its login change had already reached the '
+                          'disk. The new login is in force and session generation %s stays, so earlier '
+                          'sessions remain signed out.', advance.number)
+            return
+    from app.auth.generation import withdraw_advance
+    withdraw_advance(advance)
+
+
 def _save_settings(settings_items, native_configuration=None, *, strict_metadata=False,
                    on_persisted=None):
     # Validate repeated form values before applying any changes, including the
@@ -2585,6 +3067,7 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
     ]
     _require_provider_order_for_custom_routing(settings_items)
     _validate_postprocessing_command(settings_items)
+    _validate_auth_password(settings_items)
 
     def _registered_credential(key):
         """Whether a submitted settings key names a registered at-rest
@@ -2611,6 +3094,8 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
         if not isinstance(checked, (str, type(None))):
             raise ValidationError(f'{key.split("-")[-1]} must be text')
 
+    _validate_new_credentials(settings_items)
+
     configure_debug = False
     configure_log_rotation = False
     hi_extension_changed = False
@@ -2619,6 +3104,9 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
     sonarr_changed = False
     radarr_changed = False
     sportarr_changed = False
+    shadow_refresh_kinds = []
+    master_toggles_before = {arr_kind: bool(getattr(settings.general, f'use_{arr_kind}', False))
+                             for arr_kind in ('sonarr', 'radarr', 'sportarr')}
     plex_account_changed = False
     update_path_map = False
     configure_proxy = False
@@ -2642,6 +3130,10 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
     provider_hub_status_clears = set()
     clear_disabled_provider_hub_statuses = False
 
+    # Who may sign in, as it stands before this save. A change to any of it
+    # revokes the sessions signed under the old one, once the loop is done.
+    auth_identity_before = _auth_identity()
+
     # Subzero Mods
     update_subzero = False
     subzero_mods = get_array_from(settings.general.subzero_mods)
@@ -2653,6 +3145,9 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
 
         settings_keys = key.split('-')
 
+        if is_server_owned_setting('.'.join(part.lower() for part in settings_keys[1:3])):
+            continue
+
         if settings_keys[-1].startswith('__'):
             # The settings API's own descriptor key and anything else the
             # serializer reserves. A caller echoing one back must not be
@@ -2660,10 +3155,19 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
             # hand it out again as if it were a setting.
             continue
 
+        if (settings_keys[0] == 'settings' and len(settings_keys) == 3
+                and is_system_secret(f'{settings_keys[1].lower()}.{settings_keys[2].lower()}')
+                and _is_mask(value)):
+            # The settings read shows a system secret as the mask, and a client
+            # that sends back what it read means to keep the stored one. The
+            # mask must never become the secret.
+            continue
+
         if key in {'settings-discover-tmdb_access_token', 'settings-discover-locale'}:
-            if key.endswith('tmdb_access_token') and value[0] == '***':
+            unwrapped = value[0] if isinstance(value, list) and value else value
+            if key.endswith('tmdb_access_token') and _is_mask(value):
                 continue
-            settings.discover[settings_keys[-1]] = value[0]
+            settings.discover[settings_keys[-1]] = unwrapped
             continue
 
         # A registered credential is identified before any generic
@@ -2767,10 +3271,19 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
         if key in ['settings-general-base_url', 'settings-sonarr-base_url', 'settings-radarr-base_url']:
             value = base_url_slash_cleaner(value)
 
+        if key == 'settings-endpoints-flaresolverr_v1_url' and isinstance(value, str):
+            # A pasted address often carries a trailing space or newline.
+            value = value.strip()
+
         if key == 'settings-general-instance_name' and value == '':
             value = None
 
         if key == 'settings-auth-password':
+            if _is_mask(value) and settings.auth.password:
+                # The settings read hands out the mask, never the hash, and a
+                # client that sends back what it read means to keep the stored
+                # password.
+                value = settings.auth.password
             if value != settings.auth.password and value is not None:
                 from utilities.helper import hash_password
                 value = hash_password(value)
@@ -2786,7 +3299,7 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
 
         if key in ['settings-general-anti_captcha_provider', 'settings-anticaptcha-anti_captcha_key',
                    'settings-deathbycaptcha-username', 'settings-deathbycaptcha-password',
-                   'settings-captchaai-captchaai_key']:
+                   'settings-captchaai-captchaai_key', 'settings-twocaptcha-twocaptcha_key']:
             configure_captcha = True
 
         if key in ['update_schedule', 'settings-general-use_sonarr', 'settings-general-use_radarr',
@@ -2799,7 +3312,7 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
                    'settings-sportarr-full_update', 'settings-sportarr-full_update_day',
                    'settings-sportarr-full_update_hour',
                    'settings-general-wanted_search_frequency', 'settings-general-wanted_search_frequency_movie',
-                   'settings-general-wanted_search_frequency_sports',
+                   'settings-general-wanted_search_frequency_sports', 'settings-media_sources-wanted_search_frequency',
                    'settings-general-upgrade_frequency', 'settings-backup-frequency', 'settings-backup-day',
                    'settings-backup-hour']:
             update_schedule = True
@@ -2828,6 +3341,10 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
         # a restart or an unrelated instance edit happened to refresh them.
         if key == 'settings-general-use_sportarr':
             sportarr_changed = True
+
+        # A master toggle decides which arr instances own files, so the source items they shadow are judged again.
+        if key in ('settings-general-use_sonarr', 'settings-general-use_radarr', 'settings-general-use_sportarr'):
+            shadow_refresh_kinds.append(key.rsplit('use_', 1)[1])
 
         if key in ['settings-general-path_mappings', 'settings-general-path_mappings_movie',
                    'settings-general-path_mappings_sports']:
@@ -2938,6 +3455,11 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
                 reset_compat_pool = True
                 provider_hub_status_clears.add(settings_keys[1])
 
+        if key == 'settings-endpoints-flaresolverr_v1_url':
+            # Providers get this address when their own is empty, so the pool
+            # has to be rebuilt after the write, not before it.
+            reset_compat_pool = True
+
         if key in ('settings-compat_endpoint-enabled', 'settings-compat_endpoint-serve_local_subs'):
             update_schedule = True
 
@@ -2971,7 +3493,16 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
                 _settings_mapping(settings, settings_keys[1])[settings_keys[2]] = value
             elif len(settings_keys) == 4:
                 section = _settings_mapping(settings, settings_keys[1])
-                _settings_mapping(section, settings_keys[2])[settings_keys[3]] = value
+                try:
+                    inner = section[settings_keys[2]]
+                except KeyError:
+                    inner = None
+                # Stored whole, merged with what is there: a mapping read back
+                # from the settings store can be a copy, and a value written
+                # into a copy never reaches the store.
+                merged = {} if inner is None else dict(inner)
+                merged[settings_keys[3]] = value
+                section[settings_keys[2]] = merged
 
         if settings_keys[0] == 'subzero':
             mod = settings_keys[1]
@@ -2997,6 +3528,9 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
     if update_subzero:
         settings.general.subzero_mods = ','.join(subzero_mods)
 
+    login_changed = _auth_identity() != auth_identity_before
+    session_was_in_force, advance = False, None
+
     try:
         settings.validators.validate()
         validate_log_regex()
@@ -3004,11 +3538,21 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
         restore_persisted_settings()
         raise
     else:
+        if login_changed:
+            # In memory only: the write below saves it with the rest of this
+            # save. A save that is refused after this point takes its own
+            # advance back (a reload cannot, it never moves the number
+            # backwards). After validation, so a save that is refused for its
+            # values never moves it.
+            from app.auth.generation import advance_for_login_change
+            session_was_in_force, advance = advance_for_login_change()
+
         if strict_metadata:
             try:
                 saved = write_config(strict_metadata=True)
             except Exception:
-                restore_persisted_settings()
+                reloaded = restore_persisted_settings()
+                _withdraw_login_advance(login_changed, advance, reloaded, auth_identity_before)
                 raise MetadataPersistenceError("Metadata settings could not be saved. Try again.") from None
         else:
             saved = write_config()
@@ -3024,8 +3568,15 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
             # covers every save rather than only those. The cause write_config
             # swallowed (an encryption failure, a permission error) stays in
             # the chain so the refusal says what happened.
-            restore_persisted_settings()
+            reloaded = restore_persisted_settings()
+            _withdraw_login_advance(login_changed, advance, reloaded, auth_identity_before)
             raise ValidationError('Unable to save settings to disk') from _last_write_error
+
+        if login_changed:
+            # The save is on disk, so the browser that made it carries on under
+            # the new generation; every other browser has to sign in again.
+            from app.auth.generation import keep_current_session_signed_in
+            keep_current_session_signed_in(session_was_in_force, advance)
 
         # Before anything below can fail: the save is on disk now, and a failure
         # from here on must not be taken for an unsaved one, which would put the
@@ -3138,7 +3689,16 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
             # changed nothing that needs recalculating.
             with follow_ups.step():
                 from subtitles.indexer.missing_refresh import queue_missing_subtitles_recalculation
-                queue_missing_subtitles_recalculation()
+                if queue_missing_subtitles_recalculation() is None:
+                    raise RuntimeError("Could not queue the missing subtitles recalculation")
+        elif undefined_subtitles_track_default_changed:
+            # Arr indexers above refresh their own listings. Sources can rebuild
+            # the undefined-language entries from their existing probe cache.
+            with follow_ups.step():
+                from media_sources.repository import has_sources
+                from subtitles.indexer.missing_refresh import queue_missing_subtitles_recalculation
+                if has_sources() and queue_missing_subtitles_recalculation(source_scope={}) is None:
+                    raise RuntimeError("Could not queue the source missing subtitles recalculation")
 
         if clear_disabled_provider_hub_statuses:
             with follow_ups.step():
@@ -3196,6 +3756,12 @@ def _save_settings(settings_items, native_configuration=None, *, strict_metadata
                 from .event_handler import event_stream
                 scheduler.update_configurable_tasks()
                 event_stream(type='task')
+
+        for shadow_kind in shadow_refresh_kinds:
+            if bool(getattr(settings.general, f'use_{shadow_kind}', False)) != master_toggles_before[shadow_kind]:
+                with follow_ups.step():
+                    from media_sources.shadows import queue_shadow_refresh
+                    queue_shadow_refresh(shadow_kind)
 
         if sonarr_changed:
             # Restart every Sonarr SignalR client and re-fan-out (#156).
@@ -3290,6 +3856,9 @@ def configure_captcha_func():
     elif settings.general.anti_captcha_provider == 'captchaai' and settings.captchaai.captchaai_key != "":
         os.environ["ANTICAPTCHA_CLASS"] = 'CaptchaAIProxyLess'
         os.environ["ANTICAPTCHA_ACCOUNT_KEY"] = str(settings.captchaai.captchaai_key)
+    elif settings.general.anti_captcha_provider == '2captcha' and settings.twocaptcha.twocaptcha_key != "":
+        os.environ["ANTICAPTCHA_CLASS"] = 'TwoCaptchaProxyLess'
+        os.environ["ANTICAPTCHA_ACCOUNT_KEY"] = str(settings.twocaptcha.twocaptcha_key)
     else:
         os.environ["ANTICAPTCHA_CLASS"] = ''
         # Clear the key too, or disabling the vendor leaves the previous

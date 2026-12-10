@@ -97,17 +97,50 @@ class SystemStatus(Resource):
         system_status.update({'timezone': timezone})
         system_status.update({'cpu_cores': os.cpu_count()})
 
+        # The development plugin source, set only on a side container, is a standing warning.
+        from provider_hub.dev_source import dev_source_name
+        system_status.update({'dev_plugin_source': dev_source_name()})
+
+        # What confines plugin workers on this host. The probe starts at boot
+        # on its own thread; until it has stored a result this reports a
+        # pending status instead of running it here. A host that cannot answer
+        # reports nothing rather than failing the page. "declared" is never
+        # shown as protection.
+        try:
+            from provider_hub.sandbox import sandbox_status_nowait
+            system_status.update({'sandbox': sandbox_status_nowait()})
+        except Exception:
+            logging.debug('BAZARR cannot collect the worker sandbox status')
+
         try:
             from compat import compat_active
             system_status.update({'compat_active': compat_active})
         except Exception:
             system_status.update({'compat_active': False})
 
+        # Read the switch first so an off install never consults the runtime.
+        # An enabled but unavailable runtime must not look like the legacy settings mode.
+        try:
+            from app.config import settings
+            runtime_v2_on = getattr(settings.translator, 'runtime_v2', False) is True
+        except Exception:
+            runtime_v2_on = False
+        if runtime_v2_on:
+            try:
+                from subtitles.tools.translate.runtime import runtime_v2_enabled
+                runtime_ready = runtime_v2_enabled()
+            except Exception:
+                runtime_ready = False
+            if runtime_ready:
+                system_status.update({'translation_runtime_v2': True})
+            else:
+                system_status.update({'translation_runtime_v2_unavailable': True})
+
         # The gate every translate action asks, with its reason, so the UI can
         # disable its actions with the same answer the queue paths refuse with.
         # The gate never raises: a configuration that cannot be read is just
         # another unavailable translator.
-        from subtitles.tools.translate.availability import translation_available
+        from subtitles.tools.translate.availability import ai_translator_configured, translation_available
         availability = translation_available()
         system_status.update({'translation_availability':
                               {'available': availability.available,
@@ -122,5 +155,10 @@ class SystemStatus(Resource):
                               {'available': editor_availability.available,
                                'reason': '' if editor_availability.available
                                else editor_availability.reason}})
+
+        # Whether an AI translator is set up, which onboarding asks instead of
+        # the two answers above: the shipped Google engine always passes the
+        # gate. The Discover nudge answers from the same function.
+        system_status.update({'ai_translator_configured': ai_translator_configured()})
 
         return {'data': system_status}

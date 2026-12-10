@@ -1,17 +1,10 @@
 import { useState } from "react";
-import {
-  Alert,
-  Checkbox,
-  Group,
-  NativeSelect,
-  Stack,
-  Text,
-} from "@mantine/core";
+import { Alert, Checkbox, Group, Select, Stack, Text } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { QueryKeys } from "@/apis/queries/keys";
 import sports, { SportsEventReference } from "@/apis/raw/sports";
 import { withModal } from "@/modules/modals";
-import { waitForJob } from "@/utilities/jobs";
+import { searchAsJob, waitForJob } from "@/utilities/jobs";
 import {
   useEnabledLanguages,
   useLanguageProfileBy,
@@ -74,7 +67,10 @@ function SportsSearchView({
         hi,
         forced,
       ],
-      queryFn: () => sports.searchSubtitles(item, language, hi, forced),
+      queryFn: () =>
+        searchAsJob<SearchResultType[]>(client, () =>
+          sports.searchSubtitles(item, language, hi, forced),
+        ),
       enabled: false,
       retry: false,
     });
@@ -110,10 +106,13 @@ function SportsSearchView({
   return (
     <Stack>
       <Group>
-        <NativeSelect
+        <Select
           label="Language"
           value={language}
-          onChange={(event) => setSelected(event.currentTarget.value)}
+          allowDeselect={false}
+          onChange={(value) => {
+            if (value) setSelected(value);
+          }}
           data={languages.map((value) => ({
             value: value.code2,
             label: value.name,

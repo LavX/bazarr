@@ -1,22 +1,29 @@
 import { FunctionComponent, useCallback, useMemo, useState } from "react";
 import { Button, Group, Stack, Text } from "@mantine/core";
+import { showNotification } from "@mantine/notifications";
 import { faCircleCheck, faRotate } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { isAxiosError } from "axios";
 import {
   useProviderHubApplyUpdate,
   useProviderHubCheckUpdates,
 } from "@/apis/hooks";
+import api from "@/apis/raw";
+import { withInlineErrors } from "@/apis/raw/inlineWrites";
 import type {
   ProviderHubCatalog,
   ProviderHubInstallation,
 } from "@/apis/raw/providerHub";
-import { EmptyState } from "@/pages/Settings/Providers/hub/components/EmptyState";
-import { UpdateCard } from "@/pages/Settings/Providers/hub/components/UpdateCard";
+import { EmptyState } from "@/components/hub/EmptyState";
 import {
   getLatestCatalogEntry,
   summarizeUpdates,
-} from "@/pages/Settings/Providers/hub/utils";
-import styles from "@/pages/Settings/Providers/hub/hub.module.scss";
+} from "@/components/hub/utils";
+import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
+import { usePluginConsentFlow } from "@/components/plugin-consent";
+import { notification } from "@/modules/notification";
+import { UpdateCard } from "@/pages/Settings/Providers/hub/components/UpdateCard";
+import styles from "@/components/hub/hub.module.scss";
 
 interface UpdatesPanelProps {
   providers: ProviderHubInstallation[] | undefined;
@@ -33,6 +40,7 @@ export const UpdatesPanel: FunctionComponent<UpdatesPanelProps> = ({
   );
   const applyUpdate = useProviderHubApplyUpdate();
   const checkUpdates = useProviderHubCheckUpdates();
+  const runGated = useGatedAction();
 
   const [applyingIds, setApplyingIds] = useState<Set<string>>(new Set());
   const [applyingAll, setApplyingAll] = useState(false);
@@ -40,52 +48,90 @@ export const UpdatesPanel: FunctionComponent<UpdatesPanelProps> = ({
   const stagedRows = summary.pendingRestart;
   const availableRows = summary.available;
 
-  const applyOne = useCallback(
+  // The backend gates an update behind the password confirmation, so the
+  // apply runs through the gated action: with login on and no live window the
+  // prompt appears here rather than as a refusal toast after the request.
+  const applyWithoutPreview = useCallback(
     async (id: string) => {
-      setApplyingIds((prev) => {
-        if (prev.has(id)) return prev;
-        const next = new Set(prev);
-        next.add(id);
-        return next;
-      });
-      try {
-        await applyUpdate.mutateAsync(id);
-      } catch {
-        // swallow: cleanup runs in finally
-      } finally {
+      await runGated(async () => {
+        await applyUpdate.mutateAsync(id).catch(() => undefined);
+      }, "apply this provider update");
+    },
+    [applyUpdate, runGated],
+  );
+  const { begin, dialog, updating, busy } = usePluginConsentFlow({
+    onUpdateWithoutPreview: applyWithoutPreview,
+  });
+
+  // One password confirmation covers the batch. Each update that adds access needs individual consent.
+  const applyAll = useCallback(async () => {
+    const candidates = availableRows
+      .map((row) => row.provider_id)
+      .filter((id) => !applyingIds.has(id));
+    if (candidates.length === 0) return;
+    setApplyingAll(true);
+    try {
+      const previews = await Promise.all(
+        candidates.map(async (id) => {
+          try {
+            const delta = await withInlineErrors(() =>
+              api.plugins.updateConsent(id),
+            );
+            return { id, status: delta.needs_consent ? "review" : "ready" };
+          } catch (error) {
+            return {
+              id,
+              status:
+                isAxiosError(error) && error.response?.status === 404
+                  ? "ready"
+                  : "unavailable",
+            };
+          }
+        }),
+      );
+      if (previews.some(({ status }) => status === "review")) {
+        showNotification(
+          notification.info(
+            "Some updates need consent",
+            "Apply those provider updates individually.",
+          ),
+        );
+      }
+      if (previews.some(({ status }) => status === "unavailable")) {
+        showNotification(
+          notification.warn(
+            "Some updates could not be checked",
+            "Try again to check and apply those provider updates.",
+          ),
+        );
+      }
+      const ids = previews
+        .filter(({ status }) => status === "ready")
+        .map(({ id }) => id);
+      if (ids.length === 0) return;
+      await runGated(async () => {
         setApplyingIds((prev) => {
-          if (!prev.has(id)) return prev;
           const next = new Set(prev);
-          next.delete(id);
+          ids.forEach((id) => next.add(id));
           return next;
         });
-      }
-    },
-    [applyUpdate],
-  );
-
-  const applyAll = useCallback(async () => {
-    const ids = availableRows
-      .map((p) => p.provider_id)
-      .filter((id) => !applyingIds.has(id));
-    if (ids.length === 0) return;
-    setApplyingAll(true);
-    setApplyingIds((prev) => {
-      const next = new Set(prev);
-      ids.forEach((id) => next.add(id));
-      return next;
-    });
-    try {
-      await Promise.allSettled(ids.map((id) => applyUpdate.mutateAsync(id)));
+        try {
+          // The job checks consent again against the catalog it actually stages.
+          await Promise.allSettled(
+            ids.map((id) => applyUpdate.mutateAsync(id)),
+          );
+        } finally {
+          setApplyingIds((prev) => {
+            const next = new Set(prev);
+            ids.forEach((id) => next.delete(id));
+            return next;
+          });
+        }
+      }, "apply these provider updates");
     } finally {
-      setApplyingIds((prev) => {
-        const next = new Set(prev);
-        ids.forEach((id) => next.delete(id));
-        return next;
-      });
       setApplyingAll(false);
     }
-  }, [applyUpdate, applyingIds, availableRows]);
+  }, [applyUpdate, applyingIds, availableRows, runGated]);
 
   const empty = stagedRows.length === 0 && availableRows.length === 0;
   const changeCount = availableRows.length + stagedRows.length;
@@ -99,7 +145,6 @@ export const UpdatesPanel: FunctionComponent<UpdatesPanelProps> = ({
     <Stack gap="md">
       <div className={styles.panelHeader}>
         <div>
-          <div className={styles.eyebrow}>Updates</div>
           <h2 className={styles.panelTitle}>{title}</h2>
           <p className={styles.panelDescription}>
             Review catalog updates and staged Provider Hub changes.
@@ -157,7 +202,7 @@ export const UpdatesPanel: FunctionComponent<UpdatesPanelProps> = ({
                   size="xs"
                   variant="light"
                   loading={applyingAll}
-                  disabled={availableRows.length === 0}
+                  disabled={busy}
                   onClick={applyAll}
                   leftSection={<FontAwesomeIcon icon={faRotate} />}
                 >
@@ -165,28 +210,35 @@ export const UpdatesPanel: FunctionComponent<UpdatesPanelProps> = ({
                 </Button>
               </Group>
               <div className={styles.cardGrid}>
-                {availableRows.map((p) => {
-                  const latest = getLatestCatalogEntry(
-                    catalog,
-                    p.provider_id,
-                    p.source_id ?? null,
-                  );
-                  if (!latest) return null;
-                  return (
-                    <UpdateCard
-                      key={p.provider_id}
-                      provider={p}
-                      latest={latest}
-                      onApply={(id) => void applyOne(id)}
-                      isApplying={applyingIds.has(p.provider_id)}
-                    />
-                  );
-                })}
+                {availableRows.map((provider) => (
+                  <UpdateCard
+                    key={provider.provider_id}
+                    provider={provider}
+                    latest={getLatestCatalogEntry(
+                      catalog,
+                      provider.provider_id,
+                      provider.source_id ?? null,
+                    )}
+                    onApply={(id) =>
+                      void begin({
+                        action: "update",
+                        pluginId: id,
+                        name: provider.name,
+                      })
+                    }
+                    isApplying={
+                      applyingIds.has(provider.provider_id) ||
+                      updating === provider.provider_id
+                    }
+                    disabled={applyingAll || busy}
+                  />
+                ))}
               </div>
             </Stack>
           )}
         </Stack>
       )}
+      {dialog}
     </Stack>
   );
 };

@@ -130,6 +130,7 @@ def refresh_runtime(kind, instance_id=None, removed=False):
     # so the next read reflects the edit (#227). Cheap and kind-agnostic, so do
     # it before the kind guard returns.
     from .resolution import clear_media_defaults_cache, clear_subtitle_settings_cache
+    _queue_shadow_refresh(kind)
     clear_subtitle_settings_cache()
     # Same for the per-instance default language profile: an edited override
     # must take effect on the next sync, not on the next restart.
@@ -415,6 +416,28 @@ def get_instance(session, instance_id):
     return to_safe_dict(row), 200
 
 
+def _stored_key(row):
+    """The row's stored API key as plaintext, or None when there is none or it cannot be read."""
+    from secret_store import decrypt_secret
+    try:
+        return decrypt_secret(row.api_key or "") or None
+    except ValueError:
+        return None
+
+
+def _new_key_refusal(kind, submitted, stored):
+    """Why a submitted API key is refused as a new one, or None.
+
+    Only the mask text is refused, so it never replaces the stored key. A key
+    equal to the stored one is not new, leaving the key out keeps the stored
+    one, and clearing it is not a value. A short key is allowed: the route registers
+    it with the scrub layer once the write is committed, which masks it as a whole
+    token.
+    """
+    from secret_store.scrub import mask_credential_refusal
+    return mask_credential_refusal(f"{kind}.api_key", submitted or None, stored)
+
+
 def create_instance(session, args):
     if args.get('kind') == 'sportarr':
         from sportarr.db import needs_sports_transaction, sports_transaction
@@ -428,6 +451,9 @@ def create_instance(session, args):
     arg_error = _connection_arg_error(args)
     if arg_error:
         return {"error": "invalid", "message": arg_error}, 400
+    key_refusal = _new_key_refusal(args.get("kind"), args.get("api_key"), None)
+    if key_refusal:
+        return {"error": "invalid", "message": key_refusal}, 400
     try:
         ss_blob = validate_subtitle_settings(args.get("subtitle_settings"))
     except ValueError as exc:
@@ -525,6 +551,9 @@ def update_instance(session, instance_id, args):
             kwargs["clear_api_key"] = True
         elif args.get("api_key") is not None:
             kwargs["api_key"] = args["api_key"]
+            key_refusal = _new_key_refusal(existing.kind, args["api_key"], _stored_key(existing))
+            if key_refusal:
+                return {"error": "invalid", "message": key_refusal}, 400
 
         if args.get("subtitle_settings") is not None:
             try:
@@ -721,9 +750,21 @@ def _subtitle_job_running(row):
     return False
 
 
+def _queue_shadow_refresh(kind):
+    """Tell the media sources an arr instance changed, so the files it shadows are judged again. Best effort and
+    after the change committed: nothing here may fail the request."""
+    try:
+        from media_sources.shadows import queue_shadow_refresh
+        queue_shadow_refresh(kind)
+    except Exception:
+        logging.exception("BAZARR failed to queue a media source shadow refresh after a %s instance change", kind)
+
+
 def after_instance_deleted(session, kind, removed_library=False):
-    """Follow a committed Sonarr or Radarr instance delete. Best effort: the
-    delete is already committed, so nothing here may fail the request."""
+    """Follow a committed instance delete. Best effort: the delete is already
+    committed, so nothing here may fail the request."""
+    # Above the Sonarr and Radarr guard: a Sportarr delete clears shadows too.
+    _queue_shadow_refresh(kind)
     if kind not in ("sonarr", "radarr"):
         return
     if removed_library:

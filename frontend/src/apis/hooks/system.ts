@@ -7,16 +7,21 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
+import { mediaServerLinksKey } from "@/apis/hooks/mediaServerLinks";
+import { useMediaSources } from "@/apis/hooks/mediaSources";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
+import { inlineWhen } from "@/apis/raw/inlineWrites";
 import { notification } from "@/modules/notification";
 import { Environment } from "@/utilities";
 import { setAuthenticated } from "@/utilities/event";
+import { JobFailedError, JobStoppedError, waitForJob } from "@/utilities/jobs";
 
 export function useBadges() {
-  return useQuery({
-    queryKey: [QueryKeys.System, QueryKeys.Badges],
-    queryFn: () => api.badges.all(),
+  return useQuery<Partial<Badge>>({
+    queryKey: [QueryKeys.System, QueryKeys.Badges, true],
+    queryFn: () => api.badges.all(true),
+    placeholderData: undefined,
     refetchOnWindowFocus: "always",
     refetchInterval: 1000 * 60,
     staleTime: 1000 * 10,
@@ -87,7 +92,19 @@ export function isSettingsFollowupError(error: unknown): boolean {
   );
 }
 
-export function useSettingsMutation(retryingMetadataRefresh = false) {
+interface SettingsMutationOptions {
+  // The caller says a failed write next to the control that made it, so
+  // neither this hook's "Save failed" toast nor the client's "Error <code>"
+  // one is shown. Both are announced as alerts, and
+  // the setup wizard read every failure out twice. A write that landed but
+  // could not be applied still toasts: that is news the caller does not have.
+  inlineErrors?: boolean;
+}
+
+export function useSettingsMutation(
+  retryingMetadataRefresh = false,
+  { inlineErrors = false }: SettingsMutationOptions = {},
+) {
   const client = useQueryClient();
   const retireMetadata = (changes: LooseObject, retrying = false) => {
     const names = Object.keys(changes);
@@ -156,16 +173,29 @@ export function useSettingsMutation(retryingMetadataRefresh = false) {
     void client.invalidateQueries({
       queryKey: [QueryKeys.Plex, "libraries"],
     });
+
+    // A media server kind's master switch decides whether a Play on menu
+    // offers its destinations, and the path mappings which of them cover a
+    // file. Settings are saved away from the library pages, so this only
+    // has the next menu opened ask again.
+    void client.invalidateQueries({ queryKey: mediaServerLinksKey });
   };
   return useMutation({
     mutationKey: [QueryKeys.System, QueryKeys.Settings],
-    mutationFn: (data: LooseObject) => api.system.updateSettings(data),
+    mutationFn: inlineWhen(inlineErrors, (data: LooseObject) =>
+      api.system.updateSettings(data),
+    ),
 
     onSuccess: (_, changes) => {
       reloadSaved(changes);
-      showNotification(
-        notification.info("Settings saved", "Your changes have been saved"),
-      );
+      if (
+        typeof document === "undefined" ||
+        !document.documentElement.hasAttribute("data-bz-setup")
+      ) {
+        showNotification(
+          notification.info("Settings saved", "Your changes have been saved"),
+        );
+      }
     },
 
     onError: (error, changes) => {
@@ -190,6 +220,9 @@ export function useSettingsMutation(retryingMetadataRefresh = false) {
         );
         return;
       }
+      if (inlineErrors) {
+        return;
+      }
       showNotification(
         notification.error(
           "Save failed",
@@ -200,11 +233,18 @@ export function useSettingsMutation(retryingMetadataRefresh = false) {
   });
 }
 
+function arrSearchResults(results: ItemSearchResult[]): ItemSearchResult[] {
+  return results.filter((item) => item.origin !== "source");
+}
+
 export function useServerSearch(query: string, enabled: boolean) {
+  const { data: sources } = useMediaSources();
+  const includeSources = Boolean(sources?.data.length);
   return useQuery({
-    queryKey: [QueryKeys.System, QueryKeys.Search, query],
-    queryFn: () => api.system.search(query),
+    queryKey: [QueryKeys.System, QueryKeys.Search, query, includeSources],
+    queryFn: () => api.system.search(query, includeSources),
     enabled,
+    select: includeSources ? undefined : arrSearchResults,
   });
 }
 
@@ -293,6 +333,26 @@ export function useSystemAnnouncementsAddDismiss() {
         queryKey: [QueryKeys.System, QueryKeys.Badges],
       });
     },
+  });
+}
+
+export function useConfirmLegacyTranslatorStopped() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (notice: string) =>
+      api.system.confirmLegacyTranslatorStopped(notice),
+    onError: () => {
+      showNotification(
+        notification.error(
+          "Could not confirm the old translator stopped",
+          "Check the current notice and try again.",
+        ),
+      );
+    },
+    onSettled: () =>
+      client.invalidateQueries({
+        queryKey: [QueryKeys.System],
+      }),
   });
 }
 
@@ -476,6 +536,34 @@ export function useSystemHealth() {
   });
 }
 
+/**
+ * Re-check health as a standard job. The request answers at once, so the list
+ * is read again when the job has finished, which is what the button's spinner
+ * waits for. A failed check is announced by the standard outcome, so only the
+ * wait ends here.
+ */
+export function useRecheckHealth() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [QueryKeys.System, "health", "recheck"],
+    mutationFn: async () => {
+      const queued = await api.system.recheckHealth();
+      try {
+        await waitForJob(client, queued.job_id, queued.session);
+      } catch (error) {
+        if (
+          !(error instanceof JobFailedError || error instanceof JobStoppedError)
+        )
+          throw error;
+      } finally {
+        await client.invalidateQueries({
+          queryKey: [QueryKeys.System, "health"],
+        });
+      }
+    },
+  });
+}
+
 export function useSystemReleases() {
   return useQuery({
     queryKey: [QueryKeys.System, "releases"],
@@ -487,7 +575,13 @@ export function getPostLoginRedirectTarget(baseUrl = Environment.baseUrl) {
   return baseUrl || "/";
 }
 
-export function useSystem() {
+export function useSystem({
+  inlineErrors = false,
+}: {
+  // The caller reports a failed action itself, so the client's toast for
+  // that request stays away.
+  inlineErrors?: boolean;
+} = {}) {
   const client = useQueryClient();
   const { mutate: logout, isPending: isLoggingOut } = useMutation({
     mutationKey: [QueryKeys.System, QueryKeys.Actions],
@@ -530,7 +624,7 @@ export function useSystem() {
 
   const { mutate: restart, isPending: isRestarting } = useMutation({
     mutationKey: [QueryKeys.System, QueryKeys.Actions],
-    mutationFn: () => api.system.restart(),
+    mutationFn: inlineWhen(inlineErrors, () => api.system.restart()),
 
     onSuccess: () => {
       client.clear();

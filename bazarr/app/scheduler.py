@@ -39,6 +39,7 @@ from .config import settings
 from .database import database
 from .get_args import args
 from .event_handler import event_stream
+from .startup import LEGACY_TRANSLATOR_DRAIN_JOB_ID
 
 if not args.no_update:
     from .check_update import check_if_new_update, check_releases
@@ -185,6 +186,7 @@ class Scheduler:
         self.__upgrade_subtitles_task()
         self.__mass_sync_task()
         self.__provider_hub_update_task()
+        self.__media_sources_task()
         self.__randomize_interval_task()
         self.__automatic_backup()
         if args.no_tasks:
@@ -310,6 +312,14 @@ class Scheduler:
                     replace_existing=True,
                     kwargs=dict(arr_instance_id=inst.id, wait_for_completion=True))
 
+    def __media_sources_task(self):
+        # A media source problem must never stop the rest of the schedule from being rebuilt.
+        try:
+            from media_sources.schedule import configure_source_jobs
+            configure_source_jobs(self.aps_scheduler, database)
+        except Exception:
+            logging.exception("BAZARR could not configure the media source tasks")
+
     def __sportarr_update_task(self):
         from sportarr.scheduler import configure_sports_jobs
         configure_sports_jobs(self.aps_scheduler, database)
@@ -403,11 +413,12 @@ class Scheduler:
             if settings.general.auto_update:
                 self.aps_scheduler.add_job(
                     check_if_new_update, 'interval', hours=6, max_instances=1, coalesce=True,
-                    misfire_grace_time=15, id='update_bazarr', name=task_name, replace_existing=True)
+                    misfire_grace_time=15, id='update_bazarr', name=task_name, replace_existing=True,
+                    kwargs=dict(wait_for_completion=True))
             else:
                 self.aps_scheduler.add_job(
                     check_if_new_update, 'cron', year=in_a_century(), hour=4, id='update_bazarr', name=task_name,
-                    replace_existing=True)
+                    replace_existing=True, kwargs=dict(wait_for_completion=True))
                 self.aps_scheduler.add_job(
                     check_releases, 'interval', hours=3, max_instances=1, coalesce=True, misfire_grace_time=15,
                     id='update_release', name='Update Release Info', replace_existing=True,
@@ -440,11 +451,21 @@ class Scheduler:
                 kwargs=dict(wait_for_completion=True))
 
     def __upgrade_subtitles_task(self):
-        if settings.general.use_sonarr or settings.general.use_radarr:
+        enabled = settings.general.use_sonarr or settings.general.use_radarr
+        if not enabled:
+            try:
+                from media_sources.schedule import has_enabled_source
+                enabled = has_enabled_source(database)
+            except Exception:
+                logging.exception('BAZARR could not check for enabled media sources')
+
+        if enabled:
             self.aps_scheduler.add_job(
                 upgrade_subtitles, 'interval', hours=int(settings.general.upgrade_frequency), max_instances=1,
                 coalesce=True, misfire_grace_time=15, id='upgrade_subtitles', kwargs=dict(wait_for_completion=True),
                 name='Upgrade Previously Downloaded Subtitles', replace_existing=True)
+        elif self.aps_scheduler.get_job('upgrade_subtitles'):
+            self.aps_scheduler.remove_job('upgrade_subtitles')
 
     def __mass_sync_task(self):
         self.aps_scheduler.add_job(
@@ -461,6 +482,8 @@ class Scheduler:
 
     def __randomize_interval_task(self):
         for job in self.aps_scheduler.get_jobs():
+            if job.id == LEGACY_TRANSLATOR_DRAIN_JOB_ID:
+                continue
             if isinstance(job.trigger, IntervalTrigger):
                 # do not randomize the Never jobs
                 if job.trigger.interval.total_seconds() > ONE_YEAR_IN_SECONDS:
@@ -473,7 +496,9 @@ class Scheduler:
 
     def __no_task(self):
         for job in self.aps_scheduler.get_jobs():
-            self.aps_scheduler.modify_job(job.id, next_run_time=None)
+            # The drain is an admission check, even when background tasks are disabled.
+            if job.id != LEGACY_TRANSLATOR_DRAIN_JOB_ID:
+                self.aps_scheduler.modify_job(job.id, next_run_time=None)
 
 
 scheduler = Scheduler()

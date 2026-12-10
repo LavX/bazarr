@@ -7,7 +7,7 @@
  * that moves the tour version moves the suite with it.
  */
 import type { Page } from "@playwright/test";
-import { latestWhatsNewVersion } from "@/data/whatsNew";
+import { latestWhatsNewVersion } from "@/data/whatsNewVersion";
 import { WHATS_NEW_SEEN_KEY } from "@/utilities/whatsNew";
 
 /** The release the modal announces. */

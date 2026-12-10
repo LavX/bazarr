@@ -14,7 +14,13 @@ from .instances import LIBRARY_KEYS, VALID_KINDS, needs_path_mappings
 from .paths import _media_path, map_media_path
 
 _SERVERS = VALID_KINDS
-_OPERATIONS = {"download", "upload", "delete", "sync", "translate", "combine", "edit"}
+_OPERATIONS = {"download", "upload", "delete", "sync", "translate", "combine", "edit", "extract"}
+# Silo library kinds that can hold each publication. A mixed library holds
+# movies and series together, and it is also where a sports folder lives:
+# Silo has no sports kind. The client reports one canonical kind per row, so
+# a sports publication has no kind to check and is settled by existence and
+# root alone.
+_SILO_PUBLICATION_KINDS = {"movie": {"movies", "mixed"}, "episode": {"series", "mixed"}}
 _ERROR_CODES = {
     "configuration_changed", "connection_disabled", "connection_error", "internal_error", "invalid_response",
     "invalid_url", "invalid_verify_ssl", "missing_credentials", "unauthorized", "forbidden", "not_found",
@@ -45,8 +51,11 @@ class NativeConfiguration:
                                                   master_enabled=self.masters[snapshot.kind])
 
     def delete(self, instance_id):
+        from .links import retire_destination
+
         with self.lock:
             self.snapshots.pop(instance_id, None)
+            retire_destination(instance_id)
 
     def publish_masters(self, settings):
         with self.lock:
@@ -64,11 +73,15 @@ class NativeConfiguration:
         with self.lock:
             return tuple(self.snapshots.values())
 
-    def read(self, instance_id):
+    def read(self, instance_id, *, guard=None):
         with self.lock:
             snapshot = self.snapshots.get(instance_id)
         if snapshot is None:
             raise MediaServerError('not_found')
+        # The lock may have been held by a settings write. Recheck lookup
+        # shutdown before a held row can ask plex.tv.
+        if guard is not None:
+            guard()
         released = self._release_held(snapshot)
         if released is not snapshot:
             # The ask ran without the lock every dispatcher caller shares, so
@@ -243,7 +256,9 @@ def _relocated(event):
 
 
 def _metadata(event):
-    return resolution.media_metadata(event.media_type, event.video_path, event.arr_instance_id)
+    source = ({'source_item_id': event.source_item_id, 'source_created_at': event.source_created_at}
+              if event.source_item_id is not None else {})
+    return resolution.media_metadata(event.media_type, event.video_path, event.arr_instance_id, **source)
 
 
 def _client(server, snapshot):
@@ -299,9 +314,9 @@ class RefreshDispatcher:
         media_type = {"series": "episode", "movies": "movie"}.get(event.media_type, event.media_type)
         if media_type not in {"movie", "episode", "sports"} or event.operation not in _OPERATIONS:
             return
-        event = SubtitleMutation(media_type, str(_media_path(event.video_path)), event.subtitle_path,
-                                 event.operation, event.arr_instance_id)
-        key = (media_type, _media_path(event.video_path), event.arr_instance_id)
+        event = replace(event, media_type=media_type, video_path=str(_media_path(event.video_path)))
+        key = (media_type, _media_path(event.video_path), event.arr_instance_id,
+               event.source_item_id, event.source_created_at)
         with self.condition, self.configuration.lock:
             self._prune_deleted()
             for snapshot in self.configuration.list():
@@ -387,13 +402,13 @@ class RefreshDispatcher:
                 libraries = client.get_libraries()
                 library = next((row for row in libraries if row["id"].lstrip("0") ==
                                 mapped["library_id"].lstrip("0")), None)
-                # Silo only knows movie and series library types. A sports root
-                # lives inside one of those, so the type it declares cannot be
-                # checked for a sports publication; the library still has to
-                # exist and hold the file.
+                # A sports root lives in a movie, series or mixed library and a
+                # mixed library holds both video kinds, so the kind it declares
+                # is checked only where one is expected. The library still has
+                # to exist and hold the file.
+                kinds = _SILO_PUBLICATION_KINDS.get(event.media_type)
                 if (library is None
-                        or (event.media_type != "sports"
-                            and library["type"] != ("movies" if event.media_type == "movie" else "series"))
+                        or (kinds is not None and library["type"] not in kinds)
                         or not any(_media_path(mapped["path"]).is_relative_to(_media_path(root))
                                    for root in library["paths"])):
                     raise MediaServerError("library_invalid")
@@ -475,81 +490,89 @@ class RefreshDispatcher:
                 if name in supported and name in available]
 
     def _run(self, server, state):
-        # One drain, one scan per library. The memo dies with this worker, so a
-        # later pass asks again rather than inheriting a stale suppression.
-        scanned = {}
-        while True:
-            with self.condition:
+        try:
+            # One drain, one scan per library. The memo dies with this worker, so a
+            # later pass asks again rather than inheriting a stale suppression.
+            scanned = {}
+            while True:
+                with self.condition:
+                    try:
+                        revision, snapshot, changing = self._connection(server, state)
+                    except MediaServerError:
+                        state.worker = None
+                        if self.servers.get(server) is state:
+                            del self.servers[server]
+                        self.condition.notify_all()
+                        return
+                    target_pair = next(((key, value) for key, value in state.targets.items() if value.ready), None)
+                    if (target_pair is None or changing or not snapshot.enabled
+                            or not snapshot.sendable):
+                        if state.targets:
+                            state.state = 'unconfirmed'
+                            state.error_code = next((target.error_code for target in state.targets.values()
+                                                     if target.error_code), 'configuration_changed')
+                        if state.targets and (changing or not snapshot.enabled or not snapshot.sendable):
+                            state.state = "unconfirmed"
+                            state.error_code = ("configuration_changed" if changing
+                                                else "connection_disabled")
+                        state.worker = None
+                        self.condition.notify_all()
+                        return
+                    key, target = target_pair
+                    event, generation = target.event, target.generation
+                    publications = state.publications
+                    target.ready = False
+                    target.error_code = None
+                    state.state = "pending"
+                coalesce = _coalescer(scanned, publications)
                 try:
-                    revision, snapshot, changing = self._connection(server, state)
-                except MediaServerError:
-                    state.worker = None
-                    if self.servers.get(server) is state:
-                        del self.servers[server]
+                    result = self._refresh(server, revision, snapshot, event, coalesce)
+                    error_code = None
+                except Exception as error:
+                    coalesce.forget()
+                    # Classified by the code, not the class: see _refusal_code.
+                    code = _refusal_code(error)
+                    result = "unconfirmed"
+                    error_code = code if code in _ERROR_CODES else "internal_error"
+                with self.condition:
+                    if self.servers.get(server) is not state:
+                        state.worker = None
+                        self.condition.notify_all()
+                        return
+                    try:
+                        self.configuration.ensure_current(server, revision)
+                    except MediaServerError:
+                        result, error_code = "unconfirmed", "configuration_changed"
+                    if not error_code and state.targets[key].generation == generation:
+                        moved = _relocated(target.unsupported_event)
+                        if moved is not None:
+                            # The subtitle now sits where Silo reads it, so the
+                            # warning has real work again rather than a path the
+                            # user already fixed. Queue that work instead of
+                            # counting it as covered by the scan just finished.
+                            target.event, target.unsupported_event = moved, None
+                            target.generation += 1
+                            target.ready = True
+                        elif target.unsupported_event is None:
+                            del state.targets[key]
+                        else:
+                            # The scan completed eligible work only. Retry the
+                            # retained unsupported publication without claiming it
+                            # was covered by this scan.
+                            target.event = target.unsupported_event
+                            result, error_code = 'unconfirmed', 'sidecar_unsupported'
+                            target.error_code = error_code
+                    elif error_code:
+                        state.targets[key].error_code = error_code
+                    state.state, state.error_code = result, error_code
                     self.condition.notify_all()
-                    return
-                target_pair = next(((key, value) for key, value in state.targets.items() if value.ready), None)
-                if (target_pair is None or changing or not snapshot.enabled
-                        or not snapshot.sendable):
-                    if state.targets:
-                        state.state = 'unconfirmed'
-                        state.error_code = next((target.error_code for target in state.targets.values()
-                                                 if target.error_code), 'configuration_changed')
-                    if state.targets and (changing or not snapshot.enabled or not snapshot.sendable):
-                        state.state = "unconfirmed"
-                        state.error_code = ("configuration_changed" if changing
-                                            else "connection_disabled")
-                    state.worker = None
-                    self.condition.notify_all()
-                    return
-                key, target = target_pair
-                event, generation = target.event, target.generation
-                publications = state.publications
-                target.ready = False
-                target.error_code = None
-                state.state = "pending"
-            coalesce = _coalescer(scanned, publications)
+        finally:
             try:
-                result = self._refresh(server, revision, snapshot, event, coalesce)
-                error_code = None
-            except Exception as error:
-                coalesce.forget()
-                # Classified by the code, not the class: see _refusal_code.
-                code = _refusal_code(error)
-                result = "unconfirmed"
-                error_code = code if code in _ERROR_CODES else "internal_error"
-            with self.condition:
-                if self.servers.get(server) is not state:
-                    state.worker = None
-                    self.condition.notify_all()
-                    return
-                try:
-                    self.configuration.ensure_current(server, revision)
-                except MediaServerError:
-                    result, error_code = "unconfirmed", "configuration_changed"
-                if not error_code and state.targets[key].generation == generation:
-                    moved = _relocated(target.unsupported_event)
-                    if moved is not None:
-                        # The subtitle now sits where Silo reads it, so the
-                        # warning has real work again rather than a path the
-                        # user already fixed. Queue that work instead of
-                        # counting it as covered by the scan just finished.
-                        target.event, target.unsupported_event = moved, None
-                        target.generation += 1
-                        target.ready = True
-                    elif target.unsupported_event is None:
-                        del state.targets[key]
-                    else:
-                        # The scan completed eligible work only. Retry the
-                        # retained unsupported publication without claiming it
-                        # was covered by this scan.
-                        target.event = target.unsupported_event
-                        result, error_code = 'unconfirmed', 'sidecar_unsupported'
-                        target.error_code = error_code
-                elif error_code:
-                    state.targets[key].error_code = error_code
-                state.state, state.error_code = result, error_code
-                self.condition.notify_all()
+                from app.database import database
+
+                database.remove()
+            except Exception:
+                logging.exception("BAZARR failed to release database session after media server refresh")
 
     def status(self, server):
         with self.condition:

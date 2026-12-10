@@ -1,13 +1,8 @@
 /* eslint-disable camelcase -- API fixtures use the server's field names. */
 /**
- * The tools menu's translate-from items are user-pressed translate actions:
- * they call the mutation directly, so a closed gate disables them with its
- * reason instead of letting the click fail invisibly.
- *
- * The gate answer is awaited before the menu opens and the items are read in
- * one snapshot: Mantine's dropdown closes itself a few hundred milliseconds
- * after opening in jsdom, which races any test that queries one item after
- * another.
+ * Missing-subtitle translation opens a single Translate... modal item from the
+ * tools menu, where the translation gate is enforced and stale 409 refusals
+ * surface the server's reason and re-read status.
  */
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -15,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import queryClient from "@/apis/queries";
 import { QueryKeys } from "@/apis/queries/keys";
 import SubtitleToolsMenu from "@/components/SubtitleToolsMenu";
-import { cleanup, customRender, screen, waitFor } from "@/tests";
+import { customRender, screen, waitFor } from "@/tests";
 import server from "@/tests/mocks/node";
 
 const missingLanguage: Subtitle = {
@@ -26,7 +21,6 @@ const missingLanguage: Subtitle = {
   path: null,
 };
 
-// One file source and one embedded track, so both label shapes are covered.
 const translationSources: Subtitle[] = [
   {
     code2: "en",
@@ -53,26 +47,24 @@ function renderMenu() {
   );
 }
 
-function openTheMenu(user: ReturnType<typeof userEvent.setup>) {
-  return user.click(screen.getByRole("button", { name: "Tools" }));
-}
-
-async function renderMenuWithTheGateAnswered(
-  user: ReturnType<typeof userEvent.setup>,
-) {
+async function openTranslateModal(user: ReturnType<typeof userEvent.setup>) {
   renderMenu();
-  // The hook treats an unanswered status as available, so the answer has to
-  // be in the cache before the menu opens for the items to render with it.
+  await user.click(screen.getByRole("button", { name: "Tools" }));
+  const item = await screen.findByRole("menuitem", { name: "Translate..." });
+  expect(
+    screen.queryByRole("menuitem", { name: /^Translate from / }),
+  ).not.toBeInTheDocument();
+  await user.click(item);
+  await screen.findByRole("dialog", { name: "Translate to Hungarian" });
   await waitFor(() =>
     expect(
       queryClient.getQueryData([QueryKeys.System, "status"]),
     ).toBeDefined(),
   );
-  await openTheMenu(user);
 }
 
-describe("SubtitleToolsMenu translate-from items and the gate", () => {
-  it("disables the items with the reason when the gate is closed", async () => {
+describe("SubtitleToolsMenu missing translation modal and the gate", () => {
+  it("shows the gate reason and disables Start when the gate is closed", async () => {
     const user = userEvent.setup();
     server.use(
       http.get("/api/system/status", () =>
@@ -86,24 +78,17 @@ describe("SubtitleToolsMenu translate-from items and the gate", () => {
         }),
       ),
     );
-    await renderMenuWithTheGateAnswered(user);
+    await openTranslateModal(user);
 
-    const items = await screen.findAllByRole("menuitem");
-    const fileItem = items.find((el) =>
-      el.textContent?.startsWith("Translate from English"),
-    );
-    expect(fileItem).toBeDisabled();
-    expect(fileItem).toHaveTextContent("No translator is configured");
-    const embeddedItem = items.find((el) =>
-      el.textContent?.startsWith("Translate from German (embedded)"),
-    );
-    expect(embeddedItem).toBeDisabled();
-    expect(embeddedItem).toHaveTextContent("No translator is configured");
+    expect(
+      await screen.findByText("No translator is configured"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
   });
 
-  it("keeps the items enabled and queues the translation when the gate is open", async () => {
+  it("lets the user pick a source and queues the translation when the gate is open", async () => {
     const user = userEvent.setup();
-    const patched: (string | null)[] = [];
+    const patched: Record<string, FormDataEntryValue>[] = [];
     server.use(
       http.get("/api/system/status", () =>
         HttpResponse.json({
@@ -112,34 +97,32 @@ describe("SubtitleToolsMenu translate-from items and the gate", () => {
           },
         }),
       ),
-      http.patch("/api/subtitles", ({ request }) => {
-        // The form travels form-encoded, so the action is read from the URL,
-        // the way the endpoint's own parser does.
-        patched.push(new URL(request.url).searchParams.get("action"));
+      http.patch("/api/subtitles", async ({ request }) => {
+        const action = new URL(request.url).searchParams.get("action");
+        const body = Object.fromEntries((await request.formData()).entries());
+        patched.push({ action: action ?? "", ...body });
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    await renderMenuWithTheGateAnswered(user);
+    await openTranslateModal(user);
 
-    const items = await screen.findAllByRole("menuitem");
-    const fileItem = items.find(
-      (el) => el.textContent === "Translate from English",
-    );
-    expect(fileItem).toBeEnabled();
-    await user.click(fileItem!);
+    const start = screen.getByRole("button", { name: "Start" });
+    expect(start).toBeEnabled();
+    await user.click(start);
 
     await waitFor(() => expect(patched).toHaveLength(1));
-    expect(patched[0]).toBe("translate");
+    expect(patched[0]).toMatchObject({
+      action: "translate",
+      id: "9",
+      type: "movie",
+      language: "hu",
+      path: "/movies/m.en.srt",
+      arr_instance_id: "3",
+    });
   });
 
   it("shows the refusal's reason and re-reads the gate when a stale answer said open", async () => {
-    // The gate answer the items read is a cached status, and the gate can
-    // close elsewhere after it was read: the click has to answer with the
-    // server's own reason, and the next status answer has to disable the
-    // item that the stale one left clickable.
     const user = userEvent.setup();
-    // The first answer is what the stale control read; every answer after it
-    // says the gate has closed, including the refetch the refusal triggers.
     let statusFetches = 0;
     server.use(
       http.get("/api/system/status", () => {
@@ -156,29 +139,19 @@ describe("SubtitleToolsMenu translate-from items and the gate", () => {
                 },
         });
       }),
-      // The subtitles endpoint answers the gate's refusal with a bare
-      // sentence and 409, which is the body the refusal reads.
       http.patch(
         "/api/subtitles",
-        () => new HttpResponse("No translator is configured", { status: 409 }),
+        () => new HttpResponse("Translation was switched off", { status: 409 }),
       ),
     );
-    await renderMenuWithTheGateAnswered(user);
+    await openTranslateModal(user);
 
-    const items = await screen.findAllByRole("menuitem");
-    const fileItem = items.find(
-      (el) => el.textContent === "Translate from English",
-    );
-    await user.click(fileItem!);
+    await user.click(screen.getByRole("button", { name: "Start" }));
 
-    // The refusal speaks for itself: the shared client leaves a 409 to the
-    // caller, and before this fix the rejection was uncaught and silent.
     expect(
-      await screen.findByText("No translator is configured"),
+      await screen.findByText("Translation was switched off"),
     ).toBeInTheDocument();
 
-    // The refusal also refetches the status, so the item reads the closed
-    // gate and disables itself with the reason as its label suffix.
     await waitFor(() =>
       expect(
         queryClient.getQueryData([QueryKeys.System, "status"]),
@@ -186,15 +159,11 @@ describe("SubtitleToolsMenu translate-from items and the gate", () => {
         translation_availability: { available: false },
       }),
     );
-    // A fresh menu reads the now-closed gate from the refetched status, and
-    // its items are read the way the other tests read them.
-    cleanup();
-    await renderMenuWithTheGateAnswered(user);
-    const reopened = await screen.findAllByRole("menuitem");
-    const refusedItem = reopened.find((el) =>
-      el.textContent?.startsWith("Translate from English"),
+    expect(
+      await screen.findByText("No translator is configured"),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Start" })).toBeDisabled(),
     );
-    expect(refusedItem).toBeDisabled();
-    expect(refusedItem).toHaveTextContent("No translator is configured");
   });
 });

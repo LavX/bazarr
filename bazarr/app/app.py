@@ -5,8 +5,9 @@ import os
 
 from datetime import timedelta
 
-from flask import Flask, redirect, request, Request
+from flask import Flask, jsonify, redirect, request, Request
 from flask.sessions import SecureCookieSessionInterface
+from itsdangerous import BadData
 
 from flask_compress import Compress
 from flask_cors import CORS
@@ -17,11 +18,14 @@ from waitress.proxy_headers import proxy_headers_middleware
 from utilities.security_guards import api_key_matches
 
 from .auth import is_session_authenticated
+from .auth.generation import (
+    LEGACY_UPGRADE_KEYS, before_save_cleanup, open_session_cleanup, session_cookie_must_expire)
 from .database import database
 from .get_args import args
 from .config import settings, base_url
 from .host_allowlist import HostAllowlistMiddleware, RAW_HOST_ENVIRON, front_refusal_notice
 from .host_policy import APPROVAL_SEGMENT
+from .process_session import PROCESS_SESSION
 
 socketio = SocketIO()
 
@@ -96,6 +100,64 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
         if policy == 'never':
             return False
         return bool(request and request.is_secure)
+
+    def open_session(self, app, request):
+        """Refuse a cookie from a revoked generation instead of carrying it on.
+
+        Without this a stale cookie is still re-signed on every request that
+        carries it, which is how a read already in flight at logout handed the
+        browser a fresh copy of the session it had just deleted. The gate
+        refuses such a cookie anyway; this also keeps its contents away from
+        every handler and stops it being renewed. It is not deleted either,
+        except a cookie carrying a legacy upgrade key: see open_session_cleanup.
+
+        Flask refuses a cookie older than the session lifetime without reading
+        it, so a legacy key in such a cookie would never reach that cleanup. A
+        legacy-key cookie signed with the current secret is therefore expired
+        whatever its age. A cookie signed with another secret cannot be
+        verified and is left alone.
+        """
+        session = open_session_cleanup(super().open_session(app, request))
+        if not session and self._aged_legacy_cookie(app, request):
+            fresh = self.session_class()
+            fresh.expire_cookie_on_save = True
+            # save_session deletes only an empty session that is marked modified.
+            fresh.modified = True
+            return fresh
+        return session
+
+    def _aged_legacy_cookie(self, app, request):
+        """True when the request's cookie decodes, with its signature checked, to a legacy key.
+
+        The age is not checked here: the payload is read only to detect the
+        legacy keys, and is never restored into the session. Any failure to
+        decode keeps the cookie as it was.
+        """
+        value = request.cookies.get(self.get_cookie_name(app))
+        serializer = self.get_signing_serializer(app)
+        if not value or serializer is None:
+            return False
+        try:
+            data = serializer.loads(value)
+        except BadData:
+            return False
+        return isinstance(data, dict) and any(key in data for key in LEGACY_UPGRADE_KEYS)
+
+    def save_session(self, app, session, response):
+        if not session and session_cookie_must_expire(session):
+            # Flask deletes an empty session that is marked modified, with the
+            # same name, path and attributes as the session cookie. A fresh
+            # session from open_session needs the mark too.
+            session.modified = True
+            return super().save_session(app, session, response)
+        if not before_save_cleanup(session):
+            # A stale session sends no cookie header, neither a renewal nor a
+            # deletion (see before_save_cleanup). The Vary header that a
+            # session read earns is still owed.
+            if session.accessed:
+                response.vary.add("Cookie")
+            return None
+        return super().save_session(app, session, response)
 
 
 def configure_session_cookie(app, config=settings):
@@ -234,6 +296,20 @@ def _authorize_socket_connection(auth=None):
         return False
 
 
+@socketio.on('session')
+def _report_process_session():
+    """Answer which backend run this socket is connected to.
+
+    Job ids restart with every backend start, so a client that reconnects needs
+    to know whether it is talking to the run it left or to a new one before it
+    decides what to keep. The answer rides back as the acknowledgement of the
+    client's own request, so it cannot arrive before the connect gate has let
+    the client in or be mistaken for a data event. The reply is the whole
+    protocol: the client compares it with the stamp it already holds.
+    """
+    return {'session': PROCESS_SESSION}
+
+
 def create_app():
     # Flask Setup
     app = Flask(__name__)
@@ -298,6 +374,9 @@ def create_app():
 
     @app.errorhandler(404)
     def page_not_found(_):
+        api_prefix = f"{base_url.rstrip('/')}/api/"
+        if request.path == api_prefix.rstrip('/') or request.path.startswith(api_prefix):
+            return jsonify({'message': 'Not Found'}), 404
         return redirect(base_url, code=302)
 
     # This hook ensures that a connection is opened to handle any queries
@@ -306,11 +385,14 @@ def create_app():
     def _db_connect():
         database.begin()
 
-    # This hook ensures that the connection is closed when we've finished
-    # processing the request.
+    # This hook ensures that the thread-local scoped session is removed when
+    # we've finished processing the request.
     @app.teardown_request
     def _db_close(exc):
-        database.close()
+        try:
+            database.remove()
+        except Exception:
+            logging.exception("BAZARR failed to remove database session at request teardown")
 
     return app
 

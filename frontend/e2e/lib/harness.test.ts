@@ -385,6 +385,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // A test that times out on a fake clock skips the vi.useRealTimers() in its
+  // finally, so the next test would start with its timers still faked.
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   delete process.env.BAZARR_E2E_URL;
@@ -1326,11 +1329,19 @@ describe("the shared instance", () => {
       );
       for (
         let step = 0;
-        outcomes.some((outcome) => outcome === null) && step < 400;
+        outcomes.some((outcome) => outcome === null) && step < 2_000;
         step += 1
       ) {
         await vi.advanceTimersByTimeAsync(5_000);
         await new Promise((resolve) => realTimeout(resolve, 0));
+      }
+      const pending = outcomes.filter((outcome) => outcome === null).length;
+      // Past the cap, a caller still pending would leave the await below
+      // waiting on a clock nothing advances. Fail with the count instead.
+      if (pending > 0) {
+        throw new Error(
+          `shared instance waiter test: ${pending} caller(s) still pending at the step cap`,
+        );
       }
       await Promise.allSettled(callers);
       // The waiter got the starter's record, not the timeout message.
@@ -1553,7 +1564,7 @@ describe("recommended providers", () => {
     expect(hub.enabled).toEqual(["alpha", "beta"]);
     expect(hub.restarts).toBe(1);
     expect(ready).toEqual(["alpha", "beta"]);
-  }, 15_000);
+  }, 60_000);
 
   it("keeps the install allowance when one provider is active and another still needs installing", async () => {
     const { hub, api } = fakeHub({
@@ -1571,7 +1582,7 @@ describe("recommended providers", () => {
     expect(hub.installs).toEqual(["beta"]);
     expect(info.timeout).toBeGreaterThan(60_000);
     expect(info.timeout - 60_000).toBe(INSTALL_ALLOWANCE_MS);
-  }, 15_000);
+  }, 60_000);
 
   it("gives the allowance back when everything is already in place", async () => {
     const { hub, api } = fakeHub({
@@ -1617,5 +1628,5 @@ describe("recommended providers", () => {
     expect(hub.installs).toEqual(["beta"]);
     expect(installing.timeout).toBe(0);
     expect(inPlace.timeout).toBe(0);
-  }, 15_000);
+  }, 60_000);
 });

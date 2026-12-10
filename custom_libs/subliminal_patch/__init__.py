@@ -25,9 +25,11 @@ if '.strm' not in subliminal.video.VIDEO_EXTENSIONS:
     subliminal.video.VIDEO_EXTENSIONS = subliminal.video.VIDEO_EXTENSIONS + ('.strm',)
 
 # patch subliminal's subtitle and provider base
-from .subtitle import Subtitle, guess_matches
+from .subtitle import Subtitle, LanguageType, guess_matches
 subliminal.subtitle.Subtitle = Subtitle
 subliminal.subtitle.guess_matches = guess_matches
+# Cache entries written under subliminal 2.6 pickle this enum by its old path.
+subliminal.subtitle.LanguageType = LanguageType
 from .providers import Provider as Provider  # noqa: E402
 
 from .core import scan_video, search_external_subtitles, list_all_subtitles, save_subtitles, refine, \
@@ -50,6 +52,7 @@ subliminal.video.Movie.__bases__ = (Video,)
 
 if not getattr(subliminal.video.Episode, '_bazarr_episode_init_patched', False):
     _episode_init = subliminal.video.Episode.__init__
+    _episode_repr = subliminal.video.Episode.__repr__
 
     def episode_init(self, name, series, season, episodes=None, *args, episode=None, **kwargs):
         if episodes is None and episode is not None:
@@ -62,7 +65,14 @@ if not getattr(subliminal.video.Episode, '_bazarr_episode_init_patched', False):
     def set_episode(self, value):
         self.episodes = [value] if value is not None else []
 
+    def episode_repr(self):
+        # A source file can be searched by hash before its episode is known.
+        if self.season is None:
+            return f'<{type(self).__name__} [{self.series}]>'
+        return _episode_repr(self)
+
     subliminal.video.Episode.__init__ = episode_init
+    subliminal.video.Episode.__repr__ = episode_repr
     subliminal.video.Episode.episode = property(get_episode, set_episode)
     subliminal.video.Episode._bazarr_episode_init_patched = True
 

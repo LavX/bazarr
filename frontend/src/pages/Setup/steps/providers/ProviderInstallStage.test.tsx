@@ -1,4 +1,5 @@
 import userEvent, { UserEvent } from "@testing-library/user-event";
+import { AxiosError } from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useProviderHubCatalog,
@@ -9,7 +10,8 @@ import {
   useSystemSettings,
 } from "@/apis/hooks";
 import api from "@/apis/raw";
-import { customRender, fireEvent, screen, waitFor } from "@/tests";
+import { forgetPasswordConfirmation } from "@/modules/passwordConfirm";
+import { act, customRender, fireEvent, screen, waitFor, within } from "@/tests";
 import ProviderInstallStage from "./ProviderInstallStage";
 import { redirectToSetup } from "./redirect";
 
@@ -27,11 +29,15 @@ vi.mock("@/apis/hooks", async (importOriginal) => {
   };
 });
 
-// The post-restart health poll hits api.system.status() directly.
+// The post-restart health poll hits api.system.status() directly, and the
+// password confirm modal posts through api.system.confirmPassword.
+const mockConfirmPassword = vi.fn();
 vi.mock("@/apis/raw", () => ({
   default: {
+    providerHub: { providers: vi.fn() },
     system: {
       status: vi.fn(),
+      confirmPassword: (...args: unknown[]) => mockConfirmPassword(...args),
     },
   },
 }));
@@ -48,6 +54,7 @@ const mockedSettingsMutation = vi.mocked(useSettingsMutation);
 const mockedSystemSettings = vi.mocked(useSystemSettings);
 const mockedSystem = vi.mocked(useSystem);
 const mockedStatus = vi.mocked(api.system.status);
+const mockedProviders = vi.mocked(api.providerHub.providers);
 const mockedRedirect = vi.mocked(redirectToSetup);
 
 const mutateAsync = vi.fn();
@@ -59,6 +66,7 @@ const onNext = vi.fn();
 
 const refetchCatalog = vi.fn();
 const refreshCatalogAsync = vi.fn();
+const refetchSettings = vi.fn();
 
 function setCatalog(entries: unknown[], sources: unknown[] = []) {
   mockedCatalog.mockReturnValue({
@@ -87,6 +95,32 @@ function setCatalogError(error: unknown) {
 function setEnabledProviders(ids: string[]) {
   mockedSystemSettings.mockReturnValue({
     data: { general: { enabled_providers: ids } },
+  } as unknown as ReturnType<typeof useSystemSettings>);
+}
+
+// The interactive wizard can be reopened with form login configured (Settings
+// > General > Run setup again), so the install batch runs through the same
+// password confirmation the Hub does.
+function setFormLogin() {
+  mockedSystemSettings.mockReturnValue({
+    data: {
+      general: { enabled_providers: [] },
+      auth: { type: "form", username: "admin" },
+    },
+  } as unknown as ReturnType<typeof useSystemSettings>);
+}
+
+// The settings read has not answered yet, so nothing about auth is known.
+// The wizard sits outside the app's settings-loading guard, and the catalog
+// can arrive first, which is the ordering the gate must not read as login
+// being off.
+function setUnresolvedSettings() {
+  mockedSystemSettings.mockReturnValue({
+    data: undefined,
+    isPending: true,
+    isError: false,
+    error: null,
+    refetch: refetchSettings,
   } as unknown as ReturnType<typeof useSystemSettings>);
 }
 
@@ -218,14 +252,19 @@ describe("ProviderInstallStage", () => {
       mutateAsync: settingsMutateAsync,
       isPending: false,
     } as unknown as ReturnType<typeof useSettingsMutation>);
-    restart.mockImplementation((opts?: { onSuccess?: () => void }) => {
-      opts?.onSuccess?.();
-    });
+    // The restart is answered, as the hook's mutate(vars, options) does.
+    restart.mockImplementation(
+      (_vars: unknown, opts?: { onSuccess?: () => void }) => {
+        opts?.onSuccess?.();
+      },
+    );
     mockedSystem.mockReturnValue({
       restart,
       isMutating: false,
     } as unknown as ReturnType<typeof useSystem>);
     mockedStatus.mockResolvedValue({} as never);
+    // The list is not readable unless a test says what the server reports: a restart is then assumed.
+    mockedProviders.mockRejectedValue(new Error("not answered"));
   });
 
   afterEach(() => {
@@ -355,6 +394,16 @@ describe("ProviderInstallStage", () => {
     await waitFor(() => {
       expect(refetchCatalog).toHaveBeenCalled();
     });
+    // The refresh's own failure is said, not swallowed for the re-read, and
+    // the client's toast for it is off because it is said here.
+    expect(mockedRefreshCatalog).toHaveBeenCalledWith({ inlineErrors: true });
+    expect(
+      screen.getByRole("alert", {
+        name: /could not load the provider catalog/i,
+      }),
+    ).toHaveTextContent(
+      "The retry could not refresh the catalog either: refresh refused",
+    );
   });
 
   it("names the search box for a screen reader", () => {
@@ -469,6 +518,57 @@ describe("ProviderInstallStage", () => {
     ).toBeInTheDocument();
   });
 
+  it("restarts when the server says a staged provider needs one", async () => {
+    mockedProviders.mockResolvedValue([
+      {
+        provider_id: "opensubtitles",
+        state: "staged",
+        needs_restart: true,
+      },
+    ] as never);
+    const user = userEvent.setup();
+    customRender(
+      <ProviderInstallStage
+        hasInstalled={false}
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+    await user.click(screen.getByRole("checkbox", { name: /opensubtitles/i }));
+    await user.click(
+      screen.getByRole("button", { name: /install & restart/i }),
+    );
+    await waitFor(() => expect(restart).toHaveBeenCalled());
+    expect(onUseInstalled).not.toHaveBeenCalled();
+  });
+
+  it("does not restart, and goes on to configure, when the server says nothing waits on a restart", async () => {
+    mockedProviders.mockResolvedValue([
+      {
+        provider_id: "opensubtitles",
+        state: "active",
+        needs_restart: false,
+      },
+    ] as never);
+    const user = userEvent.setup();
+    customRender(
+      <ProviderInstallStage
+        hasInstalled={false}
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+    await user.click(screen.getByRole("checkbox", { name: /opensubtitles/i }));
+    await user.click(
+      screen.getByRole("button", { name: /install & restart/i }),
+    );
+    await waitFor(() => expect(onUseInstalled).toHaveBeenCalledTimes(1));
+    expect(restart).not.toHaveBeenCalled();
+    expect(onInstalledNeedsRestart).not.toHaveBeenCalled();
+  });
+
   it("redirects to /setup once the post-restart health poll succeeds", async () => {
     vi.useFakeTimers();
 
@@ -498,6 +598,181 @@ describe("ProviderInstallStage", () => {
     await vi.advanceTimersByTimeAsync(5000);
     await vi.advanceTimersByTimeAsync(5000);
 
+    expect(mockedRedirect).toHaveBeenCalledTimes(1);
+  });
+
+  function restartAnswers(error: AxiosError) {
+    restart.mockImplementation(
+      (_vars: unknown, opts?: { onError?: (error: unknown) => void }) => {
+        opts?.onError?.(error);
+      },
+    );
+  }
+
+  it("says so when the backend refuses the restart, and does not reload", async () => {
+    // The restart request had no error handling: the overlay and the health
+    // poll started anyway, and the poll, finding the backend that had just
+    // refused still up, reloaded into setup as if the restart had happened.
+    vi.useFakeTimers();
+    restartAnswers(
+      new AxiosError("refused", "ERR_BAD_RESPONSE", undefined, undefined, {
+        status: 500,
+        statusText: "",
+        headers: {},
+        config: {} as never,
+        data: { message: "Restart is not allowed on this install" },
+      }),
+    );
+
+    customRender(
+      <ProviderInstallStage
+        hasInstalled={false}
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+    expect(mockedSystem).toHaveBeenCalledWith({ inlineErrors: true });
+    expect(mockedInstall).toHaveBeenCalledWith({ inlineErrors: true });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /opensubtitles/i }));
+    fireEvent.click(screen.getByRole("button", { name: /install & restart/i }));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(restart).toHaveBeenCalledTimes(1);
+
+    const alert = screen.getByRole("alert", { name: /did not restart/i });
+    expect(alert).toHaveTextContent("Restart is not allowed on this install");
+    expect(screen.queryByText(/restarting bazarr/i)).not.toBeInTheDocument();
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(mockedRedirect).not.toHaveBeenCalled();
+
+    // The installs are staged, so the restart can be asked for again.
+    fireEvent.click(screen.getByRole("button", { name: /restart now/i }));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(restart).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a health answer already on its way when the restart is refused", async () => {
+    // Clearing the poll left a status request in flight; when it landed, from
+    // the backend that had just refused and was still up, it reloaded into
+    // setup as if the restart had happened.
+    vi.useFakeTimers();
+    let refuse: (() => void) | undefined;
+    restart.mockImplementation(
+      (_vars: unknown, opts?: { onError?: (error: unknown) => void }) => {
+        refuse = () =>
+          opts?.onError?.(
+            new AxiosError(
+              "refused",
+              "ERR_BAD_RESPONSE",
+              undefined,
+              undefined,
+              {
+                status: 500,
+                statusText: "",
+                headers: {},
+                config: {} as never,
+                data: { message: "Restart is not allowed on this install" },
+              },
+            ),
+          );
+      },
+    );
+    let answerStatus: (() => void) | undefined;
+    mockedStatus.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answerStatus = () => resolve({} as never);
+        }),
+    );
+
+    customRender(
+      <ProviderInstallStage
+        hasInstalled={false}
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: /opensubtitles/i }));
+    fireEvent.click(screen.getByRole("button", { name: /install & restart/i }));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(restart).toHaveBeenCalledTimes(1);
+
+    // The poll's first status request goes out and has not answered yet.
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(mockedStatus).toHaveBeenCalledTimes(1);
+
+    // The restart is refused, and only then does that request answer.
+    await act(async () => refuse?.());
+    await act(async () => answerStatus?.());
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+    expect(mockedRedirect).not.toHaveBeenCalled();
+    expect(mockedStatus).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole("alert", { name: /did not restart/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not take a backend that answers before the restart is answered as restarted", async () => {
+    vi.useFakeTimers();
+    let accept: (() => void) | undefined;
+    restart.mockImplementation(
+      (_vars: unknown, opts?: { onSuccess?: () => void }) => {
+        accept = () => opts?.onSuccess?.();
+      },
+    );
+    mockedStatus.mockResolvedValue({} as never);
+
+    customRender(
+      <ProviderInstallStage
+        hasInstalled={false}
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: /opensubtitles/i }));
+    fireEvent.click(screen.getByRole("button", { name: /install & restart/i }));
+    await act(() => vi.advanceTimersByTimeAsync(10_100));
+
+    // Up and answering, but the restart has not been taken yet.
+    expect(mockedStatus).toHaveBeenCalled();
+    expect(mockedRedirect).not.toHaveBeenCalled();
+
+    await act(async () => accept?.());
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(mockedRedirect).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps waiting when the restart cuts the connection, as a restart does", async () => {
+    vi.useFakeTimers();
+    restartAnswers(new AxiosError("Network Error", "ERR_NETWORK"));
+    mockedStatus
+      .mockRejectedValueOnce(new Error("down"))
+      .mockResolvedValueOnce({} as never);
+
+    customRender(
+      <ProviderInstallStage
+        hasInstalled={false}
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /opensubtitles/i }));
+    fireEvent.click(screen.getByRole("button", { name: /install & restart/i }));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+
+    expect(screen.getByText(/restarting bazarr/i)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("alert", { name: /did not restart/i }),
+    ).not.toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(5000);
     expect(mockedRedirect).toHaveBeenCalledTimes(1);
   });
 
@@ -905,6 +1180,85 @@ describe("ProviderInstallStage", () => {
     });
   });
 
+  it("saves the enabled and disabled lists together after recommended installs", async () => {
+    const user = userEvent.setup();
+    setCatalog([subtitlecatEntry, tvsubtitlesEntry]);
+    mockedSystemSettings.mockReturnValue({
+      data: {
+        general: {
+          enabled_providers: ["opensubtitlescom", "subtitlecat"],
+          disabled_providers: [
+            "subdl",
+            "opensubtitlescom",
+            "subtitlecat",
+            "tvsubtitles",
+            "gestdown",
+          ],
+        },
+      },
+    } as unknown as ReturnType<typeof useSystemSettings>);
+
+    customRender(
+      <ProviderInstallStage
+        hasInstalled
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /install 2 recommended providers/i }),
+    );
+
+    await waitFor(() => {
+      expect(restart).toHaveBeenCalledTimes(1);
+    });
+    expect(settingsMutateAsync).toHaveBeenCalledTimes(1);
+    expect(settingsMutateAsync).toHaveBeenCalledWith({
+      "settings-general-enabled_providers": [
+        "opensubtitlescom",
+        "subtitlecat",
+        "tvsubtitles",
+      ],
+      "settings-general-disabled_providers": [
+        "subdl",
+        "opensubtitlescom",
+        "gestdown",
+      ],
+    });
+  });
+
+  it("omits the disabled list from the enable save when it is unknown", async () => {
+    const user = userEvent.setup();
+    setCatalog([subtitlecatEntry]);
+    setEnabledProviders(["opensubtitlescom"]);
+
+    customRender(
+      <ProviderInstallStage
+        hasInstalled
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /install 1 recommended provider/i }),
+    );
+
+    await waitFor(() => {
+      expect(restart).toHaveBeenCalledTimes(1);
+    });
+    expect(settingsMutateAsync).toHaveBeenCalledTimes(1);
+    expect(settingsMutateAsync).toHaveBeenCalledWith({
+      "settings-general-enabled_providers": ["opensubtitlescom", "subtitlecat"],
+    });
+    expect(settingsMutateAsync.mock.calls[0][0]).not.toHaveProperty(
+      "settings-general-disabled_providers",
+    );
+  });
+
   it("reads the recommended set off the catalog, not off the search box", async () => {
     const user = userEvent.setup();
     setCatalog([subtitlecatEntry, tvsubtitlesEntry, subdlEntry]);
@@ -962,6 +1316,53 @@ describe("ProviderInstallStage", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps failed recommendations and unrelated ids disabled", async () => {
+    const user = userEvent.setup();
+    setCatalog([subtitlecatEntry, tvsubtitlesEntry]);
+    failOnly("tvsubtitles");
+    mockedSystemSettings.mockReturnValue({
+      data: {
+        general: {
+          enabled_providers: ["opensubtitlescom"],
+          disabled_providers: [
+            "subtitlecat",
+            "subdl",
+            "opensubtitlescom",
+            "tvsubtitles",
+            "gestdown",
+          ],
+        },
+      },
+    } as unknown as ReturnType<typeof useSystemSettings>);
+
+    customRender(
+      <ProviderInstallStage
+        hasInstalled
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /install 2 recommended providers/i }),
+    );
+
+    expect(
+      await screen.findByText(/some providers did not install/i),
+    ).toBeInTheDocument();
+    expect(settingsMutateAsync).toHaveBeenCalledTimes(1);
+    expect(settingsMutateAsync).toHaveBeenCalledWith({
+      "settings-general-enabled_providers": ["opensubtitlescom", "subtitlecat"],
+      "settings-general-disabled_providers": [
+        "subdl",
+        "opensubtitlescom",
+        "tvsubtitles",
+        "gestdown",
+      ],
+    });
+  });
+
   it("reports an enable that failed, and restarts anyway", async () => {
     const user = userEvent.setup();
     setCatalog([subtitlecatEntry]);
@@ -996,8 +1397,12 @@ describe("ProviderInstallStage", () => {
   it("leaves the enabled list alone when it cannot be read", async () => {
     const user = userEvent.setup();
     setCatalog([subtitlecatEntry]);
+    // The settings answer, but the enabled list is not in the answer. The gate
+    // has what it needs to run the batch, while the union still cannot write
+    // a list it never saw. A read that never answers never gets this far any
+    // more: the gate blocks the batch and asks for a retry instead.
     mockedSystemSettings.mockReturnValue({
-      data: undefined,
+      data: { general: {} },
     } as unknown as ReturnType<typeof useSystemSettings>);
 
     customRender(
@@ -1065,5 +1470,138 @@ describe("ProviderInstallStage", () => {
     expect(
       screen.getByRole("button", { name: /install & restart/i }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("ProviderInstallStage and the password confirmation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setCatalog([opensubtitlesEntry, subsceneEntry]);
+    setFormLogin();
+    forgetPasswordConfirmation();
+    mutateAsync.mockResolvedValue(undefined);
+    settingsMutateAsync.mockResolvedValue(undefined);
+    mockConfirmPassword.mockResolvedValue(undefined);
+    mockedInstall.mockReturnValue({
+      mutateAsync,
+      isPending: false,
+    } as unknown as ReturnType<typeof useProviderHubInstall>);
+    restart.mockImplementation((opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.();
+    });
+    mockedSystem.mockReturnValue({
+      restart,
+      isMutating: false,
+    } as unknown as ReturnType<typeof useSystem>);
+  });
+
+  it("asks once for the whole selection, then installs it", async () => {
+    const user = userEvent.setup();
+    customRender(
+      <ProviderInstallStage
+        hasInstalled={false}
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+
+    await user.click(screen.getByRole("checkbox", { name: /opensubtitles/i }));
+    await user.click(screen.getByRole("checkbox", { name: /subscene/i }));
+    await user.click(
+      screen.getByRole("button", { name: /install & restart/i }),
+    );
+
+    // One prompt holds the whole batch: nothing installed, nothing confirmed.
+    expect(mutateAsync).not.toHaveBeenCalled();
+    const prompt = await screen.findByRole("dialog", {
+      name: "Confirm your password",
+    });
+    await user.type(within(prompt).getByLabelText("Password"), "hunter2");
+    await user.click(
+      within(prompt).getByRole("button", { name: /^confirm$/i }),
+    );
+
+    await waitFor(() => {
+      expect(mutateAsync).toHaveBeenCalledTimes(2);
+    });
+    expect(mockConfirmPassword).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => {
+      expect(restart).toHaveBeenCalled();
+    });
+  });
+
+  it("installs nothing when the confirmation is cancelled", async () => {
+    const user = userEvent.setup();
+    customRender(
+      <ProviderInstallStage
+        hasInstalled={false}
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+
+    await user.click(screen.getByRole("checkbox", { name: /opensubtitles/i }));
+    await user.click(
+      screen.getByRole("button", { name: /install & restart/i }),
+    );
+
+    const prompt = await screen.findByRole("dialog", {
+      name: "Confirm your password",
+    });
+    await user.click(within(prompt).getByRole("button", { name: /cancel/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText("Confirm your password"),
+      ).not.toBeInTheDocument();
+    });
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("waits for the auth settings to answer before running the batch", async () => {
+    const user = userEvent.setup();
+    setUnresolvedSettings();
+    // The settings answer only once the gate asks for them, long after the
+    // catalog did: a batch that read the unread settings as login off would
+    // install without a prompt and land on a 403.
+    refetchSettings.mockImplementation(async () => {
+      setFormLogin();
+      return {
+        data: { auth: { type: "form", username: "admin" } },
+      };
+    });
+    customRender(
+      <ProviderInstallStage
+        hasInstalled={false}
+        onInstalledNeedsRestart={onInstalledNeedsRestart}
+        onUseInstalled={onUseInstalled}
+        onNext={onNext}
+      />,
+    );
+
+    await user.click(screen.getByRole("checkbox", { name: /opensubtitles/i }));
+    await user.click(
+      screen.getByRole("button", { name: /install & restart/i }),
+    );
+
+    // Nothing ran while the settings were unread, and the read was retried
+    // rather than answered from nothing.
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(refetchSettings).toHaveBeenCalledTimes(1);
+    const prompt = await screen.findByRole("dialog", {
+      name: "Confirm your password",
+    });
+    await user.type(within(prompt).getByLabelText("Password"), "hunter2");
+    await user.click(
+      within(prompt).getByRole("button", { name: /^confirm$/i }),
+    );
+
+    await waitFor(() => {
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+    });
+    expect(mockConfirmPassword).toHaveBeenCalledWith("admin", "hunter2");
   });
 });

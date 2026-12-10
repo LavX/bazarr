@@ -61,7 +61,7 @@ const UsageCell: FunctionComponent<{ keyData: DistKey }> = ({ keyData }) => {
   if (!usage || !limits) {
     return (
       <Text size="xs" c="dimmed">
-        —
+        -
       </Text>
     );
   }

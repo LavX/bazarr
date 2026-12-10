@@ -21,6 +21,15 @@ from flask import Flask
 from test_settings_profile_deletion import post_settings  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _legacy_catalog_host(monkeypatch):
+    # These tests stub the legacy catalog only. They model a host that trusts no root, so the refresh
+    # never asks for the signed files; the signed feed and the shipped root are covered in
+    # test_provider_hub_signed_feed.py and test_provider_hub_signing.py.
+    from provider_hub import signing_roots
+    monkeypatch.setattr(signing_roots, "SIGNING_ROOTS", {})
+
+
 @pytest.fixture
 def queue(monkeypatch):
     """A private queue wired into every module these actions enqueue through."""
@@ -116,6 +125,40 @@ def test_a_mod_job_that_cannot_write_fails_with_the_reason(queue, mod_job, monke
     assert job["error"]["message"] == "Remove HI Tags failed on Movie.en.srt: Read-only file system"
 
 
+def test_a_mod_job_checks_again_that_the_subtitle_is_still_inside_the_media_library(queue, mod_job, monkeypatch,
+                                                                                   tmp_path, caplog):
+    """The route checks the path when it queues the job. The file system can have moved the path since, so
+    the job checks it again before it writes anything."""
+    mods, subtitle = mod_job
+    applied = []
+    monkeypatch.setattr(mods, "subtitles_apply_mods", lambda **kwargs: applied.append(kwargs) or str(subtitle))
+    library = tmp_path / "library"
+    library.mkdir()
+    monkeypatch.setattr(mods.settings.general, "subfolder", "current")
+
+    # Inside: the subtitle sits beside the video.
+    mods.apply_subtitle_mods("en", str(subtitle), ["common"], str(tmp_path / "Movie.mkv"),
+                             media_type="movie", media_id=5, require_within_area=True)
+    assert run_next(queue)["status"] == "completed"
+
+    # Outside: the video is somewhere else now, and the subtitle is not under it.
+    mods.apply_subtitle_mods("en", str(subtitle), ["common"], str(library / "Movie.mkv"),
+                             media_type="movie", media_id=5, require_within_area=True)
+    with caplog.at_level("WARNING"):
+        job = run_next(queue)
+
+    assert job["status"] == "failed"
+    assert job["error"]["reason"] == "outside_media_library"
+    assert job["retryable"] is False
+    assert len(applied) == 1, "the mod ran on a path outside the library"
+    assert len([record for record in caplog.records if record.levelname == "WARNING"]) == 1
+
+    # A server-generated path, such as an extracted track, is not checked.
+    mods.apply_subtitle_mods("en", str(subtitle), ["common"], str(library / "Movie.mkv"),
+                             media_type="movie", media_id=5)
+    assert run_next(queue)["status"] == "completed"
+
+
 def test_a_mod_that_produces_nothing_fails_instead_of_completing(queue, mod_job, monkeypatch):
     """subtitles_apply_mods answers None for an unreadable file. That used to be
     a 409 nobody saw; as a job it must not end green."""
@@ -158,7 +201,8 @@ def test_the_subtitles_route_queues_the_mod_and_answers_202(monkeypatch, tmp_pat
     assert response == ({"job_id": 12}, 202)
     assert time.monotonic() - started < 1
     assert queued == [dict(language="en", subtitle_path=str(subtitle), mods=["remove_HI"],
-                           video_path=str(video), media_type="movie", media_id=5, arr_instance_id=2)]
+                           video_path=str(video), media_type="movie", media_id=5, arr_instance_id=2,
+                           require_within_area=True)]
 
 
 # ---------------------------------------------------------------------------
@@ -180,9 +224,82 @@ def test_scan_disk_is_queued_and_the_route_answers_202(queue, monkeypatch, kind)
         body, status = type(resource).patch.__wrapped__(resource)
 
     [job] = pending(queue)
-    assert status == 202 and body == {"job_id": job.job_id}
+    from app.process_session import PROCESS_SESSION
+
+    assert status == 202 and body == {"job_id": job.job_id, "session": PROCESS_SESSION}
     assert job.func == func
     assert {key: job.kwargs[key] for key in ("arr_instance_id",)} == {"arr_instance_id": 3}
+
+
+def test_duplicate_movie_scan_disk_returns_existing_job_id(queue):
+    from api.movies import movies as api_module
+
+    resource = api_module.Movies()
+    app = Flask(__name__)
+    with app.test_request_context("/", method="PATCH",
+                                  data={"action": "scan-disk", "radarrid": "7", "arr_instance_id": "3"}):
+        first_body, first_status = type(resource).patch.__wrapped__(resource)
+    with app.test_request_context("/", method="PATCH",
+                                  data={"action": "scan-disk", "radarrid": "7", "arr_instance_id": "3"}):
+        second_body, second_status = type(resource).patch.__wrapped__(resource)
+
+    assert first_status == 202 and second_status == 202
+    assert first_body["job_id"] == second_body["job_id"]
+    assert len(pending(queue)) == 1
+
+
+def test_duplicate_mass_batch_operation_returns_existing_job_id(queue, monkeypatch):
+    from api.subtitles import batch as batch_module
+
+    monkeypatch.setattr(batch_module, "jobs_queue", queue)
+    resource = batch_module.BatchOperation()
+    app = Flask(__name__)
+    payload = {
+        "items": [{"type": "movie", "radarrId": 7, "arr_instance_id": 1}],
+        "action": "sync",
+        "options": {},
+    }
+    with app.test_request_context("/api/subtitles/batch", method="POST", json=payload):
+        first_body, first_status = type(resource).post.__wrapped__(resource)
+    with app.test_request_context("/api/subtitles/batch", method="POST", json=payload):
+        second_body, second_status = type(resource).post.__wrapped__(resource)
+
+    assert first_status == 200 and second_status == 200
+    assert first_body["job_id"] is not None
+    assert second_body["job_id"] == first_body["job_id"]
+    assert len(pending(queue)) == 1
+
+
+def test_duplicate_series_combine_returns_existing_job_id(queue, monkeypatch):
+    from api.series import series as series_api_module
+
+    monkeypatch.setattr(series_api_module, "jobs_queue", queue)
+    monkeypatch.setattr(
+        series_api_module,
+        "_list_series_episodes",
+        lambda series_id, arr_instance_id=None: [
+            {"sonarrEpisodeId": 1, "path": "/tv/Show/S01E01.mkv", "sonarrSeriesId": series_id, "arr_instance_id": 7}
+        ],
+    )
+    monkeypatch.setattr(
+        series_api_module,
+        "database",
+        SimpleNamespace(execute=lambda _stmt: SimpleNamespace(first=lambda: SimpleNamespace(title="Show"))),
+    )
+
+    resource = series_api_module.SeriesSubtitlesCombine()
+    app = Flask(__name__)
+    with app.test_request_context("/api/series/5/subtitles/combine?arr_instance_id=8", method="POST",
+                                  json={"languages": ["en"], "format": "srt"}):
+        first_body, first_status = type(resource).post.__wrapped__(resource, 5)
+    with app.test_request_context("/api/series/5/subtitles/combine?arr_instance_id=8", method="POST",
+                                  json={"languages": ["en"], "format": "srt"}):
+        second_body, second_status = type(resource).post.__wrapped__(resource, 5)
+
+    assert first_status == 202 and second_status == 202
+    assert first_body["job_id"] is not None
+    assert second_body["job_id"] == first_body["job_id"]
+    assert len(pending(queue)) == 1
 
 
 @pytest.mark.parametrize("kind", ["series", "movie"])
@@ -224,7 +341,7 @@ def test_scan_disk_job_that_works_completes_and_announces(queue, monkeypatch, ki
     events, scanned = [], []
     monkeypatch.setattr(module, "event_stream", lambda **kwargs: events.append(kwargs))
     monkeypatch.setattr(module, "series_scan_subtitles" if kind == "series" else "movies_scan_subtitles",
-                        lambda no, arr_instance_id=None: scanned.append((no, arr_instance_id)))
+                        lambda no, arr_instance_id=None, cancel=None: scanned.append((no, arr_instance_id)))
     wrapper = module.series_scan_disk if kind == "series" else module.movies_scan_disk
     wrapper(7, arr_instance_id=3)
     job = run_next(queue)
@@ -242,19 +359,23 @@ def test_scan_disk_job_that_works_completes_and_announces(queue, monkeypatch, ki
 def recalculation(queue, monkeypatch):
     """The library-wide passes, recorded instead of run."""
     from app.config import settings
+    from media_sources import repository
     from subtitles.indexer import movies as movies_indexer
     from subtitles.indexer import series as series_indexer
     from subtitles.indexer import missing_refresh
 
     calls = []
+    # Every pass is given the call that ends it at Stop; what it was asked to
+    # recalculate is what the tests look at.
     monkeypatch.setattr(series_indexer, "list_missing_subtitles",
-                        lambda **kwargs: calls.append(("series", kwargs)))
+                        lambda cancel=None, **kwargs: calls.append(("series", kwargs)))
     monkeypatch.setattr(movies_indexer, "list_missing_subtitles_movies",
-                        lambda **kwargs: calls.append(("movies", kwargs)))
+                        lambda cancel=None, **kwargs: calls.append(("movies", kwargs)))
     monkeypatch.setattr(missing_refresh, "event_stream", lambda **kwargs: None)
     monkeypatch.setattr(settings.general, "use_sonarr", True)
     monkeypatch.setattr(settings.general, "use_radarr", True)
     monkeypatch.setattr(settings.general, "use_sportarr", False)
+    monkeypatch.setattr(repository, "has_sources", lambda: False)
     return missing_refresh, calls
 
 
@@ -333,7 +454,7 @@ def test_the_recalculation_job_fails_with_what_failed(recalculation, monkeypatch
 
     missing_refresh, _ = recalculation
 
-    def locked(**kwargs):
+    def locked(cancel=None, **kwargs):
         raise RuntimeError("database is locked")
 
     monkeypatch.setattr(movies_indexer, "list_missing_subtitles_movies", locked)
@@ -341,7 +462,7 @@ def test_the_recalculation_job_fails_with_what_failed(recalculation, monkeypatch
     job = run_next(missing_refresh.jobs_queue)
 
     assert job["status"] == "failed"
-    assert job["error"]["message"] == "Recalculating missing subtitles for movies failed: database is locked"
+    assert job["error"]["message"] == "Recalculating missing subtitles failed for movies (database is locked)"
 
 
 def test_mass_edit_recalculates_only_the_edited_items_in_a_job(recalculation, monkeypatch):
@@ -438,7 +559,8 @@ def hub_catalog(tmp_path, monkeypatch):
         "url": "https://github.com/owner/repo/blob/main/catalog.json"}
     state["catalog_entries"]["community:examplehub:1.0.0"] = {
         "source": "community", "provider_id": "examplehub", "name": "Example", "version": "1.0.0",
-        "manifest": {"provider_id": "examplehub", "name": "Example", "version": "1.0.0"}}
+        "manifest": {"schema_version": 1, "api_version": "bazarr.provider-hub.v1",
+                     "provider_id": "examplehub", "name": "Example", "version": "1.0.0"}}
     save_state(state)
 
 
@@ -454,7 +576,8 @@ def test_install_is_queued_and_answers_at_once(queue, hub_catalog, monkeypatch):
     assert job.job_name == "Installing provider Example"
     assert (job.module, job.func) == ("provider_hub.jobs", "install_provider")
     assert job.kwargs == {"source_id": "community", "provider_id": "examplehub", "version": "1.0.0",
-                          "name": "Example"}
+                          "name": "Example", "entry_key": "community:examplehub:1.0.0",
+                          "catalog_registration": "legacy"}
 
 
 def test_an_install_naming_no_catalog_entry_is_refused_and_queues_nothing(queue, hub_catalog):
@@ -516,6 +639,19 @@ def test_install_job_success_returns_the_installation(queue, monkeypatch):
     assert job["job_returned_value"] == {"provider_id": "examplehub", "state": "staged"}
 
 
+def test_an_install_job_carries_the_entry_key_to_the_install(queue, monkeypatch):
+    from provider_hub import jobs as hub_jobs
+    from provider_hub import service
+
+    calls = []
+    monkeypatch.setattr(service, "install_catalog_entry",
+                        lambda *reference, **kwargs: calls.append((reference, kwargs.get("entry_key"))) or {})
+    hub_jobs.queue_install(*EXAMPLE_ENTRY, entry_key="community:plugins:examplehub:1.0.0")
+    run_next(queue)
+
+    assert calls == [(("community", "examplehub", "1.0.0"), "community:plugins:examplehub:1.0.0")]
+
+
 def test_install_job_failure_names_the_provider_and_the_reason(queue, monkeypatch):
     from provider_hub import jobs as hub_jobs
     from provider_hub import service
@@ -557,7 +693,7 @@ def test_uninstall_job_fails_when_the_provider_is_gone(queue, hub_state, monkeyp
     from provider_hub import service
 
     hub_jobs.queue_uninstall("examplehub", "Example")
-    monkeypatch.setattr(service, "remove_installation", lambda provider_id: False)
+    monkeypatch.setattr(service, "remove_installation", lambda provider_id, **_kwargs: False)
     job = run_next(queue)
 
     assert job["status"] == "failed"
@@ -675,7 +811,7 @@ def hub_install(tmp_path, monkeypatch, queue):
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", FakeEnvironment)
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker",
                         lambda manifest, bundle_path, python_path: step("smoke"))
-    monkeypatch.setattr("provider_hub.service._set_bazarr_provider_enabled", lambda *args: True)
+    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled", lambda *args: True)
     return control
 
 
@@ -704,11 +840,11 @@ def test_stopping_an_install_records_no_provider_and_removes_what_it_staged(queu
 
 def test_stopping_an_update_keeps_the_active_version_untouched(queue, hub_install):
     from provider_hub import jobs as hub_jobs
-    from provider_hub.service import activate_staged_installations, load_state, stage_install
+    from provider_hub.service import load_state, stage_install
 
     stage_install(hub_install.manifest("1.0.0"))
-    assert activate_staged_installations() == ["examplehub"]
     active = load_state()["installations"]["examplehub"]
+    assert active["state"] == "active"
     assert active["active_version"] == "1.0.0"
     hub_install.stop_at = "smoke"
     hub_jobs.queue_install(*hub_install.offer("1.1.0"))
@@ -768,7 +904,7 @@ def test_stopping_a_catalog_refresh_during_a_skipped_source_leaves_the_catalog_a
         "url": "https://github.com/owner/zextra/blob/main/catalog.json"}
     state["catalog_entries"]["official:examplehub:1.0.0"] = {
         "source": "official", "source_name": "official", "provider_id": "examplehub",
-        "name": "examplehub", "version": "1.0.0", "trusted": True}
+        "name": "examplehub", "version": "1.0.0", "trusted": True, "catalog_list": "providers"}
     save_state(state)
     before = load_state()
 
@@ -973,7 +1109,7 @@ def test_a_real_package_installs_from_its_spooled_file(queue, package_uploads, t
     assert job["status"] == "completed"
     assert job["job_name"] == "Installing provider Spooled Hub"
     installation = load_state()["installations"]["spooledhub"]
-    assert (installation["state"], installation["origin"], installation["trusted"]) == ("staged", "local", False)
+    assert (installation["state"], installation["origin"], installation["trusted"]) == ("active", "local", False)
     assert spooled(package_uploads) == []
 
 
@@ -1026,25 +1162,20 @@ def test_a_package_still_being_uploaded_is_never_taken_for_an_abandoned_one(queu
     assert in_progress.read_bytes() == b"PK partial"
 
 
-def test_leftover_spooled_packages_are_discarded_at_startup(package_uploads):
-    from pathlib import Path
+def test_leftover_spooled_packages_are_discarded_at_startup(package_uploads, monkeypatch):
+    from provider_hub.startup import start_after_migrations
 
-    from provider_hub import service
-
+    monkeypatch.setenv("BAZARR_DISABLE_PROVIDER_AUTOINSTALL", "true")
+    monkeypatch.setattr("app.config.write_config", lambda: True)
+    monkeypatch.setattr("provider_hub.registry.settings_cleanup_plan",
+                        lambda _existing, enabled, disabled, *_: (enabled, disabled, []))
     package_uploads.mkdir(parents=True)
     (package_uploads / "package-left.zip").write_bytes(b"PK left behind")
     (package_uploads / "package-other.zip").write_bytes(b"PK another")
 
-    service.discard_local_package_uploads()
-
+    # Pending jobs never survive a restart, so this startup sweep owns these files.
+    assert start_after_migrations()
     assert spooled(package_uploads) == []
-    # Pending jobs never survive a restart, so nothing still needs these files.
-    # A call, not text: a commented-out call would not count.
-    import ast
-
-    init = ast.parse((Path(__file__).resolve().parents[2] / "bazarr" / "init.py").read_text(encoding="utf-8"))
-    assert any(isinstance(node, ast.Call) and getattr(node.func, "id", None) == "discard_local_package_uploads"
-               for node in ast.walk(init))
 
 
 def test_the_startup_sweep_tolerates_a_missing_spool(package_uploads):
@@ -1333,3 +1464,94 @@ def test_force_starting_a_pending_job_makes_its_outcome_the_users(monkeypatch, q
 
     assert response.status_code == 204
     assert queue.list_jobs_from_queue(job_id=job.job_id)[0]["origin"] == "user"
+
+
+def test_the_recalculation_job_carries_on_past_a_failure_and_names_everything_that_failed(recalculation,
+                                                                                         monkeypatch):
+    from subtitles.indexer import movies as movies_indexer
+    from subtitles.indexer import series as series_indexer
+
+    missing_refresh, calls = recalculation
+    events = []
+    monkeypatch.setattr(missing_refresh, "event_stream", lambda **kwargs: events.append(kwargs))
+
+    class Rows:
+        def all(self):
+            return []
+
+    monkeypatch.setattr("app.database.database", SimpleNamespace(execute=lambda statement: Rows()))
+
+    def failing_for_four(cancel=None, no=None, **kwargs):
+        if no == 4:
+            raise RuntimeError("database is locked")
+        calls.append(("series", {"no": no}))
+
+    monkeypatch.setattr(series_indexer, "list_missing_subtitles", failing_for_four)
+    monkeypatch.setattr(movies_indexer, "list_missing_subtitles_movies", lambda cancel=None, **kwargs: (
+        _ for _ in ()).throw(RuntimeError("no disk")))
+
+    missing_refresh.queue_missing_subtitles_recalculation(series=[(4, None), (5, None)], movies=[(8, None)])
+    job = run_next(missing_refresh.jobs_queue)
+
+    assert job["status"] == "failed"
+    assert job["error"]["message"] == ("Recalculating missing subtitles failed for series 4 (database is locked), "
+                                       "movie 8 (no disk)")
+    # The series after the failing one was still recalculated, and announced.
+    assert ("series", {"no": 5}) in calls
+    assert {"type": "series", "payload": 5} in events
+    assert {"type": "series", "payload": 4} not in events
+
+
+def test_stop_ends_a_recalculation_between_items_instead_of_after_the_whole_pass(recalculation, monkeypatch):
+    from subtitles.indexer import series as series_indexer
+
+    missing_refresh, _ = recalculation
+    cancelled = []
+
+    def walks(cancel=None, **kwargs):
+        # The pass walks its items and asks the job before each one.
+        for item in range(5):
+            if item == 2:
+                missing_refresh.jobs_queue.cancel_running_job(
+                    missing_refresh.jobs_queue.jobs_running_queue[0].job_id)
+            cancel()
+            cancelled.append(item)
+
+    monkeypatch.setattr(series_indexer, "list_missing_subtitles", walks)
+    missing_refresh.queue_missing_subtitles_recalculation()
+    job = run_next(missing_refresh.jobs_queue)
+
+    assert job["status"] == "cancelled"
+    assert cancelled == [0, 1]
+
+
+def test_stop_ends_a_series_scan_between_episodes(queue, monkeypatch):
+    from subtitles.indexer import series as module
+
+    scanned = []
+    episodes = [SimpleNamespace(path=f"/tv/e{n}.mkv", arr_instance_id=None) for n in range(4)]
+
+    class Rows:
+        def all(self):
+            return episodes
+
+        def first(self):
+            return SimpleNamespace(title="Dark")
+
+    monkeypatch.setattr(module, "database", SimpleNamespace(execute=lambda statement: Rows()))
+    monkeypatch.setattr(module, "path_mappings", SimpleNamespace(path_replace_instance=lambda path, owner, kind: path))
+    monkeypatch.setattr(module, "event_stream", lambda **kwargs: None)
+
+    def store(path, mapped, **kwargs):
+        scanned.append(path)
+        if len(scanned) == 2:
+            queue.cancel_running_job(queue.jobs_running_queue[0].job_id)
+
+    monkeypatch.setattr(module, "store_subtitles", store)
+    monkeypatch.setattr(module, "SyncOutputOwnerIndex", lambda: None)
+
+    module.series_scan_disk(7)
+    job = run_next(queue)
+
+    assert job["status"] == "cancelled"
+    assert scanned == ["/tv/e0.mkv", "/tv/e1.mkv"]

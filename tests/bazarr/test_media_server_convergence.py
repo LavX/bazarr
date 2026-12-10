@@ -462,20 +462,23 @@ def test_an_instance_keeps_its_options_and_toggles_across_a_save(schema_session)
 
 
 class _FakeSection:
-    """Only what `plex_refresh_item` ever asked a section for."""
+    """Only what the Plex refresh asks a section for."""
+
+    agent, language = 'tv.plex.agents.movie', 'en-US'
 
     def __init__(self, title, guids, calls, refusal=None):
         self.title, self.type, self._guids, self._calls = title, 'movie', guids, calls
         self._refusal = refusal
 
-    # plexapi's own spelling, which the real sections answer to.
-    def getGuid(self, guid):
-        from plexapi.exceptions import NotFound
+    # What plexapi's getGuid asks a real section: a sample item, whose agent
+    # match turns the external id into a plex:// guid, then that guid.
+    def search(self, maxresults=None, guid=None):
         if self._refusal is not None:
             raise self._refusal
-        if guid not in self._guids:
-            raise NotFound(guid)
-        return self._guids[guid]
+        if guid is None:
+            return [SimpleNamespace(matches=lambda agent, title: [SimpleNamespace(guid=f'plex://{title}')])]
+        external = guid.removeprefix('plex://').replace('-', '://', 1)
+        return [self._guids[external]] if external in self._guids else []
 
     def update(self):
         self._calls.append(('section-update', self.title))
@@ -1573,6 +1576,34 @@ def test_saving_an_api_key_by_hand_reaches_the_destination(plex_account_api, mon
     row, = MediaServerInstanceRepository(schema_session).list('plex')
     assert row.url == 'http://plex.example:32400'
     assert MediaServerInstanceRepository(schema_session).get_decrypted_api_key(row.id) == 'typed-key'
+
+
+@pytest.mark.parametrize('key', ['abc', 'abcde', ' abcde '])
+def test_a_short_plex_api_key_is_saved(plex_account_api, monkeypatch, schema_session, key):
+    # The scrub layer masks a short credential as a whole token, so it is not refused.
+    from media_servers.repository import MediaServerInstanceRepository
+    client, config = plex_account_api
+    config.plex.ip = 'plex.example'
+    monkeypatch.setattr(config.plex, 'apikey', 'previous-key')  # pragma: allowlist secret
+
+    response = client.post('/api/plex/apikey', headers=HEADERS, json={'apikey': key})
+
+    assert response.status_code == 200
+    assert config.plex.apikey == key.strip()
+    row, = MediaServerInstanceRepository(schema_session).list('plex')
+    assert MediaServerInstanceRepository(schema_session).get_decrypted_api_key(row.id) == key.strip()
+
+
+def test_the_plex_api_key_mask_text_is_refused_and_names_the_field(plex_account_api, monkeypatch):
+    # The mask text is not a key, and saving it would replace the stored key with it.
+    client, config = plex_account_api
+    monkeypatch.setattr(config.plex, 'apikey', 'previous-key')  # pragma: allowlist secret
+
+    response = client.post('/api/plex/apikey', headers=HEADERS, json={'apikey': '***'})
+
+    assert response.status_code == 400
+    assert response.json['error'].startswith('plex.apikey cannot be ***')
+    assert config.plex.apikey == 'previous-key'  # pragma: allowlist secret
 
 
 def test_signing_out_does_not_let_the_next_startup_point_plex_at_localhost(schema_session):
@@ -2745,6 +2776,228 @@ def test_connecting_for_operations_refuses_to_follow_a_redirect_to_another_origi
     assert target.records == [], 'the credential never reached the second origin'
 
 
+@pytest.fixture
+def plex_status_server():
+    """Localhost Plex server returning configurable status codes and Retry-After."""
+    started = []
+
+    def start(routes):
+        records = []
+
+        class _StatusHandler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def _serve(self):
+                path = urlsplit(self.path).path
+                records.append((self.command, path, self.headers.get('X-Plex-Token')))
+                status, body, extra_headers = routes.get(path, (200, _PLEX_ROOT, {}))
+                self.send_response(status)
+                for header, value in extra_headers.items():
+                    self.send_header(header, value)
+                self.send_header('Content-Type', 'application/xml')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+
+            do_GET = _serve
+            do_POST = _serve
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), _StatusHandler)
+        thread = threading.Thread(target=server.serve_forever,
+                                  kwargs={'poll_interval': 0.01}, daemon=True)
+        thread.start()
+        server.url = f'http://127.0.0.1:{server.server_address[1]}'
+        server.records = records
+        started.append((server, thread))
+        return server
+
+    try:
+        yield start
+    finally:
+        for server, thread in started:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+
+@pytest.mark.parametrize('status,headers', [
+    (503, {'Retry-After': '60'}),
+    (502, {}),
+    (504, {}),
+])
+@pytest.mark.parametrize('verb', ['get', 'post'])
+def test_the_pooled_plex_session_does_not_retry_5xx_or_sleep_on_retry_after(
+        plex_status_server, verb, status, headers):
+    from plex.operations import _build_pooled_session
+
+    server = plex_status_server({'/library/sections': (status, b'', headers)})
+    session = _build_pooled_session(verify=False)
+    started = time.monotonic()
+    response = getattr(session, verb)(
+        server.url + '/library/sections',
+        headers={'X-Plex-Token': 'account-token'},
+        timeout=5,
+    )
+    elapsed = time.monotonic() - started
+
+    assert response.status_code == status
+    assert elapsed < 2.0
+    assert len(server.records) == 1
+
+
+@pytest.mark.parametrize('status,headers', [
+    (503, {'Retry-After': '60'}),
+    (502, {}),
+    (504, {}),
+])
+@pytest.mark.parametrize('libraries', [False, True])
+def test_plex_probe_fails_immediately_without_retrying_5xx(
+        plex_status_server, monkeypatch, libraries, status, headers):
+    from media_servers import service
+    from plex import operations
+
+    operations._plex_cache.clear()
+    server = plex_status_server({'/': (status, b'', headers)})
+
+    started = time.monotonic()
+    result = service._plex_probe(server.url, 'account-token', False, libraries)
+    elapsed = time.monotonic() - started
+
+    expected = {'data': [], 'error_code': 'connection_error'} if libraries else {
+        'success': False, 'error_code': 'connection_error',
+    }
+    assert result == expected
+    assert elapsed < 2.0
+    assert len(server.records) == 1
+
+
+_PLEX_MOVIE_SECTIONS = (
+    b'<MediaContainer size="1">'
+    b'<Directory allowSync="1" art="/:/resources/movie-fanart.jpg" composite="/library/sections/1/composite/1" '
+    b'filters="1" refreshing="0" thumb="/:/resources/movie.png" key="1" type="movie" title="Movies" '
+    b'agent="tv.plex.agents.movie" scanner="Plex Movie" language="en-US" uuid="u1"/>'
+    b'</MediaContainer>'
+)
+
+
+@pytest.mark.parametrize('status,headers', [
+    (503, {'Retry-After': '60'}),
+    (502, {}),
+    (504, {}),
+])
+@pytest.mark.parametrize('fail_path', ['/', '/library/sections', '/library/sections/1/refresh'])
+def test_plex_refresh_library_does_not_retry_5xx_or_sleep(
+        plex_status_server, fail_path, status, headers):
+    from media_servers.http import MediaServerError
+    from plex import operations
+    from plex.refresh import PlexRefreshClient
+
+    operations._plex_cache.clear()
+    routes = {
+        '/': (200, _PLEX_ROOT, {}),
+        '/library/sections': (200, _PLEX_MOVIE_SECTIONS, {}),
+        '/library/sections/1/refresh': (200, b'', {}),
+    }
+    routes[fail_path] = (status, b'', headers)
+    server = plex_status_server(routes)
+
+    with PlexRefreshClient(snapshot('plex', url=server.url, apikey='account-token',
+                                    verify_ssl=False,
+                                    options={'movie_libraries': ['Movies']})) as client:
+        started = time.monotonic()
+        with pytest.raises(MediaServerError) as refusal:
+            client.refresh_library('movie')
+        elapsed = time.monotonic() - started
+
+    expected_error = 'connection_error' if fail_path == '/' else 'request_rejected'
+    assert str(refusal.value) == expected_error
+    assert elapsed < 2.0
+    assert sum(1 for _cmd, path, _tok in server.records if path == fail_path) == 1
+
+
+@pytest.mark.parametrize('status,headers', [
+    (503, {'Retry-After': '60'}),
+    (502, {}),
+    (504, {}),
+])
+@pytest.mark.parametrize('fail_path', ['/', '/library/sections', '/library/sections/1/all'])
+def test_plex_refresh_by_provider_id_does_not_retry_5xx_or_sleep(
+        plex_status_server, fail_path, status, headers):
+    from media_servers.http import MediaServerError
+    from plex import operations
+    from plex.refresh import PlexRefreshClient
+
+    operations._plex_cache.clear()
+    routes = {
+        '/': (200, _PLEX_ROOT, {}),
+        '/library/sections': (200, _PLEX_MOVIE_SECTIONS, {}),
+        '/library/sections/1/all': (200, b'<MediaContainer size="0"></MediaContainer>', {}),
+    }
+    routes[fail_path] = (status, b'', headers)
+    server = plex_status_server(routes)
+
+    with PlexRefreshClient(snapshot('plex', url=server.url, apikey='account-token',
+                                    verify_ssl=False,
+                                    options={'movie_libraries': ['Movies']})) as client:
+        started = time.monotonic()
+        with pytest.raises(MediaServerError) as refusal:
+            client.refresh_by_provider_id('movie', metadata())
+        elapsed = time.monotonic() - started
+
+    expected_error = 'connection_error' if fail_path == '/' else 'request_rejected'
+    assert str(refusal.value) == expected_error
+    assert elapsed < 2.0
+    assert sum(1 for _cmd, path, _tok in server.records if path == fail_path) == 1
+
+
+def test_plex_refresh_by_provider_id_runs_ensure_current_checkpoints_before_item_refresh():
+    from media_servers.http import MediaServerError
+    from plex.refresh import PlexRefreshClient
+
+    calls = []
+    refreshed = []
+
+    class FakeItem:
+        guid = 'plex://movie/1'
+
+        def matches(self, **_kwargs):
+            calls.append('matches')
+            return [self]
+
+        def refresh(self):
+            calls.append('refresh')
+            refreshed.append(True)
+
+    class FakeSection:
+        agent = 'tv.plex.agents.movie'
+        language = 'en-US'
+
+        def search(self, **_kwargs):
+            calls.append('search')
+            return [FakeItem()]
+
+    fake_server = SimpleNamespace(library=SimpleNamespace(section=lambda _name: FakeSection()))
+    client = PlexRefreshClient(snapshot('plex', url='http://127.0.0.1:32400', apikey='token',
+                                        verify_ssl=False, options={'movie_libraries': ['Movies']}))
+    client._connect = lambda *_args: fake_server
+
+    checks = []
+
+    def abort_before_refresh():
+        checks.append(len(checks) + 1)
+        if any(step == 'search' for step in calls) and 'refresh' not in calls and len(checks) >= 6:
+            raise MediaServerError('configuration_changed')
+
+    with pytest.raises(MediaServerError) as refusal:
+        client.refresh_by_provider_id('movie', metadata(), ensure_current=abort_before_refresh)
+
+    assert str(refusal.value) == 'configuration_changed'
+    assert refreshed == [], 'ensure_current before item.refresh() stopped the refresh'
+    assert len(checks) >= 6
+
+
 def test_an_account_row_destination_is_resolved_to_the_uri_plex_tv_listed(
         schema_session, monkeypatch):
     """The row's address is a legacy spelling of a listed origin, so what the
@@ -3456,3 +3709,20 @@ def test_a_selection_url_no_parser_reads_plainly_is_refused_not_raised(
     assert response.json['error_code'] == 'server_not_listed'
     assert config.plex.server_url == '' and config.plex.server_connections == []
 
+
+
+def test_the_token_the_plex_account_row_holds_is_registered_with_the_scrubber(schema_session):
+    from media_servers.plex_account import sync_plex_instance
+    from secret_store.scrub import clear_secret_values, register_secret_values, registered_secret_values, scrub_text
+
+    previous = registered_secret_values()
+    clear_secret_values()
+    try:
+        config = plex_settings(auth_method='oauth', token='tok', server_url='https://plex.example:32400')
+        sync_plex_instance(schema_session, config)
+
+        assert scrub_text('X-Plex-Token: tok') == 'X-Plex-Token: ***'
+        assert scrub_text('a tok in prose') == 'a tok in prose'
+    finally:
+        clear_secret_values()
+        register_secret_values(previous)

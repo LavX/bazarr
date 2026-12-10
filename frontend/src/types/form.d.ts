@@ -22,6 +22,7 @@ declare namespace FormType {
 
   interface SearchWantedAction {
     action: "search-wanted";
+    sources?: 1;
   }
 
   interface ScanWantedAction {
@@ -43,9 +44,13 @@ declare namespace FormType {
   }
 
   interface ModifySubtitle {
-    /** episodeId, radarrId, or the local sports event id. */
+    /** episodeId, radarrId, or the local sports event or source item id. */
     id: number;
-    type: "episode" | "movie" | "sports";
+    type: "episode" | "movie" | "sports" | "source";
+    /** Client-only check of the source item's current action availability. */
+    validateSource?: (readByLanguage?: boolean) => Promise<void>;
+    /** Client-only editor language key for the indexed source subtitle. */
+    sourceLanguage?: string;
     language: string;
     /** File path. Empty string signals an embedded track, backend extracts it. */
     path: string;
@@ -59,12 +64,18 @@ declare namespace FormType {
     output_mode?: "overwrite" | "keep_all";
     /** Source language code2; required when path is empty (embedded track). */
     from_language?: string;
+    /** Translate only: the one back end of the new translator to run the job on. */
+    connection_id?: number;
+    /** Translate only: the one engine with no back ends to run the job on. */
+    engine_id?: number;
     /** HI flag of the embedded source track (defaults to hi when omitted). */
     from_hi?: PythonBoolean;
     /** Forced flag of the embedded source track (defaults to forced when omitted). */
     from_forced?: PythonBoolean;
     /** Owning Sonarr/Radarr instance id (#156); routes the action to the right server. */
     arr_instance_id?: number;
+    /** Codec the embedded track's row shows; Extract to file picks the track by it. */
+    codec?: string | null;
   }
 
   interface DownloadSeries {

@@ -64,7 +64,7 @@ test.describe("onboarding wizard", { tag: ["@stateful", "@wizard"] }, () => {
     const configured: string[] = [];
     for (const position of [2, 3, 4]) {
       await expect(progress(page)).toHaveText(
-        `Connect · Media servers ${position} of 4`,
+        `Connect: Media servers ${position} of 4`,
       );
       const heading = page.getByRole("heading", { level: 3 });
       await expect(heading).toHaveText(/Jellyfin|Emby/);
@@ -72,7 +72,7 @@ test.describe("onboarding wizard", { tag: ["@stateful", "@wizard"] }, () => {
       await expectFitsViewport(page, `media server step ${position}`);
       await skipStep(page);
     }
-    await expect(stepHeading(page, "Seerr")).toBeVisible();
+    await expect(stepHeading(page, "Requests")).toBeVisible();
     expect(configured.sort()).toEqual(["Emby", "Jellyfin", "Jellyfin 2"]);
   });
 
@@ -105,7 +105,7 @@ test.describe("onboarding wizard", { tag: ["@stateful", "@wizard"] }, () => {
       await page
         .getByRole("button", { name: "Continue without a server" })
         .click();
-      await expect(stepHeading(page, "Seerr")).toBeVisible();
+      await expect(stepHeading(page, "Requests")).toBeVisible();
       await skipStep(page);
 
       await expect(stepHeading(page, "Subtitle languages")).toBeVisible();

@@ -4,8 +4,10 @@ import {
   Chip,
   FileButton,
   Group,
+  Modal,
   SegmentedControl,
   Stack,
+  Text,
 } from "@mantine/core";
 import { showNotification } from "@mantine/notifications";
 import {
@@ -14,27 +16,36 @@ import {
   faUpload,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { isAxiosError } from "axios";
 import {
   useProviderHubInstall,
   useProviderHubInstallLocal,
+  useProviderHubRepair,
   useProviderHubTest,
   useProviderHubUninstall,
 } from "@/apis/hooks";
+import api from "@/apis/raw";
+import { withInlineErrors } from "@/apis/raw/inlineWrites";
+import { SUBTITLE_PROVIDER_KIND } from "@/apis/raw/plugins";
 import type {
   ProviderHubCatalog,
   ProviderHubCatalogEntry,
   ProviderHubInstallation,
 } from "@/apis/raw/providerHub";
+import { EmptyState } from "@/components/hub/EmptyState";
+import { SearchBar } from "@/components/hub/SearchBar";
+import { getLatestCatalogEntry, parseManifest } from "@/components/hub/utils";
+import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
+import {
+  type PluginConsentTarget,
+  usePluginConsentFlow,
+} from "@/components/plugin-consent";
+import { reasonOf } from "@/components/plugin-consent/refusal";
 import { notification } from "@/modules/notification";
 import { CatalogCard } from "@/pages/Settings/Providers/hub/components/CatalogCard";
-import { EmptyState } from "@/pages/Settings/Providers/hub/components/EmptyState";
-import { SearchBar } from "@/pages/Settings/Providers/hub/components/SearchBar";
+import { isSchemaTwo } from "@/pages/Settings/Providers/hub/components/SchemaTwoDetails";
 import { SourcesDrawer } from "@/pages/Settings/Providers/hub/SourcesDrawer";
-import {
-  getLatestCatalogEntry,
-  parseManifest,
-} from "@/pages/Settings/Providers/hub/utils";
-import styles from "@/pages/Settings/Providers/hub/hub.module.scss";
+import styles from "@/components/hub/hub.module.scss";
 
 // The backend refuses a larger package (MAX_LOCAL_PACKAGE_SIZE in
 // provider_hub/service.py); saying so here saves uploading it first.
@@ -83,6 +94,29 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
   const installLocal = useProviderHubInstallLocal();
   const testProvider = useProviderHubTest();
   const uninstall = useProviderHubUninstall();
+  const repair = useProviderHubRepair();
+  const runGated = useGatedAction();
+  // Subtitle provider installs and updates go through confirmation: schema 2 uses PluginConsent
+  // and schema 1 shows an install/update confirmation modal before sending the request.
+  const consent = usePluginConsentFlow({
+    // A finished install replaces the button that opened the dialog, and focus would fall to the page. It
+    // goes to the search box instead, so the next keypress starts from a known place.
+    onClosed: () => {
+      if (
+        document.activeElement === document.body ||
+        document.activeElement === null
+      ) {
+        document
+          .querySelector<HTMLElement>('input[aria-label="Search marketplace"]')
+          ?.focus();
+      }
+    },
+  });
+  // The card whose schema 2 install or update is being started, so only that card shows progress and the
+  // others wait for it, as the flow takes one request at a time.
+  const [starting, setStarting] = useState<string | null>(null);
+  const [schema1Target, setSchema1Target] =
+    useState<ProviderHubCatalogEntry | null>(null);
 
   const sources = catalog?.sources ?? [];
 
@@ -213,13 +247,67 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
   const handleInstall = useCallback(
     (entry: ProviderHubCatalogEntry) => {
       if (!entry.source || !parseManifest(entry)) return;
-      install.mutate({
-        source: entry.source,
-        provider_id: entry.provider_id,
-        version: entry.version,
-      });
+      const source = entry.source;
+      if (isSchemaTwo(entry)) {
+        const name = entry.name ?? entry.provider_id;
+        const installed = installedFor(entry);
+        const install: PluginConsentTarget = {
+          action: "install",
+          pluginId: entry.provider_id,
+          name,
+          source,
+          version: entry.version,
+          kind: SUBTITLE_PROVIDER_KIND,
+          // A new release of an installed provider goes out as an install of that release, and says update.
+          wording: installed?.active_version ? "update" : "install",
+        };
+        setStarting(cardKey(entry.source, entry.provider_id));
+        void (async () => {
+          try {
+            // Use the bound catalog update where one is offered. Otherwise ask about installing this exact entry.
+            let hasDelta = false;
+            if (installed?.active_version) {
+              try {
+                await withInlineErrors(() =>
+                  api.plugins.updateConsent(entry.provider_id),
+                );
+                hasDelta = true;
+              } catch (error) {
+                // Only a 404 means there is no delta. Any other answer, or none, is not a reason to go on
+                // as if the server had said so: the person is told, and nothing is sent.
+                if (!isAxiosError(error) || error.response?.status !== 404) {
+                  showNotification(
+                    notification.error(
+                      `${name} was not updated`,
+                      reasonOf(error) ||
+                        "Bazarr+ could not ask what the update adds. Try again.",
+                    ),
+                  );
+                  return;
+                }
+              }
+            }
+            await consent.begin(
+              hasDelta
+                ? { action: "update", pluginId: entry.provider_id, name }
+                : install,
+            );
+          } finally {
+            setStarting(null);
+          }
+        })();
+        return;
+      }
+      setSchema1Target(entry);
     },
-    [install],
+    [consent, installedFor],
+  );
+
+  // The record Bazarr+ keeps of the entry's source, which says what the check of its signature came to.
+  const sourceOf = useCallback(
+    (entry: ProviderHubCatalogEntry) =>
+      catalog?.sources.find((item) => item.id === entry.source),
+    [catalog?.sources],
   );
 
   const marketplaceCards = useMemo(
@@ -242,19 +330,36 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
             : installedFor(entry)
         }
         onInstall={handleInstall}
+        installBlocked={
+          (starting !== null || consent.busy) &&
+          starting !== cardKey(entry.source, entry.provider_id) &&
+          consent.activePluginId !== entry.provider_id
+            ? "Another plugin is being changed. Wait for it to finish."
+            : undefined
+        }
         isInstalling={
-          install.isPending &&
-          install.variables !== undefined &&
-          "source" in install.variables &&
-          install.variables.source === entry.source &&
-          install.variables.provider_id === entry.provider_id
+          starting === cardKey(entry.source, entry.provider_id) ||
+          consent.activePluginId === entry.provider_id ||
+          (install.isPending &&
+            install.variables !== undefined &&
+            "source" in install.variables &&
+            install.variables.source === entry.source &&
+            install.variables.provider_id === entry.provider_id)
         }
         onTest={(providerId) => testProvider.mutate(providerId)}
         onUninstall={(providerId) => uninstall.mutate(providerId)}
+        onRepair={(providerId) =>
+          void runGated(
+            () => repair.mutate(providerId),
+            "repair this provider's environment",
+          )
+        }
+        isRepairing={repair.isPending && repair.variables === entry.provider_id}
         isTesting={
           testProvider.isPending && testProvider.variables === entry.provider_id
         }
         isLocal={isLocal}
+        source={isLocal ? undefined : sourceOf(entry)}
       />
     ),
     [
@@ -262,8 +367,14 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
       installedFor,
       handleInstall,
       install,
+      consent.activePluginId,
+      consent.busy,
+      starting,
       testProvider,
       uninstall,
+      repair,
+      runGated,
+      sourceOf,
     ],
   );
 
@@ -278,7 +389,6 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
     <Stack gap="md">
       <div className={styles.panelHeader}>
         <div>
-          <div className={styles.eyebrow}>Marketplace</div>
           <h2 className={styles.panelTitle}>Browse the catalog</h2>
           <p className={styles.panelDescription}>
             Browse and manage Provider Hub plugins from your configured catalog
@@ -299,7 +409,10 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
                 );
                 return;
               }
-              installLocal.mutate(file);
+              void runGated(
+                () => installLocal.mutate(file),
+                "install the uploaded package",
+              );
             }}
           >
             {(props) => (
@@ -384,7 +497,6 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
           {localCards.length > 0 && (
             <Stack gap="md">
               <div>
-                <div className={styles.eyebrow}>Local</div>
                 <h3 className={styles.panelTitle} style={{ fontSize: 18 }}>
                   Local / manually installed
                 </h3>
@@ -402,11 +514,104 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
         </>
       )}
 
+      {consent.dialog}
+
+      <Modal
+        opened={schema1Target !== null}
+        onClose={() => setSchema1Target(null)}
+        title={
+          schema1Target
+            ? `${installedFor(schema1Target)?.active_version ? "Update" : "Install"} ${schema1Target.name ?? schema1Target.provider_id}?`
+            : ""
+        }
+        centered
+      >
+        {schema1Target &&
+          (() => {
+            const manifestObj = parseManifest(schema1Target);
+            const deps = (
+              (manifestObj?.dependencies as Record<string, unknown> | undefined)
+                ?.requirements as
+                | Array<{ name?: string; version?: string }>
+                | undefined
+            )?.filter((item) => item?.name);
+            const isUpdate = Boolean(
+              installedFor(schema1Target)?.active_version,
+            );
+            const sourceRecord = sourceOf(schema1Target);
+            const sourceLabel =
+              sourceRecord?.name ??
+              schema1Target.source_name ??
+              schema1Target.source ??
+              "Catalog";
+            const trustLabel =
+              sourceRecord?.trusted || schema1Target.trusted
+                ? "Trusted source"
+                : "Community source (verify before installing)";
+            const targetSource = schema1Target.source;
+            return (
+              <Stack gap="md">
+                <Text size="sm">
+                  Bazarr+ will {isUpdate ? "update" : "install"}{" "}
+                  <strong>
+                    {schema1Target.name ?? schema1Target.provider_id}
+                  </strong>{" "}
+                  v{schema1Target.version} from <strong>{sourceLabel}</strong> (
+                  {trustLabel}).
+                </Text>
+                <Text size="sm" c="dimmed">
+                  Subtitle provider code runs with network access to fetch
+                  subtitles from the configured provider site.
+                </Text>
+                {deps && deps.length > 0 && (
+                  <Text size="sm" c="dimmed">
+                    Python packages to install:{" "}
+                    {deps
+                      .map((item) =>
+                        item.version
+                          ? `${item.name} (${item.version})`
+                          : item.name,
+                      )
+                      .join(", ")}
+                  </Text>
+                )}
+                <Group justify="flex-end" gap="sm">
+                  <Button
+                    variant="default"
+                    onClick={() => setSchema1Target(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      const entryToInstall = schema1Target;
+                      setSchema1Target(null);
+                      if (!targetSource) return;
+                      void runGated(
+                        () =>
+                          install.mutate({
+                            source: targetSource,
+                            provider_id: entryToInstall.provider_id,
+                            version: entryToInstall.version,
+                          }),
+                        `${isUpdate ? "update" : "install"} this provider`,
+                      );
+                    }}
+                  >
+                    {isUpdate ? "Update" : "Install"}
+                  </Button>
+                </Group>
+              </Stack>
+            );
+          })()}
+      </Modal>
+
       <SourcesDrawer
         opened={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         sources={sources}
         installedSourceUsage={installedSourceUsage}
+        scope="providers"
       />
     </Stack>
   );

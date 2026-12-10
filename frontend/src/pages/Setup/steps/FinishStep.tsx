@@ -17,6 +17,7 @@ import {
   useLanguageProfiles,
   useSettingsMutation,
   useSystemSettings,
+  useSystemStatus,
 } from "@/apis/hooks";
 import { useMediaServerInstances } from "@/apis/hooks/mediaServers";
 import type {
@@ -37,8 +38,10 @@ import {
   useOnboardingIntent,
 } from "@/pages/Setup/useOnboardingIntent";
 import { clearPersistedSelection } from "@/pages/Setup/useOnboardingSelection";
+import { clearPersistedSkips } from "@/pages/Setup/useSkippedSteps";
 import { useReportStepBusy } from "@/pages/Setup/useStepBusy";
 import { clearPersistedStep } from "@/pages/Setup/useWizardStep";
+import { useMediaServerDisconnectPending } from "./mediaServer/operations";
 import type { WizardStepProps } from "./types";
 
 interface SummaryLine {
@@ -93,10 +96,12 @@ function savedLine(
 /**
  * Final onboarding step. Finish marks setup complete and routes the user into
  * the app: a Discover-path user lands on /discover, the page they installed
- * Bazarr+ for, and a library user lands on the homepage with their first scan
- * already running.
+ * Bazarr+ for, and a library user lands on the homepage. Pressing Finish only
+ * writes setup_complete, and the library sync runs on the scheduler's own
+ * timing (interval jobs start late in their first interval, and Sportarr has
+ * no immediate sync), so the copy says what will happen and never when.
  *
- * The recap and the "what you skipped" list are derived from live settings,
+ * The recap and the lists under it are derived from live settings,
  * arr instances and language profiles, which is exactly the state
  * discover/summary.py reads to decide whether an install is a first run. Both
  * views therefore answer from the same facts and cannot disagree about what was
@@ -105,7 +110,7 @@ function savedLine(
 const FinishStep: FC<WizardStepProps> = ({ onBack }) => {
   const navigate = useNavigate();
   const { intent } = useOnboardingIntent();
-  const mutation = useSettingsMutation();
+  const mutation = useSettingsMutation(false, { inlineErrors: true });
   const client = useQueryClient();
   const [failed, setFailed] = useState(false);
   // The write answers before the cache has settled, and the navigation waits
@@ -114,6 +119,7 @@ const FinishStep: FC<WizardStepProps> = ({ onBack }) => {
   // pressed again.
   const [settling, setSettling] = useState(false);
   const finishing = mutation.isPending || settling;
+  const disconnecting = useMediaServerDisconnectPending();
   // Leaving the step while it finishes is what the shell is told to prevent:
   // Back unmounted it mid-write, and the success that followed still cleared
   // the wizard and navigated away from under the step the reader went back to.
@@ -209,8 +215,12 @@ const FinishStep: FC<WizardStepProps> = ({ onBack }) => {
   const profileCount = (profiles ?? []).length;
   const providers = general?.enabled_providers ?? [];
   const useSeerr = general?.use_seerr ?? false;
-  const translatorReady =
-    (settings?.translator?.openrouter_api_key ?? "").length > 0;
+  // The backend's answer, by the translation gate's own rule for an AI engine.
+  // Not the OpenRouter key: a sidecar can hold its own and leave it empty, and a
+  // key saved while another engine is selected configures nothing. The Discover
+  // nudge reads the same answer.
+  const { data: status } = useSystemStatus();
+  const translatorReady = status?.ai_translator_configured ?? false;
 
   const libraryLines: SummaryLine[] = [sonarr.line, radarr.line, sportarr.line];
 
@@ -248,7 +258,7 @@ const FinishStep: FC<WizardStepProps> = ({ onBack }) => {
 
   const sharedLines: SummaryLine[] = [
     {
-      label: useSeerr ? "Seerr connected" : "Seerr skipped",
+      label: useSeerr ? "Requests connected" : "Requests not set up",
       done: useSeerr,
     },
     {
@@ -277,42 +287,53 @@ const FinishStep: FC<WizardStepProps> = ({ onBack }) => {
     ? [...mediaServerLines, ...sharedLines]
     : [...libraryLines, ...mediaServerLines, ...sharedLines];
 
-  // What was left undone, and the page that finishes it. Named rather than
-  // linked: setup is not marked complete until Finish is pressed, so a link
-  // followed from here would be bounced straight back to the wizard. Only
-  // things the user actually walked past appear, so a Discover user is never
-  // told they skipped a step nobody showed them.
-  const skipped: SkippedLine[] = [];
+  // Where each thing lives, named rather than linked: setup is not marked
+  // complete until Finish is pressed, so a link followed from here would be
+  // bounced straight back to the wizard. Only things the user actually walked
+  // past appear, so a Discover user is never told about a step nobody showed
+  // them.
+  //
+  // The one omission that stops subtitles from arriving is said as one. The
+  // rest are offers: a reader who did not want requests or AI translation
+  // simply did not want them, and ending setup on a list of their failures was
+  // the wrong last word.
+  const blockers: SkippedLine[] = [];
   if (!discoverPath && instanceCount === 0) {
-    skipped.push({
-      label: "No Sonarr, Radarr or Sportarr instance is connected",
+    blockers.push({
+      label:
+        "No Sonarr, Radarr or Sportarr instance is connected, so there is no library to fetch subtitles for",
       where: "Settings, Connections",
     });
   }
+  const extras: SkippedLine[] = [];
   // Not gated on the path, for the same reason the recap is not: both paths
   // are offered the picker now.
   if (mediaServerCount === 0) {
-    skipped.push({
-      label:
-        "No media server is connected, so nothing is refreshed after a download",
+    extras.push({
+      label: "Refresh a media server after each download",
       where: "Settings, Connections",
     });
   }
   if (!useSeerr) {
-    skipped.push({
-      label: "Seerr is not connected, so requests are unavailable",
-      where: "Settings, Connections",
+    extras.push({
+      label: "Request titles through Overseerr or Jellyseerr",
+      // The tab the Connections page files them under.
+      where: "Settings, Connections, Seerr",
     });
   }
   if (!translatorReady) {
-    skipped.push({
-      label: "AI translation has no API key yet",
-      where: "Settings, Translator",
+    extras.push({
+      label: "Translate subtitles with AI",
+      // The page moved out of Settings once the new translator is on.
+      where:
+        status?.translation_runtime_v2 === true
+          ? "Translation"
+          : "Settings, Translator",
     });
   }
 
   const handleFinish = () => {
-    if (finishing) {
+    if (finishing || disconnecting) {
       return;
     }
     setFailed(false);
@@ -328,6 +349,7 @@ const FinishStep: FC<WizardStepProps> = ({ onBack }) => {
           clearPersistedIntent();
           clearPersistedSelection();
           clearPersistedConnectionTests();
+          clearPersistedSkips();
           // The Redirector picks routing back up once setup is marked
           // complete. A Discover user goes straight to the page they came for.
           navigate(discoverPath ? "/discover" : "/");
@@ -347,19 +369,33 @@ const FinishStep: FC<WizardStepProps> = ({ onBack }) => {
         discoverPath
           ? "Search for any film or series, preview what is available and download it straight to this device. No library required."
           : instanceCount > 0
-            ? "Your first library scan starts now, and Bazarr+ will begin looking for the subtitles it is missing."
+            ? "Bazarr+ will sync your connected library and look for the subtitles it is missing."
             : "Nothing is connected yet, so Bazarr+ has no library to scan. Discover still works, and you can connect an instance whenever you like."
       }
       aside={
         <Stack gap="md">
-          {skipped.length > 0 && (
+          {blockers.length > 0 && (
             <Stack gap="xs">
-              <Text fw={600}>What you left for later</Text>
+              <Text fw={600}>Still needed for subtitles</Text>
               <List spacing="xs" size="sm">
-                {skipped.map((item) => (
+                {blockers.map((item) => (
+                  <List.Item key={item.label}>
+                    <Text size="sm">
+                      {item.label}. You will find it under {item.where}.
+                    </Text>
+                  </List.Item>
+                ))}
+              </List>
+            </Stack>
+          )}
+          {extras.length > 0 && (
+            <Stack gap="xs">
+              <Text fw={600}>Also available when you want it</Text>
+              <List spacing="xs" size="sm">
+                {extras.map((item) => (
                   <List.Item key={item.label}>
                     <Text size="sm" c="dimmed">
-                      {item.label}. You will find it under {item.where}.
+                      {item.label}, under {item.where}.
                     </Text>
                   </List.Item>
                 ))}
@@ -384,7 +420,12 @@ const FinishStep: FC<WizardStepProps> = ({ onBack }) => {
               </Button>
             )}
           </Group>
-          <Button onClick={handleFinish} loading={finishing} size="md">
+          <Button
+            onClick={handleFinish}
+            loading={finishing}
+            disabled={disconnecting}
+            size="md"
+          >
             {discoverPath ? "Finish and open Discover" : "Finish"}
           </Button>
         </Group>

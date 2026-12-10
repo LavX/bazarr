@@ -1058,6 +1058,9 @@ def test_a_secret_stored_while_a_save_moves_the_address_is_caught_under_the_lock
                 entered.append(True)
                 config.save_settings(
                     [(f"settings-{provider_id}-captcha_solver_token", ["late-token"])])
+                # Returning from the inner save must leave the outer publication guard held.
+                with config.pin_subtitle_settings() as pinned:
+                    assert not pinned
             return real_lock.__enter__()
 
         def __exit__(self, *_exception):
@@ -1072,6 +1075,8 @@ def test_a_secret_stored_while_a_save_moves_the_address_is_caught_under_the_lock
         assert "Re-enter the key to use a different address" in str(refusal.value)
         assert config.settings[provider_id]["captcha_solver_url"] == "https://old.example:8191"
         assert config.settings[provider_id]["captcha_solver_token"] == "late-token"
+        with config.pin_subtitle_settings() as pinned:
+            assert pinned
     finally:
         config.settings.unset(provider_id.upper(), force=True)
 
@@ -1277,11 +1282,14 @@ def test_provider_order_setting_saves_normalized_lists(monkeypatch, submitted, e
         database=SimpleNamespace(execute=lambda _statement: None),
         update=lambda _model: _FakeUpdate(), System=object,
     ))
+    cleared = _stub_failure_record(monkeypatch)
     monkeypatch.setattr(config.settings.translator, 'openrouter_provider_order', ['previous'])
 
     config.save_settings([('settings-translator-openrouter_provider_order', submitted)])
 
     assert saved == [expected]
+    # A changed translator setting must also drop the failed-translation record.
+    assert cleared == [True]
     assert list(config.settings.translator.openrouter_provider_order) == expected
 
 
@@ -1317,6 +1325,19 @@ def test_invalid_provider_order_does_not_partially_apply_settings(monkeypatch):
     assert config.settings.translator.openrouter_provider_order == ['deepinfra']
 
 
+def _stub_failure_record(monkeypatch):
+    """Replace the translate failure record module with a fake that records each clear.
+
+    Importing the real module loads the subtitles package, which needs the real app.database
+    that these tests replace. Returns the list a call is appended to.
+    """
+    cleared = []
+    monkeypatch.setitem(sys.modules, 'subtitles.tools.translate.failure_record', SimpleNamespace(
+        clear_failed_translations=lambda: cleared.append(True),
+    ))
+    return cleared
+
+
 def _settings_save_harness(monkeypatch):
     """save_settings with its persistence and schedule side effects stubbed out."""
     from app import config
@@ -1335,6 +1356,7 @@ def _settings_save_harness(monkeypatch):
         database=SimpleNamespace(execute=lambda _statement: None),
         update=lambda _model: _FakeUpdate(), System=object,
     ))
+    _stub_failure_record(monkeypatch)
     return saved
 
 
@@ -1479,6 +1501,271 @@ def test_another_section_cannot_be_redirected_into_the_translator_provider_order
     assert config.settings.translator.openrouter_provider_order == ['deepinfra']
 
 
+@pytest.mark.parametrize('submitted', [['a'], ['abcde'], ['abcde '], ['abc']])
+def test_a_short_new_credential_saves(monkeypatch, submitted):
+    # A short credential is not refused: the scrub layer masks it as a whole token.
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.omdb, 'apikey', 'previous-key')  # pragma: allowlist secret
+
+    config.save_settings([('settings-omdb-apikey', submitted)])
+
+    assert len(saved) == 1
+    assert config.settings.omdb.apikey == submitted[0]
+
+
+def test_a_short_captcha_secret_and_a_short_username_secret_save(monkeypatch):
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.anticaptcha, 'anti_captcha_key', 'previous-key')  # pragma: allowlist secret
+    monkeypatch.setattr(config.settings.hdbits, 'username', 'previous')
+    monkeypatch.setattr(config.settings.ktuvit, 'email', 'previous@example.org')
+
+    config.save_settings([
+        ('settings-anticaptcha-anti_captcha_key', ['abcde']),
+        ('settings-hdbits-username', ['ab']),
+        ('settings-ktuvit-email', ['a@b']),
+    ])
+
+    assert len(saved) == 1
+    assert config.settings.anticaptcha.anti_captcha_key == 'abcde'  # pragma: allowlist secret
+    assert config.settings.hdbits.username == 'ab'
+    assert config.settings.ktuvit.email == 'a@b'
+
+
+def test_a_numeric_credential_stored_as_a_number_saves_unchanged(monkeypatch):
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.omdb, 'apikey', 12345)
+
+    config.save_settings([('settings-omdb-apikey', ['12345'])])
+
+    assert len(saved) == 1
+    assert str(config.settings.omdb.apikey) == '12345'
+
+
+@pytest.mark.parametrize('key', ['settings-omdb-apikey-x', 'settings-omdb-apikey-x-y'])
+@pytest.mark.parametrize('submitted', [['ab'], ['abcdef']], ids=['short', 'long'])
+def test_a_nested_key_under_a_credential_is_refused_whatever_its_value(monkeypatch, key, submitted):
+    # A key at any depth under a credential is refused at any length, because a credential
+    # cannot hold a nested value.
+    from dynaconf.validator import ValidationError
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.omdb, 'apikey', 'previous-key')  # pragma: allowlist secret
+
+    with pytest.raises(ValidationError) as refusal:
+        config.save_settings([(key, submitted)])
+
+    assert key in str(refusal.value)
+    assert saved == []
+    assert config.settings.omdb.apikey == 'previous-key'  # pragma: allowlist secret
+
+
+@pytest.mark.parametrize('key', [
+    'settings-translator-gemini_keys-x',            # a credential list
+    'settings-general-flask_secret_key-x',          # a system secret
+    'settings-discover-tmdb_access_token-x',        # the write-only token
+    'settings-plex-token-x',                        # a user-visible scalar
+])
+def test_a_nested_key_under_any_kind_of_credential_is_refused(key):
+    from dynaconf.validator import ValidationError
+    from app import config
+
+    with pytest.raises(ValidationError, match='cannot be saved inside a credential'):
+        config._validate_new_credentials([(key, ['abcdef'])])
+
+
+def test_a_nested_key_under_a_plugin_secret_is_refused(plugin_secret):
+    from dynaconf.validator import ValidationError
+
+    with pytest.raises(ValidationError, match='cannot be saved inside a credential'):
+        plugin_secret._validate_new_credentials([('settings-credplug-token-x', ['abcdef'])])
+
+
+def test_a_nested_key_under_a_setting_that_is_not_a_credential_still_saves(monkeypatch):
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.general, 'provider_priorities', {})
+
+    config.save_settings([('settings-general-provider_priorities-opensubtitlescom', ['50'])])
+
+    assert len(saved) == 1
+    assert config.settings.general.provider_priorities['opensubtitlescom'] == 50
+
+
+def test_the_login_password_is_left_to_its_own_check():
+    # The login password keeps its own check, so the credential rules leave it alone.
+    from app import config
+
+    config._validate_new_credentials([('settings-auth-password', ['abc'])])
+
+
+@pytest.mark.parametrize('submitted', [['***'], [' *** '], '***', ' *** '])
+def test_the_login_password_mask_keeps_the_stored_password_whatever_its_padding(monkeypatch, submitted):
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.auth, 'password', 'stored-hash-value')  # pragma: allowlist secret
+
+    config.save_settings([('settings-auth-password', submitted)])
+
+    assert len(saved) == 1
+    assert config.settings.auth.password == 'stored-hash-value'  # pragma: allowlist secret
+
+
+@pytest.mark.parametrize('submitted', [['***'], [' *** '], '***', ' *** '])
+def test_the_login_password_mask_is_refused_when_none_is_stored(monkeypatch, submitted):
+    from dynaconf.validator import ValidationError
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.auth, 'password', '')
+
+    with pytest.raises(ValidationError, match='The password cannot be'):
+        config.save_settings([('settings-auth-password', submitted)])
+
+    assert saved == []
+    assert config.settings.auth.password == ''
+
+
+def test_a_clear_is_not_a_new_credential(monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config.settings.omdb, 'apikey', 'previous-key')  # pragma: allowlist secret
+
+    config._validate_new_credentials([('settings-omdb-apikey', [''])])
+
+
+@pytest.mark.parametrize('submitted', [['***'], ['*** '], '***'])
+def test_the_mask_text_never_replaces_a_stored_credential(monkeypatch, submitted):
+    # The settings read masks some secrets, so a client can echo the mask back. It must not
+    # become the credential: the save is refused before anything is applied or written.
+    from dynaconf.validator import ValidationError
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.omdb, 'apikey', 'previous-key')  # pragma: allowlist secret
+
+    with pytest.raises(ValidationError) as refusal:
+        config.save_settings([('settings-omdb-apikey', submitted)])
+
+    assert 'omdb.apikey' in str(refusal.value) and '***' in str(refusal.value)
+    assert saved == []
+    assert config.settings.omdb.apikey == 'previous-key'  # pragma: allowlist secret
+
+
+def test_a_stored_mask_text_credential_can_be_saved_unchanged(monkeypatch):
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.omdb, 'apikey', '***')
+
+    config.save_settings([('settings-omdb-apikey', ['***'])])
+
+    assert len(saved) == 1
+    assert config.settings.omdb.apikey == '***'
+
+
+@pytest.mark.parametrize('submitted', [['***'], ['*** '], '***', ' *** '])
+def test_a_system_secret_sent_back_as_the_mask_keeps_the_stored_value(monkeypatch, submitted):
+    # The settings read shows a system secret as the mask, and a client may send it back, as
+    # a form list or as bare text, with or without surrounding spaces.
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.general, 'flask_secret_key', 'stored-signing-key')  # pragma: allowlist secret
+
+    config.save_settings([('settings-general-flask_secret_key', submitted)])
+
+    assert len(saved) == 1
+    assert config.settings.general.flask_secret_key == 'stored-signing-key'  # pragma: allowlist secret
+
+
+def test_the_refusal_names_the_section_and_the_field(monkeypatch):
+    from dynaconf.validator import ValidationError
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.opensubtitlescom, 'password', 'previous-password')  # pragma: allowlist secret
+
+    with pytest.raises(ValidationError) as refusal:
+        config.save_settings([('settings-opensubtitlescom-password', ['***'])])
+
+    assert str(refusal.value).startswith('opensubtitlescom.password cannot be ***')
+    assert saved == []
+
+
+@pytest.fixture
+def plugin_secret(monkeypatch):
+    """A registered plugin secret with a stored value, removed again afterwards."""
+    from app import config
+    from secret_store import registry
+
+    monkeypatch.setattr(registry, '_DYNAMIC_PLUGIN_SECRET_PATHS', {'credplug.token'})
+    config.settings.set('credplug', {'token': 'previous-token'})
+    try:
+        yield config
+    finally:
+        config.settings.unset('credplug', force=True)
+
+
+@pytest.mark.parametrize('submitted', [['***'], '***'])
+def test_the_mask_text_never_replaces_a_plugin_secret(monkeypatch, plugin_secret, submitted):
+    from dynaconf.validator import ValidationError
+
+    saved = _settings_save_harness(monkeypatch)
+
+    with pytest.raises(ValidationError) as refusal:
+        plugin_secret.save_settings([('settings-credplug-token', submitted)])
+
+    assert str(refusal.value).startswith('credplug.token cannot be ***')
+    assert saved == []
+    assert plugin_secret.settings.credplug.token == 'previous-token'  # pragma: allowlist secret
+
+
+def test_a_short_plugin_secret_saves(monkeypatch, plugin_secret):
+    saved = _settings_save_harness(monkeypatch)
+
+    plugin_secret.save_settings([('settings-credplug-token', ['abc'])])
+
+    assert len(saved) == 1
+    assert plugin_secret.settings.credplug.token == 'abc'  # pragma: allowlist secret
+
+
+@pytest.mark.parametrize('submitted', [['***'], ['previous-key', '***']])
+def test_the_mask_text_never_enters_a_credential_list(monkeypatch, submitted):
+    from dynaconf.validator import ValidationError
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.translator, 'gemini_keys', ['previous-key'])  # pragma: allowlist secret
+
+    with pytest.raises(ValidationError) as refusal:
+        config.save_settings([('settings-translator-gemini_keys', submitted)])
+
+    assert str(refusal.value).startswith('translator.gemini_keys cannot be ***')
+    assert saved == []
+    assert list(config.settings.translator.gemini_keys) == ['previous-key']  # pragma: allowlist secret
+
+
+def test_a_credential_list_takes_short_entries(monkeypatch):
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(config.settings.translator, 'gemini_keys', ['abc'])
+
+    config.save_settings([('settings-translator-gemini_keys', ['abc', 'abd'])])
+
+    assert len(saved) == 1
+    assert list(config.settings.translator.gemini_keys) == ['abc', 'abd']
+
+
 @pytest.mark.parametrize("value", [["a", "b"], [None], ["line\nbreak"], ["enc:v1:cipher"], [" "], ["a" * 4097]])
 def test_tmdb_form_prevalidation_rejects_invalid_values_before_other_mutations(monkeypatch, value):
     from app import config
@@ -1525,6 +1812,27 @@ def metadata_save_environment(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "compat.cache", SimpleNamespace(invalidate_all=lambda: resets.append("cache")))
     monkeypatch.setitem(sys.modules, "compat.service", SimpleNamespace(reset_compat_pool=lambda: resets.append("pool")))
     return SimpleNamespace(config=config, settings=fake, path=path, executed=executed, resets=resets, metadata=metadata)
+
+
+@pytest.mark.parametrize("field", ["enabled_providers", "disabled_providers"])
+@pytest.mark.parametrize("submitted,expected", [
+    (["podnapisi"], ["podnapisi"]),
+    (["podnapisi", "unknown_provider", "podnapisi"],
+     ["podnapisi", "unknown_provider", "podnapisi"]),
+    ([""], []),
+    ([], []),
+])
+def test_provider_lists_round_trip_through_settings_save(
+    metadata_save_environment, field, submitted, expected,
+):
+    env = metadata_save_environment
+    env.config.save_settings([(f"settings-general-{field}", submitted)])
+
+    assert env.settings.general[field] == expected
+    env.settings.reload()
+    env.config.decrypt_settings_in_place(env.settings)
+    assert env.settings.general[field] == expected
+    assert env.config.get_settings()["general"][field] == expected
 
 
 @pytest.mark.parametrize("value", ["5ecafe11cafe11cafe11cafe11cafe11", "", "12345", "true", "null"])
@@ -1932,6 +2240,10 @@ def test_hub_local_availability_refreshes_recording_schedule_after_save(monkeypa
     from app import config
 
     calls = []
+    # The save writes the live settings object, so both switches are put back when the test ends. Left on, a
+    # later test that imports the scheduler finds local indexing enabled and queries tables it never made.
+    for switch in ('enabled', 'serve_local_subs'):
+        monkeypatch.setattr(config.settings.compat_endpoint, switch, False)
     monkeypatch.setattr(config, 'write_config', lambda: True)
     monkeypatch.setattr(config, 'validate_log_regex', lambda: None)
     monkeypatch.setattr(config.settings.validators, 'validate', lambda: None)
@@ -1957,7 +2269,7 @@ def test_a_missing_subtitles_input_queues_the_recalculation_only_once_saved(monk
 
     queued = []
     monkeypatch.setattr(missing_refresh, "queue_missing_subtitles_recalculation",
-                        lambda *a, **kw: queued.append(True))
+                        lambda *a, **kw: queued.append(True) or 1)
     monkeypatch.setattr(config, "write_config", lambda: outcome != "unwritable")
     monkeypatch.setattr(config, "validate_log_regex", lambda: None)
 
@@ -2050,6 +2362,12 @@ _SAVE_SIDE_EFFECT_CASES = {
         {"opensubtitles": {"username": "same"}},
         [("settings-opensubtitles-username", ["same"])],
         []),
+    # A save the mask rule refuses is refused before anything is applied, so it queues
+    # nothing, even beside an effect it would otherwise set off. None marks such a case.
+    "mask text as a credential": (
+        {"general": {"use_embedded_subs": True}, "omdb": {"apikey": "before"}},
+        [("settings-general-use_embedded_subs", ["false"]), ("settings-omdb-apikey", ["***"])],
+        None),
 }
 
 
@@ -2067,6 +2385,7 @@ def test_a_refused_save_queues_no_library_job_and_resets_no_provider(monkeypatch
     from app import config
 
     starting, items, expected = _SAVE_SIDE_EFFECT_CASES[case]
+    refused = expected is None
     for section, values in starting.items():
         for name, value in values.items():
             monkeypatch.setattr(getattr(config.settings, section), name, value)
@@ -2087,20 +2406,23 @@ def test_a_refused_save_queues_no_library_job_and_resets_no_provider(monkeypatch
     monkeypatch.setattr(config, "write_config", lambda: outcome != "unwritable")
     monkeypatch.setattr(config, "restore_persisted_settings", lambda: restored.append(True))
 
-    if outcome == "saved":
+    if outcome == "saved" and not refused:
         config.save_settings(items)
     else:
-        with pytest.raises(ValidationError):
+        with pytest.raises(ValidationError) as refusal:
             config.save_settings(items)
+        if refused:
+            assert "cannot be ***" in str(refusal.value)
     if os.environ["SZ_HI_EXTENSION"] != "hi":
         record(f"hi extension {os.environ['SZ_HI_EXTENSION']}")
 
-    if outcome == "saved":
+    if outcome == "saved" and not refused:
         assert sorted(effects) == sorted(expected)
         assert restored == []
     else:
         assert effects == [], "a refused save acted on values it did not keep"
-        assert restored == [True]
+        # The mask rule refuses before anything is applied, so there is nothing to restore.
+        assert restored == ([] if refused else [True])
 
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
@@ -2326,8 +2648,10 @@ def _record_save_side_effects(monkeypatch, fail=None):
     by `fail` raises once it has been recorded.
     """
     from app import config
+    from media_sources import repository
 
     effects = []
+    monkeypatch.setattr(repository, "has_sources", lambda: False)
 
     def record(effect):
         effects.append(effect)
@@ -2345,7 +2669,7 @@ def _record_save_side_effects(monkeypatch, fail=None):
     monkeypatch.setitem(sys.modules, "radarr.sync.movies", SimpleNamespace(
         update_movies=lambda: record("radarr sync")))
     monkeypatch.setitem(sys.modules, "subtitles.indexer.missing_refresh", SimpleNamespace(
-        queue_missing_subtitles_recalculation=lambda *_a, **_kw: record("missing subtitles recalculation")))
+        queue_missing_subtitles_recalculation=lambda *_a, **_kw: record("missing subtitles recalculation") or 1))
     monkeypatch.setattr(config, "region", SimpleNamespace(delete=lambda key: record(f"clear {key}")))
     monkeypatch.setitem(sys.modules, "app.get_providers", SimpleNamespace(
         reset_throttled_providers=lambda **_kw: record("throttled providers")))
@@ -2703,3 +3027,252 @@ def test_a_hub_config_save_checks_and_writes_inside_the_boundary_the_settings_sa
         assert config.settings[provider_id]["api_token"] == "typed-token"
     finally:
         config.settings.unset(provider_id.upper(), force=True)
+
+
+def _hub_rows(tmp_path, monkeypatch, enabled):
+    from plugin_platform_helpers import provider_manifest_v2, write_state
+    from app import config
+
+    supplier = provider_manifest_v2("supsub")
+    supplier["provides"] = ["translit.v1"]
+    dependent = provider_manifest_v2("depsub")
+    dependent["requires"] = ["translit.v1"]
+
+    def row(manifest, **extra):
+        return {"provider_id": manifest["id"], "name": manifest["name"], "kind": "subtitle_provider",
+                "active_version": "1.0.0", "state": "active", "pending_restart": False, "manifest": manifest,
+                **extra}
+
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(tmp_path / "state.json", installations={
+        "supsub": row(supplier), "depsub": row(dependent, supplied_by={"translit.v1": "supsub"})})))
+    monkeypatch.setattr(config.settings.general, "enabled_providers", list(enabled))
+
+
+def test_a_settings_save_refuses_to_switch_off_a_provider_another_one_depends_on(monkeypatch, tmp_path):
+    from app import config
+
+    _hub_rows(tmp_path, monkeypatch, ["supsub", "depsub"])
+
+    with pytest.raises(ValidationError) as refused:
+        config.save_settings([("settings-general-enabled_providers", ["depsub"])])
+
+    assert refused.value.message == "supsub cannot be switched off while depsub depends on it."
+
+
+def test_a_settings_save_allows_switching_both_off_together_and_the_dependent_off_alone(monkeypatch, tmp_path):
+    from app import config
+
+    _hub_rows(tmp_path, monkeypatch, ["supsub", "depsub"])
+
+    config._refuse_provider_switch_with_dependencies([("settings-general-enabled_providers", [])])
+    config._refuse_provider_switch_with_dependencies([("settings-general-enabled_providers", ["supsub"])])
+
+
+def test_a_settings_save_refuses_to_switch_on_a_provider_whose_supplier_is_off(monkeypatch, tmp_path):
+    from app import config
+
+    _hub_rows(tmp_path, monkeypatch, [])
+
+    with pytest.raises(ValidationError) as refused:
+        config.save_settings([("settings-general-enabled_providers", ["depsub"])])
+
+    assert refused.value.message == (
+        "Depsub needs supsub (translit.v1), which is not running, so it cannot be switched on.")
+    # With the supplier switched on by the same save, the dependent may be.
+    config._refuse_provider_switch_with_dependencies(
+        [("settings-general-enabled_providers", ["supsub", "depsub"])])
+
+
+def test_a_settings_save_refuses_switching_the_supplier_off_while_switching_its_dependent_on(monkeypatch, tmp_path):
+    from app import config
+
+    _hub_rows(tmp_path, monkeypatch, ["supsub"])
+
+    with pytest.raises(ValidationError) as refused:
+        config._refuse_provider_switch_with_dependencies([("settings-general-enabled_providers", ["depsub"])])
+
+    assert "supsub cannot be switched off while depsub depends on it." == refused.value.message
+
+
+def test_a_settings_save_that_does_not_touch_the_provider_list_is_not_checked(monkeypatch, tmp_path):
+    from app import config
+
+    _hub_rows(tmp_path, monkeypatch, ["depsub"])
+
+    config._refuse_provider_switch_with_dependencies([("settings-general-theme", ["dark"])])
+
+
+def _alternative_supplier_rows(tmp_path, monkeypatch, enabled, supb_extra=None, **dependent_extra):
+    from plugin_platform_helpers import provider_manifest_v2, write_state
+    from app import config
+
+    def supplier(name):
+        manifest = provider_manifest_v2(name)
+        manifest["provides"] = ["translit.v1"]
+        return manifest
+
+    dependent = provider_manifest_v2("depsub")
+    dependent["requires"] = ["translit.v1"]
+
+    def row(manifest, **extra):
+        return {"provider_id": manifest["id"], "name": manifest["name"], "kind": "subtitle_provider",
+                "active_version": "1.0.0", "state": "active", "pending_restart": False, "manifest": manifest,
+                **extra}
+
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(tmp_path / "state.json", installations={
+        "supa": row(supplier("supa")), "supb": row(supplier("supb"), **(supb_extra or {})),
+        "depsub": row(dependent, supplied_by={"translit.v1": "supa"}, **dependent_extra)})))
+    monkeypatch.setattr(config.settings.general, "enabled_providers", list(enabled))
+
+
+def test_switching_off_two_alternative_suppliers_in_one_save_is_refused(monkeypatch, tmp_path):
+    from app import config
+
+    _alternative_supplier_rows(tmp_path, monkeypatch, ["supa", "supb", "depsub"])
+
+    # Either one alone could go, so the stored list would allow each; the list the save leaves does not.
+    config._refuse_provider_switch_with_dependencies([("settings-general-enabled_providers", ["depsub", "supb"])])
+    with pytest.raises(ValidationError) as refused:
+        config.save_settings([("settings-general-enabled_providers", ["depsub"])])
+
+    assert refused.value.message == "supa cannot be switched off while depsub depends on it."
+
+
+def test_switching_one_supplier_off_while_switching_another_on_is_allowed(monkeypatch, tmp_path):
+    from app import config
+
+    _alternative_supplier_rows(tmp_path, monkeypatch, ["supa", "depsub"])
+
+    config._refuse_provider_switch_with_dependencies([("settings-general-enabled_providers", ["supb", "depsub"])])
+
+
+def test_a_save_does_not_refuse_what_was_already_unmet_before_it(monkeypatch, tmp_path):
+    from app import config
+
+    _alternative_supplier_rows(tmp_path, monkeypatch, ["depsub"])
+
+    config._refuse_provider_switch_with_dependencies([("settings-general-enabled_providers", [])])
+
+
+def _saveable(monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config, "write_config", lambda: True)
+    monkeypatch.setattr(config, "validate_log_regex", lambda: None)
+    monkeypatch.setattr(config.settings.validators, "validate", lambda: None)
+    monkeypatch.setitem(
+        sys.modules, "app.database",
+        SimpleNamespace(database=SimpleNamespace(execute=lambda statement: None), update=lambda _model: _FakeUpdate(),
+                        System=object))
+
+
+def test_a_settings_save_that_switches_a_held_back_provider_on_shows_its_reason_and_off_clears_it(
+        monkeypatch, tmp_path):
+    from app import config
+    from provider_hub.state import load_state
+
+    reason = "It needs supa (translit.v1), which is not running. Once that is running again, restart Bazarr+."
+    _alternative_supplier_rows(tmp_path, monkeypatch, ["supa", "supb"], blocked=True, blocked_reason=reason)
+    _saveable(monkeypatch)
+
+    config.save_settings([("settings-general-enabled_providers", ["supa", "supb", "depsub"])])
+    assert load_state()["installations"]["depsub"]["last_error"] == reason
+
+    config.save_settings([("settings-general-enabled_providers", ["supa", "supb"])])
+    assert load_state()["installations"]["depsub"]["last_error"] is None
+
+
+def test_switching_off_the_only_running_alternative_supplier_is_refused(monkeypatch, tmp_path):
+    from app import config
+
+    # The dependent was recorded against supa, which is off; supb is the one that actually supplies it.
+    _alternative_supplier_rows(tmp_path, monkeypatch, ["supb", "depsub"])
+
+    with pytest.raises(ValidationError) as refused:
+        config.save_settings([("settings-general-enabled_providers", ["depsub"])])
+
+    assert refused.value.message == "supb cannot be switched off while depsub depends on it."
+
+
+def test_switching_off_a_supplier_a_staged_update_needs_is_refused(monkeypatch, tmp_path):
+    from plugin_platform_helpers import provider_manifest_v2, write_state
+    from app import config
+
+    supplier = provider_manifest_v2("supsub")
+    supplier["provides"] = ["translit.v1"]
+    dependent = provider_manifest_v2("depsub")
+    staged = provider_manifest_v2("depsub", "2.0.0")
+    staged["requires"] = ["translit.v1"]
+
+    def row(manifest, **extra):
+        return {"provider_id": manifest["id"], "name": manifest["name"], "kind": "subtitle_provider",
+                "active_version": "1.0.0", "state": "active", "pending_restart": False, "manifest": manifest,
+                **extra}
+
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(tmp_path / "state.json", installations={
+        "supsub": row(supplier),
+        "depsub": row(dependent, staged_version="2.0.0", staged_manifest=staged, state="staged",
+                      pending_restart=True)})))
+    monkeypatch.setattr(config.settings.general, "enabled_providers", ["supsub", "depsub"])
+
+    with pytest.raises(ValidationError) as refused:
+        config.save_settings([("settings-general-enabled_providers", ["depsub"])])
+
+    assert refused.value.message == "supsub cannot be switched off while depsub depends on it."
+
+
+def test_the_hub_is_told_about_a_switch_only_after_the_save_has_let_go_of_its_locks(monkeypatch, tmp_path):
+    import threading
+
+    from app import config
+    from discover.metadata import CONFIG_LOCK
+    from provider_hub import service
+
+    _alternative_supplier_rows(tmp_path, monkeypatch, ["supa", "supb"], blocked=True, blocked_reason="held")
+    _saveable(monkeypatch)
+    seen = []
+
+    def note(switched_on, switched_off):
+        # Another thread can take the settings lock only when this thread no longer holds it.
+        free = []
+
+        def try_the_lock():
+            got = CONFIG_LOCK.acquire(blocking=False)
+            free.append(got)
+            if got:
+                CONFIG_LOCK.release()
+
+        worker = threading.Thread(target=try_the_lock)
+        worker.start()
+        worker.join()
+        seen.append((free == [True], set(switched_on), set(switched_off)))
+
+    monkeypatch.setattr(service, "note_switched_providers", note)
+
+    config.save_settings([("settings-general-enabled_providers", ["supa", "supb", "depsub"])])
+
+    assert seen == [(True, {"depsub"}, set())]
+
+
+@pytest.mark.parametrize("broken", [{"needs_repair": True}, {"blocked": True, "blocked_reason": "held"}])
+def test_a_settings_save_does_not_count_a_broken_alternative_supplier(monkeypatch, tmp_path, broken):
+    from app import config
+
+    # supb is switched on but does not run, so switching supa off leaves the dependent without a supplier.
+    _alternative_supplier_rows(tmp_path, monkeypatch, ["supa", "supb", "depsub"], supb_extra=broken)
+
+    with pytest.raises(ValidationError) as refused:
+        config.save_settings([("settings-general-enabled_providers", ["supb", "depsub"])])
+
+    assert refused.value.message == "supa cannot be switched off while depsub depends on it."
+
+
+def test_a_settings_object_without_the_provider_list_is_read_as_no_enabled_providers(monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config, "settings", SimpleNamespace(general=SimpleNamespace()))
+    assert config._enabled_provider_ids() == set()
+    monkeypatch.setattr(config, "settings", SimpleNamespace())
+    assert config._enabled_provider_ids() == set()
+    monkeypatch.setattr(config, "settings", SimpleNamespace(general=SimpleNamespace(enabled_providers=["a", "b"])))
+    assert config._enabled_provider_ids() == {"a", "b"}

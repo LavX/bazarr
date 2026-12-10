@@ -12,7 +12,7 @@
  * download prop. Clicks Search to show the table, then exercises the download
  * button on individual rows.
  *
- * Test: Run with `cd frontend && npx vitest run --reporter=verbose`.
+ * Test: Run with `cd frontend && pnpm exec vitest run --reporter=verbose`.
  */
 
 import { UseQueryResult } from "@tanstack/react-query";
@@ -129,7 +129,7 @@ function renderModal(
     makeQueryResult(id !== undefined ? results : undefined, refetch);
 
   // ContextModalProps requires a `context` field (the Mantine modals manager).
-  // We pass a minimal stub — the component never calls context directly.
+  // We pass a minimal stub; the component never calls context directly.
   const contextStub = {} as Parameters<typeof MovieSearchModal>[0]["context"];
 
   customRender(
@@ -167,7 +167,7 @@ describe("ManualSearchModal: initial render", () => {
   it("no data rows appear before search is initiated", () => {
     renderModal([makeSearchResult({ provider: "opensubtitles" })]);
     // query returns undefined when id is undefined (searchStarted=false),
-    // so haveResult=false and Collapse is closed — provider text not yet visible.
+    // so haveResult=false and Collapse is closed, provider text not yet visible.
     expect(screen.queryByText("opensubtitles")).not.toBeInTheDocument();
   });
 });
@@ -372,7 +372,7 @@ describe("ManualSearchModal: provider link rendering", () => {
     await user.click(screen.getByRole("button", { name: /search/i }));
 
     await waitFor(() => {
-      // No link — just a Text element with the provider name
+      // No link, just a Text element with the provider name
       expect(screen.queryByRole("link", { name: "local" })).toBeNull();
       expect(screen.getByText("local")).toBeInTheDocument();
     });

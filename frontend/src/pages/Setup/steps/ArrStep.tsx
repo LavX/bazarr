@@ -1,4 +1,4 @@
-import { FC, useState } from "react";
+import { FC, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -13,6 +13,7 @@ import {
 import {
   getArrInstanceDeleteConflict,
   getArrInstanceErrorMessage,
+  isSettingsFollowupError,
   useArrInstances,
   useCreateArrInstance,
   useDeleteArrInstance,
@@ -32,8 +33,9 @@ import {
   recordConnectionTest,
 } from "@/pages/Setup/connectionTests";
 import StepLayout from "@/pages/Setup/StepLayout";
+import { useReportStepBusy } from "@/pages/Setup/useStepBusy";
 import { useStepDraft } from "@/pages/Setup/useStepDrafts";
-import type { WizardStepProps } from "./types";
+import { NOTHING_WRITTEN, type WizardStepProps } from "./types";
 
 export interface ArrStepProps extends WizardStepProps {
   kind: "sonarr" | "radarr" | "sportarr";
@@ -61,6 +63,72 @@ function normalizeBaseUrl(value: string) {
   return trimmed ? `/${trimmed}` : "";
 }
 
+interface SplitAddress {
+  ip: string;
+  scheme?: "http" | "https";
+  port?: number;
+  baseUrl?: string;
+}
+
+/**
+ * A URL put into Address, taken apart into the fields it belongs in. Address
+ * is stored verbatim as the host, so a newcomer running Sonarr in Docker who
+ * typed http://sonarr:8989 saved an instance that could never connect.
+ *
+ * Read from the text rather than through URL: URL drops a port that is the
+ * scheme's default, so https://sonarr:443 came back with no port at all and
+ * the form kept 8989 while turning SSL on. A bare IPv6 address has several
+ * colons and no port, and is left alone.
+ */
+function splitAddress(value: string): SplitAddress | null {
+  const trimmed = value.trim();
+  const schemeMatch = /^(https?):\/\//i.exec(trimmed);
+  const scheme = schemeMatch
+    ? (schemeMatch[1].toLowerCase() as "http" | "https")
+    : undefined;
+  const rest = schemeMatch ? trimmed.slice(schemeMatch[0].length) : trimmed;
+  const cut = rest.search(/[/?#]/);
+  const authority = cut < 0 ? rest : rest.slice(0, cut);
+  const path =
+    cut < 0
+      ? ""
+      : rest
+          .slice(cut)
+          .replace(/[?#].*$/, "")
+          .replace(/\/+$/, "");
+  const hostPort = authority.slice(authority.lastIndexOf("@") + 1);
+  const portMatch = /^(\[[^\]]*\]|[^:]*):(\d{1,5})$/.exec(hostPort);
+  const portNumber = portMatch ? Number(portMatch[2]) : NaN;
+  const port = portNumber >= 1 && portNumber <= 65535 ? portNumber : undefined;
+  if (scheme === undefined && port === undefined && path === "") {
+    return null;
+  }
+  return {
+    ip: port !== undefined && portMatch ? portMatch[1] : hostPort,
+    scheme,
+    port,
+    baseUrl: path ? path : undefined,
+  };
+}
+
+function describeSplit(split: SplitAddress, label: string): string {
+  const parts: string[] = [];
+  if (split.scheme !== undefined) {
+    parts.push(`Bazarr+ took the ${split.scheme}:// off the address.`);
+  }
+  if (split.port !== undefined) {
+    parts.push("The port went to Port.");
+  }
+  if (split.baseUrl !== undefined) {
+    parts.push("The path went to Base URL.");
+  }
+  if (split.scheme === "https") {
+    parts.push("Use SSL is on, because the address was https.");
+  }
+  parts.push(`Check that this is where ${label} is reachable.`);
+  return parts.join(" ");
+}
+
 interface FieldErrors {
   ip?: string;
   port?: string;
@@ -85,14 +153,23 @@ interface FieldErrors {
  * health warning. So: an untouched step advances without creating, and a
  * touched one has to name an address and a key before anything is written.
  */
-const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
+const ArrStep: FC<ArrStepProps> = ({
+  kind,
+  onNext,
+  onBack,
+  onWritten,
+  stepKey,
+}) => {
   const meta = KIND_META[kind];
 
   const { data: instances } = useArrInstances();
-  const create = useCreateArrInstance();
-  const remove = useDeleteArrInstance();
-  const update = useUpdateArrInstance();
-  const settings = useSettingsMutation();
+  // Every failure here is shown inline, beside the control that caused it, so
+  // the hooks keep their toasts to themselves.
+  const create = useCreateArrInstance({ inlineErrors: true });
+  const remove = useDeleteArrInstance({ inlineErrors: true });
+  const update = useUpdateArrInstance({ inlineErrors: true });
+  const settings = useSettingsMutation(false, { inlineErrors: true });
+  useReportStepBusy(settings.isPending || create.isPending || update.isPending);
   const { data: systemSettings } = useSystemSettings();
 
   // An enabled row first: with one of the kind on and another off, the one
@@ -125,6 +202,8 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
   const setBaseUrl = (value: string) => patchDraft({ baseUrl: value });
   const setSsl = (value: boolean) => patchDraft({ ssl: value });
   const [apiKey, setApiKey] = useState("");
+  const [splitNote, setSplitNote] = useState<string | null>(null);
+  const pasted = useRef(false);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   // The row this step wrote, remembered here rather than waited for. The create
@@ -151,13 +230,17 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
     trimmedIp.length > 0 || trimmedKey.length > 0 || baseUrl.trim().length > 0;
   const testable = trimmedIp.length > 0 && trimmedKey.length > 0 && portValid;
 
-  const test = useTestArrInstanceConnection({
-    ip: trimmedIp,
-    port: portNumber,
-    baseUrl: normalizedBaseUrl,
-    ssl,
-    apiKey: trimmedKey,
-  });
+  const test = useTestArrInstanceConnection(
+    {
+      ip: trimmedIp,
+      port: portNumber,
+      baseUrl: normalizedBaseUrl,
+      ssl,
+      apiKey: trimmedKey,
+    },
+    // A Test that cannot reach Bazarr+ says so beside the button.
+    { inlineErrors: true },
+  );
 
   const clearError = (field: keyof FieldErrors) => {
     setErrors((current) => {
@@ -168,6 +251,25 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
       delete next[field];
       return next;
     });
+  };
+  // Takes a URL in Address apart into Address, Port, Base URL and Use SSL, and
+  // says so. Answers whether there was anything to take apart.
+  const applySplit = (value: string): boolean => {
+    const split = splitAddress(value);
+    if (split === null) {
+      return false;
+    }
+    patchDraft({
+      ip: split.ip,
+      ...(split.port !== undefined ? { port: split.port } : {}),
+      ...(split.baseUrl !== undefined ? { baseUrl: split.baseUrl } : {}),
+      ...(split.scheme !== undefined ? { ssl: split.scheme === "https" } : {}),
+    });
+    if (split.port !== undefined) {
+      clearError("port");
+    }
+    setSplitNote(describeSplit(split, meta.label));
+    return true;
   };
 
   const buildOverrides = () => ({
@@ -209,10 +311,14 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
       { [`settings-general-use_${kind}`]: true },
       {
         onSuccess: () => onNext(),
-        onError: () =>
+        onError: (error) => {
+          if (isSettingsFollowupError(error)) {
+            onWritten?.();
+          }
           setSaveError(
             `${meta.label} was saved, but Bazarr+ could not turn it on. Open Settings, Connections after setup and enable ${meta.label} there.`,
-          ),
+          );
+        },
       },
     );
   };
@@ -224,7 +330,10 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
         update.mutate(
           { id: existing.id, body: { enabled: true } },
           {
-            onSuccess: () => activate(),
+            onSuccess: () => {
+              onWritten?.();
+              activate();
+            },
             onError: (error) =>
               setSaveError(
                 getArrInstanceErrorMessage(
@@ -240,7 +349,7 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
         activate();
         return;
       }
-      onNext();
+      onNext(NOTHING_WRITTEN);
       return;
     }
     // The instance is already written, whatever the list says. Pressing
@@ -252,7 +361,7 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
       return;
     }
     if (!touched) {
-      onNext();
+      onNext(NOTHING_WRITTEN);
       return;
     }
     const found = validate();
@@ -281,6 +390,7 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
     };
     create.mutate(body, {
       onSuccess: (created) => {
+        onWritten?.();
         setCreatedId(created.id);
         recordConnectionTest(connectionTestKey("arr", created.id), tested);
         activate();
@@ -300,28 +410,25 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
       return;
     }
     setRemoveError(null);
-    remove.mutate(
-      { id: existing.id },
-      {
-        onSuccess: () => {
-          setConfirmRemove(false);
-          // The row this message was about is gone, so the message goes with it,
-          // and so does the memory of having written it.
-          setSaveError(null);
-          setCreatedId(null);
-        },
-        onError: (error) =>
-          setRemoveError(
-            // Deleting it together with its library is offered in Settings,
-            // Connections only, behind its own confirmation.
-            getArrInstanceDeleteConflict(error)?.can_remove_library
-              ? `${existing.name} has already synced its library, so setup cannot remove it on its own. After setup, you can delete it together with that library in Settings, Connections.`
-              : getArrInstanceErrorMessage(
-                  error,
-                  `Bazarr+ could not remove ${existing.name}. You can edit it in Settings, Connections after setup.`,
-                ),
-          ),
+    // The deletion can settle after the reader goes Back or skips this step.
+    void remove.mutateAsync({ id: existing.id, kind: existing.kind }).then(
+      () => {
+        onWritten?.();
+        setConfirmRemove(false);
+        setSaveError(null);
+        setCreatedId(null);
       },
+      (error: unknown) =>
+        setRemoveError(
+          // Deleting it together with its library is offered in Settings,
+          // Connections only, behind its own confirmation.
+          getArrInstanceDeleteConflict(error)?.can_remove_library
+            ? `${existing.name} has already synced its library, so setup cannot remove it on its own. After setup, you can delete it together with that library in Settings, Connections.`
+            : getArrInstanceErrorMessage(
+                error,
+                `Bazarr+ could not remove ${existing.name}. You can edit it in Settings, Connections after setup.`,
+              ),
+        ),
     );
   };
 
@@ -347,7 +454,9 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
             </Group>
             <Button
               onClick={handleContinue}
-              loading={update.isPending || settings.isPending}
+              loading={
+                update.isPending || settings.isPending || remove.isPending
+              }
             >
               Continue
             </Button>
@@ -445,12 +554,7 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
         ))}
       {test.isError && (
         <Alert color="red" title="Test failed">
-          Could not reach the Bazarr API to run the connection test.
-        </Alert>
-      )}
-      {saveError && (
-        <Alert color="red" title={`Could not connect ${meta.label}`}>
-          {saveError}
+          Could not reach the Bazarr+ API to run the connection test.
         </Alert>
       )}
     </Stack>
@@ -459,13 +563,20 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
   return (
     <StepLayout
       title={meta.label}
-      description={`Connect ${meta.label} so Bazarr can find your ${meta.media}.`}
+      description={`Connect ${meta.label} so Bazarr+ can find your ${meta.media}.`}
       aside={verdict}
       actions={
         <Stack gap={6}>
+          {/* Beside Continue, which is what produced it. In the side column it
+              sat a whole form away from the button at every width. */}
+          {saveError && (
+            <Alert color="red" title={`Could not connect ${meta.label}`}>
+              {saveError}
+            </Alert>
+          )}
           {!testable && (
             <Text size="sm" c="dimmed" ta="right">
-              Enter an Address and an API Key to test this connection.
+              Enter an address and an API key to test this connection.
             </Text>
           )}
           <Group justify="space-between">
@@ -510,13 +621,34 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
       <Group gap="md" align="flex-start" wrap="nowrap">
         <TextInput
           label="Address"
-          placeholder="127.0.0.1"
+          description="Hostname or IP only, no http:// and no port"
+          placeholder={`${kind} or 192.168.1.10`}
           style={{ flex: 1 }}
           value={ip}
           error={errors.ip}
+          // A paste is split as it lands, and anything typed is split once
+          // the reader leaves the field. Splitting on every keystroke took the
+          // scheme off the moment it was complete, and the port and path typed
+          // after it then stayed in Address.
+          onPaste={() => {
+            pasted.current = true;
+          }}
           onChange={(e) => {
-            setIp(e.currentTarget.value);
+            const value = e.currentTarget.value;
             clearError("ip");
+            // Any hand edit makes the note about an address that is no longer
+            // the one on screen; a paste that splits writes a new one below.
+            setSplitNote(null);
+            if (pasted.current) {
+              pasted.current = false;
+              if (applySplit(value)) {
+                return;
+              }
+            }
+            setIp(value);
+          }}
+          onBlur={(e) => {
+            applySplit(e.currentTarget.value);
           }}
         />
         <NumberInput
@@ -535,10 +667,16 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
         />
       </Group>
 
+      {splitNote && (
+        <Alert color="yellow" title="Moved into the right fields">
+          {splitNote}
+        </Alert>
+      )}
+
       <TextInput
         label="Base URL"
-        description="Only needed behind a reverse proxy"
-        placeholder={kind}
+        description={`Leave empty unless ${meta.label} is served under a path`}
+        placeholder={`/${kind}`}
         value={baseUrl}
         onChange={(e) => setBaseUrl(e.currentTarget.value)}
       />
@@ -550,7 +688,7 @@ const ArrStep: FC<ArrStepProps> = ({ kind, onNext, onBack, stepKey }) => {
       />
 
       <PasswordInput
-        label="API Key"
+        label="API key"
         description={`Found in ${meta.label} under Settings, General`}
         placeholder="API key"
         autoComplete="new-password"

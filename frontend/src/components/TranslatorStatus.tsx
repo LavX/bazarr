@@ -163,7 +163,7 @@ const JobRow: FunctionComponent<JobRowProps> = ({ job }) => {
       <Table.Td>
         {job.status === "processing" ? (
           <Tooltip
-            label={[progressLabel, batchInfo].filter(Boolean).join(" · ")}
+            label={[progressLabel, batchInfo].filter(Boolean).join(", ")}
             withArrow
           >
             <Progress value={job.progress} size="sm" animated />

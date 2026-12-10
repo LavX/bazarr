@@ -12,6 +12,7 @@
     "url": "https://github.com/LavX/bazarr/issues"
   },
   "private": true,
+  "packageManager": "pnpm@11.0.0",
   "engines": {
     "node": ">=24.20.0"
   },
@@ -20,12 +21,12 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@fontsource-variable/geist": "^5.2.9",
-    "@mantine/core": "^9.7.2",
-    "@mantine/dropzone": "^9.7.2",
-    "@mantine/form": "^9.7.2",
-    "@mantine/hooks": "^9.7.2",
-    "@mantine/modals": "^9.7.2",
-    "@mantine/notifications": "^9.7.2",
+    "@mantine/core": "^9.9.0",
+    "@mantine/dropzone": "^9.9.0",
+    "@mantine/form": "^9.9.0",
+    "@mantine/hooks": "^9.9.0",
+    "@mantine/modals": "^9.9.0",
+    "@mantine/notifications": "^9.9.0",
     "@tanstack/react-query": "^5.101.0",
     "@tanstack/react-table": "^8.21.3",
     "@tanstack/react-virtual": "^3.14.3",
@@ -33,8 +34,8 @@
     "axios": "^1.20.0",
     "braces": "^3.0.3",
     "hls.js": "^1.6.16",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "react-router": "^8.0.1",
     "react-timeago": "^8.3.0",
@@ -43,6 +44,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@fortawesome/fontawesome-common-types": "^7.3.1",
     "@fortawesome/fontawesome-svg-core": "^7.3.1",
     "@fortawesome/free-brands-svg-icons": "^7.3.1",
     "@fortawesome/free-regular-svg-icons": "^7.3.1",
@@ -54,10 +56,11 @@
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
+    "@types/estree": "^1.0.9",
     "@types/jest": "^30.0.0",
     "@types/lodash": "^4.17.24",
     "@types/node": "^26.0.0",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@typescript-eslint/eslint-plugin": "^8.62.0",
     "@typescript-eslint/parser": "^8.62.0",
@@ -121,23 +124,5 @@
       "last 1 firefox version",
       "last 1 safari version"
     ]
-  },
-  "overrides": {
-    "serialize-javascript": "^7.0.4",
-    "follow-redirects": "^1.16.0",
-    "esbuild": "^0.28.1",
-    "@babel/core": "^7.29.7",
-    "eslint-plugin-react-hooks": {
-      "eslint": "$eslint"
-    },
-    "sharp": "^0.35.5",
-    "source-map-js": "^1.2.2",
-    "postcss-selector-parser": "^7.1.6",
-    "fast-uri": "^3.1.8",
-    "undici": "^7.29.1",
-    "brace-expansion": "^5.0.12",
-    "filelist": {
-      "brace-expansion": "^2.1.7"
-    }
   }
 }

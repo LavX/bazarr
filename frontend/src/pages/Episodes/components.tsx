@@ -13,6 +13,7 @@ import {
 import { faMinus, faPlus } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
+  useEmbeddedTrackVisibility,
   useEpisodeSubtitleModification,
   useSubtitleFileDownload,
 } from "@/apis/hooks";
@@ -21,11 +22,15 @@ import { CombinedSubtitleBadge } from "@/components/bazarr";
 import Language from "@/components/bazarr/Language";
 import SyncOutputCompareModal from "@/components/modals/SyncOutputCompareModal";
 import SubtitleToolsMenu from "@/components/SubtitleToolsMenu";
+import { subtitleEditorUrl } from "@/pages/SubtitleEditor/editorScope";
 import { BuildKey, toPython } from "@/utilities";
 import {
   buildSubtitleLanguageKey,
   canSynchronizeSubtitle,
   combineRequestForSubtitle,
+  describeEmbeddedTrack,
+  embeddedTrackLabel,
+  embeddedTracksSharingKey,
   getSyncEngineLabel,
   isCombinedOutputSubtitle,
   isCompatibleSyncOutputSubtitle,
@@ -46,6 +51,9 @@ export interface SubtitleScoreInfo {
 interface Props {
   seriesId: number;
   episodeId: number;
+  // The episode's LOCAL id, which is what a hidden embedded track is
+  // recorded against. episodeId above is the upstream sonarrEpisodeId.
+  localEpisodeId: number;
   // Owning Sonarr instance for this episode (#156); scopes subtitle
   // download/delete to the correct instance on multi-instance setups.
   arrInstanceId?: number;
@@ -133,22 +141,10 @@ export function buildEpisodeSubtitleToolSelections({
   ];
 }
 
-function subtitleEditorUrl(
-  action: "preview" | "edit",
-  mediaType: "episode",
-  mediaId: number,
-  language: string,
-  arrInstanceId?: number,
-) {
-  const path = `/subtitles/${action}/${mediaType}/${mediaId}/${encodeURIComponent(language)}`;
-  return arrInstanceId !== undefined
-    ? `${path}?arr_instance_id=${arrInstanceId}`
-    : path;
-}
-
 export const Subtitle: FunctionComponent<Props> = ({
   seriesId,
   episodeId,
+  localEpisodeId,
   arrInstanceId,
   missing = false,
   subtitle,
@@ -157,6 +153,7 @@ export const Subtitle: FunctionComponent<Props> = ({
 }) => {
   const navigate = useNavigate();
   const { remove, download } = useEpisodeSubtitleModification();
+  const { hide } = useEmbeddedTrackVisibility();
   const combine = useCombineSubtitles();
   const fileDownload = useSubtitleFileDownload();
 
@@ -165,6 +162,12 @@ export const Subtitle: FunctionComponent<Props> = ({
 
   // falsy path (null, undefined, "") means this is an embedded (in-container) subtitle track
   const isEmbedded = !subtitle.path;
+
+  // View, Edit and Download of an embedded track read it out of the video;
+  // nothing is written next to it until the editor saves. The row's codec
+  // picks between two text tracks that share a language key.
+  const source = isEmbedded && !missing ? ("embedded" as const) : undefined;
+  const codec = source ? (subtitle.codec ?? undefined) : undefined;
 
   // Missing subtitles never carry a score. When a score is known the badge is
   // colored by its band and shows the percentage; otherwise it keeps its look.
@@ -245,7 +248,7 @@ export const Subtitle: FunctionComponent<Props> = ({
   const badgeTitle = missing
     ? "Missing"
     : isEmbedded
-      ? "Embedded in the video file"
+      ? describeEmbeddedTrack("Embedded in the video file", subtitle.codec)
       : `File: ${subtitle.path!.split(/[\\/]/).pop()}`;
 
   const languageBadge = (
@@ -328,7 +331,7 @@ export const Subtitle: FunctionComponent<Props> = ({
                   "episode",
                   episodeId,
                   buildSubtitleLanguageKey(subtitle),
-                  arrInstanceId,
+                  { arrInstanceId },
                 ),
               );
             } else if (action === "edit") {
@@ -338,7 +341,7 @@ export const Subtitle: FunctionComponent<Props> = ({
                   "episode",
                   episodeId,
                   buildSubtitleLanguageKey(subtitle),
-                  arrInstanceId,
+                  { arrInstanceId },
                 ),
               );
             } else if (action === "download") {
@@ -384,7 +387,17 @@ export const Subtitle: FunctionComponent<Props> = ({
           onClose: () => setOpen(false),
         }}
         selections={selections}
-        embeddedTrack={isEmbedded}
+        embeddedTrack={
+          isEmbedded ? { codec: subtitle.codec ?? null } : undefined
+        }
+        trackLabel={embeddedTrackLabel(subtitle)}
+        coveredTracks={
+          isEmbedded
+            ? embeddedTracksSharingKey(subtitle, availableSubtitles ?? []).map(
+                (track) => embeddedTrackLabel(track),
+              )
+            : undefined
+        }
         canSync={canSynchronizeSubtitle(subtitle)}
         missingLanguage={missing ? subtitle : undefined}
         translationSources={missing ? translationSources : undefined}
@@ -400,7 +413,7 @@ export const Subtitle: FunctionComponent<Props> = ({
                 "episode",
                 episodeId,
                 buildSubtitleLanguageKey(subtitle),
-                arrInstanceId,
+                { arrInstanceId, source, codec },
               ),
             );
           } else if (action === "edit") {
@@ -410,7 +423,7 @@ export const Subtitle: FunctionComponent<Props> = ({
                 "episode",
                 episodeId,
                 buildSubtitleLanguageKey(subtitle),
-                arrInstanceId,
+                { arrInstanceId, source, codec },
               ),
             );
           } else if (action === "search") {
@@ -432,6 +445,8 @@ export const Subtitle: FunctionComponent<Props> = ({
               mediaId: episodeId,
               language: buildSubtitleLanguageKey(subtitle),
               arrInstanceId,
+              source,
+              codec,
             });
           } else if (action === "delete" && subtitle.path) {
             await remove.mutateAsync({
@@ -444,6 +459,19 @@ export const Subtitle: FunctionComponent<Props> = ({
                 forced: subtitle.forced,
                 path: subtitle.path,
               },
+            });
+          } else if (action === "hide" && isEmbedded) {
+            // mutate, not mutateAsync: the hook reports a refusal, and the
+            // menu does not await this callback.
+            hide.mutate({
+              /* eslint-disable camelcase */
+              media_type: "episode",
+              media_id: localEpisodeId,
+              arr_instance_id: arrInstanceId,
+              /* eslint-enable camelcase */
+              language: subtitle.code2,
+              hi: toPython(subtitle.hi),
+              forced: toPython(subtitle.forced),
             });
           }
         }}

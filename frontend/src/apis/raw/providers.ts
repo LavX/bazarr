@@ -1,3 +1,4 @@
+import type { QueuedSearch } from "@/utilities/jobs";
 import BaseApi from "./base";
 
 class ProviderApi extends BaseApi {
@@ -5,21 +6,51 @@ class ProviderApi extends BaseApi {
     super("/providers");
   }
 
-  async providers(history = false) {
+  async providers(history = false, includeSources = false) {
     const response = await this.get<DataWrapper<System.Provider[]>>("", {
       history,
+      sources: includeSources ? 1 : undefined,
     });
     return response.data;
+  }
+
+  /** The effective FlareSolverr address, and a sibling container if one answered. */
+  async flaresolverr() {
+    const response =
+      await this.get<DataWrapper<System.FlareSolverrStatus>>("/flaresolverr");
+    return response.data;
+  }
+
+  /** Look for the sibling again. Reports only: it never saves anything. */
+  async detectFlaresolverr() {
+    const response =
+      await this.post<DataWrapper<System.FlareSolverrStatus>>("/flaresolverr");
+    return response.data.data;
+  }
+
+  /** Test an address as typed, saved or not. Reports only: it never saves anything. */
+  async testFlaresolverr(url: string) {
+    const response = await this.post<
+      DataWrapper<System.FlareSolverrTestResult>
+    >("/flaresolverr/test", { url });
+    return response.data.data;
   }
 
   async reset() {
     await this.post("", { action: "reset" });
   }
 
-  async movies(id: number) {
-    const response = await this.get<DataWrapper<SearchResultType[]>>(
-      "/movies",
-      { radarrid: id },
+  /**
+   * Queue the manual search for a movie as a job. The rows are the job's
+   * result, read once it finishes.
+   */
+  async searchMovie(id: number): Promise<QueuedSearch> {
+    const response = await this.post<QueuedSearch>(
+      "/movies/search",
+      undefined,
+      {
+        radarrid: id,
+      },
     );
     return response.data;
   }
@@ -37,12 +68,12 @@ class ProviderApi extends BaseApi {
     });
   }
 
-  async episodes(episodeid: number) {
-    const response = await this.get<DataWrapper<SearchResultType[]>>(
-      "/episodes",
-      {
-        episodeid,
-      },
+  /** Queue the manual search for an episode as a job. */
+  async searchEpisode(id: number): Promise<QueuedSearch> {
+    const response = await this.post<QueuedSearch>(
+      "/episodes/search",
+      undefined,
+      { episodeid: id },
     );
     return response.data;
   }

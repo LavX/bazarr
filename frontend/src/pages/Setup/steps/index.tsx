@@ -1,3 +1,4 @@
+import { kindName } from "@/pages/Settings/MediaServers/kinds";
 import type { MediaServerDraftSummary } from "@/pages/Setup/useOnboardingSelection";
 import MediaServerConfigureStep from "./mediaServer/MediaServerConfigureStep";
 import ProvidersStep from "./providers/ProvidersStep";
@@ -8,10 +9,12 @@ import IntentStep from "./IntentStep";
 import LanguagesStep from "./LanguagesStep";
 import MediaServerStep from "./MediaServerStep";
 import SeerrStep from "./SeerrStep";
+import TranslationStep from "./TranslationStep";
 import TranslatorStep from "./TranslatorStep";
 import type { WizardIntent, WizardStepDef } from "./types";
 import WelcomeStep from "./WelcomeStep";
 
+export const TRANSLATION_STEP_KEY = "translator";
 export const MEDIA_SERVER_SEGMENT = "Media servers";
 export const MEDIA_SERVER_PICKER_KEY = "media-servers";
 
@@ -47,7 +50,7 @@ export const ONBOARDING_STEPS: WizardStepDef[] = [
     // leave the rail with nothing to filter on, so it has no skip; the answer
     // itself commits to nothing and is changeable in Settings.
     requiredReason:
-      "This only picks which steps we show you. Nothing here is locked in.",
+      "This only picks which steps come next. Nothing here is locked in.",
     Component: IntentStep,
   },
   {
@@ -92,8 +95,10 @@ export const ONBOARDING_STEPS: WizardStepDef[] = [
     // On both paths. Connecting Seerr is what makes the request button on a
     // title work, and the reader with no arr instance is exactly the one who
     // reaches for it, so the Discover path is the last place to hide it.
+    // Labelled for what it gives the reader: "Seerr" is not one product but a
+    // family, and a newcomer knows the one they run by its own name.
     key: "seerr",
-    label: "Seerr",
+    label: "Requests",
     phase: "connect",
     optional: true,
     Component: SeerrStep,
@@ -122,7 +127,7 @@ export const ONBOARDING_STEPS: WizardStepDef[] = [
     Component: ProvidersStep,
   },
   {
-    key: "translator",
+    key: TRANSLATION_STEP_KEY,
     label: "Translation",
     phase: "subtitles",
     optional: true,
@@ -146,6 +151,12 @@ export const ONBOARDING_STEPS: WizardStepDef[] = [
 export interface WizardStepInput {
   intent: WizardIntent | null;
   mediaServers: MediaServerDraftSummary[];
+  /**
+   * Whether the new translator is on. With it off the registry is exactly as
+   * it always was; with it on the translation step offers the new engines.
+   * Left out, it is off.
+   */
+  translationRuntime?: boolean;
 }
 
 /**
@@ -163,13 +174,23 @@ export interface WizardStepInput {
 export function buildSteps({
   intent,
   mediaServers,
+  translationRuntime = false,
 }: WizardStepInput): WizardStepDef[] {
-  const base =
+  const filtered =
     intent === null
       ? ONBOARDING_STEPS
       : ONBOARDING_STEPS.filter(
           (step) => step.paths === undefined || step.paths.includes(intent),
         );
+  // The same step under the same key, so a cursor saved on it still lands on
+  // it: only what it shows changes.
+  const base = translationRuntime
+    ? filtered.map((step) =>
+        step.key === TRANSLATION_STEP_KEY
+          ? { ...step, Component: TranslationStep }
+          : step,
+      )
+    : filtered;
 
   const generated: WizardStepDef[] = mediaServers
     .filter((draft) => draft.instanceId === undefined)
@@ -177,8 +198,9 @@ export function buildSteps({
       key: mediaServerStepKey(draft.draftId),
       // Named for the kind, not the draft's editable name: the label feeds the
       // step list, and a list that changes shape on every keystroke in the
-      // Name field would remount the form under the cursor.
-      label: draft.kind,
+      // Name field would remount the form under the cursor. It is also what
+      // the window title and the step announcement read out.
+      label: kindName(draft.kind),
       phase: "connect",
       segment: MEDIA_SERVER_SEGMENT,
       optional: true,

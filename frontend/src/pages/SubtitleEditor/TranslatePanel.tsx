@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { faSpinner, faTimes } from "@fortawesome/free-solid-svg-icons";
@@ -15,10 +16,15 @@ import {
 import { useLanguages } from "@/apis/hooks/languages";
 import { useTranslatorModels } from "@/apis/hooks/translator";
 import {
+  AUTOMATIC_LABEL,
+  useManualPick,
+} from "@/components/forms/TranslationPick";
+import {
   cancelEditorTranslation,
   isTerminalJob,
   queueEditorTranslation,
   readEditorTranslation,
+  releaseEditorTranslation,
   useEditorJob,
 } from "./editorJobs";
 
@@ -201,6 +207,9 @@ export default function TranslatePanel({
   const [targetLanguage, setTargetLanguage] = useState("");
   const [phase, setPhase] = useState<TranslatePhase>("idle");
   const [jobId, setJobId] = useState<number | null>(null);
+  // The backend run the job was queued under, so a job of an earlier run that
+  // shares its id is never taken for it.
+  const [jobSession, setJobSession] = useState<string | undefined>();
   const [errorMsg, setErrorMsg] = useState("");
   const [translatedLines, setTranslatedLines] = useState<Map<number, string>>(
     new Map(),
@@ -208,7 +217,9 @@ export default function TranslatePanel({
 
   const [applied, setApplied] = useState(false);
 
-  const { data: modelsData } = useTranslatorModels(open);
+  // With the new translator on, one back end can be picked for this translation.
+  const pick = useManualPick();
+  const { data: modelsData } = useTranslatorModels(open && !pick.runtime);
   const { data: serverLanguages } = useLanguages();
   // The panel's own gate answer, not the configured engine's: it posts to the
   // editor endpoint, which asks about the AI Subtitle Translator service.
@@ -232,9 +243,27 @@ export default function TranslatePanel({
     }
   }, [open, currentLanguage, targetLanguage]);
 
+  // The job this panel is waiting on, so closing the editor can let go of it.
+  // The server counts the editors following a shared translation, and one that
+  // left without saying so would make the last one's Stop a hollow success.
+  // Letting go is not stopping: the translation was queued to outlive the editor.
+  const following = useRef<number | null>(null);
+  following.current = phase === "translating" ? jobId : null;
+  useEffect(
+    () => () => {
+      if (following.current != null) {
+        void releaseEditorTranslation(following.current).catch(() => undefined);
+      }
+    },
+    [],
+  );
+
   // The translation is a Bazarr job: its progress and its end arrive on the
   // jobs socket, so the panel reads the shared jobs cache instead of polling.
-  const jobData = useEditorJob(phase === "translating" ? jobId : null);
+  const jobData = useEditorJob(
+    phase === "translating" ? jobId : null,
+    jobSession,
+  );
 
   // React to job status changes
   const effectiveSource =
@@ -336,16 +365,19 @@ export default function TranslatePanel({
       targetLanguage;
 
     try {
-      const queuedJobId = await queueEditorTranslation({
+      const queued = await queueEditorTranslation({
         lines,
         sourceLanguage: sourceLangName,
         targetLanguage: targetLangName,
         title: mediaTitle || "",
         mediaType: "",
+        ...(pick.connectionId !== null && { connectionId: pick.connectionId }),
+        ...("engine_id" in pick.fields && { engineId: pick.fields.engine_id }),
       });
 
-      if (queuedJobId) {
-        setJobId(queuedJobId);
+      if (queued.jobId) {
+        setJobId(queued.jobId);
+        setJobSession(queued.session);
         setPhase("translating");
         onTranslatingChange?.(true);
       } else {
@@ -378,6 +410,8 @@ export default function TranslatePanel({
     languageOptions,
     onTranslatingChange,
     refetchTranslationStatus,
+    pick.connectionId,
+    pick.fields,
   ]);
 
   const handleCancel = useCallback(() => {
@@ -413,6 +447,9 @@ export default function TranslatePanel({
     jobData?.progress_message ||
     (jobData?.status === "pending" ? "Queued..." : "");
   const modelUsed = modelsData?.default_model || "";
+  // A pick is answered for its own back end by the server, so the gate for the selected engine does not
+  // hold it back.
+  const gateClosed = !translation.available && pick.picked === null;
   const isWorking = phase === "submitting" || phase === "translating";
 
   return (
@@ -579,6 +616,42 @@ export default function TranslatePanel({
         </select>
       </div>
 
+      {/* The back end: a pick of one, or the selected engine */}
+      {pick.runtime && (
+        <div style={styles.row}>
+          <span style={styles.label}>With</span>
+          <select
+            aria-label="Translate with"
+            style={styles.select}
+            value={pick.picked?.key ?? ""}
+            onChange={(e) =>
+              pick.setKey(e.target.value === "" ? null : e.target.value)
+            }
+            disabled={isWorking}
+          >
+            <option value="">{AUTOMATIC_LABEL}</option>
+            {[...new Set(pick.choices.map((item) => item.engine))].map(
+              (engine) => (
+                <optgroup key={engine} label={engine}>
+                  {pick.choices
+                    .filter((item) => item.engine === engine)
+                    .map((item) => (
+                      <option key={item.key} value={item.key}>
+                        {item.label}
+                      </option>
+                    ))}
+                </optgroup>
+              ),
+            )}
+          </select>
+        </div>
+      )}
+      {pick.runtime && pick.picked !== null && (
+        <div style={styles.statusText}>
+          This one does the whole translation alone.
+        </div>
+      )}
+
       {/* Model info */}
       {modelUsed && <div style={styles.statusText}>Model: {modelUsed}</div>}
 
@@ -589,9 +662,7 @@ export default function TranslatePanel({
       </div>
 
       {/* The gate's reason while no translator can run */}
-      {!translation.available && (
-        <div style={styles.errorText}>{translation.reason}</div>
-      )}
+      {gateClosed && <div style={styles.errorText}>{translation.reason}</div>}
 
       {/* Progress section */}
       {phase === "translating" && (
@@ -623,14 +694,14 @@ export default function TranslatePanel({
             type="button"
             style={{
               ...styles.btnPrimary,
-              ...(!translation.available ||
+              ...(gateClosed ||
               (useRefCues ? referenceCues!.length === 0 : cues.length === 0) ||
               !targetLanguage
                 ? { opacity: 0.5, cursor: "not-allowed" }
                 : {}),
             }}
             disabled={
-              !translation.available ||
+              gateClosed ||
               (useRefCues ? referenceCues!.length === 0 : cues.length === 0) ||
               !targetLanguage
             }

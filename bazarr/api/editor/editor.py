@@ -20,6 +20,8 @@ from arr_instances.resolution import scoped
 from app.database import (TableArrInstances, TableEpisodes, TableMovies, TableShows,  # noqa: F401
                           TableSportsEvents, database, select)
 from app.get_args import args
+from app.process_session import PROCESS_SESSION
+from secret_store.scrub import scrub_text
 from utilities.path_mappings import path_mappings
 from utilities.waveform_peaks import request_peaks
 from api.subtitles.content import resolve_subtitle_path  # noqa: F401
@@ -27,7 +29,7 @@ from subtitles.tools.subsync_engines import (create_preview_workspace, discard_p
                                              is_sync_engine_language_key)
 
 from ..utils import authenticate_header_only, authenticate_header_or_stream_token
-from .stream_token import mint_stream_token, stream_token_lifetime
+from .stream_token import mint_stream_token, parse_stream_token, stream_token_lifetime
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +76,15 @@ class _HlsEncoder:
         self.last_access = last_access
 
 
+# These encoders are deliberately not jobs. An HLS session is the playback
+# stream of a live player, not work someone submitted: at most
+# HLS_MAX_ENCODERS run, the reaper stops one that has had no request for
+# HLS_ENCODER_IDLE_TIMEOUT_SECONDS, and every seek or track switch starts a
+# new session in its own cache directory. A job per session would fill the Jobs
+# list with entries that end when the player moves, and would put playback
+# behind the queue's limit. A failure is reported to the player instead, in
+# the playlist response.
+#
 # Live ffmpeg encoders keyed by cache directory. Every encoder is registered
 # here from the moment it starts, so the reaper can find the ones the preview
 # has walked away from. Without this, a closed preview or a track switch left
@@ -91,6 +102,12 @@ _hls_replaced_dirs: dict[str, float] = {}
 # deletion would take the new encoder's files with it. Guarded by
 # _hls_encoders_guard.
 _hls_stopping_dirs: set[str] = set()
+
+# Why the last encoder of a session failed, so the playlist answer can say it
+# instead of asking the player to retry for ever. Bounded; guarded by
+# _hls_encoders_guard.
+_hls_failures: dict[str, str] = {}
+HLS_FAILURES_KEPT = 32
 
 # How long a session may go without a playlist or segment request before its
 # ffmpeg is considered abandoned and stopped. hls.js refreshes the playlist
@@ -146,8 +163,8 @@ def _payload_arr_instance_id(data):
 # The media types the editor works on. One tuple rather than six hardcoded
 # pairs: the copies are what left sports rejected at five separate gates while
 # the sixth already understood it.
-MEDIA_TYPES = ('episode', 'movie', 'sports')
-MEDIA_TYPE_ERROR = 'mediaType must be one of "episode", "movie", "sports"'
+MEDIA_TYPES = ('episode', 'movie', 'sports', 'source')
+MEDIA_TYPE_ERROR = 'mediaType must be one of "episode", "movie", "sports", "source"'
 # Maps an accepted request value to the tuple's own string, so validation
 # hands back a constant and never the request's copy of it.
 _CANONICAL_MEDIA_TYPES = {media_type: media_type for media_type in MEDIA_TYPES}
@@ -158,6 +175,15 @@ def _resolve_video_path(media_type, media_id, arr_instance_id=None):
 
     Returns the mapped file path on success, or a (message, status_code) tuple on failure.
     """
+    if media_type == 'source':
+        from media_sources.subtitle_tools import SourceToolError, tool_item
+
+        try:
+            source, _ = tool_item(media_id, arr_instance_id)
+        except SourceToolError as error:
+            return str(error), error.status
+        return source.path
+
     if media_type == 'episode':
         row = database.execute(
             scoped(
@@ -341,6 +367,21 @@ def _validate_params():
     return media_type, media_id
 
 
+def _resolve_source_stream(media_id, arr_instance_id):
+    from media_sources.subtitle_tools import SourceToolError, source_video_stamp, tool_item
+
+    try:
+        source, _ = tool_item(media_id, arr_instance_id)
+    except SourceToolError as error:
+        return None, None, (str(error), error.status)
+    stamp = source_video_stamp(source.path)
+    if stamp is None:
+        return None, None, ('Video file not accessible', 404)
+    scope = hashlib.sha256(repr((source.source_id, source.library_id, source.created_at, source.path, stamp))
+                           .encode()).hexdigest()
+    return source.path, scope, None
+
+
 def _resolve_or_abort():
     """Validate params and resolve video path. Returns (video_path,) or a Flask error tuple."""
     params = _validate_params()
@@ -366,7 +407,7 @@ def _resolve_or_abort():
 
 
 def _hls_cache_dir(media_type, media_id, arr_instance_id, audio_track_idx, start_time_sec, mtime,
-                   native_hls=False):
+                   native_hls=False, source_scope=None):
     """Stable cache dir per (media, audio track, start time, file mtime) tuple.
 
     start_time_sec lets callers spawn fresh sessions that begin somewhere other
@@ -387,6 +428,8 @@ def _hls_cache_dir(media_type, media_id, arr_instance_id, audio_track_idx, start
         f"{HLS_CACHE_VERSION}:{'native' if native_hls else 'mse'}:{media_type}:{media_id}:"
         f"{arr_instance_id or ''}:{audio_track_idx}:{start_time_sec:.3f}:{int(mtime)}"
     )
+    if source_scope is not None:
+        raw += f':{source_scope}'
     key = hashlib.md5(raw.encode()).hexdigest()[:16]
     return os.path.join(HLS_CACHE_DIR, key)
 
@@ -750,6 +793,28 @@ def _build_hls_ffmpeg_command(
     ]
 
 
+# What kind of failure ffmpeg's last line describes, by phrases it uses. Only the category is ever
+# sent to the client: the line itself names the input file, so it stays in the log.
+_HLS_FAILURE_CATEGORIES = (
+    ('unsupported audio stream', ('matches no streams', 'decoder (codec', 'unknown decoder', 'unsupported codec',
+                                  'could not find codec parameters', 'stream specifier')),
+    ('unreadable input', ('invalid data found', 'permission denied', 'no such file', 'moov atom not found',
+                          'end of file', 'input/output error')),
+)
+
+
+def _ffmpeg_failure_reason(stderr_data, returncode):
+    """The answer for a player whose encoder failed: that the audio could not be encoded, and a coarse
+    category when the last line ffmpeg printed makes one clear. The line itself can hold the absolute
+    path of the media file, so it is never part of the answer."""
+    lines = [line.strip() for line in (stderr_data or b'').decode(errors='replace').splitlines() if line.strip()]
+    last = lines[-1].lower() if lines else ''
+    for category, phrases in _HLS_FAILURE_CATEGORIES:
+        if any(phrase in last for phrase in phrases):
+            return f'The audio could not be encoded: {category}'
+    return 'The audio could not be encoded'
+
+
 def _wait_for_hls_encoder(cache_dir, process, video_path, encoding_marker):
     """Waiter thread: collect ffmpeg's exit and clean up after a natural exit.
 
@@ -787,19 +852,26 @@ def _wait_for_hls_encoder(cache_dir, process, video_path, encoding_marker):
                         f.write('#EXT-X-ENDLIST\n')
                 except OSError:
                     logger.exception('Failed to close HLS playlist for %s', cache_dir)
+            try:
+                os.unlink(encoding_marker)
+            except OSError:
+                pass
+            if returncode != 0 and not interrupted:
+                _hls_failures.pop(cache_dir, None)
+                _hls_failures[cache_dir] = _ffmpeg_failure_reason(stderr_data, returncode)
+                while len(_hls_failures) > HLS_FAILURES_KEPT:
+                    _hls_failures.pop(next(iter(_hls_failures)))
             _hls_encoders.pop(cache_dir, None)
     if not still_registered:
         return
     if returncode != 0:
+        # The tail, where ffmpeg says what went wrong. Scrubbed like every other text that can carry
+        # a credential into the log; the client is told the category only.
         logger.error(
             'HLS encode failed for %s (rc=%s): %s',
             video_path, returncode,
-            (stderr_data or b'').decode(errors='replace')[:500],
+            scrub_text((stderr_data or b'').decode(errors='replace')[-500:]),
         )
-    try:
-        os.unlink(encoding_marker)
-    except OSError:
-        pass
 
 
 def _spawn_hls_encoder(video_path, audio_track_idx, start_time_sec, cache_dir, player=None,
@@ -813,7 +885,8 @@ def _spawn_hls_encoder(video_path, audio_track_idx, start_time_sec, cache_dir, p
     forcing the browser to seek into a non-keyframe fMP4 fragment.
 
     Idempotent: returns immediately if a complete playlist already exists or
-    another thread is currently encoding.
+    another thread is currently encoding. Returns False when another request
+    holds the spawn lock and is starting ffmpeg for this session right now.
     """
     playlist = os.path.join(cache_dir, 'playlist.m3u8')
     encoding_marker = os.path.join(cache_dir, '.encoding')
@@ -829,8 +902,9 @@ def _spawn_hls_encoder(video_path, audio_track_idx, start_time_sec, cache_dir, p
 
     lock = _hls_encoder_lock(cache_dir)
     if not lock.acquire(blocking=False):
-        # Another thread is spawning ffmpeg; let it finish.
-        return
+        # Another thread is spawning ffmpeg; let it finish. False tells the caller the session is being
+        # started by someone else, so whatever failure is on record is about to be replaced.
+        return False
 
     try:
         # Re-check inside the lock. A live encoder already owns the session,
@@ -874,6 +948,8 @@ def _spawn_hls_encoder(video_path, audio_track_idx, start_time_sec, cache_dir, p
             except OSError:
                 pass
             raise
+        with _hls_encoders_guard:
+            _hls_failures.pop(cache_dir, None)
         displaced = _register_hls_encoder(cache_dir, process, player)
         try:
             # The waiter starts first so the new ffmpeg's stderr is drained
@@ -895,6 +971,10 @@ def _wait_for_first_segment(cache_dir, deadline):
     """Block (briefly) until the playlist has at least one segment listed."""
     playlist = os.path.join(cache_dir, 'playlist.m3u8')
     while time.time() < deadline:
+        if cache_dir in _hls_failures:
+            # ffmpeg already failed; waiting out the rest of the deadline would
+            # only delay saying so.
+            return False
         if os.path.isfile(playlist):
             try:
                 with open(playlist, 'r') as f:
@@ -953,10 +1033,20 @@ class EditorHls(Resource):
         # through hls.js and gets H.264 when the source would not be playable.
         native_hls = bool(getattr(g, 'editor_hls_stream_token', None))
 
-        resolved = _resolve_video_path(media_type, media_id, arr_instance_id=arr_instance_id)
-        if isinstance(resolved, tuple):
-            return resolved
-        video_path = resolved
+        source_scope = None
+        if media_type == 'source':
+            video_path, source_scope, error = _resolve_source_stream(media_id, arr_instance_id)
+            if error is not None:
+                return error
+            if native_hls:
+                token = parse_stream_token(g.editor_hls_stream_token)
+                if token is None or token.get('s') != source_scope:
+                    return 'Invalid stream token for this source item', 401
+        else:
+            resolved = _resolve_video_path(media_type, media_id, arr_instance_id=arr_instance_id)
+            if isinstance(resolved, tuple):
+                return resolved
+            video_path = resolved
         if not os.path.isfile(video_path):
             return 'Video file not found on disk', 404
 
@@ -965,8 +1055,10 @@ class EditorHls(Resource):
         except OSError:
             return 'Video file not accessible', 404
 
+        # Source IDs can be reused. A newly admitted file must never see the old stream's cache.
         cache_dir = _hls_cache_dir(media_type, media_id, arr_instance_id, audio_track, start_time_sec,
-                                   mtime, native_hls=native_hls)
+                                   mtime, native_hls=native_hls,
+                                   **({'source_scope': source_scope} if source_scope is not None else {}))
 
         # Defense-in-depth: the filename regex above already blocks path
         # traversal, but we also normalise via realpath (resolves symlinks,
@@ -985,8 +1077,9 @@ class EditorHls(Resource):
             # Idle encoders and stale directories are handled by the
             # background reaper, which does not depend on requests arriving.
             try:
-                _spawn_hls_encoder(video_path, audio_track, start_time_sec, cache_dir, player=player,
-                                   native_hls=native_hls)
+                starting_elsewhere = _spawn_hls_encoder(
+                    video_path, audio_track, start_time_sec, cache_dir, player=player,
+                    native_hls=native_hls) is False
             except Exception:
                 logger.exception('Failed to spawn HLS encoder for %s', video_path)
                 return 'ffmpeg not available', 500
@@ -999,6 +1092,14 @@ class EditorHls(Resource):
             )
 
             if not os.path.isfile(target):
+                with _hls_encoders_guard:
+                    failure = _hls_failures.get(cache_dir)
+                if failure and not starting_elsewhere and not _hls_encoder_is_live(cache_dir):
+                    # The ffmpeg this request started already exited with an error. Saying so beats a 503
+                    # the player retries as if the encode were only slow. The next request starts ffmpeg
+                    # again, which clears the failure, so a transient error recovers on its own. Not for a
+                    # request that lost the spawn race: the failure on record is the one being replaced.
+                    return failure, 502
                 return 'Encoding starting, retry shortly', 503
 
             # Relative segment and #EXT-X-MAP URLs do not inherit the
@@ -1063,8 +1164,9 @@ class EditorHls(Resource):
             # requested, for example during a long pause. Encode it again
             # instead of answering 404 for the rest of the session.
             try:
-                _spawn_hls_encoder(video_path, audio_track, start_time_sec, cache_dir, player=player,
-                                   native_hls=native_hls)
+                _spawn_hls_encoder(
+                    video_path, audio_track, start_time_sec, cache_dir, player=player,
+                    native_hls=native_hls)
             except Exception:
                 logger.exception('Failed to respawn HLS encoder for %s', video_path)
         if not os.path.isfile(target):
@@ -1131,10 +1233,16 @@ class EditorStreamToken(Resource):
         if audio_track < 0:
             return _token_route_response(('audioTrack must be >= 0', 400))
 
-        resolved = _resolve_video_path(media_type, media_id, arr_instance_id=arr_instance_id)
-        if isinstance(resolved, tuple):
-            return _token_route_response(resolved)
-        video_path = resolved
+        source_scope = None
+        if media_type == 'source':
+            video_path, source_scope, error = _resolve_source_stream(media_id, arr_instance_id)
+            if error is not None:
+                return _token_route_response(error)
+        else:
+            resolved = _resolve_video_path(media_type, media_id, arr_instance_id=arr_instance_id)
+            if isinstance(resolved, tuple):
+                return _token_route_response(resolved)
+            video_path = resolved
         if not os.path.isfile(video_path):
             return _token_route_response(('Video file not found on disk', 404))
 
@@ -1158,7 +1266,8 @@ class EditorStreamToken(Resource):
                 pass
 
         lifetime = stream_token_lifetime(duration)
-        token = mint_stream_token(media_type, media_id, arr_instance_id, audio_track, lifetime)
+        token = mint_stream_token(media_type, media_id, arr_instance_id, audio_track, lifetime,
+                                  **({'source_scope': source_scope} if source_scope is not None else {}))
         return _token_route_response({'token': token, 'lifetime': lifetime})
 
 
@@ -1166,6 +1275,8 @@ class EditorStreamToken(Resource):
 class EditorPeaks(Resource):
     get_pending_model = api_ns_editor.model('EditorPeaksPending', {
         'jobId': fields.Integer(description='Id of the job generating the peaks'),
+        'jobSession': fields.String(description='The backend run that owns the job. Job ids restart with the '
+                                                 'backend, so a job is named by its id together with this.'),
         'status': fields.String(description='Always "pending"'),
     })
 
@@ -1198,7 +1309,8 @@ class EditorPeaks(Resource):
             return value
         if not value:
             return 'Waveform generation could not be queued', 503
-        return {'jobId': value, 'status': 'pending'}, 202
+        # The id only means something within this backend run, so the run is named too.
+        return {'jobId': value, 'jobSession': PROCESS_SESSION, 'status': 'pending'}, 202
 
 
 @api_ns_editor.route('editor/info')
@@ -1292,6 +1404,22 @@ class EditorSubtitles(Resource):
         if isinstance(arr_instance_id, tuple):
             return arr_instance_id
 
+        if media_type == 'source':
+            from media_sources.subtitle_tools import SourceToolError, indexed_sidecar, indexed_subtitles, tool_item
+
+            try:
+                source, item = tool_item(media_id, arr_instance_id)
+            except SourceToolError as error:
+                return str(error), error.status
+            subtitles = []
+            for language, path in indexed_subtitles(item):
+                try:
+                    subtitle = indexed_sidecar(source, item, path=path)
+                except SourceToolError:
+                    continue
+                subtitles.append({'language': language, 'format': os.path.splitext(subtitle.path)[1][1:].lower()})
+            return {'subtitles': subtitles}
+
         if media_type == 'episode':
             row = database.execute(
                 scoped(
@@ -1347,7 +1475,7 @@ _editor_sync_jobs = {}  # job_key -> {status, content, message}
 
 def run_editor_sync(job_key, video_path, tmp_in, tmp_out, encoding, max_offset, gss, reference,
                     no_fix_framerate=True, vad=None, job_id=None, output_mode='keep_all', enabled_engines=None,
-                    preview_workspace=None):
+                    preview_workspace=None, source_tool=None):
     """Background sync worker. Called by jobs_queue."""
     from app.jobs_queue import jobs_queue, JobCancelled
 
@@ -1358,6 +1486,8 @@ def run_editor_sync(job_key, video_path, tmp_in, tmp_out, encoding, max_offset, 
 
     cleanup_paths = [tmp_in, tmp_out]
     try:
+        if source_tool is not None:
+            source_tool.validate()
         update_progress('Extracting audio...', 0, 3)
         logger.info('Editor sync starting: video=%s, srt=%s, max_offset=%s, gss=%s, ref=%s, vad=%s, no_fix_framerate=%s',
                      video_path, tmp_in, max_offset, gss, reference, vad, no_fix_framerate)
@@ -1381,12 +1511,15 @@ def run_editor_sync(job_key, video_path, tmp_in, tmp_out, encoding, max_offset, 
                 output_mode=output_mode,
                 enabled_engines=enabled_engines,
                 write_history=False,
+                **({'validate': source_tool.validate} if source_tool is not None else {}),
             )
         finally:
             del subsync
 
         logger.info('Editor sync finished, reading result...')
         update_progress('Reading result...', 2, 3)
+        if source_tool is not None:
+            source_tool.validate()
 
         if sync_result is not None and getattr(sync_result, 'success', True) is False:
             messages = []
@@ -1397,7 +1530,7 @@ def run_editor_sync(job_key, video_path, tmp_in, tmp_out, encoding, max_offset, 
                 for engine_result in results:
                     message = getattr(engine_result, 'message', None)
                     engine = getattr(engine_result, 'engine', None)
-                    if message and engine:
+                    if message and engine and engine != 'all':
                         messages.append(f'{engine}: {message}')
                     elif message:
                         messages.append(message)
@@ -1522,12 +1655,26 @@ class EditorSync(Resource):
         if isinstance(arr_instance_id, tuple):
             return arr_instance_id
 
-        video_path = _resolve_video_path(media_type, media_id, arr_instance_id=arr_instance_id)
-        if isinstance(video_path, tuple):
-            return video_path
+        source_kwargs = {}
+        if media_type == 'source':
+            from media_sources.subtitle_tools import SourceSubtitleTool, SourceToolError, indexed_sidecar, tool_item
 
-        if not os.path.isfile(video_path):
-            return 'Video file not found', 404
+            if not isinstance(language, str) or not language:
+                return 'language is required for source sync', 400
+            try:
+                source, item = tool_item(media_id, arr_instance_id)
+                subtitle = indexed_sidecar(source, item, language=language)
+                source_tool, reference = SourceSubtitleTool.capture_sync(source, item, subtitle, reference)
+            except SourceToolError as error:
+                return str(error), error.status
+            video_path = source.path
+            source_kwargs['source_tool'] = source_tool
+        else:
+            video_path = _resolve_video_path(media_type, media_id, arr_instance_id=arr_instance_id)
+            if isinstance(video_path, tuple):
+                return video_path
+            if not os.path.isfile(video_path):
+                return 'Video file not found', 404
 
         import threading
 
@@ -1571,6 +1718,7 @@ class EditorSync(Resource):
                     'output_mode': output_mode,
                     'enabled_engines': enabled_engines,
                     'preview_workspace': preview_workspace,
+                    **source_kwargs,
                 },
                 is_progress=True,
                 progress_max=3,
@@ -1589,8 +1737,10 @@ class EditorSync(Resource):
 
         # The editor drives this job's outcome itself, through its own poll and
         # toasts, so the response carries the queued job's id for the frontend
-        # to claim the standard completion announcement.
-        return {'jobKey': job_key, 'jobId': queue_job_id, 'status': 'running'}, 202
+        # to claim the standard completion announcement. The id only means
+        # something within this backend run, so the run is named too: the
+        # panel binds its claim and its recovery to it.
+        return {'jobKey': job_key, 'jobId': queue_job_id, 'jobSession': PROCESS_SESSION, 'status': 'running'}, 202
 
     @authenticate_header_only
     def get(self):

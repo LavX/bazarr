@@ -142,6 +142,18 @@ for _k, _v in _SYS_BEFORE.items():
     sys.modules[_k] = _v
 
 
+@pytest.fixture(autouse=True)
+def _plugin_state_in_a_file(tmp_path, monkeypatch):
+    """Keep the Plugin Hub state off the database in this file.
+
+    The cleanup above removes the modules the import of the editor pulled in,
+    which leaves SQLAlchemy half re-imported for anything that touches it
+    afterwards. Importing app.config reads the plugin state at import, so the
+    tests that load it point that state at a file, as the other Hub tests do.
+    """
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "provider_hub" / "state.json"))
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -231,11 +243,11 @@ class TestResolveVideoPath:
 
     def test_invalid_media_type(self):
         result = _resolve_video_path('podcast', 1)
-        assert result == ('mediaType must be one of "episode", "movie", "sports"', 400)
+        assert result == ('mediaType must be one of "episode", "movie", "sports", "source"', 400)
 
     def test_invalid_media_type_empty(self):
         result = _resolve_video_path('', 1)
-        assert result == ('mediaType must be one of "episode", "movie", "sports"', 400)
+        assert result == ('mediaType must be one of "episode", "movie", "sports", "source"', 400)
 
 
 # ---------------------------------------------------------------------------
@@ -540,7 +552,7 @@ class TestValidateParams:
 
         with patch.object(editor_module, 'request', mock_request):
             result = _validate_params()
-            assert result == ('mediaType must be one of "episode", "movie", "sports"', 400)
+            assert result == ('mediaType must be one of "episode", "movie", "sports", "source"', 400)
 
     def test_invalid_media_type(self):
         mock_request = MagicMock()
@@ -548,7 +560,7 @@ class TestValidateParams:
 
         with patch.object(editor_module, 'request', mock_request):
             result = _validate_params()
-            assert result == ('mediaType must be one of "episode", "movie", "sports"', 400)
+            assert result == ('mediaType must be one of "episode", "movie", "sports", "source"', 400)
 
     def test_missing_media_id(self):
         mock_request = MagicMock()
@@ -1066,7 +1078,7 @@ class TestEditorSyncPost:
 
         with patch.object(editor_module, 'request', mock_request):
             result = sync_resource.post()
-        assert result == ('mediaType must be one of "episode", "movie", "sports"', 400)
+        assert result == ('mediaType must be one of "episode", "movie", "sports", "source"', 400)
 
     def test_invalid_media_type(self):
         mock_request = self._make_post_request({
@@ -1076,7 +1088,7 @@ class TestEditorSyncPost:
 
         with patch.object(editor_module, 'request', mock_request):
             result = sync_resource.post()
-        assert result == ('mediaType must be one of "episode", "movie", "sports"', 400)
+        assert result == ('mediaType must be one of "episode", "movie", "sports", "source"', 400)
 
     def test_missing_media_id(self):
         mock_request = self._make_post_request({
@@ -1211,6 +1223,8 @@ class TestEditorSyncPost:
             assert body['status'] == 'running'
             assert 'jobKey' in body
             assert body['jobId'] == 'queue_id_1'
+            # The id only means something within this backend run.
+            assert body['jobSession'] == editor_module.PROCESS_SESSION
 
     def test_video_not_found_on_disk(self):
         mock_request = self._make_post_request({
@@ -1232,7 +1246,7 @@ class TestEditorSyncPost:
 
         with patch.object(editor_module, 'request', mock_request):
             result = sync_resource.post()
-        assert result == ('mediaType must be one of "episode", "movie", "sports"', 400)
+        assert result == ('mediaType must be one of "episode", "movie", "sports", "source"', 400)
 
 
 # ---------------------------------------------------------------------------
@@ -1658,8 +1672,8 @@ class TestEditorStreamTokenRoute:
         assert body['lifetime'] == 14400
 
     @pytest.mark.parametrize('query, message, status', [
-        ('', 'mediaType must be one of "episode", "movie", "sports"', 400),
-        ('?mediaType=podcast&mediaId=50', 'mediaType must be one of "episode", "movie", "sports"', 400),
+        ('', 'mediaType must be one of "episode", "movie", "sports", "source"', 400),
+        ('?mediaType=podcast&mediaId=50', 'mediaType must be one of "episode", "movie", "sports", "source"', 400),
         ('?mediaType=movie', 'mediaId is required', 400),
         ('?mediaType=movie&mediaId=abc', 'mediaId must be an integer', 400),
         ('?mediaType=movie&mediaId=50&audioTrack=abc', 'audioTrack must be an integer', 400),
