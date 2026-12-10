@@ -6,6 +6,7 @@ export interface ProviderHubCatalogSource {
   id?: string;
   name: string;
   type?: string;
+  scope?: "providers" | "plugins";
   url: string;
   enabled?: boolean;
   trusted: boolean;

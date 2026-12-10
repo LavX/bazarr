@@ -339,7 +339,9 @@ def _validate_manifest_source(
     return source_repo, source_ref, source_commit.lower(), source_path, bool(source.get("trusted", False))
 
 
-def validate_plugin_bundle(manifest: dict[str, Any], *, allow_local_source: bool = False) -> ValidatedManifest:
+def validate_plugin_bundle(
+    manifest: dict[str, Any], *, allow_local_source: bool = False, check_reserved_sections: bool = True,
+) -> ValidatedManifest:
     """Validate the bundle fields a schema-2 plugin of any kind carries.
 
     A subtitle provider has more to check (entry module, config schema, media)
@@ -352,7 +354,7 @@ def validate_plugin_bundle(manifest: dict[str, Any], *, allow_local_source: bool
     plugin = parse_plugin_manifest(manifest)
     if plugin.schema_version != 2:
         raise ManifestValidationError("a plugin that is not a subtitle provider is a schema 2 manifest")
-    if plugin.plugin_id in reserved_settings_sections():
+    if check_reserved_sections and plugin.plugin_id in reserved_settings_sections():
         raise ManifestValidationError(f"provider_id {plugin.plugin_id!r} is reserved by a Bazarr settings section")
     version = plugin.version
     if (not _EXACT_VERSION_RE.match(version) or version in (".", "..")

@@ -55,7 +55,7 @@ def _google_manifest(version="1.0.0", **extra):
         settings_version=1, endpoints=["https://translate.googleapis.com:443"], settings={"fields": []}, **fields)
 
 
-def _entry(manifest, source="official", trusted=True):
+def _entry(manifest, source="official_plugins", trusted=True):
     return {"source": source, "source_name": source.title(), "provider_id": manifest["id"], "name": manifest["name"],
             "version": manifest["version"], "trusted": trusted, "manifest": manifest, "catalog_list": "plugins"}
 
@@ -63,8 +63,10 @@ def _entry(manifest, source="official", trusted=True):
 def _state(tmp_path, monkeypatch, entries=(), installations=None, official=None):
     """A hub state whose official source is a verified, current one, unless ``official`` says otherwise."""
     state_file = tmp_path / "state.json"
+    official_plugins = official or verified_official_source(id="official_plugins", scope="plugins")
     state_file.write_text(json.dumps({
-        "catalog_sources": {"official": official or verified_official_source(),
+        "catalog_sources": {"official": verified_official_source(),
+                            "official_plugins": official_plugins,
                             "community": {"id": "community", "name": "Community", "type": "github",
                                           "enabled": True, "trusted": False}},
         "catalog_entries": {f"{e['source']}:plugins:{e['provider_id']}:{e['version']}": e for e in entries},
@@ -77,7 +79,7 @@ def _state(tmp_path, monkeypatch, entries=(), installations=None, official=None)
 def test_an_engine_is_described_for_the_page_with_its_destinations_and_no_key_needed():
     item = catalog_view.describe_entry(_entry(_google_manifest()))
     assert item == {
-        "plugin_id": GOOGLE, "name": "Google Translate", "version": "1.0.0", "source": "official",
+        "plugin_id": GOOGLE, "name": "Google Translate", "version": "1.0.0", "source": "official_plugins",
         "official": False, "free": True, "destinations": ["https://translate.googleapis.com"],
         "description": "Free, with no key. Plainer translations than the AI engine."}
 
@@ -138,9 +140,9 @@ def test_a_subtitle_provider_is_not_an_engine_and_a_trusted_source_wins_a_tie(tm
     entry = {"source": "official", "source_name": "Official", "provider_id": "examplehub", "name": "Example",
              "version": "1.0.0", "trusted": True, "manifest": provider}
     _state(tmp_path, monkeypatch, [entry, _entry(_google_manifest(), source="community", trusted=False),
-                                   _entry(_google_manifest(), source="official", trusted=True)])
+                                   _entry(_google_manifest(), source="official_plugins", trusted=True)])
     (found,) = installable_catalog_plugins("translator")
-    assert (found["provider_id"], found["source"]) == (GOOGLE, "official")
+    assert (found["provider_id"], found["source"]) == (GOOGLE, "official_plugins")
 
 
 def test_an_engine_only_the_official_signed_catalog_may_supply_is_the_only_one_offered(tmp_path, monkeypatch):
@@ -366,7 +368,7 @@ def test_the_state_lists_the_routes_that_work_and_leaves_test_out_until_somethin
 def test_the_state_carries_the_engines_the_catalog_offers_as_the_page_reads_them(world):
     world.available = [catalog_view.describe_entry(_entry(_google_manifest()))]
     (engine,) = world.state()["available_engines"]
-    assert (engine["plugin_id"], engine["source"], engine["version"]) == (GOOGLE, "official", "1.0.0")
+    assert (engine["plugin_id"], engine["source"], engine["version"]) == (GOOGLE, "official_plugins", "1.0.0")
     assert engine["free"] is True and engine["destinations"] == ["https://translate.googleapis.com"]
 
 

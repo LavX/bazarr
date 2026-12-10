@@ -63,6 +63,8 @@ services:
       # other branch with Dev mode on the official source. Leave unset to use the
       # upstream catalog.
       # - BAZARR_PROVIDER_HUB_CATALOG_URL=https://github.com/<owner>/bazarr-provider-catalog/blob/beta/catalog.json
+      # Optional: read the official plugin catalog from a fork (translators and services).
+      # - BAZARR_PLUGIN_HUB_CATALOG_URL=https://github.com/<owner>/bazarr-plugin-catalog/blob/beta/catalog.json
 
     volumes:
       # Configuration directory - contains database, logs, and settings

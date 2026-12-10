@@ -20,9 +20,10 @@ from api.utils import (UploadTooLarge, authenticate, copy_bounded_upload, upload
                        upload_too_large_message)
 from provider_hub import jobs as hub_jobs
 from provider_hub import service
-from provider_hub.kinds import UnknownKindError, catalog_kind_of, get_kind, kind_of, known_kinds
+from provider_hub.kinds import SUBTITLE_PROVIDER, UnknownKindError, catalog_kind_of, get_kind, kind_of, known_kinds
 from provider_hub.manifest import ManifestValidationError
 from provider_hub.service import CatalogSourceError, ProviderHubConsentError, ProviderHubSettingsError
+from provider_hub.state import CATALOG_SCOPE_PLUGINS
 
 
 api_ns_plugins = Namespace('Plugins', description='Plugin catalog and installation lifecycle for every kind')
@@ -83,9 +84,13 @@ class PluginsCatalog(Resource):
             kind = _kind_filter()
         except UnknownKindError as error:
             return str(error), 400
-        catalog = service.list_catalog(auto_refresh=True)
+        catalog = service.list_catalog(auto_refresh=True, scope=CATALOG_SCOPE_PLUGINS)
         if kind is not None:
             catalog["entries"] = [entry for entry in catalog["entries"] if catalog_kind_of(entry) == kind]
+        else:
+            catalog["entries"] = [
+                entry for entry in catalog["entries"] if catalog_kind_of(entry) != SUBTITLE_PROVIDER
+            ]
         return catalog
 
 
@@ -474,7 +479,11 @@ class PluginsCatalogSources(Resource):
         if not isinstance(payload, dict):
             return 'a JSON object is required', 400
         try:
-            return service.add_catalog_source(name=payload.get("name"), url=payload.get("url"))
+            return service.add_catalog_source(
+                name=payload.get("name"),
+                url=payload.get("url"),
+                scope=CATALOG_SCOPE_PLUGINS,
+            )
         except CatalogSourceError as error:
             return str(error), 400
 

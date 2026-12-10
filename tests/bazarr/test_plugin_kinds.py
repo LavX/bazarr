@@ -173,8 +173,8 @@ def test_an_update_check_covers_only_the_kind_it_is_asked_for(tmp_path, monkeypa
     from provider_hub import service
     from provider_hub.kinds import SUBTITLE_PROVIDER
 
-    def bound(row):
-        return dict(row, source_bound=True, source_id="official")
+    def bound(row, source_id="official"):
+        return dict(row, source_bound=True, source_id=source_id)
 
     # Only the subtitle kind is offered updates today, so the offer rule is lifted here to leave the
     # kind filter of the update check as the one thing that keeps the other installation out of the
@@ -183,12 +183,12 @@ def test_an_update_check_covers_only_the_kind_it_is_asked_for(tmp_path, monkeypa
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(tmp_path / "state.json", catalog_entries={
         "official:providerhub:1.1.0": {"source": "official", "provider_id": "providerhub", "version": "1.1.0",
                                        "manifest": provider_manifest_v1("providerhub", "1.1.0")},
-        "official:exampleservice:1.1.0": {"source": "official", "provider_id": "exampleservice",
-                                          "version": "1.1.0",
-                                          "manifest": provider_manifest_v1("exampleservice", "1.1.0")},
+        "official_plugins:exampleservice:1.1.0": {"source": "official_plugins", "provider_id": "exampleservice",
+                                                  "version": "1.1.0",
+                                                  "manifest": provider_manifest_v1("exampleservice", "1.1.0")},
     }, installations={
         "providerhub": bound(_active_row("providerhub")),
-        "exampleservice": bound(_active_row("exampleservice", kind=SERVICE_KIND)),
+        "exampleservice": bound(_active_row("exampleservice", kind=SERVICE_KIND), source_id="official_plugins"),
     })))
 
     everything = service.check_updates()

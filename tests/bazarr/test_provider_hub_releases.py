@@ -1494,10 +1494,11 @@ def test_a_need_the_plugins_own_source_provides_blocks_a_rollback_until_somethin
     from provider_hub.state import mutate_state
 
     needing = service_manifest("main", "1.0.0", requires=["translit.v1"])
-    _two_releases(hub, monkeypatch, "main", needing, service_manifest("main", "2.0.0"), source_id="official")
+    _two_releases(hub, monkeypatch, "main", needing, service_manifest("main", "2.0.0"),
+                  source_id="official_plugins")
     listed = service_manifest("lister", "1.0.0", provides=["translit.v1"])
-    mutate_state(lambda state: state["catalog_entries"].update({"official:plugins:lister:1.0.0": {
-        "source": "official", "provider_id": "lister", "version": "1.0.0", "manifest": listed}}))
+    mutate_state(lambda state: state["catalog_entries"].update({"official_plugins:plugins:lister:1.0.0": {
+        "source": "official_plugins", "provider_id": "lister", "version": "1.0.0", "manifest": listed}}))
 
     with pytest.raises(ProviderHubInstallError, match="translit.v1"):
         rollback_release("main")
@@ -2508,9 +2509,12 @@ def catalog_data_release(data_release, service_kind, monkeypatch):
     service, manifest, _ = data_release
 
     def list_update(state):
-        state["catalog_sources"]["official"] = verified_official_source()
-        state["catalog_entries"]["official:plugins:exampleservice:1.1.0"] = {
-            "source": "official", "provider_id": "exampleservice", "version": "1.1.0",
+        state["catalog_sources"]["official_plugins"] = verified_official_source(
+            id="official_plugins",
+            scope="plugins",
+        )
+        state["catalog_entries"]["official_plugins:plugins:exampleservice:1.1.0"] = {
+            "source": "official_plugins", "provider_id": "exampleservice", "version": "1.1.0",
             "trusted": True, "manifest": manifest, "catalog_list": "plugins",
         }
 
@@ -2565,7 +2569,7 @@ def test_stage_install_fences_active_data_copy_and_reopens_before_smoke(
         monkeypatch.setattr(service_kind, "settle_data", settle)
         monkeypatch.setattr(service_kind, "smoke_test", smoke)
         monkeypatch.setattr(datadir, "copy_folder", copy)
-        row = service.stage_install(manifest, source_id="official", install_timeout=10.0)
+        row = service.stage_install(manifest, source_id="official_plugins", install_timeout=10.0)
 
     assert row["staged_version"] == "1.1.0"
     assert row["active_version"] == "1.0.0"
@@ -2599,7 +2603,7 @@ def test_stage_install_refuses_a_snapshot_when_active_data_does_not_settle(
         monkeypatch.setattr(datadir._gate, "wait_for", lambda predicate, timeout=None: predicate())
     dispatch = datadir.dispatch(plugin_id) if busy_at == "dispatch" else nullcontext()
     with dispatch, pytest.raises(service.ProviderHubInstallError, match="busy"):
-        service.stage_install(manifest, source_id="official")
+        service.stage_install(manifest, source_id="official_plugins")
 
     assert settled == ([plugin_id] if busy_at == "settle" else [])
     row = load_state()["installations"][plugin_id]
@@ -2635,7 +2639,7 @@ def test_stage_install_checks_snapshot_preconditions_before_environment_install(
 
     monkeypatch.setattr(service.PluginEnvironment, "install", unexpected_install)
     with pytest.raises(service.ProviderHubInstallError, match=message):
-        service.stage_install(manifest, source_id="official")
+        service.stage_install(manifest, source_id="official_plugins")
 
     assert load_state()["installations"][plugin_id] == expected
     assert list(active.parent.iterdir()) == [active]
@@ -2657,7 +2661,7 @@ def test_fresh_stage_install_needs_no_active_writer_proof(
         checked.append(data_dir)
 
     monkeypatch.setattr(service_kind, "smoke_test", smoke)
-    staged = service.stage_install(manifest, source_id="official")
+    staged = service.stage_install(manifest, source_id="official_plugins")
     assert staged["staged_version"] == manifest["version"]
     assert staged["active_version"] is None
     assert len(checked) == 1 and not checked[0].parent.exists()
@@ -2692,7 +2696,7 @@ def test_stage_install_does_not_copy_when_the_install_budget_expires_while_settl
     monkeypatch.setattr(service_kind, "settle_data", settle)
     monkeypatch.setattr(datadir, "copy_folder", unexpected_copy)
     with pytest.raises(service.ProviderHubInstallError, match="time budget|timed out"):
-        service.stage_install(manifest, source_id="official", install_timeout=10.0)
+        service.stage_install(manifest, source_id="official_plugins", install_timeout=10.0)
     assert list(active.parent.iterdir()) == [active]
 
 
@@ -3681,12 +3685,12 @@ def test_public_stage_install_owns_smoke_data_until_worker_stop_is_confirmed(
     monkeypatch.setattr(service_kind, "smoke_test", smoke)
     if outcome == "crash":
         with pytest.raises(_ProbeHostCrash):
-            service.stage_install(manifest, source_id="official")
+            service.stage_install(manifest, source_id="official_plugins")
     elif outcome == "unconfirmed":
         with pytest.raises(service.ProviderHubInstallError, match="worker stop is unconfirmed"):
-            service.stage_install(manifest, source_id="official")
+            service.stage_install(manifest, source_id="official_plugins")
     else:
-        assert service.stage_install(manifest, source_id="official")["staged_version"] == "1.1.0"
+        assert service.stage_install(manifest, source_id="official_plugins")["staged_version"] == "1.1.0"
 
     [folder] = folders
     row = load_state()["installations"]["exampleservice"]
@@ -3717,7 +3721,7 @@ def test_public_release_activation_owns_smoke_data_until_worker_stop_is_confirme
 
     service, manifest, first_data = catalog_data_release
     monkeypatch.setattr(datadir, "_probe_boot_id", lambda: _PROBE_BOOT)
-    service.stage_install(manifest, source_id="official")
+    service.stage_install(manifest, source_id="official_plugins")
     if operation == "rollback":
         assert service.activate_staged_installations() == ["exampleservice"]
     before = load_state()["installations"]["exampleservice"]
@@ -3797,7 +3801,7 @@ def test_a_migrated_keyless_stage_keeps_its_release_id_when_activated(
     else:
         service, manifest, previous = request.getfixturevalue("data_release")
         kind = service_kind
-        source = "official"
+        source = "official_plugins"
         previous_settings = "from v1"
     plugin_id = manifest["id"]
     document = _stored(hub)
@@ -3855,7 +3859,7 @@ def test_boot_retries_interrupted_data_publication_from_the_saved_stage(
 
     plugin_id = "exampleservice"
     service, manifest, active = catalog_data_release
-    service.stage_install(manifest, source_id="official")
+    service.stage_install(manifest, source_id="official_plugins")
     root = provider_hub_dir()
     before = load_state_strict()["installations"][plugin_id]
     saved = datadir.release_path(root, plugin_id, before["staged_data_key"])
@@ -3921,7 +3925,7 @@ def test_staging_uses_private_data_and_switch_refreshes_work_done_since_staging(
         (data_dir / "settings").write_text("migrated v2")
 
     monkeypatch.setattr(service_kind, "smoke_test", smoke)
-    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official",
+    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official_plugins",
                              lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
     assert (old / "settings").read_text() == "from v1"
     (old / "settings").write_text("v1 kept working")
@@ -3952,7 +3956,7 @@ def test_busy_activation_stays_staged_and_update_check_retries_it(data_release, 
     from provider_hub.state import load_state
 
     service, new, old = data_release
-    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official",
+    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official_plugins",
                              lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
     monkeypatch.setattr(datadir, "QUIESCE_TIMEOUT", 0.03)
     entered = threading.Event()
@@ -4000,13 +4004,13 @@ def test_uninstall_settles_release_data_at_boot(data_release, keep):
         assert not old.parent.exists()
 
 
-@pytest.mark.parametrize("source", ["official", "another-source"])
+@pytest.mark.parametrize("source", ["official_plugins", "another-source"])
 def test_reinstall_only_stages_data_kept_by_its_own_source(data_release, service_kind, source):
     from provider_hub import datadir
     from provider_hub.state import load_state, mutate_state, provider_hub_dir
 
     service, new, _ = data_release
-    if source != "official":
+    if source != "official_plugins":
         # A failed restage can leave the installation pointing at another catalog.
         mutate_state(lambda state: state["installations"]["exampleservice"].update(source_id=source))
     assert service.remove_installation("exampleservice")
@@ -4017,7 +4021,7 @@ def test_reinstall_only_stages_data_kept_by_its_own_source(data_release, service
     key = load_state()["installations"]["exampleservice"]["staged_data_key"]
     staged = datadir.release_path(provider_hub_dir(), "exampleservice", key)
     data = staged / "settings"
-    if source == "official":
+    if source == "official_plugins":
         assert data.read_text() == "from v1"
     else:
         assert not data.exists()
@@ -4069,7 +4073,7 @@ def test_backup_checks_previous_workers_before_copying_active_and_retained_data(
     from provider_hub.state import load_state
 
     service, new, old = data_release
-    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official",
+    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official_plugins",
                              lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
     assert service.activate_release("exampleservice").activated
     service_kind.attach_policy = ATTACH_ON_RESTART
@@ -4281,7 +4285,7 @@ def test_boot_activation_waits_until_previous_workers_release_the_active_data(
     from provider_hub.state import load_state
 
     service, new, old = data_release
-    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official",
+    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official_plugins",
                              lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
     old_file = old / "settings"
     old_file.write_text("last write from v1")
@@ -4309,7 +4313,7 @@ def test_uninstall_preserves_the_worker_hold_set_by_boot(data_release, service_k
 
     service, new, old = data_release
     service_kind.detach_policy = DETACH_LIVE
-    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official",
+    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official_plugins",
                              lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
     sample = old / "sample"
     sample.write_text("still in use")

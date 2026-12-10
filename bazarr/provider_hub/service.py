@@ -25,7 +25,7 @@ from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import urlparse
 
@@ -54,16 +54,24 @@ from .migration import (
 )
 from .plugin_manifest import parse_plugin_manifest
 from .state import (
-    OFFICIAL_CATALOG_IS_FORK,
+    CATALOG_SCOPE_PROVIDERS,
+    CATALOG_SCOPES,
+    OFFICIAL_CATALOG_IS_FORK,  # noqa: F401 - patched in tests
     OFFICIAL_CATALOG_REPO,
     OFFICIAL_CATALOG_SOURCE_ID,
-    OFFICIAL_CATALOG_URL,
+    OFFICIAL_CATALOG_SOURCE_IDS,
+    OFFICIAL_PLUGIN_CATALOG_REPO,
+    OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
     ORIGIN_BUNDLED,
     TRANSLATOR_MIGRATION_SUPPRESSED,
     catalog_source_for_entry,
+    is_official_catalog_source,
     load_state,
     load_state_strict,
     mutate_state,
+    official_catalog_is_fork_for,
+    official_catalog_repo_for,
+    official_catalog_source_id_for_kind,
     provider_hub_dir,
     running_installations,
     spoofs_official_catalog_source,
@@ -610,16 +618,17 @@ def _note_served(source: dict[str, Any], served: "_Served | None") -> None:
 
 
 def _mirror_allowed_for(source: dict[str, Any], owner: str, repo: str, ref: str) -> bool:
-    """Whether the official source may read the catalog from its mirror.
+    """Whether an official source may read the catalog from its mirror.
 
-    Only the official source on the default branch qualifies, with the user's setting on. A source on a
+    Only an official source on the default branch qualifies, with the user's setting on. A source on a
     ``dev_ref`` reads the repository itself, so testing is never served from a copy. The signed feed has to
     be readable too: the unsigned legacy catalog is never taken from the mirror.
     """
+    source_id = source.get("id")
     return (
         not source.get("dev_ref") and ref == "main"
-        and f"{owner}/{repo}".lower() == transport.OFFICIAL_REPO.lower()
-        and catalog_feed.signed_feed_enabled() and _fallback_setting_on()
+        and f"{owner}/{repo}".lower() in transport.OFFICIAL_MIRRORS
+        and catalog_feed.signed_feed_enabled(source_id) and _fallback_setting_on()
     )
 
 
@@ -639,10 +648,11 @@ def _fetch_catalog_file(
     """One file of the signed feed at ``commit``, or None when the primary origin says it does not exist."""
     if route is None:
         return _fetch_raw_file(owner, repo, commit, path)
-    key = transport.FetchKey(f"{owner}/{repo}", channel, commit, path)
+    full_repo = f"{owner}/{repo}"
+    key = transport.FetchKey(full_repo, channel, commit, path)
     try:
         result = transport.fetch_with_fallback(
-            transport.default_origins(), key, surface=transport.SURFACE_CATALOG, official=True,
+            transport.origins_for(full_repo), key, surface=transport.SURFACE_CATALOG, official=True,
             allow_fallback=True, route=route, observer=served.observe if served is not None else None)
     except Exception as error:
         if _primary_has_no_file(error, route):
@@ -684,7 +694,7 @@ def _fetch_signed_feed(
 
 
 def _head_from_mirror(
-    source: dict[str, Any], channel: str, advertisement_error: BaseException, served: "_Served | None",
+    source: dict[str, Any], repo: str, channel: str, advertisement_error: BaseException, served: "_Served | None",
 ) -> "transport.MirrorPointer":
     """The channel head the mirror names, for a refresh whose ref advertisement failed.
 
@@ -695,7 +705,11 @@ def _head_from_mirror(
     if served is not None:
         served.observe("github", transport.SURFACE_POINTER, transport.classify_failure(advertisement_error))
     try:
-        pointer = transport.fetch_pointer(channel, observer=served.observe if served is not None else None)
+        pointer = transport.fetch_pointer(
+            channel,
+            origin=transport.pages_origin_for(repo),
+            observer=served.observe if served is not None else None,
+        )
         stored = source.get("resolved_commit")
         accepted = source.get("mirror_pointer")
         accepted_at = accepted.get("published_at") if isinstance(accepted, dict) else None
@@ -730,7 +744,8 @@ def _fetch_official_catalog(
     exactly as raw's bytes are, against the counters this host stored for the channel. ``served`` is told
     where the catalog came from.
     """
-    if OFFICIAL_CATALOG_IS_FORK:
+    source_id = source.get("id") or OFFICIAL_CATALOG_SOURCE_ID
+    if official_catalog_is_fork_for(source_id):
         # A fork cannot sign with the upstream key, and the signed files it inherited would hide its own
         # catalog, so the fork's catalog.json is read as it is. Pointing the official source at it is the
         # operator's choice, made in the host's environment, so it vouches for the plugins list too.
@@ -740,14 +755,14 @@ def _fetch_official_catalog(
         )
         return payload, head, None
     channel = catalog_feed.feed_channel(source.get("dev_ref"))
-    host_latched = any(catalog_feed.stored_record(state, name).latched
+    host_latched = any(catalog_feed.stored_record(state, name, source_id).latched
                        for name in (catalog_feed.CHANNEL_MAIN, catalog_feed.CHANNEL_BETA))
-    if channel is not None and not catalog_feed.signed_feed_enabled() and host_latched:
+    if channel is not None and not catalog_feed.signed_feed_enabled(source_id) and host_latched:
         # A downgrade: this host accepted a signed catalog, and this release cannot verify one. The
         # legacy catalog is not a substitute, so say why and what to do instead of reading it.
         raise catalog_feed.FeedRefused(
             catalog_feed.Status.UNSIGNED, catalog_feed.NO_ROOT_REASON.format(channel=channel))
-    if channel is None or not catalog_feed.signed_feed_enabled():
+    if channel is None or not catalog_feed.signed_feed_enabled(source_id):
         payload, head = _fetch_github_catalog(
             source["url"], override_ref=source.get("dev_ref"), unchanged_commit=unchanged_commit,
             advertisement_sink=advertisement_sink,
@@ -756,6 +771,7 @@ def _fetch_official_catalog(
             payload.pop("plugins", None)
         return payload, head, None
     owner, repo, ref, _path = _parse_github_file_url(source["url"])
+    full_repo = f"{owner}/{repo}"
     ref = source.get("dev_ref") or ref
     mirror = _mirror_allowed_for(source, owner, repo, ref)
     route = transport.JobRoute() if mirror else None
@@ -765,7 +781,7 @@ def _fetch_official_catalog(
     except Exception as error:
         if not mirror or not transport.classify_failure(error).trigger:
             raise
-        pointer = _head_from_mirror(source, channel, error, served)
+        pointer = _head_from_mirror(source, full_repo, channel, error, served)
         head = pointer.commit
     if unchanged_commit is not None and head == unchanged_commit.lower() and not _is_commit_sha(ref):
         if served is not None and mirror:
@@ -773,7 +789,7 @@ def _fetch_official_catalog(
             served.unchanged = True
             served.pointer = _pointer_record(pointer, source)
         return None, head, None
-    stored = catalog_feed.stored_record(state, channel)
+    stored = catalog_feed.stored_record(state, channel, source_id)
     try:
         fetched = _fetch_signed_feed(owner, repo, head, channel, route, served)
     except (requests.exceptions.RequestException, transport.TransportError) as error:
@@ -790,6 +806,7 @@ def _fetch_official_catalog(
         fetched,
         channel=channel,
         stored=stored, now=catalog_feed.current_time(),
+        source_id=source_id,
         host_build_time=catalog_feed.build_time(), host_latched=host_latched,
     )
     if feed is None:
@@ -899,21 +916,19 @@ def _compare_status(repo: str, base: str, head: str) -> str | None:
 
 
 class _OfficialAncestry:
-    """Whether a commit is on ``main`` or ``beta`` of the official catalog.
+    """Whether a commit is on ``main`` or ``beta`` of one official catalog repository."""
 
-    One instance serves one refresh, which reads both branch heads in a single
-    call. Answers are kept in state per commit and branch, and hold only for the
-    heads they were computed against. When a head moved by fast-forward, its yes
-    answers carry over, because an ancestor of the old head is one of the new head
-    too; its no answers are asked again. A head that moved any other way is asked
-    again in full. A failure is never stored.
-    """
-
-    def __init__(self, state: dict[str, Any]):
-        cache = state.get("trust_cache")
-        if not isinstance(cache, dict):
-            cache = {}
-            state["trust_cache"] = cache
+    def __init__(self, state: dict[str, Any], repo: str = OFFICIAL_CATALOG_REPO):
+        self._repo = repo
+        root_cache = state.get("trust_cache")
+        if not isinstance(root_cache, dict):
+            root_cache = {}
+            state["trust_cache"] = root_cache
+        if repo == OFFICIAL_CATALOG_REPO:
+            cache = root_cache
+        else:
+            repos = root_cache.setdefault("repos", {})
+            cache = repos.setdefault(repo, {})
         self._cache = cache
         self._heads_read = False
         self._heads_failure: str | None = None
@@ -921,11 +936,9 @@ class _OfficialAncestry:
         self._checked_commits: set[str] = set()
 
     def note_advertisement(self, owner: str, repo: str, refs: dict[str, str]) -> None:
-        """Keep a successfully parsed advertisement of the official catalog
-        repository for this refresh, so the installed-trust recheck does not
-        fetch the same advertisement again. Any other repository's refs are
-        ignored."""
-        if f"{owner}/{repo}" == OFFICIAL_CATALOG_REPO and not self._heads_read:
+        """Keep a successfully parsed advertisement of this official catalog
+        repository for this refresh."""
+        if f"{owner}/{repo}".casefold() == self._repo.casefold() and not self._heads_read:
             self._noted_refs = refs
 
     def _read_heads(self) -> None:
@@ -935,22 +948,16 @@ class _OfficialAncestry:
         refs = self._noted_refs
         if refs is None:
             try:
-                owner, repo = OFFICIAL_CATALOG_REPO.split("/", 1)
+                owner, repo = self._repo.split("/", 1)
                 refs = _parse_git_ref_advertisement(_fetch_git_ref_advertisement(owner, repo))
             except requests.exceptions.HTTPError as error:
                 status = getattr(getattr(error, "response", None), "status_code", None)
                 if status in (401, 404):
-                    # github.com answers an anonymous request for a missing or
-                    # private repository with 401, so it lists no branches,
-                    # like an advertisement without them.
                     pass
                 else:
                     self._heads_failure = _github_verification_failure_reason(status)
                     return
             except (requests.exceptions.RequestException, CatalogSourceError):
-                # A body that could not be read or parsed maps to the same
-                # unreachable wording the REST path gave a body it could not
-                # parse, so the reason strings keep their base meaning.
                 self._heads_failure = _github_verification_failure_reason(None)
                 return
             if refs is None:
@@ -961,7 +968,6 @@ class _OfficialAncestry:
             if _is_commit_sha(sha):
                 heads[branch] = sha.lower()
         if set(heads) != set(_TRUSTED_BRANCHES):
-            # Both branches always exist, so an answer without them is not one.
             self._heads_failure = "could not verify: GitHub did not list main and beta"
             return
         previous = self._cache.get("heads") if isinstance(self._cache.get("heads"), dict) else {}
@@ -973,7 +979,7 @@ class _OfficialAncestry:
             fast_forward = False
             if old and new:
                 try:
-                    fast_forward = _compare_status(OFFICIAL_CATALOG_REPO, old, new) == "ahead"
+                    fast_forward = _compare_status(self._repo, old, new) == "ahead"
                 except _NoAnswer:
                     fast_forward = False
             for commit_answers in answers.values():
@@ -997,11 +1003,10 @@ class _OfficialAncestry:
         for branch in _TRUSTED_BRANCHES:
             if branch not in answers:
                 try:
-                    status = _compare_status(OFFICIAL_CATALOG_REPO, heads[branch], commit)
+                    status = _compare_status(self._repo, heads[branch], commit)
                 except _NoAnswer as error:
                     failure = str(error)
                     continue
-                # "unknown" is GitHub's 404: the commit is not in the repository.
                 answers[branch] = status in ("identical", "behind") or (
                     "unknown" if status is None else False
                 )
@@ -1102,7 +1107,8 @@ def _detach_catalog_installations(state: dict[str, Any], source_id: str) -> None
 
 @datadir.serialized
 def add_catalog_source(
-    name: str, url: str, trusted: bool = False, dev_ref: str | None = None
+    name: str, url: str, trusted: bool = False, dev_ref: str | None = None,
+    scope: str = CATALOG_SCOPE_PROVIDERS,
 ) -> dict[str, Any]:
     with record_job(
         "add_source",
@@ -1115,16 +1121,19 @@ def add_catalog_source(
         name = name.strip()
         if not name:
             raise CatalogSourceError("Catalog source name is required")
+        if scope not in CATALOG_SCOPES:
+            raise CatalogSourceError("Catalog source scope must be 'providers' or 'plugins'")
         url = _validate_github_catalog_url(url)
         if spoofs_official_catalog_source(name):
             raise CatalogSourceError("The official catalog source name is reserved")
-        is_official = name == OFFICIAL_CATALOG_SOURCE_ID and url == OFFICIAL_CATALOG_URL
+        is_official = False
         dev_ref_value = _validate_dev_ref(dev_ref)
 
         source = {
             "id": name,
             "name": name,
             "type": "github",
+            "scope": scope,
             "url": url,
             "enabled": True,
             "official": is_official,
@@ -1138,7 +1147,9 @@ def add_catalog_source(
         def store_source(state: dict[str, Any]) -> dict[str, Any]:
             sources = state.setdefault("catalog_sources", {})
             existing = sources.get(name)
-            if isinstance(existing, dict) and (existing.get("url"), existing.get("dev_ref")) == (url, dev_ref_value):
+            if isinstance(existing, dict) and (
+                existing.get("url"), existing.get("dev_ref"), existing.get("scope", CATALOG_SCOPE_PROVIDERS)
+            ) == (url, dev_ref_value, scope):
                 return dict(existing)
             # Entries belong to the previous registration until the replacement is refreshed.
             if isinstance(existing, dict):
@@ -1153,7 +1164,7 @@ def add_catalog_source(
             source_id=name,
             source_name=name,
             message=f"Added catalog source '{name}'",
-            details={"url": url, "trusted": is_official, "dev_ref": dev_ref_value},
+            details={"url": url, "trusted": is_official, "dev_ref": dev_ref_value, "scope": scope},
         )
         return source
 
@@ -1166,7 +1177,7 @@ def remove_catalog_source(name: str) -> bool:
         target_id=name,
         target_name=name,
     ) as job:
-        if name == OFFICIAL_CATALOG_SOURCE_ID:
+        if is_official_catalog_source(name):
             job.update(message="Refused to remove the official catalog source")
             return False
 
@@ -1267,9 +1278,11 @@ def get_catalog_source(name: str) -> dict[str, Any] | None:
     return source
 
 
-def _catalog_needs_auto_refresh(state: dict[str, Any]) -> bool:
+def _catalog_needs_auto_refresh(state: dict[str, Any], scope: str | None = None) -> bool:
     for source in (state.get("catalog_sources") or {}).values():
         if not isinstance(source, dict):
+            continue
+        if scope in CATALOG_SCOPES and source.get("scope", CATALOG_SCOPE_PROVIDERS) != scope:
             continue
         if (source.get("enabled", True)
                 and source.get("last_checked_at") is None
@@ -1278,28 +1291,52 @@ def _catalog_needs_auto_refresh(state: dict[str, Any]) -> bool:
     return False
 
 
-def list_catalog(auto_refresh: bool = False) -> dict[str, Any]:
+def list_catalog(auto_refresh: bool = False, scope: str | None = None) -> dict[str, Any]:
     state = load_state()
-    if auto_refresh and _catalog_needs_auto_refresh(state):
-        refresh_catalog()
+    if auto_refresh and _catalog_needs_auto_refresh(state, scope=scope):
+        scoped_ids = (
+            {
+                sid
+                for sid, src in (state.get("catalog_sources") or {}).items()
+                if isinstance(src, dict) and src.get("scope", CATALOG_SCOPE_PROVIDERS) == scope
+            }
+            if scope in CATALOG_SCOPES
+            else None
+        )
+        refresh_catalog(source_ids=scoped_ids)
         state = load_state()
     sources = state.get("catalog_sources") or {}
-    official = sources.get(OFFICIAL_CATALOG_SOURCE_ID) or {}
-    unsigned_floor = (official.get("catalog_status") == floor.CATALOG_STATUS_BUNDLED
-                      and floor.signed_context(official) is None)
+    unsigned_official_floors = {
+        sid
+        for sid in OFFICIAL_CATALOG_SOURCE_IDS
+        if isinstance(sources.get(sid), dict)
+        and sources[sid].get("catalog_status") == floor.CATALOG_STATUS_BUNDLED
+        and floor.signed_context(sources[sid]) is None
+    }
     host = current_host()
+    allowed_source_ids = (
+        {
+            sid
+            for sid, src in sources.items()
+            if isinstance(src, dict) and src.get("scope", CATALOG_SCOPE_PROVIDERS) == scope
+        }
+        if scope in CATALOG_SCOPES
+        else None
+    )
     entries = []
     for entry in (state.get("catalog_entries") or {}).values():
         if isinstance(entry, dict):
-            if (unsigned_floor and entry.get("source") == OFFICIAL_CATALOG_SOURCE_ID
-                    and entry.get("catalog_list") == CATALOG_LIST_PLUGINS):
+            entry_source_id = entry.get("source")
+            if entry_source_id in unsigned_official_floors and entry.get("catalog_list") == CATALOG_LIST_PLUGINS:
+                continue
+            if allowed_source_ids is not None and entry_source_id not in allowed_source_ids:
                 continue
             # Named from the source record as it is now. Marked when its source
             # may not install it, or when this Bazarr+ cannot run it.
             source = catalog_source_for_entry(sources, entry)
-            entry = {**entry, "source_name": source.get("name") or entry.get("source"),
-                     "development_source": dev_source.is_dev_source(entry.get("source"), source)}
-            refusal = (_install_refusal(state, entry.get("source"), entry.get("provider_id"),
+            entry = {**entry, "source_name": source.get("name") or entry_source_id,
+                     "development_source": dev_source.is_dev_source(entry_source_id, source)}
+            refusal = (_install_refusal(state, entry_source_id, entry.get("provider_id"),
                                         catalog_kind_of(entry), entry.get("version"), entry.get("name"))
                        or _host_refusal(entry, host)
                        or _closure_refusal(state, entry, host))
@@ -1310,7 +1347,8 @@ def list_catalog(auto_refresh: bool = False) -> dict[str, Any]:
         "sources": [
             {**source, "development_source": dev_source.is_dev_source(source.get("id"), source)}
             if isinstance(source, dict) else source
-            for source in (state.get("catalog_sources") or {}).values()
+            for sid, source in (state.get("catalog_sources") or {}).items()
+            if allowed_source_ids is None or sid in allowed_source_ids
         ],
         "entries": entries,
     }
@@ -1565,7 +1603,7 @@ def _bind_by_evidence(row: dict[str, Any], manifest: Any, origin: dict[str, Any]
     manifest = manifest if isinstance(manifest, dict) else {}
     bound = None
     for entry in (state.get("catalog_entries") or {}).values():
-        if not isinstance(entry, dict) or entry.get("source") == OFFICIAL_CATALOG_SOURCE_ID:
+        if not isinstance(entry, dict) or is_official_catalog_source(entry.get("source")):
             continue
         if entry.get("source") not in sources or not isinstance(entry.get("manifest"), dict):
             continue
@@ -1577,7 +1615,7 @@ def _bind_by_evidence(row: dict[str, Any], manifest: Any, origin: dict[str, Any]
     unanswered = False
     commit = origin.get("commit")
     for key, source in sources.items():
-        if bound or key == OFFICIAL_CATALOG_SOURCE_ID or not isinstance(source, dict):
+        if bound or is_official_catalog_source(key) or not isinstance(source, dict):
             continue
         resolved = source.get("resolved_commit")
         if origin.get("catalog_url") != source.get("url") or not (
@@ -1602,16 +1640,32 @@ def _bind_by_evidence(row: dict[str, Any], manifest: Any, origin: dict[str, Any]
         row.update(source_bound=True, source_id=None, trust_note=releases.UNKNOWN_CATALOG_SOURCE_NOTE)
 
 
-def _recheck_installed_trust(state: dict[str, Any], ancestry: _OfficialAncestry) -> None:
+def _ancestry_for(ancestry: Any, source_id: str) -> "_OfficialAncestry":
+    if isinstance(ancestry, dict):
+        return ancestry.get(source_id) or ancestry[OFFICIAL_CATALOG_SOURCE_ID]
+    return ancestry
+
+
+def _recheck_installed_trust(state: dict[str, Any], ancestry: Any) -> None:
     """Bind, demote or restore installations by where their code came from.
 
-    Runs with every refresh of the official source, and its first run binds the
+    Runs with every refresh of an official source, and its first run binds the
     installs made before an install recorded its source. A trusted install stays
     trusted only while its official commit is on main or beta, and one demoted for
     its commit is trusted again once a later check says yes. Only a definite
     answer changes an install; a check that fails is repeated next time.
     """
     built_in_ids = None
+
+    def target_source_and_repo(row: dict[str, Any], origin: dict[str, Any]) -> tuple[str, str]:
+        row_source = row.get("source_id")
+        if is_official_catalog_source(row_source):
+            return row_source, official_catalog_repo_for(row_source)
+        origin_repo = origin.get("repo")
+        if origin_repo == OFFICIAL_PLUGIN_CATALOG_REPO:
+            return OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, OFFICIAL_PLUGIN_CATALOG_REPO
+        sid = official_catalog_source_id_for_kind(kind_of(row))
+        return sid, official_catalog_repo_for(sid)
 
     def recheck(provider_id, row, manifest):
         nonlocal built_in_ids
@@ -1620,27 +1674,34 @@ def _recheck_installed_trust(state: dict[str, Any], ancestry: _OfficialAncestry)
             return
         origin = manifest.get("source") if isinstance(manifest, dict) else None
         origin = origin if isinstance(origin, dict) else {}
+        target_sid, expected_repo = target_source_and_repo(row, origin)
         if not row.get("source_bound"):
             if not row.get("trusted"):
                 _bind_by_evidence(row, manifest, origin, state)
                 return
-            # Only the official source ever made an install trusted.
+            # Only an official source ever made an install trusted.
             row["source_bound"] = True
-            row["source_id"] = OFFICIAL_CATALOG_SOURCE_ID
+            row["source_id"] = target_sid
         if not (row.get("trusted") or row.get("demoted_commit")):
             return
         if built_in_ids is None:
             built_in_ids = _built_in_provider_ids()
         shadows = str(provider_id) in built_in_ids
-        if origin.get("repo") != OFFICIAL_CATALOG_REPO:
+        origin_repo = origin.get("repo")
+        # Legacy RC plugin installs carry repo == OFFICIAL_CATALOG_REPO until updated from official_plugins.
+        if origin_repo == OFFICIAL_CATALOG_REPO and target_sid == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID:
+            check_ancestry = _ancestry_for(ancestry, OFFICIAL_CATALOG_SOURCE_ID)
+        elif origin_repo == expected_repo:
+            check_ancestry = _ancestry_for(ancestry, target_sid)
+        else:
             if row.get("trusted"):
                 _demote_installation(row, _FOREIGN_REPO_NOTE, shadows, for_commit=False)
             return
-        verdict, reason = ancestry.check(origin.get("commit"))
+        verdict, reason = check_ancestry.check(origin.get("commit"))
         if verdict is None:
             return
         if verdict and row.get("demoted_commit"):
-            row.update(trusted=True, source_id=OFFICIAL_CATALOG_SOURCE_ID,
+            row.update(trusted=True, source_id=target_sid,
                        demoted_commit=False, trust_note=None)
         elif not verdict and row.get("trusted"):
             _demote_installation(row, _commit_demotion_note(reason), shadows, for_commit=True)
@@ -1656,17 +1717,26 @@ def _recheck_installed_trust(state: dict[str, Any], ancestry: _OfficialAncestry)
                 and (previous.get("trusted") or previous.get("demoted_commit"))):
             recheck(provider_id, previous, active)
         elif isinstance(staged, dict) and not isinstance(previous, dict):
-            # Older stages did not save the active installation's binding. Recover it only from an
-            # official release and a definite refresh decision about that release's own artifact.
             release = _release_slots(state, provider_id).get(releases.ACTIVE)
             origin = active.get("source") if isinstance(active, dict) else None
+            rel_sid = release.source_id if release is not None else None
+            origin_repo = origin.get("repo") if isinstance(origin, dict) else None
             if (_active_release_owned(state, row, release)
-                    and (release.source_id, release.origin) == (OFFICIAL_CATALOG_SOURCE_ID, "catalog")
+                    and release is not None and is_official_catalog_source(rel_sid)
+                    and release.origin == "catalog"
                     and isinstance(origin, dict) and origin.get("trusted") is True
-                    and origin.get("repo") == OFFICIAL_CATALOG_REPO):
-                verdict, reason = ancestry.check(origin.get("commit"))
+                    and origin_repo in (
+                        official_catalog_repo_for(rel_sid),
+                        OFFICIAL_CATALOG_REPO if rel_sid == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID else official_catalog_repo_for(rel_sid),
+                    )):
+                check_sid = (
+                    OFFICIAL_CATALOG_SOURCE_ID
+                    if origin_repo == OFFICIAL_CATALOG_REPO
+                    else rel_sid
+                )
+                verdict, reason = _ancestry_for(ancestry, check_sid).check(origin.get("commit"))
                 if verdict is not None:
-                    previous = {"source_id": OFFICIAL_CATALOG_SOURCE_ID, "origin": "catalog",
+                    previous = {"source_id": rel_sid, "origin": "catalog",
                                 "source_bound": True, "trusted": verdict}
                     if not verdict:
                         if built_in_ids is None:
@@ -1683,12 +1753,9 @@ def _normalize_catalog_manifest(manifest: dict[str, Any], source: dict[str, Any]
     manifest_source.setdefault("catalog_url", source.get("url"))
     manifest_source["commit"] = commit
     manifest_source["trusted"] = bool(source.get("trusted", False))
-    if source.get("id") == OFFICIAL_CATALOG_SOURCE_ID:
-        # A fork of the catalog keeps the upstream repository in its manifests (the
-        # catalog SDK requires it), but its commits live in the fork. Bundles are
-        # fetched from, and installed trust is checked against, the repository the
-        # official source reads. With the upstream catalog this changes nothing.
-        manifest_source["repo"] = OFFICIAL_CATALOG_REPO
+    source_id = source.get("id")
+    if is_official_catalog_source(source_id):
+        manifest_source["repo"] = official_catalog_repo_for(source_id)
     normalized["source"] = manifest_source
     return normalized
 
@@ -1706,17 +1773,13 @@ def _rejected_plugin(source: dict[str, Any], manifest: dict[str, Any], reason: s
 
 
 def _hold_unsigned_ref_to_the_latch(state: dict[str, Any], source: dict[str, Any]) -> None:
-    """Once a signed channel has latched, a ref that reads no signed channel is not trusted.
-
-    A tag, a pinned commit or a spelling of main that resolves to a commit on main or beta is trusted by
-    where that commit sits, yet it reads the unsigned legacy catalog. On a host that has accepted a signed
-    catalog, that would be a way around the signature, so such a ref stays untrusted.
-    """
-    if OFFICIAL_CATALOG_IS_FORK:
+    """Once a signed channel has latched, a ref that reads no signed channel is not trusted."""
+    source_id = source.get("id") or OFFICIAL_CATALOG_SOURCE_ID
+    if official_catalog_is_fork_for(source_id):
         return
     if catalog_feed.feed_channel(source.get("dev_ref")) is not None:
         return
-    if any(catalog_feed.stored_record(state, channel).latched
+    if any(catalog_feed.stored_record(state, channel, source_id).latched
            for channel in (catalog_feed.CHANNEL_MAIN, catalog_feed.CHANNEL_BETA)):
         source["trusted"] = False
         source["trust_reason"] = "unsigned ref on a host that requires signed catalogs"
@@ -1726,11 +1789,8 @@ def _note_catalog_signature(
     state: dict[str, Any], source: dict[str, Any], feed, accepted: dict[str, catalog_feed.ChannelRecord],
     revocation_lists: dict[str, revocation.ChannelList] | None = None,
 ) -> None:
-    """Record on the official source and in the state document what its signature check came to.
-
-    A verified catalog latches its channel and raises the stored counters. The legacy catalog is
-    shown as "unsigned (legacy)" and changes nothing a channel remembers.
-    """
+    """Record on the official source and in the state document what its signature check came to."""
+    source_id = source.get("id") or OFFICIAL_CATALOG_SOURCE_ID
     if feed is None:
         source["catalog_signature"] = catalog_feed.SIGNATURE_LEGACY
         source["signature_verified"] = False
@@ -1747,17 +1807,15 @@ def _note_catalog_signature(
     source["catalog_key_file_version"] = feed.result.key_file_version
     source["catalog_expires_at"] = catalog_feed._iso(feed.result.expires)
     source["catalog_signed_commit"] = feed.source_commit
-    # The list of the catalog just verified replaces the last one of its channel, so an entry that channel's new
-    # catalog drops is lifted and one it adds holds from now on. An unsigned catalog (the branch above) never
-    # touches it.
     entries = revocation.parse(feed.catalog.get(revocation.FIELD_NAME))
     source[revocation.RECORD_KEY] = revocation.to_record(
         source.get(revocation.RECORD_KEY), feed.channel, feed.result.signed_version, entries)
     if revocation_lists is not None:
         revocation_lists[feed.channel] = revocation.ChannelList(feed.result.signed_version, entries)
     if feed.may_advance_state:
-        accepted[feed.channel] = catalog_feed.record_accepted(state, feed, catalog_feed.current_time())
-        catalog_feed.clear_refusal(state, feed.channel)
+        accepted[feed.channel] = catalog_feed.record_accepted(
+            state, feed, catalog_feed.current_time(), source_id=source_id)
+        catalog_feed.clear_refusal(state, feed.channel, source_id=source_id)
 
 
 def _store_transport(state: dict[str, Any]) -> None:
@@ -1789,8 +1847,8 @@ def _persist_transport() -> None:
             "The Provider Hub could not store what it learnt about its catalog origins", exc_info=True)
 
 
-def _entry_matches_official_repo(entry: dict[str, Any]) -> bool:
-    """True unless a stored entry already names a different source repository than ``OFFICIAL_CATALOG_REPO``."""
+def _entry_matches_official_repo(entry: dict[str, Any], expected_repo: str = OFFICIAL_CATALOG_REPO) -> bool:
+    """True unless a stored entry already names a different source repository than ``expected_repo``."""
     manifest = entry.get("manifest")
     if not isinstance(manifest, dict):
         return True
@@ -1798,12 +1856,12 @@ def _entry_matches_official_repo(entry: dict[str, Any]) -> bool:
     if not isinstance(manifest_source, dict):
         return True
     repo = manifest_source.get("repo")
-    return not isinstance(repo, str) or repo == OFFICIAL_CATALOG_REPO
+    return not isinstance(repo, str) or repo == expected_repo
 
 
 def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict[str, Any]:
     """Refresh catalog sources. When ``source_ids`` is given, only those source ids
-    are fetched (e.g. the startup migration refreshes only the official source so an
+    are fetched (e.g. the startup migration refreshes only the official sources so an
     unrelated slow/broken third-party source can't delay boot); otherwise all are.
 
     ``checkpoint(message)`` runs before each source is fetched and raises
@@ -1820,9 +1878,17 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
             sources_count = 0
             failed_sources: list[str] = []
             rejected_plugins: list[dict[str, Any]] = []
-            accepted_feeds: dict[str, catalog_feed.ChannelRecord] = {}
-            revocation_lists: dict[str, revocation.ChannelList] = {}
-            ancestry = _OfficialAncestry(state)
+            accepted_feeds_by_source: dict[str, dict[str, catalog_feed.ChannelRecord]] = {}
+            revocation_lists_by_source: dict[str, dict[str, revocation.ChannelList]] = {}
+            ancestries = {
+                sid: _OfficialAncestry(state, official_catalog_repo_for(sid))
+                for sid in OFFICIAL_CATALOG_SOURCE_IDS
+            }
+
+            def note_advertisement(owner: str, repo: str, refs: dict[str, str]) -> None:
+                for anc in ancestries.values():
+                    anc.note_advertisement(owner, repo, refs)
+
             if _fallback_setting_on():
                 transport.restore_state(state.get("transport"))
             for source_key, source in (state.get("catalog_sources") or {}).items():
@@ -1836,22 +1902,7 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 source["last_attempted_at"] = now
                 previous_commit = source.get("resolved_commit")
                 source_id = source.get("id") or source["name"]
-                is_official = source_key == OFFICIAL_CATALOG_SOURCE_ID
-                # An unchanged commit means an unchanged catalog: the refresh
-                # can end after the advertisement. A skip needs a stored commit
-                # and stored entries for the source, and every one of those
-                # entries must carry a catalog_list. Entries stored without one
-                # predate the plugins list, so that source is fetched once and
-                # its entries are rewritten in the current key format.
-                # A source other than the official one skips on those
-                # conditions alone. The official source also skips only when
-                # its stored trusted flag is True, it has no dev_ref, and its
-                # effective ref (the ref in its URL) is in _TRUSTED_BRANCHES.
-                # A dev_ref verdict depends on where the commit sits in the
-                # graph, so it is re-derived on every refresh. The stored
-                # trusted flag must be True because the reserved provider-id
-                # list is written only for a trusted official source, so a
-                # stored False means that list may be stale.
+                is_official = is_official_catalog_source(source_key)
                 skip_commit = None
                 stored_entries = [
                     entry for entry in entries.values()
@@ -1861,23 +1912,19 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                     "catalog_list" in entry for entry in stored_entries
                 ):
                     if not is_official:
-                        # The development source is always read: whether it may carry a new kind
-                        # depends on the variable, not on the commit.
                         if not dev_source.is_dev_source(source_key, source):
                             skip_commit = previous_commit
                     elif (not source.get("dev_ref") and source.get("trusted") is True
-                          and all(_entry_matches_official_repo(entry) for entry in stored_entries)
-                          and (OFFICIAL_CATALOG_IS_FORK or not catalog_feed.signed_feed_enabled() or (
-                              source.get("catalog_signature")
-                              and not source.get("signed_feed_retry")
-                              and not _revocations_stale(state, (catalog_feed.CHANNEL_MAIN,))
-                              and source.get("catalog_channel") == catalog_feed.CHANNEL_MAIN
-                              and catalog_feed.supply_refusal(state, source) is None))):
-                        # A source refreshed before the signature check existed, on another channel, or
-                        # whose cached catalog no longer meets what this host requires of one (a counter,
-                        # a key file version it lacks the record of) is fetched once more. So is one whose
-                        # legacy catalog stood in for a signed file that could not be read.
-                        # So is one whose revocation list is older than the catalog it accepted last.
+                          and all(_entry_matches_official_repo(entry, official_catalog_repo_for(source_key))
+                                  for entry in stored_entries)
+                          and (official_catalog_is_fork_for(source_key)
+                               or not catalog_feed.signed_feed_enabled(source_key)
+                               or (
+                                   source.get("catalog_signature")
+                                   and not source.get("signed_feed_retry")
+                                   and not _revocations_stale(state, (catalog_feed.CHANNEL_MAIN,), source_id=source_key)
+                                   and source.get("catalog_channel") == catalog_feed.CHANNEL_MAIN
+                                   and catalog_feed.supply_refusal(state, source) is None))):
                         try:
                             url_ref = _parse_github_file_url(source["url"])[2]
                         except CatalogSourceError:
@@ -1887,17 +1934,18 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 from_floor = False
                 feed = None
                 served = _Served() if is_official else None
+                source_ancestry = ancestries[source_key] if is_official else None
                 try:
                     if is_official:
                         catalog, commit, feed = _fetch_official_catalog(
-                            source, state, ancestry, unchanged_commit=skip_commit,
-                            advertisement_sink=ancestry.note_advertisement, served=served,
+                            source, state, source_ancestry, unchanged_commit=skip_commit,
+                            advertisement_sink=note_advertisement, served=served,
                         )
                     else:
                         catalog, commit = _fetch_github_catalog(
                             source["url"], override_ref=source.get("dev_ref"),
                             unchanged_commit=skip_commit,
-                            advertisement_sink=ancestry.note_advertisement,
+                            advertisement_sink=note_advertisement,
                         )
                     source["resolved_commit"] = commit
                     source["last_checked_at"] = now
@@ -1908,57 +1956,48 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 except Exception as error:
                     if served is not None and served.failure is not None:
                         source["last_failure"] = served.failure
-                    if isinstance(error, catalog_feed.FeedRefused):
+                    if is_official and isinstance(error, catalog_feed.FeedRefused):
                         refused_channel = catalog_feed.feed_channel(source.get("dev_ref"))
                         if refused_channel is not None:
                             mirrored = catalog_feed.record_refusal(
-                                state, refused_channel, error, catalog_feed.current_time())
+                                state, refused_channel, error, catalog_feed.current_time(), source_id=source_key)
                             if mirrored is not None:
-                                accepted_feeds[refused_channel] = catalog_feed._larger(
-                                    accepted_feeds.get(refused_channel), mirrored)
+                                source_feeds = accepted_feeds_by_source.setdefault(source_key, {})
+                                source_feeds[refused_channel] = catalog_feed._larger(
+                                    source_feeds.get(refused_channel), mirrored)
                     source["last_error"] = refusal_text(_catalog_source_error_message(error))
                     failed_sources.append(source.get("name") or source.get("id") or "?")
-                    # An official source that has never refreshed falls back to
-                    # the catalog bundled in the image; any other failure keeps
-                    # what is stored.
-                    seeded = floor.seed_candidate(source, entries) if (is_official and not OFFICIAL_CATALOG_IS_FORK) else None
+                    seeded = (
+                        floor.seed_candidate(source, entries)
+                        if (is_official and not official_catalog_is_fork_for(source_key))
+                        else None
+                    )
                     if seeded is None:
                         continue
                     catalog, commit = seeded
                     from_floor = True
                 if catalog is None:
-                    # Unchanged: keep the stored entries, provider ids and
-                    # trust, and stay out of refreshed_sources so the prune
-                    # below does not run against a catalog not fetched.
-                    # Everything the skip bypasses for this source (entry
-                    # building and the official published-ids list) reads
-                    # only the fetched catalog and the source's own stored
-                    # fields; the installed-trust recheck runs after the
-                    # loop on every refresh. Nothing the skip skips reads
-                    # the app version or installed state. The one stored
-                    # input that can change is "trusted", which the trust
-                    # update below rewrites in this same refresh, so the
-                    # skip requires it to be true before it is taken.
                     if is_official:
-                        _set_official_trust(source, commit, previous_commit, ancestry)
-                    # The kept entries still count toward the refresh summary.
+                        _set_official_trust(source, commit, previous_commit, source_ancestry)
                     entries_count += sum(
                         1 for entry in entries.values()
                         if isinstance(entry, dict) and entry.get("source") == source_id
                     )
                     continue
                 refreshed_sources.add(source_id)
-                # The commit the manifests and their bundles are pinned to: the signed body names it,
-                # and it can sit behind the head the source resolved to.
                 entry_commit = feed.source_commit if feed is not None else commit
 
                 if is_official:
                     if from_floor:
                         floor.trust_source(source)
                     else:
-                        _set_official_trust(source, commit, previous_commit, ancestry)
+                        _set_official_trust(source, commit, previous_commit, source_ancestry)
                         _hold_unsigned_ref_to_the_latch(state, source)
-                        _note_catalog_signature(state, source, feed, accepted_feeds, revocation_lists)
+                        _note_catalog_signature(
+                            state, source, feed,
+                            accepted_feeds_by_source.setdefault(source_key, {}),
+                            revocation_lists_by_source.setdefault(source_key, {}),
+                        )
                         if served is not None and served.signed_unreadable:
                             source["signed_feed_retry"] = True
                         else:
@@ -2090,9 +2129,9 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 if entry.get("source") in refreshed_sources:
                     if key not in refreshed_entry_keys:
                         del entries[key]
-            if source_ids is None or OFFICIAL_CATALOG_SOURCE_ID in source_ids:
-                _recheck_installed_trust(state, ancestry)
-                _hold_revoked_installations(state, ancestry)
+            if source_ids is None or bool(OFFICIAL_CATALOG_SOURCE_IDS & set(source_ids)):
+                _recheck_installed_trust(state, ancestries)
+                _hold_revoked_installations(state, ancestries.get(OFFICIAL_CATALOG_SOURCE_ID))
             if _fallback_setting_on():
                 _store_transport(state)
             ok_sources = sources_count - len(failed_sources)
@@ -2103,8 +2142,8 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 "sources_ok": ok_sources,
                 "failed_sources": failed_sources,
                 "rejected_plugins": rejected_plugins,
-                "accepted_feeds": accepted_feeds,
-                "revocation_lists": revocation_lists,
+                "accepted_feeds": {sid: feeds for sid, feeds in accepted_feeds_by_source.items() if feeds},
+                "revocation_lists": {sid: rlists for sid, rlists in revocation_lists_by_source.items() if rlists},
             }
 
         # The fetches above run inside this mutation, so a lost race must not
@@ -2124,10 +2163,10 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 ask_restart_for_unstopped()
             except Exception:
                 logging.getLogger(__name__).exception("Provider Hub: could not ask for the restart that stops them")
-        if result["accepted_feeds"]:
-            catalog_feed.write_counter_file(result["accepted_feeds"])
-        if result["revocation_lists"]:
-            revocation.write_mirror(result["revocation_lists"])
+        for sid, feeds in result["accepted_feeds"].items():
+            catalog_feed.write_counter_file(feeds, source_id=sid)
+        for sid, rlists in result["revocation_lists"].items():
+            revocation.write_mirror(rlists, source_id=sid)
         sources_count = result["sources"]
         entries_count = result["entries"]
         ok_sources = result["sources_ok"]
@@ -3427,12 +3466,12 @@ _BUNDLE_FILE_MAX_BYTES = 64 * 1024 * 1024
 def _bundle_mirror_channel(state: dict[str, Any], source_id: str | None) -> str | None:
     """The mirror channel the bundle of an entry of ``source_id`` may be read from, or None.
 
-    Only the official source with no ``dev_ref`` qualifies, with the user's setting on. A community source
+    Only an official source with no ``dev_ref`` qualifies, with the user's setting on. A community source
     or a source on a development ref reads GitHub only.
     """
-    if source_id != OFFICIAL_CATALOG_SOURCE_ID or not _fallback_setting_on():
+    if not is_official_catalog_source(source_id) or not _fallback_setting_on():
         return None
-    source = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID)
+    source = (state.get("catalog_sources") or {}).get(source_id)
     if not isinstance(source, dict) or source.get("dev_ref") or source.get("official") is False:
         return None
     return catalog_feed.CHANNEL_MAIN
@@ -3446,12 +3485,13 @@ def _fetch_github_bundle_file(
         return bundled
     channel = _BUNDLE_MIRROR_CHANNEL.get()
     raw_path = "/".join(part for part in (manifest.source_path, relative_path) if part)
-    key = transport.FetchKey(str(manifest.source_repo), channel or "", manifest.source_commit, raw_path)
+    repo_name = str(manifest.source_repo)
+    key = transport.FetchKey(repo_name, channel or "", manifest.source_commit, raw_path)
     # A file whose path the origins cannot address is read from GitHub the old way, mirror or not.
-    if (channel is not None and str(manifest.source_repo).lower() == transport.OFFICIAL_REPO.lower()
+    if (channel is not None and repo_name.lower() in transport.OFFICIAL_MIRRORS
             and transport.key_is_addressable(key)):
         content = transport.fetch_with_fallback(
-            transport.default_origins(), key, surface=transport.SURFACE_BUNDLE, official=True,
+            transport.origins_for(repo_name), key, surface=transport.SURFACE_BUNDLE, official=True,
             allow_fallback=True, route=route if route is not None else transport.JobRoute(),
             timeout=_deadline_request_timeout(deadline), max_bytes=_BUNDLE_FILE_MAX_BYTES).content
     else:
@@ -3707,12 +3747,16 @@ RESERVED_ID_REASON = (
 
 
 def _reserved_provider_ids(state: dict[str, Any]) -> set[str]:
-    """Ids only the official catalog may install: its last trusted refresh, the
-    snapshot shipped with this release, and the built-in ids plugins take over."""
-    official = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID)
-    published = official.get("provider_ids") if isinstance(official, dict) else None
+    """Ids only an official catalog may install: last trusted refreshes, shipped snapshots,
+    and built-in ids plugins take over."""
+    sources = state.get("catalog_sources") or {}
+    published: set[str] = set()
+    for sid in OFFICIAL_CATALOG_SOURCE_IDS:
+        official = sources.get(sid)
+        items = official.get("provider_ids") if isinstance(official, dict) else None
+        published.update(str(item) for item in items or [] if isinstance(item, str))
     return (
-        {str(item) for item in published or [] if isinstance(item, str)}
+        published
         | OFFICIAL_CATALOG_PROVIDER_IDS
         | OFFICIAL_CATALOG_PLUGIN_IDS
         | MIGRATED_BUILT_IN_PROVIDER_IDS
@@ -3721,48 +3765,47 @@ def _reserved_provider_ids(state: dict[str, Any]) -> set[str]:
     )
 
 
-def _supply_refusal(state: dict[str, Any]) -> str | None:
-    """Why nothing installs from the official source's cached catalog right now (expired, or older than a
-    counter or latch this host holds), or None. Running plugins are never touched."""
-    official = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID)
+def _supply_refusal(state: dict[str, Any], source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> str | None:
+    """Why nothing installs from ``source_id``'s cached catalog right now, or None."""
+    official = (state.get("catalog_sources") or {}).get(source_id)
     return catalog_feed.supply_refusal(state, official) if isinstance(official, dict) else None
 
 
 def _source_may_carry_new_kinds(state: dict[str, Any], source_id: str | None) -> bool:
     """Whether ``source_id`` may supply plugins of a kind other than the subtitle provider.
 
-    The official source must still verify as trusted; enabled community catalog sources may also list
+    An official source must verify as trusted; enabled community catalog sources may also list
     schema-2 plugins (kept untrusted behind user consent).
     """
     source = (state.get("catalog_sources") or {}).get(source_id) if source_id else None
-    if source_id == OFFICIAL_CATALOG_SOURCE_ID:
+    if is_official_catalog_source(source_id):
         return isinstance(source, dict) and source.get("trusted") is True
     return isinstance(source, dict) and source.get("enabled") is not False
 
 
-def _revocation_lists(state: dict[str, Any]) -> dict[str, revocation.ChannelList]:
-    """The lists this host holds, by channel: of the database copy and the file copy, the newer one."""
-    return revocation.stored_lists(state)
+def _revocation_lists(
+    state: dict[str, Any],
+    source_id: str = OFFICIAL_CATALOG_SOURCE_ID,
+) -> dict[str, revocation.ChannelList]:
+    """The lists this host holds for ``source_id``, by channel."""
+    return revocation.stored_lists(state, source_id)
 
 
 def _revocations(state: dict[str, Any]) -> tuple[revocation.Revocation, ...]:
-    """What the official catalog has revoked, as this host last verified it: every channel's list together.
-    Nothing verified means none."""
+    """What either official catalog has revoked, as this host last verified it."""
     return revocation.runtime_entries(state)
 
 
-def _revocations_stale(state: dict[str, Any], channels: Iterable[str] = revocation.CHANNELS) -> list[str]:
-    """The given channels whose revocation list is older than the catalog this host last accepted for them.
-
-    The counter file survives a restored database, and the list the database held does not, so a list that
-    is behind the counter cannot be trusted to be the latest. Such a list is kept (dropping it would lift
-    what it revokes) and the channel is read again at the next refresh. Only the channel a host reads is
-    judged by the caller: another channel it once used is read again only when the host goes back to it.
-    """
-    lists = _revocation_lists(state)
+def _revocations_stale(
+    state: dict[str, Any],
+    channels: Iterable[str] = revocation.CHANNELS,
+    source_id: str = OFFICIAL_CATALOG_SOURCE_ID,
+) -> list[str]:
+    """The given channels whose revocation list is older than the catalog accepted for ``source_id``."""
+    lists = _revocation_lists(state, source_id)
     stale = []
     for channel in channels:
-        accepted = catalog_feed.stored_record(state, channel).signed_version
+        accepted = catalog_feed.stored_record(state, channel, source_id).signed_version
         held = lists.get(channel)
         if accepted is not None and (held is None or (held.signed_version or 0) < accepted):
             stale.append(channel)
@@ -3802,15 +3845,15 @@ def _install_refusal(
         return RESERVED_BUILT_IN_PLUGIN_ID_REASON
     if kind != SUBTITLE_PROVIDER and not _source_may_carry_new_kinds(state, source_id):
         return NEW_KIND_OFFICIAL_ONLY_REASON
-    if source_id != OFFICIAL_CATALOG_SOURCE_ID and str(provider_id) in _reserved_provider_ids(state):
+    if not is_official_catalog_source(source_id) and str(provider_id) in _reserved_provider_ids(state):
         return RESERVED_ID_REASON
-    if source_id == OFFICIAL_CATALOG_SOURCE_ID:
+    if is_official_catalog_source(source_id):
         source = (state.get("catalog_sources") or {}).get(source_id) or {}
         if source.get("catalog_status") == floor.CATALOG_STATUS_BUNDLED:
             document = floor.signed_context(source)
             if document is None and kind != SUBTITLE_PROVIDER:
                 return "the bundled plugin catalog no longer verifies"
-        return _supply_refusal(state)
+        return _supply_refusal(state, source_id)
     return None
 
 
@@ -4031,18 +4074,45 @@ def _release_slots(state, plugin_id) -> dict[str, releases.SlotIdentity]:
     return getattr(state, "release_slots", {}).get(plugin_id, {})
 
 
-def _same_release_owner(state, release: releases.SlotIdentity | releases.Release | None, source_id, origin) -> bool:
-    if release is None or (release.source_id, release.origin) != (source_id, origin):
+def _effective_release_source_id(
+    row: Mapping[str, Any],
+    release: releases.SlotIdentity | releases.Release | None,
+) -> str | None:
+    if release is None:
+        return None
+    if (
+        kind_of(row) != SUBTITLE_PROVIDER
+        and row.get("origin") != "local"
+        and row.get("source_id") == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+        and release.origin != "local"
+        and release.source_id == OFFICIAL_CATALOG_SOURCE_ID
+    ):
+        return OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+    return release.source_id
+
+
+def _same_release_owner(
+    state,
+    release: releases.SlotIdentity | releases.Release | None,
+    source_id,
+    origin,
+    *,
+    effective_source_id: Any = _UNSET,
+) -> bool:
+    if release is None:
+        return False
+    release_source_id = release.source_id if effective_source_id is _UNSET else effective_source_id
+    if (release_source_id, release.origin) != (source_id, origin):
         return False
     if origin == "local":
         return True
     return (origin == "catalog" and isinstance((state.get("catalog_sources") or {}).get(source_id), dict)
-            and release.catalog_registration == releases.catalog_registration(state, source_id))
+            and release.catalog_registration == releases.catalog_registration(state, release_source_id))
 
 
 def _rollback_owner_recorded(release: releases.SlotIdentity | releases.Release | None) -> bool:
     # An old community release with only a source name may belong to a deleted registration.
-    return (release is not None and (release.origin == "local" or release.source_id == OFFICIAL_CATALOG_SOURCE_ID
+    return (release is not None and (release.origin == "local" or is_official_catalog_source(release.source_id)
                                     or release.catalog_registration is not None))
 
 
@@ -4079,7 +4149,7 @@ def _restore_active_source(state, plugin_id, row) -> None:
     row.pop("trust_note", None)
     if isinstance(previous, dict) and (
             (previous.get("source_id"), previous.get("origin")) == owner or (
-                active.source_id == OFFICIAL_CATALOG_SOURCE_ID and previous.get("source_id") is None
+                is_official_catalog_source(active.source_id) and previous.get("source_id") is None
                 and previous.get("trust_note") and previous.get("source_bound"))):
         row.update(_installation_source(previous))
         row["trusted"] = bool(previous.get("trusted"))
@@ -4087,7 +4157,7 @@ def _restore_active_source(state, plugin_id, row) -> None:
         # With no saved decision, only the active release's recorded ownership can be restored.
         row.update(source_id=active.source_id, origin=active.origin, trusted=False)
     row["source_bound"] = True
-    if active.source_id != OFFICIAL_CATALOG_SOURCE_ID:
+    if not is_official_catalog_source(active.source_id):
         row["trusted"] = False
 
 
@@ -4778,7 +4848,7 @@ def stage_install(
     catalog_url = manifest_source.get("catalog_url") if isinstance(manifest_source, dict) else None
     ready_release = None
     source = (state.get("catalog_sources") or {}).get(source_id)
-    official = source_trusted and source_id == OFFICIAL_CATALOG_SOURCE_ID and isinstance(source, dict)
+    official = source_trusted and is_official_catalog_source(source_id) and isinstance(source, dict)
     if (official and catalog_list == CATALOG_LIST_PLUGINS and source.get("catalog_status") == floor.CATALOG_STATUS_BUNDLED
             and floor.signed_context(source) is None):
         raise ProviderHubInstallError("the bundled plugin catalog no longer verifies")
@@ -4822,13 +4892,13 @@ def _activate_seeded_translator(plugin_id: str) -> bool:
     rollback_field = _TRANSLATOR_SEED_ROLLBACK_FIELDS[plugin_id]
     kind = get_kind(TRANSLATOR)
     state = load_state_strict()
-    official = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID) or {}
+    official = (state.get("catalog_sources") or {}).get(OFFICIAL_PLUGIN_CATALOG_SOURCE_ID) or {}
     if official.get("dev_ref") or official.get("enabled") is False:
         return False
     existing = (state.get("installations") or {}).get(plugin_id)
     if isinstance(existing, dict) and (
         existing.get("state") in ("staged", "removed") or not kind.is_enabled(existing)
-        or kind_of(existing) != TRANSLATOR or existing.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
+        or kind_of(existing) != TRANSLATOR or existing.get("source_id") != OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
         or not existing.get("trusted") or (existing.get("origin") or "catalog") != "catalog"
     ):
         return False
@@ -4851,7 +4921,7 @@ def _activate_seeded_translator(plugin_id: str) -> bool:
             return False
         if not release.seeded:
             return True
-        entry = {"source": OFFICIAL_CATALOG_SOURCE_ID, "manifest": manifest.raw}
+        entry = {"source": OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, "manifest": manifest.raw}
         needs = _closure_of(state, entry) if closure.has_needs(manifest.raw) else closure.Closure()
         if not needs.resolved or any(member.plugin_id != plugin_id for member in needs.members):
             return False
@@ -4866,7 +4936,7 @@ def _activate_seeded_translator(plugin_id: str) -> bool:
     if not chosen.seeded or (config is not None and (str(chosen.bundle), str(chosen.interpreter)) == config[1:]):
         return True
     _stage_validated(
-        chosen.manifest, True, "catalog", OFFICIAL_CATALOG_SOURCE_ID, None,
+        chosen.manifest, True, "catalog", OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, None,
         catalog_list=CATALOG_LIST_PLUGINS, ready_release=chosen, expected_installation=existing,
         defer_active_data_copy=True,
     )
@@ -4996,7 +5066,7 @@ def _source_description(state: dict[str, Any]):
     def describe(source_id: Any) -> dict[str, Any]:
         source = sources.get(source_id) if isinstance(sources, dict) else None
         source = source if isinstance(source, dict) else {}
-        official = source_id == OFFICIAL_CATALOG_SOURCE_ID
+        official = is_official_catalog_source(source_id)
         return {
             "id": source_id,
             "name": source.get("name") or source_id,
@@ -5808,14 +5878,16 @@ def enforce_activation_needs() -> bool:
     A supplier whose environment is missing or damaged does not run, and that is only known once the
     environments have been reconciled, which is after activation. Returns whether any row changed."""
     def apply(state: dict[str, Any]) -> bool:
-        official = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID)
-        read = catalog_feed.feed_channel(official.get("dev_ref")) if isinstance(official, dict) else None
-        stale = _revocations_stale(state, (read,) if read else ())
-        if stale and isinstance(official, dict):
-            logging.getLogger(__name__).warning(
-                "Provider Hub: the revocation list this host holds for %s is older than the catalog it last "
-                "accepted, so it is kept and the catalog is read again at the next refresh", ", ".join(stale))
-            official["signed_feed_retry"] = True
+        sources = state.get("catalog_sources") or {}
+        for sid in OFFICIAL_CATALOG_SOURCE_IDS:
+            official = sources.get(sid)
+            read = catalog_feed.feed_channel(official.get("dev_ref")) if isinstance(official, dict) else None
+            stale = _revocations_stale(state, (read,) if read else (), source_id=sid)
+            if stale and isinstance(official, dict):
+                logging.getLogger(__name__).warning(
+                    "Provider Hub: the revocation list this host holds for %s (%s) is older than the catalog it last "
+                    "accepted, so it is kept and the catalog is read again at the next refresh", sid, ", ".join(stale))
+                official["signed_feed_retry"] = True
         return _apply_unmet_needs(state.setdefault("installations", {}), _revocations(state))
 
     return bool(mutate_state(apply))
@@ -6588,7 +6660,12 @@ def _rollback_hash(value: Any) -> str:
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _rollback_release_identity(release: releases.Release, *, legacy_env=_UNSET) -> str:
+def _rollback_release_identity(
+    release: releases.Release,
+    *,
+    legacy_env=_UNSET,
+    effective_source_id: Any = _UNSET,
+) -> str:
     # Registration can fill in env_key when the retained row becomes staged.
     identity = (release.plugin_id, release.id, release.created_at, release.ended_seq,
                 release.version, release.bundle_path, release.bundle_digest, release.python_path)
@@ -6596,7 +6673,8 @@ def _rollback_release_identity(release: releases.Release, *, legacy_env=_UNSET) 
         identity += (legacy_env,)
     if release.signed_seed:
         identity += (releases.STAGED_SIGNED_SEED,)
-    return _rollback_hash((*identity, release.source_id, release.origin,
+    source_id = release.source_id if effective_source_id is _UNSET else effective_source_id
+    return _rollback_hash((*identity, source_id, release.origin,
                            release.catalog_registration, release.data_key))
 
 
@@ -6704,11 +6782,16 @@ def resume_rollback_activations() -> None:
             logging.getLogger(__name__).exception("Could not resume rollback activation for %s", provider_id)
 
 
-def _rollback_active_identity(state, provider_id, row) -> str:
+def _rollback_active_identity(state, provider_id, row, *, source_id_override: Any = _UNSET) -> str:
     slot = _release_slots(state, provider_id).get(releases.ACTIVE)
+    if slot is not None:
+        slot_source = slot.source_id if source_id_override is _UNSET else source_id_override
+        slot_identity = (slot.id, slot.created_at, slot_source, slot.origin, slot.catalog_registration)
+    else:
+        slot_identity = None
     return _rollback_hash((
         [row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS],
-        (slot.id, slot.created_at, slot.source_id, slot.origin, slot.catalog_registration) if slot else None,
+        slot_identity,
     ))
 
 
@@ -6723,9 +6806,11 @@ def _rollback_source_binding(state: dict[str, Any], row: dict[str, Any]) -> str:
 
 def _rollback_owned(state, provider_id, row, target) -> bool:
     active = _release_slots(state, provider_id).get(releases.ACTIVE)
+    target_source_id = _effective_release_source_id(row, target)
     return (_active_release_owned(state, row, active) and _rollback_owner_recorded(target)
-            and _same_release_owner(state, target, active.source_id, active.origin)
-            and (target.source_id, target.origin) == (row.get("source_id"), row.get("origin")))
+            and _same_release_owner(
+                state, target, active.source_id, active.origin, effective_source_id=target_source_id)
+            and (target_source_id, target.origin) == (row.get("source_id"), row.get("origin")))
 
 
 def retained_settings_manifest(provider_id: str) -> dict[str, Any] | None:
@@ -6743,9 +6828,13 @@ def retained_settings_manifest(provider_id: str) -> dict[str, Any] | None:
 
 
 def _rollback_confirmation(state: dict[str, Any], row: dict[str, Any], target: releases.Release, *,
-                           legacy_env=_UNSET) -> str:
-    facts = (_rollback_release_identity(target, legacy_env=legacy_env), target.manifest,
-             _rollback_source_binding(state, row))
+                           legacy_env=_UNSET, legacy_source=_UNSET) -> str:
+    effective_source = _effective_release_source_id(row, target) if legacy_source is _UNSET else legacy_source
+    facts = (
+        _rollback_release_identity(target, legacy_env=legacy_env, effective_source_id=effective_source),
+        target.manifest,
+        _rollback_source_binding(state, row),
+    )
     settings_copy = release_settings.record_for(row, target)
     if settings_copy is not None:
         facts += (settings_copy["content"],)
@@ -6756,18 +6845,41 @@ def _staged_rollback_refusal(state: dict[str, Any], provider_id: str, row: dict[
     binding = row.get(releases.STAGED_ROLLBACK)
     if binding is None:
         return None
-    if not isinstance(binding, dict) or binding.get("source_binding") != _rollback_source_binding(state, row):
+    if not isinstance(binding, dict):
         return "The catalog source binding changed"
     staged = getattr(state, "staged_releases", {}).get(provider_id)
-    if (staged is None or staged.get("id") != binding.get("release_id")
-            or _rollback_active_identity(state, provider_id, row) != binding.get("active_identity")):
+    if staged is None or staged.get("id") != binding.get("release_id"):
         return "The previous release changed"
     target = releases.release_of(staged)
-    # A rollback queued by an older build can have been confirmed before env_key was filled in.
     confirmed = binding.get("confirmation_identity")
-    if (confirmed != _rollback_confirmation(state, row, target)
-            and confirmed != _rollback_confirmation(state, row, target, legacy_env=target.env_key)
-            and confirmed != _rollback_confirmation(state, row, target, legacy_env=None)):
+    check_row = row
+    check_source_override: Any = _UNSET
+    check_legacy_source: Any = _UNSET
+    if binding.get("source_binding") != _rollback_source_binding(state, row):
+        # Accept a coherent pre-split official binding queued before official -> official_plugins split.
+        pre_split_eligible = (
+            kind_of(row) != SUBTITLE_PROVIDER
+            and row.get("origin") != "local"
+            and row.get("source_id") == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+            and isinstance((state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID), dict)
+        )
+        legacy_row = {**row, "source_id": OFFICIAL_CATALOG_SOURCE_ID}
+        if not pre_split_eligible or binding.get("source_binding") != _rollback_source_binding(state, legacy_row):
+            return "The catalog source binding changed"
+        check_row = legacy_row
+        check_source_override = OFFICIAL_CATALOG_SOURCE_ID
+        check_legacy_source = OFFICIAL_CATALOG_SOURCE_ID
+    if _rollback_active_identity(state, provider_id, row, source_id_override=check_source_override) != binding.get("active_identity"):
+        return "The previous release changed"
+    # A rollback queued by an older build can have been confirmed before env_key or source split.
+    valid_confirmations = {
+        _rollback_confirmation(state, check_row, target, legacy_source=check_legacy_source),
+        _rollback_confirmation(state, check_row, target, legacy_env=target.env_key, legacy_source=check_legacy_source),
+        _rollback_confirmation(state, check_row, target, legacy_env=None, legacy_source=check_legacy_source),
+    }
+    if check_legacy_source is _UNSET and kind_of(row) != SUBTITLE_PROVIDER and target.source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID:
+        valid_confirmations.add(_rollback_confirmation(state, row, target, legacy_source=OFFICIAL_CATALOG_SOURCE_ID))
+    if confirmed not in valid_confirmations:
         return "The previous release changed"
     if not _rollback_owned(state, provider_id, row, target):
         return "The catalog source binding changed"
@@ -8292,7 +8404,7 @@ def apply_update(provider_id: str, checkpoint=None, consent_digest: str | None =
             source_id,
             catalog_list,
             installed_kind=kind_of(provider),
-        ) or (_supply_refusal(state) if source_id == OFFICIAL_CATALOG_SOURCE_ID else None) \
+        ) or (_supply_refusal(state, source_id) if is_official_catalog_source(source_id) else None) \
             or (provider.get("trust_note") if source_id is None else None) or "No update manifest is available"
         return _record_failed_update(provider_id, provider, message, catalog_binding)
     entry, resolved = update

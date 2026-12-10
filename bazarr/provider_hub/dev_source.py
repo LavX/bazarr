@@ -17,7 +17,7 @@ import os
 
 from typing import Any
 
-from .state import OFFICIAL_CATALOG_SOURCE_ID
+from .state import is_official_catalog_source
 
 DEV_SOURCE_ENV = "BAZARR_DEV_PLUGIN_SOURCE"
 
@@ -34,7 +34,7 @@ def is_dev_source(source_id: Any, source: Any = None) -> bool:
     The official source never is, whatever it is called.
     """
     name = dev_source_name()
-    if name is None or source_id == OFFICIAL_CATALOG_SOURCE_ID or not isinstance(source_id, str):
+    if name is None or is_official_catalog_source(source_id) or not isinstance(source_id, str):
         return False
     if isinstance(source, dict) and source.get("official") is True:
         return False

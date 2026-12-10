@@ -97,11 +97,18 @@ COPY bazarr/provider_hub/__init__.py bazarr/provider_hub/bundle.py bazarr/provid
 COPY bazarr/provider_hub/kinds/__init__.py bazarr/provider_hub/kinds/service.py \
      bazarr/provider_hub/kinds/subtitle_provider.py bazarr/provider_hub/kinds/translator.py /opt/provider_hub/kinds/
 COPY docker/catalog-pin.lock.json /opt/catalog-pin.lock.json
+COPY docker/plugin-catalog-pin.lock.json /opt/plugin-catalog-pin.lock.json
 
 RUN python -I /opt/catalog_floor.py build \
         --lock /opt/catalog-pin.lock.json \
         --signing-dir /opt/provider_hub \
         --dest /app/bazarr/catalog_floor \
+        --runtime-seed \
+        --expect-root-owner \
+    && python -I /opt/catalog_floor.py build \
+        --lock /opt/plugin-catalog-pin.lock.json \
+        --signing-dir /opt/provider_hub \
+        --dest /app/bazarr/plugin_catalog_floor \
         --runtime-seed \
         --expect-root-owner
 
@@ -200,13 +207,20 @@ COPY migrations ./migrations
 # runtime environment executables 0555. Set the top directory's mode after
 # the COPY and assert every mode and owner. Runtime never writes here.
 COPY --from=catalog-floor /app/bazarr/catalog_floor ./catalog_floor
-RUN chmod 0555 /app/bazarr/catalog_floor \
+COPY --from=catalog-floor /app/bazarr/plugin_catalog_floor ./plugin_catalog_floor
+RUN chmod 0555 /app/bazarr/catalog_floor /app/bazarr/plugin_catalog_floor \
     && test -z "$(find /app/bazarr/catalog_floor ! -user root -print -quit)" \
     && test -z "$(find /app/bazarr/catalog_floor -type f ! -perm 0444 \
         \( ! -path '/app/bazarr/catalog_floor/runtime/shared_envs/*' -o ! -perm 0555 \) -print -quit)" \
     && test -z "$(find /app/bazarr/catalog_floor -type d ! -perm 0555 -print -quit)" \
     && test -z "$(find /app/bazarr/catalog_floor ! -type f ! -type d -print -quit)" \
-    && test -f /app/bazarr/catalog_floor/catalog.json
+    && test -f /app/bazarr/catalog_floor/catalog.json \
+    && test -z "$(find /app/bazarr/plugin_catalog_floor ! -user root -print -quit)" \
+    && test -z "$(find /app/bazarr/plugin_catalog_floor -type f ! -perm 0444 \
+        \( ! -path '/app/bazarr/plugin_catalog_floor/runtime/shared_envs/*' -o ! -perm 0555 \) -print -quit)" \
+    && test -z "$(find /app/bazarr/plugin_catalog_floor -type d ! -perm 0555 -print -quit)" \
+    && test -z "$(find /app/bazarr/plugin_catalog_floor ! -type f ! -type d -print -quit)" \
+    && test -f /app/bazarr/plugin_catalog_floor/catalog.json
 
 # Copy main application code (changes most frequently - keep at end)
 COPY bazarr.py ./
@@ -215,9 +229,9 @@ COPY bazarr ./bazarr
 RUN test -n "${BAZARR_VERSION}" && test -n "${VCS_REF}" && test -n "${BUILD_DATE}" \
     || { echo 'BAZARR_VERSION, VCS_REF and BUILD_DATE are required build args' >&2; exit 1; }
 
-# Verify the seed against the final interpreter and stamped host version.
+# Verify the seeds against the final interpreter and stamped host version.
 RUN PYTHONPATH=/app/bazarr/bazarr python -B -c \
-    'import sys; from pathlib import Path; from provider_hub.seed import check_image_interpreter; check_image_interpreter(Path("catalog_floor"), sys.argv[1])' \
+    'import sys; from pathlib import Path; from provider_hub.seed import check_image_interpreter; check_image_interpreter(Path("catalog_floor"), sys.argv[1]); check_image_interpreter(Path("plugin_catalog_floor"), sys.argv[1])' \
     "${BAZARR_VERSION}"
 
 # Write version to VERSION file so bazarr/main.py can read it

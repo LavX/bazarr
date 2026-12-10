@@ -1182,3 +1182,29 @@ def test_the_runtime_builder_refuses_a_destination_another_user_could_redirect(t
                               build_runtime=lambda *_: pytest.fail('runtime build must not start'))
     finally:
         shared.chmod(0o755)
+
+
+PLUGIN_LOCK = os.path.join(ROOT, 'docker', 'plugin-catalog-pin.lock.json')
+
+
+def test_the_plugin_catalog_lock_file_matches_the_schema():
+    with open(PLUGIN_LOCK, encoding='utf-8') as handle:
+        data = json.load(handle)
+    assert data['lock_version'] == 1
+    assert data['repo'] == 'LavX/bazarr-plugin-catalog'
+    assert data['branch'] == 'main'
+    assert len(data['commit']) == 40
+    assert 'catalog.json' in data['files']
+    assert 'signed/main/catalog.json' in data['opaque_files']
+    assert 'signed/main/catalog.json.sig' in data['opaque_files']
+    assert 'keys/catalog-signing-keys.json' in data['opaque_files']
+
+
+def test_the_dockerfile_builds_and_verifies_the_plugin_catalog_floor():
+    text = _dockerfile()
+    assert 'COPY docker/plugin-catalog-pin.lock.json' in text
+    assert '--lock /opt/plugin-catalog-pin.lock.json' in text
+    assert '--dest /app/bazarr/plugin_catalog_floor' in text
+    assert 'COPY --from=catalog-floor /app/bazarr/plugin_catalog_floor ./plugin_catalog_floor' in text
+    assert '/app/bazarr/plugin_catalog_floor/catalog.json' in text
+    assert 'check_image_interpreter(Path("plugin_catalog_floor")' in text

@@ -24,7 +24,8 @@ def _plugin(plugin_id, version="1.0.0", **fields):
 def _entry(manifest, source="official"):
     return {"source": source, "source_name": source, "provider_id": manifest.get("id") or manifest["provider_id"],
             "name": manifest["name"],
-            "version": manifest["version"], "trusted": source == "official", "manifest": manifest,
+            "version": manifest["version"], "trusted": source in ("official", "official_plugins"),
+            "manifest": manifest,
             "catalog_list": "plugins" if manifest["schema_version"] == 2 else "providers"}
 
 
@@ -44,14 +45,24 @@ def sandbox(monkeypatch):
 
 @pytest.fixture
 def world(tmp_path, monkeypatch, service_kind):
-    def build(manifests, installations=None, sources=None):
+    def build(manifests, installations=None, sources=None, source="official"):
         entries = {}
         for manifest in manifests:
-            entry = _entry(manifest)
-            entries[f"official:{entry['catalog_list']}:{entry['provider_id']}:{entry['version']}"] = entry
+            entry = _entry(manifest, source=source)
+            entries[f"{source}:{entry['catalog_list']}:{entry['provider_id']}:{entry['version']}"] = entry
+        default_source = (
+            verified_official_source(
+                id="official_plugins",
+                name="Official Bazarr Plugin Catalog",
+                url="https://github.com/LavX/bazarr-plugin-catalog/blob/main/catalog.json",
+                last_checked_at="2026-01-01T00:00:00Z",
+            )
+            if source == "official_plugins"
+            else verified_official_source(last_checked_at="2026-01-01T00:00:00Z")
+        )
         monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(
             tmp_path / "state.json",
-            catalog_sources=sources or {"official": verified_official_source(last_checked_at="2026-01-01T00:00:00Z")},
+            catalog_sources=sources or {source: default_source},
             catalog_entries=entries, installations=installations or {})))
 
     return build
@@ -290,10 +301,12 @@ def test_removing_a_plugin_another_depends_on_is_refused_by_the_route(client, wo
 
 
 def _update_world(world, old, new, installed_extra=(), extra_manifests=()):
-    installations = _installed(old)
+    source = "official_plugins" if old.get("kind", "subtitle_provider") != "subtitle_provider" else "official"
+    installations = _installed(old, source_id=source)
     for manifest in installed_extra:
-        installations.update(_installed(manifest))
-    world([new, *extra_manifests], installations)
+        m_source = "official_plugins" if manifest.get("kind", "subtitle_provider") != "subtitle_provider" else "official"
+        installations.update(_installed(manifest, source_id=m_source))
+    world([new, *extra_manifests], installations, source=source)
 
 
 def _delta():
@@ -654,9 +667,12 @@ def test_an_update_blocked_by_an_expired_catalog_says_so(world, monkeypatch):
 
     old = _plugin("addon", "1.0.0")
     expired = verified_official_source(
+        id="official_plugins", name="Official Bazarr Plugin Catalog",
+        url="https://github.com/LavX/bazarr-plugin-catalog/blob/main/catalog.json",
         last_checked_at="2026-01-01T00:00:00Z", catalog_signature="verified", catalog_channel="main",
         catalog_signed_version=1, catalog_expires_at="2020-01-01T00:00:00Z")
-    world([_plugin("addon", "1.1.0")], _installed(old), sources={"official": expired})
+    world([_plugin("addon", "1.1.0")], _installed(old, source_id="official_plugins"),
+          sources={"official_plugins": expired}, source="official_plugins")
 
     refused = service.apply_update("addon")
 

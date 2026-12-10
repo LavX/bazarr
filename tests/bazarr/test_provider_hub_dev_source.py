@@ -93,7 +93,7 @@ def test_the_entry_and_the_source_are_marked_as_development(hub, monkeypatch):
 
     catalog = list_catalog()
     flags = {source["id"]: source["development_source"] for source in catalog["sources"]}
-    assert flags == {"official": False, SOURCE: True, "another": False}
+    assert flags == {"official": False, "official_plugins": False, SOURCE: True, "another": False}
     assert all(not e.get("blocked_reason") for e in catalog["entries"])
 
 
@@ -122,11 +122,13 @@ def test_the_official_source_cannot_be_named_as_the_development_source(hub, monk
     monkeypatch.setenv("BAZARR_DEV_PLUGIN_SOURCE", "official")
 
     assert dev_source.is_dev_source("official", {"official": True}) is False
+    assert dev_source.is_dev_source("official_plugins", {"official": True}) is False
     assert dev_source.is_dev_source("lookalike", {"name": "lookalike", "official": True}) is False
     _refresh()
     flags = {source["id"]: source["development_source"] for source in list_catalog()["sources"]}
-    assert flags == {"official": False, SOURCE: False, "another": False}
+    assert flags == {"official": False, "official_plugins": False, SOURCE: False, "another": False}
     assert "official" not in {entry["source"] for entry in _stored_all()}
+    assert "official_plugins" not in {entry["source"] for entry in _stored_all()}
 
 
 def _digest():

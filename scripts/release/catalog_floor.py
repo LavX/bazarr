@@ -112,6 +112,7 @@ from pathlib import Path
 
 LOCK_VERSION = 1
 DEFAULT_REPO = 'LavX/bazarr-provider-catalog'
+DEFAULT_PLUGIN_REPO = 'LavX/bazarr-plugin-catalog'
 DEFAULT_BRANCH = 'main'
 CATALOG_FILE = 'catalog.json'
 FLOOR_META_FILE = 'floor.json'
@@ -256,13 +257,13 @@ def _bundle_sha256(files):
 # what the catalog declares
 # --------------------------------------------------------------------------
 
-def declared_bundles(catalog_bytes, name=CATALOG_FILE):
+def declared_bundles(catalog_bytes, name=CATALOG_FILE, *, allow_empty_providers=False):
     """Every bundle ``catalog_bytes`` declares, in its providers list and in its
     plugins list, as ``(id, bundle_sha256, {repo_path: (bundle_relative_path, pin)})``.
 
-    Both catalog.json and the signed body must have a non-empty providers list,
-    the same rule the runtime reader applies. The plugins list is read when the
-    document has one."""
+    Both catalog.json and the signed body must carry a ``providers`` list (non-empty
+    for provider catalogs; empty is allowed for the plugin-only catalog). The
+    ``plugins`` list is read when the document has one."""
     try:
         catalog = json.loads(catalog_bytes)
     except ValueError as error:
@@ -270,7 +271,7 @@ def declared_bundles(catalog_bytes, name=CATALOG_FILE):
     if not isinstance(catalog, dict):
         raise FloorError(f'{name} is not a JSON object')
     providers = catalog.get('providers')
-    if not (isinstance(providers, list) and providers):
+    if not isinstance(providers, list) or (not providers and not allow_empty_providers):
         raise FloorError(f'{name} has no providers list')
 
     bundles = []
@@ -292,7 +293,10 @@ def declared_bundles(catalog_bytes, name=CATALOG_FILE):
             if source_path:
                 _safe_path(source_path, f'{label} source path')
             files = manifest.get('files')
+            runtime = manifest.get('runtime') if isinstance(manifest.get('runtime'), dict) else {}
             if not isinstance(files, dict) or not files:
+                if list_name == 'plugins' and runtime.get('artifact') in ('oci', 'none'):
+                    continue
                 raise FloorError(f'{label} declares no files')
             bundle_pin = manifest.get('bundle_sha256')
             if not isinstance(bundle_pin, str) or not _SHA256.match(bundle_pin):
@@ -377,7 +381,7 @@ def dump_lock(lock):
     return json.dumps(lock, indent=2, sort_keys=True) + '\n'
 
 
-def _read_declared_tree(repo, commit, signed_body=None):
+def _read_declared_tree(repo, commit, signed_body=None, *, repo_name=None):
     """Read catalog.json and every file it declares at ``commit``.
 
     ``signed_body``, when given, is the verified signed catalog: the files its
@@ -395,10 +399,14 @@ def _read_declared_tree(repo, commit, signed_body=None):
         return _read_blob(repo, commit, path)
 
     catalog_bytes = read(CATALOG_FILE)
+    allow_empty = isinstance(repo_name, str) and repo_name.casefold() == DEFAULT_PLUGIN_REPO.casefold()
     data = {CATALOG_FILE: catalog_bytes}
-    documents = [(CATALOG_FILE, declared_bundles(catalog_bytes))]
+    documents = [(CATALOG_FILE, declared_bundles(catalog_bytes, allow_empty_providers=allow_empty))]
     if signed_body is not None:
-        documents.append(('the signed catalog', declared_bundles(signed_body, 'the signed catalog')))
+        documents.append((
+            'the signed catalog',
+            declared_bundles(signed_body, 'the signed catalog', allow_empty_providers=allow_empty),
+        ))
     for name, bundles in documents:
         for label, bundle_pin, mapping in bundles:
             contents = {}
@@ -459,7 +467,7 @@ def _default_signing_dir():
     return here.parents[2] / 'bazarr' / 'provider_hub'
 
 
-def _load_signing(signing_dir):
+def _load_signing(signing_dir, repo_name=None):
     """The host's verifier and the roots it trusts, loaded from their files.
 
     The build must verify with the very code and keys the application ships, so
@@ -483,21 +491,14 @@ def _load_signing(signing_dir):
                 f'the signature verifier could not be loaded from {path} (is cryptography installed?): {error}'
             ) from error
         loaded[name] = module
-    return loaded['signing'], dict(loaded['signing_roots'].SIGNING_ROOTS)
+    roots_mod = loaded['signing_roots']
+    roots = roots_mod.roots_for_repo(repo_name) if repo_name and hasattr(roots_mod, 'roots_for_repo') else roots_mod.SIGNING_ROOTS
+    return loaded['signing'], dict(roots)
 
 
-def signed_feed(repo, head, branch, opaque, signing_dir=None):
+def signed_feed(repo, head, branch, opaque, signing_dir=None, repo_name=None):
     """Verify the signed feed pinned as opaque files, or return None when the
-    lock pins none.
-
-    ``opaque`` maps the lock's opaque paths to their bytes at ``head``. When the
-    tree at ``head`` holds the signed body, or the lock pins the body or its
-    signature, all three files must be pinned: unsigned mode cannot be reached
-    by dropping pins from a lock. A commit with no signed body and a lock that
-    pins none of them is the unsigned build; a key file pinned alone is only an
-    opaque file. The check is the host's baked check, and anything but OK
-    fails. The signed body must name a source commit that is ``head`` or one of
-    its ancestors."""
+    lock pins none."""
     paths = signed_paths(branch)
     if paths is None:
         return None
@@ -510,7 +511,7 @@ def signed_feed(repo, head, branch, opaque, signing_dir=None):
         reason = (f'{head[:12]} carries {body_path}' if in_tree
                   else 'the lock pins part of the signed feed')
         raise FloorError(f'{reason}, so the lock must pin all of {", ".join(paths)} (missing {", ".join(missing)})')
-    signing, roots = _load_signing(signing_dir)
+    signing, roots = _load_signing(signing_dir, repo_name=repo_name)
     result = signing.verify_catalog(
         opaque[body_path], opaque[envelope_path], opaque[key_path],
         roots=roots, channel=branch, now=datetime.now(timezone.utc), baked=True,
@@ -540,12 +541,12 @@ def signed_feed(repo, head, branch, opaque, signing_dir=None):
 Snapshot = namedtuple('Snapshot', 'files commit signed')
 
 
-def _signed_tree(repo, head, branch, opaque, signing_dir):
+def _signed_tree(repo, head, branch, opaque, signing_dir, repo_name=None):
     """The verified signed feed (or None), the commit the snapshot's files are
     taken from, and those files. Without a signed feed that commit is ``head``."""
-    feed = signed_feed(repo, head, branch, opaque, signing_dir)
+    feed = signed_feed(repo, head, branch, opaque, signing_dir, repo_name=repo_name)
     base = feed.source_commit if feed else head
-    data = _read_declared_tree(repo, base, feed.body if feed else None)
+    data = _read_declared_tree(repo, base, feed.body if feed else None, repo_name=repo_name)
     for path in opaque:
         if path in data:
             raise FloorError(f'opaque file {path} is also declared by {CATALOG_FILE}')
@@ -554,7 +555,7 @@ def _signed_tree(repo, head, branch, opaque, signing_dir):
 
 def make_lock(repo, commit, branch=DEFAULT_BRANCH, repo_name=DEFAULT_REPO, opaque_paths=(), signing_dir=None):
     opaque = _read_opaque(repo, commit, set(opaque_paths))
-    _feed, _base, data = _signed_tree(repo, commit, branch, opaque, signing_dir)
+    _feed, _base, data = _signed_tree(repo, commit, branch, opaque, signing_dir, repo_name=repo_name)
     lock = {
         'lock_version': LOCK_VERSION,
         'repo': repo_name,
@@ -577,7 +578,7 @@ def resolve_lock(lock, repo, signing_dir=None):
     for path, content in opaque.items():
         if _sha256(content) != opaque_lock[path]:
             raise FloorError(f'opaque file {path} does not match the lock hash at {lock["commit"]}')
-    feed, base, data = _signed_tree(repo, lock['commit'], lock['branch'], opaque, signing_dir)
+    feed, base, data = _signed_tree(repo, lock['commit'], lock['branch'], opaque, signing_dir, repo_name=lock['repo'])
 
     extra = sorted(set(lock['files']) - set(data))
     absent = sorted(set(data) - set(lock['files']))

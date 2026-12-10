@@ -218,6 +218,26 @@ class PluginsApi extends BaseApi {
     return response.data;
   }
 
+  async addCatalogSource(name: string, url: string) {
+    const response = await this.postRaw<LooseObject>("/catalog/sources", {
+      name,
+      url,
+    });
+    return response.data;
+  }
+
+  async removeCatalogSource(name: string) {
+    await this.delete(`/catalog/sources/${encodeURIComponent(name)}`);
+  }
+
+  async patchCatalogSource(name: string, payload: { dev_ref?: string | null }) {
+    const response = await this.patchRaw<ProviderHubCatalogSource>(
+      `/catalog/sources/${encodeURIComponent(name)}`,
+      payload,
+    );
+    return response.data;
+  }
+
   async installations(kind?: string) {
     const response = await this.get<{ data: PluginInstallation[] }>(
       "/installations",

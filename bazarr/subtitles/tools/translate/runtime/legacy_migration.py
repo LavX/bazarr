@@ -84,17 +84,17 @@ def _official_schema(backend: str) -> DestinationSchema | None:
     """Only the active, trusted official installation can acquire a migrated key."""
     from provider_hub.kinds import TRANSLATOR, kind_of
     from provider_hub.manifest import ManifestValidationError, manifest_provider_id
-    from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, load_state_strict
+    from provider_hub.state import OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, load_state_strict
 
     state = load_state_strict()
-    official = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID) or {}
+    official = (state.get("catalog_sources") or {}).get(OFFICIAL_PLUGIN_CATALOG_SOURCE_ID) or {}
     row = (state.get("installations") or {}).get(_AI) or {}
     if not isinstance(official, dict) or official.get("trusted") is not True or not isinstance(row, dict):
         return None
     manifest = row.get("manifest")
     if (official.get("dev_ref") or official.get("enabled") is False or row.get("blocked") or row.get("revoked")
             or row.get("state") != "active" or row.get("enabled") is False or not row.get("trusted")
-            or kind_of(row) != TRANSLATOR or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
+            or kind_of(row) != TRANSLATOR or row.get("source_id") != OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
             or (row.get("origin") or "catalog") != "catalog" or not row.get("active_version")
             or manifest_provider_id(manifest) != _AI or manifest.get("kind") != TRANSLATOR
             or manifest.get("version") != row["active_version"]):

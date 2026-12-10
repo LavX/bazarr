@@ -611,6 +611,7 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
         onClose={() => setDrawerOpen(false)}
         sources={sources}
         installedSourceUsage={installedSourceUsage}
+        scope="providers"
       />
     </Stack>
   );

@@ -11,7 +11,12 @@ from provider_hub import catalog_feed, consent, datadir, service
 from provider_hub.kinds import TRANSLATOR, catalog_kind_of, kind_of
 from provider_hub.manifest import ManifestValidationError
 from provider_hub.plugin_manifest import PYTHON_BUNDLE, STDIO_WORKER
-from provider_hub.state import OFFICIAL_CATALOG_REPO, OFFICIAL_CATALOG_SOURCE_ID, load_state_strict, mutate_state
+from provider_hub.state import (
+    OFFICIAL_PLUGIN_CATALOG_REPO,
+    OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
+    load_state_strict,
+    mutate_state,
+)
 
 from .destinations import schema_for_backend
 from .gate import HOLDS
@@ -21,7 +26,7 @@ from .legacy_migration import (LEGACY_ORIGINS, _fits_connection, _legacy_connect
 from .store import CONNECTION, OFFICIAL_ENGINE_PLUGIN_ID
 
 PLUGIN = OFFICIAL_ENGINE_PLUGIN_ID
-SOURCE = OFFICIAL_CATALOG_SOURCE_ID
+SOURCE = OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
 STATE_KEY = "legacy_ai_install"
 BASE_BACKOFF = 60
 MAX_BACKOFF = 3600
@@ -49,9 +54,9 @@ def _verified_commit(state):
             or source.get("signature_verified") is not True
             or source.get("catalog_signature") != catalog_feed.SIGNATURE_VERIFIED
             or source.get("catalog_channel") != catalog_feed.CHANNEL_MAIN
-            or not catalog_feed.signed_feed_enabled()):
+            or not catalog_feed.signed_feed_enabled(SOURCE)):
         return None
-    feed = catalog_feed.feeds(state).get(catalog_feed.CHANNEL_MAIN)
+    feed = catalog_feed.feeds(state, SOURCE).get(catalog_feed.CHANNEL_MAIN)
     commit = source.get("catalog_signed_commit")
     if not isinstance(feed, dict) or not service._is_commit_sha(commit) or feed.get("source_commit") != commit:
         return None
@@ -66,7 +71,7 @@ def _verified_commit(state):
             return None
     if (source["catalog_expires_at"] != feed.get("expires")
             or catalog_feed.supply_refusal(state, source)
-            or service._revocations_stale(state, (catalog_feed.CHANNEL_MAIN,))):
+            or service._revocations_stale(state, (catalog_feed.CHANNEL_MAIN,), source_id=SOURCE)):
         return None
     return commit
 
@@ -87,7 +92,8 @@ def candidate(state) -> Offer | None:
             continue
         manifest = entry.get("manifest")
         origin = manifest.get("source") if isinstance(manifest, dict) else None
-        if (not isinstance(origin, dict) or origin.get("commit") != commit or origin.get("repo") != OFFICIAL_CATALOG_REPO
+        if (not isinstance(origin, dict) or origin.get("commit") != commit
+                or origin.get("repo") != OFFICIAL_PLUGIN_CATALOG_REPO
                 or not isinstance(entry.get("name"), str) or manifest.get("version") != entry.get("version")
                 or not usable(entry)):
             continue

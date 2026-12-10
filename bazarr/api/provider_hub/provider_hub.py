@@ -12,6 +12,7 @@ from provider_hub import jobs as hub_jobs
 from provider_hub import service
 from provider_hub.kinds import SUBTITLE_PROVIDER, catalog_kind_of, kind_of
 from provider_hub.service import CatalogSourceError, ProviderHubSettingsError
+from provider_hub.state import CATALOG_SCOPE_PROVIDERS
 
 
 api_ns_provider_hub = Namespace('Provider Hub', description='Provider Hub catalog and installation lifecycle')
@@ -32,7 +33,7 @@ class ProviderHubCatalog(Resource):
     @api_ns_provider_hub.response(200, 'Success')
     @api_ns_provider_hub.response(401, 'Not Authenticated')
     def get(self):
-        catalog = service.list_catalog(auto_refresh=True)
+        catalog = service.list_catalog(auto_refresh=True, scope=CATALOG_SCOPE_PROVIDERS)
         catalog["entries"] = [entry for entry in catalog["entries"] if catalog_kind_of(entry) == SUBTITLE_PROVIDER]
         return catalog
 
@@ -60,6 +61,7 @@ class ProviderHubCatalogSources(Resource):
             return service.add_catalog_source(
                 name=payload.get("name"),
                 url=payload.get("url"),
+                scope=CATALOG_SCOPE_PROVIDERS,
             )
         except CatalogSourceError as error:
             return str(error), 400
