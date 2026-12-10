@@ -700,6 +700,9 @@ def test_the_committed_lock_is_well_formed():
     assert lock['branch'] == 'main'
     assert 'catalog.json' in lock['files']
     assert list(lock['files']) == sorted(lock['files'])
+    opaque = lock.get('opaque_files') or {}
+    for path in ('signed/main/catalog.json', 'signed/main/catalog.json.sig', 'keys/catalog-signing-keys.json'):
+        assert path in opaque
     with open(LOCK, encoding='utf-8') as handle:
         assert handle.read() == floor.dump_lock(lock), 'rewrite the lock with the lock command'
 
