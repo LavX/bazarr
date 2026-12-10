@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Media Servers in Bazarr+: Emby and Silo subtitle refresh</title>
-  <meta name="description" content="Connect any number of Emby and Silo servers to Bazarr+ so a new subtitle appears without a full library rescan. Path mappings, the refresh states, and each server's limits.">
+  <title>Media Servers &amp; Standalone Sources - Bazarr+ Guides</title>
+  <meta name="description" content="Connect Plex, Jellyfin, Emby and Silo media servers for item refreshes and Play on deep links with Browser URL, plus standalone local, Jellyfin and Emby media sources without Sonarr or Radarr.">
   <link rel="canonical" href="https://lavx.github.io/bazarr/guides/media-servers.html">
 
   <!-- Open Graph -->
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Media Servers in Bazarr+: Emby and Silo subtitle refresh">
-  <meta property="og:description" content="Connect any number of Emby and Silo servers to Bazarr+ so a new subtitle appears without a full library rescan. Path mappings, the refresh states, and each server's limits.">
+  <meta property="og:title" content="Media Servers &amp; Standalone Sources - Bazarr+ Guides">
+  <meta property="og:description" content="Connect Plex, Jellyfin, Emby and Silo media servers for item refreshes and Play on deep links with Browser URL, plus standalone local, Jellyfin and Emby media sources without Sonarr or Radarr.">
   <meta property="og:url" content="https://lavx.github.io/bazarr/guides/media-servers.html">
   <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -21,8 +21,8 @@
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Media Servers in Bazarr+: Emby and Silo subtitle refresh">
-  <meta name="twitter:description" content="Connect any number of Emby and Silo servers to Bazarr+ so a new subtitle appears without a full library rescan. Path mappings, the refresh states, and each server's limits.">
+  <meta name="twitter:title" content="Media Servers &amp; Standalone Sources - Bazarr+ Guides">
+  <meta name="twitter:description" content="Connect Plex, Jellyfin, Emby and Silo media servers for item refreshes and Play on deep links with Browser URL, plus standalone local, Jellyfin and Emby media sources without Sonarr or Radarr.">
   <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
 
   <!-- Geist font: self-hosted -->
@@ -53,7 +53,7 @@
       {
         "@type": "ListItem",
         "position": 3,
-        "name": "Media Servers",
+        "name": "Media Servers & Standalone Sources",
         "item": "https://lavx.github.io/bazarr/guides/media-servers.html"
       }
     ]
@@ -63,8 +63,8 @@
   {
     "@context": "https://schema.org",
     "@type": "TechArticle",
-    "headline": "Media Servers",
-    "description": "Connect any number of Emby and Silo servers to Bazarr+ so a new subtitle shows up without a full library rescan.",
+    "headline": "Media Servers & Standalone Sources",
+    "description": "Connect Plex, Jellyfin, Emby and Silo servers for subtitle refreshes and Play on links with Browser URL, plus standalone local folders and Jellyfin/Emby media sources.",
     "url": "https://lavx.github.io/bazarr/guides/media-servers.html",
     "author": {
       "@type": "Person",
@@ -105,26 +105,26 @@
 <main id="main-content" class="guide-page">
   <div class="container">
     <nav class="breadcrumb" aria-label="Breadcrumb">
-      <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>Media Servers</span>
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>Media Servers &amp; Standalone Sources</span>
     </nav>
-    <h1>Media Servers (Emby &amp; Silo) <span class="badge-new" aria-label="New in v2.7">v2.7</span></h1>
+    <h1>Media Servers &amp; Standalone Sources <span class="badge-new" aria-label="Updated in v2.8">v2.8</span></h1>
 
     <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
 
     <article class="content">
 
-      <p class="lede">Bazarr+ v2.7 (Atlas) connects to as many Emby and Silo servers as you run, not one of each. When a subtitle is written, every server whose folders cover that file is told about it, so the track appears without you triggering a full library rescan, and one server being down does not hold up the rest.</p>
+      <p class="lede">Bazarr+ connects to as many Plex, Jellyfin, Emby, and Silo servers as you run for instant subtitle refreshes and direct <strong>Play on</strong> launch links, and from v2.8 adds <strong>Standalone Media Sources</strong> so local folders and Jellyfin or Emby libraries work across Movies, Series, and Sports without Sonarr, Radarr, or Sportarr.</p>
 
       <h2 id="what-a-connection-does">What a media server connection does</h2>
       <p>Bazarr+ writes a subtitle next to your video. Your media server does not notice on its own: it indexed that folder some time ago and has no reason to look again until its next scheduled scan. So the subtitle exists on disk and does not exist as far as the player is concerned, sometimes for hours.</p>
-      <p>A media server connection closes that window. After Bazarr+ writes the file it tells the server which item changed, and the server re-reads just that item. Seven kinds of change do this: <strong>download, upload, delete, sync, translate, combine</strong> and <strong>edit</strong>. All seven work for movies and for episodes, on both servers.</p>
+      <p>A media server connection closes that window. After Bazarr+ writes the file it tells the server which item changed, and the server re-reads just that item. Seven kinds of change do this: <strong>download, upload, delete, sync, translate, combine</strong> and <strong>edit</strong>. Refreshes cover movies, episodes, and supported sports recordings across your connected media servers (including standalone media source items).</p>
 
       <div class="note">
         <strong>It is not a library scanner.</strong> Bazarr+ does not index your library for the server, import anything, or change metadata. It sends one refresh for one item and stops. A server that is unreachable simply does not get told, and Bazarr+ keeps the refresh to retry rather than losing it.
       </div>
 
       <div class="note">
-        <strong>Jellyfin and Plex are not on this page yet.</strong> They have their own connections in Bazarr+ today and they work differently from the two below. They join this page as sections of their own once they move onto the same shared layer.
+        <strong>Emby and Silo vs Plex and Jellyfin:</strong> Plex and Jellyfin have their own tabs under <strong>Settings &gt; Connections</strong> for refreshes and standalone Jellyfin library sources without requiring path mappings on refreshes. Emby and Silo refresh sections below cover path-mapped refreshes across those servers.
       </div>
 
       <h2 id="several-servers">Connecting several servers</h2>
@@ -223,9 +223,21 @@
 
       <p><strong>Emby refreshes the wrong item.</strong> That is what the ladder's ordering exists to prevent, and the most likely cause is a mapping that points two instances at overlapping folders. A path that matches several instances refreshes each of them, by design.</p>
 
+      <h2 id="standalone-sources">Standalone Media Sources (No *arr stack) <span class="badge-new" aria-label="New in v2.8">v2.8</span></h2>
+      <p>If you manage media without Sonarr, Radarr, or Sportarr (or run standalone libraries alongside them), v2.8 lets Bazarr+ index Movies, Series, and Sports directly from:</p>
+      <ul>
+        <li><strong>Local folders:</strong> configured under <strong>Settings &gt; Connections &gt; Local folders</strong> (<code>#folders</code>), assigning content kind (movie, series, sports), default language profile, and scan schedule.</li>
+        <li><strong>Jellyfin and Emby libraries:</strong> configured on any connected Jellyfin or Emby server under <strong>Settings &gt; Connections</strong> (with server-to-local root path mappings) for movie, series, or sports libraries.</li>
+      </ul>
+      <p>An inline <strong>Media Sources</strong> bar sits at the top of the <strong>Movies</strong>, <strong>Series</strong>, and <strong>Sports</strong> pages so you can inspect status, scan individual libraries, edit library roots, or add new sources directly. Standalone sources share Wanted, Blacklist, History, Upgrades, Statistics, embedded track actions, OCR, Subtitle Editor, and manual TMDB identification while preserving history and exclusions safely if a source is temporarily offline.</p>
+
+      <h2 id="play-on-server">Play on media server &amp; Browser URL <span class="badge-new" aria-label="New in v2.8">v2.8</span></h2>
+      <p>Every owned movie, series, episode, sports event, standalone source item, and History row offers a <strong>Play on &lt;Server&gt;</strong> action (or <strong>Play on a media server</strong> selector when multiple servers hold the title) across <strong>Plex</strong>, <strong>Jellyfin</strong>, <strong>Emby</strong>, and <strong>Silo</strong>. On sports recordings, Plex and Silo are omitted because those servers do not index event recordings by file path.</p>
+      <p>If your browser opens a media server at a different address than Bazarr+ reaches internally (for instance an internal Docker hostname versus an HTTPS reverse proxy), set the optional <strong>Browser URL</strong> field on that destination under <strong>Settings &gt; Connections</strong>. When Browser URL is blank on Plex, Bazarr+ opens <code>app.plex.tv</code>; when set, it opens <code>&lt;Browser URL&gt;/web/index.html</code>.</p>
+
       <h2 id="next-steps">Next steps</h2>
       <ul>
-        <li><a href="getting-started.html">Getting Started</a> if you have not connected Sonarr and Radarr yet</li>
+        <li><a href="getting-started.html">Getting Started</a> if you have not connected a library or standalone folder yet</li>
         <li><a href="seerr.html">Seerr Requests</a> to request a missing title from Overseerr, Jellyseerr or Seerr</li>
         <li><a href="external-integration.html">External Integration</a> for the Jellyfin plugin and the VLC extension</li>
         <li><a href="subtitle-processing.html">Subtitle Processing</a> for combined subtitles, embedded tracks and sync</li>
@@ -245,6 +257,7 @@
       <li><a href="getting-started.html">Getting Started</a></li>
       <li><a href="migration.html">Migration</a></li>
       <li><a href="provider-hub.html">Provider Hub</a></li>
+      <li><a href="managed-services.html">Managed Services</a></li>
       <li><a href="ai-translation.html">AI Translation</a></li>
       <li><a href="bulk-operations.html">Bulk Operations</a></li>
       <li><a href="external-integration.html">External Integration</a></li>

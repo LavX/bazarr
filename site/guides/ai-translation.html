@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Subtitle Translation - Bazarr+ Guides</title>
-  <meta name="description" content="Configure in-process AI subtitle translation in Bazarr+ with OpenRouter, OpenAI-compatible endpoints (OpenAI, LM Studio, Ollama), Gemini and Google Translate.">
+  <meta name="description" content="Configure in-process AI subtitle translation in Bazarr+ with OpenRouter, OpenAI-compatible endpoints, Gemini, CLI AI Harnesses (Claude Code, Codex CLI, OpenCode), Google Translate, failover back ends and Auto Translate.">
   <link rel="canonical" href="https://lavx.github.io/bazarr/guides/ai-translation.html">
 
   <!-- Open Graph -->
   <meta property="og:type" content="website">
   <meta property="og:title" content="AI Subtitle Translation - Bazarr+ Guides">
-  <meta property="og:description" content="Configure in-process AI subtitle translation in Bazarr+ with OpenRouter, OpenAI-compatible endpoints (OpenAI, LM Studio, Ollama), Gemini and Google Translate.">
+  <meta property="og:description" content="Configure in-process AI subtitle translation in Bazarr+ with OpenRouter, OpenAI-compatible endpoints, Gemini, CLI AI Harnesses (Claude Code, Codex CLI, OpenCode), Google Translate, failover back ends and Auto Translate.">
   <meta property="og:url" content="https://lavx.github.io/bazarr/guides/ai-translation.html">
   <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -22,7 +22,7 @@
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="AI Subtitle Translation - Bazarr+ Guides">
-  <meta name="twitter:description" content="Configure in-process AI subtitle translation in Bazarr+ with OpenRouter, OpenAI-compatible endpoints (OpenAI, LM Studio, Ollama), Gemini and Google Translate.">
+  <meta name="twitter:description" content="Configure in-process AI subtitle translation in Bazarr+ with OpenRouter, OpenAI-compatible endpoints, Gemini, CLI AI Harnesses (Claude Code, Codex CLI, OpenCode), Google Translate, failover back ends and Auto Translate.">
   <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
 
   <!-- Geist font: self-hosted variable font -->
@@ -64,7 +64,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "AI Translation Setup",
-    "description": "Set up in-process AI subtitle translation in Bazarr+ using OpenRouter, OpenAI-compatible endpoints, Gemini and Google Translate.",
+    "description": "Set up in-process AI subtitle translation in Bazarr+ with OpenRouter, OpenAI-compatible endpoints, Gemini, CLI AI Harnesses, Google Translate, failover back ends and Auto Translate.",
     "url": "https://lavx.github.io/bazarr/guides/ai-translation.html",
     "author": {
       "@type": "Person",
@@ -113,41 +113,69 @@
 
     <article class="content">
 
-      <p class="lede">From Bazarr+ v2.8.0 (Cortex), subtitle translation runs directly in-process and lives on the top-level <strong>Translation</strong> page (<code>/translation</code>). No separate sidecar container or port 8765 is needed.</p>
+      <p class="lede">From Bazarr+ v2.8.0 (Cortex), subtitle translation runs directly in-process and lives on the top-level <strong>Translation</strong> page (<code>/translation</code>), with <strong>Activity</strong>, <strong>Engine</strong>, and <strong>Defaults</strong> tabs. No separate sidecar container or port 8765 is needed.</p>
 
       <h2 id="what-is-openrouter">Engines and connections</h2>
-      <p>Bazarr+ supports multiple translation backends out of the box from <strong>Translation</strong> (and additional translator plugins from <a href="provider-hub.html">Plugin Hub</a>):</p>
+      <p>Bazarr+ supports multiple translation engines and failover back ends out of the box from <strong>Translation &gt; Engine</strong> (plus additional third-party or community translator plugins from <a href="provider-hub.html">Plugin Hub</a>):</p>
       <ul>
         <li><strong>OpenRouter:</strong> a unified gateway to language models from OpenAI, Anthropic, Google, Meta, Mistral and others through one API key, including free-tier models.</li>
         <li><strong>OpenAI-compatible:</strong> presets for the OpenAI API, LM Studio, Ollama and custom OpenAI-compatible endpoints for cloud or local LLMs.</li>
         <li><strong>Gemini:</strong> connect directly with a Google Gemini API key.</li>
-        <li><strong>Google Translate:</strong> runs as a seeded offline-ready plugin from the image floor.</li>
+        <li><strong>CLI AI Harnesses (Claude Code, Codex CLI, OpenCode):</strong> run <code>claude -p</code>, <code>codex exec</code>, or <code>opencode run</code> inside the isolated <a href="managed-services.html#ai-harness">AI Harness container service</a> (either Bazarr-managed via Plugin Hub or standalone via <code>AI_HARNESS_URL</code>).</li>
+        <li><strong>Google Translate:</strong> runs as a seeded offline-ready plugin from the image floor without requiring an API key.</li>
         <li><strong>Lingarr (legacy engine):</strong> existing Lingarr setups continue working on their v2.7 path during v2.8.0.</li>
       </ul>
 
-      <h2 id="getting-an-api-key">Setting up a connection</h2>
+      <h2 id="getting-an-api-key">Setting up connections and failover</h2>
 
       <ol class="steps">
-        <li>Open <strong>Translation</strong> in the left navigation (or install translator plugins in <strong>Plugin Hub</strong> at <code>/plugin-hub</code>).</li>
-        <li>Add a connection for <strong>OpenRouter</strong> (create a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>), <strong>OpenAI-compatible</strong> (such as Ollama or LM Studio), or <strong>Gemini</strong>.</li>
-        <li>Pick a model from the live model catalog or type a manual model ID, then run <strong>Test Connection</strong> and save.</li>
+        <li>Open <strong>Translation</strong> (<code>/translation?tab=engine</code>) and select <strong>AI Subtitle Translator</strong> (or choose <strong>Google Translate</strong>, <strong>Lingarr</strong>, or install another translator plugin from <strong>Plugin Hub</strong>).</li>
+        <li>Click <strong>Add a back end</strong> to configure <strong>OpenRouter</strong> (<a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>), <strong>OpenAI-compatible</strong> (OpenAI, Ollama, or LM Studio), <strong>Gemini</strong>, <strong>Claude Code</strong>, <strong>Codex CLI</strong>, or <strong>OpenCode</strong>.</li>
+        <li>Pick a model from the live model catalog or type a custom model ID, then run <strong>Test</strong> and save.</li>
+        <li>Reorder the <strong>Back ends</strong> list from top to bottom. A job tries back ends in priority order and fails over to the next one only when a back end is rate limited, out of quota, signed out, or unreachable.</li>
       </ol>
 
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">Translation - Engine &amp; Back ends</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/v2.8.0/translation-engine.webp">
+          <img src="../screenshots/v2.8.0/translation-engine.png" alt="Translation Engine tab showing AI Subtitle Translator active with ordered OpenRouter and Codex CLI failover back ends, live pricing, Test and Edit actions, and Google Translate and Lingarr options" loading="lazy" decoding="async" width="1024" height="640">
+        </picture>
+      </figure>
+
       <div class="note">
-        <strong>Free and local tiers available.</strong> Several models on OpenRouter have free usage tiers, or you can point an OpenAI-compatible connection at a local Ollama or LM Studio server with zero API cost.
+        <strong>Free and local tiers available.</strong> Several models on OpenRouter have free usage tiers, or you can point an OpenAI-compatible connection at a local Ollama or LM Studio server with zero API cost. A monthly spending cap only stops paid back ends; free ones keep translating.
       </div>
 
-      <h2 id="configuring-the-translator-service">Caps, markup and waiting window</h2>
-      <p>The Translation workspace lets you keep spending and quality predictable:</p>
+      <h2 id="configuring-the-translator-service">Caps, markup, telemetry and waiting window</h2>
+      <p>The <strong>Translation</strong> workspace keeps spending, output quality, and active jobs visible in one place:</p>
       <ul>
-        <li><strong>Spending caps:</strong> set optional monthly and per-job spending limits on AI connections before starting large batches.</li>
-        <li><strong>SRT markup preservation:</strong> inline styling tags such as italics are preserved across translated cues instead of stripped or corrupted.</li>
-        <li><strong>Minimum source wait (<code>min_source_wait_minutes</code>):</strong> under Language Profile defaults, set a waiting period so automatic translation waits for normal provider downloads before translating an existing subtitle.</li>
+        <li><strong>Spending caps and concurrency (<code>Translation &gt; Defaults</code>):</strong> set <strong>Cost cap per job</strong>, <strong>Cost cap per month</strong>, <strong>Translations at once</strong> (1 to 10), <strong>Score of a translated subtitle</strong>, and <strong>Minimum source score</strong>.</li>
+        <li><strong>Minimum wait before translating (<code>min_source_wait_minutes</code>):</strong> configured under <strong>Translation &gt; Defaults</strong> (<code>/translation?tab=defaults</code>, 0 to 10080 minutes). Delays automatic translation from download, upload, or file time so regular provider downloads get first shot. Sports ignore this wait.</li>
+        <li><strong>SRT markup preservation:</strong> inline styling tags such as <code>&lt;i&gt;</code>, <code>&lt;b&gt;</code>, <code>&lt;u&gt;</code>, <code>&lt;s&gt;</code>, and source color tags are preserved across translated cues alongside line counts and RTL markers.</li>
+        <li><strong>Live activity and statistics:</strong> follow active progress bars, tokens/s throughput, estimated cost, and manual <strong>Pass to &lt;next back end&gt;</strong> controls on <strong>Translation &gt; Activity</strong>, or inspect historical model and language-pair totals under <strong>System &gt; Statistics &gt; Translator</strong>.</li>
       </ul>
+
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">Translation - Activity telemetry</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/v2.8.0/translation-activity.webp">
+          <img src="../screenshots/v2.8.0/translation-activity.png" alt="Translation Activity tab showing a running job with progress bar, batch status, tokens, throughput speed, cost, engine version, and Pass to next back end button" loading="lazy" decoding="async" width="1024" height="640">
+        </picture>
+      </figure>
 
       <div class="note">
         <strong>Upgrading from v2.7 or needing the legacy path?</strong> Active legacy sidecar jobs drain safely on upgrade, and OpenRouter, Gemini and Google Translate settings migrate automatically. If you need the v2.7 path temporarily during v2.8.0, set <code>translator.runtime_v2: false</code> in <code>config.yaml</code> and restart (removed in v2.9.0).
       </div>
+
+      <h2 id="auto-translate">Built-in Auto Translate provider <span class="badge-new" aria-label="New in v2.8">v2.8</span></h2>
+      <p>Bazarr+ ships a built-in <strong>Auto Translate</strong> search provider (id <code>autotranslate</code>) under <strong>Subtitle Hub &gt; My Providers</strong>. When placed in your priority list above lower-quality providers (such as Subtitlecat), it translates an existing on-disk subtitle or embedded text track before Bazarr+ falls back to external machine-translated uploads.</p>
+      <ul>
+        <li><strong>Source preference:</strong> choose <strong>External subtitles first</strong> (default), <strong>Embedded tracks first</strong>, <strong>External subtitles only</strong>, or <strong>Embedded tracks only</strong>.</li>
+        <li><strong>Preferred languages and detection:</strong> list ISO 639-1 codes in <strong>Preferred source languages</strong> (default <code>en</code>), optionally fall back to any other detected language, and leave <strong>Detect and verify source language from subtitle text</strong> on so mislabelled tracks or tracks already in the target language are skipped cleanly.</li>
+        <li><strong>Track filters:</strong> choose whether hearing-impaired sources are allowed as a fallback and restrict embedded source codecs (defaults to all supported text codecs: SubRip/SRT, ASS, SSA, WebVTT, <code>mov_text</code>).</li>
+        <li><strong>Shared engine and limits:</strong> Auto Translate dispatches through whatever Translation engine, failover back ends, and spending caps are active on <code>/translation</code>, and outputs carry an AI-translated flag so your <strong>AI-translated subtitle penalty (%)</strong> applies consistently.</li>
+      </ul>
 
       <h2 id="choosing-a-model">Choosing a model</h2>
       <p>In <strong>Translation</strong>, choose from the live model catalog or enter any custom model ID:</p>
@@ -260,7 +288,8 @@
 
       <h2 id="next-steps">Next steps</h2>
       <ul>
-        <li><a href="provider-hub.html">Install Provider Hub plugins</a> if you want more subtitle sources before translating</li>
+        <li><a href="managed-services.html#ai-harness">Managed Services</a> to configure Claude Code, Codex CLI, and OpenCode harnesses</li>
+        <li><a href="provider-hub.html">Plugin Hub &amp; Provider Hub</a> if you want more subtitle sources, translators, or community plugins</li>
         <li><a href="getting-started.html">Getting Started</a> if you have not installed Bazarr+ yet</li>
         <li><a href="migration.html">Migration from upstream</a> if you are switching from stock Bazarr</li>
       </ul>
@@ -278,6 +307,7 @@
       <li><a href="getting-started.html">Getting Started</a></li>
       <li><a href="migration.html">Migration</a></li>
       <li><a href="provider-hub.html">Provider Hub</a></li>
+      <li><a href="managed-services.html">Managed Services</a></li>
       <li><a href="ai-translation.html">AI Translation</a></li>
       <li><a href="bulk-operations.html">Bulk Operations</a></li>
       <li><a href="external-integration.html">External Integration</a></li>
