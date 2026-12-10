@@ -557,4 +557,24 @@ describe("CLI AI harness back ends in BackendList", () => {
       { timeout: 5000 },
     );
   });
+
+  it("bounds and scrolls the Add a back end dropdown so bottom entries remain reachable", async () => {
+    const user = userEvent.setup();
+    customRender(<BackendList engine={engineFixture} canTest />);
+
+    await user.click(screen.getByRole("button", { name: "Add a back end" }));
+
+    const customItem = await screen.findByRole("menuitem", {
+      name: "Custom",
+      hidden: true,
+    });
+    const dropdown = screen.getByRole("menu", { hidden: true });
+    expect(dropdown).toHaveStyle({
+      overflowY: "auto",
+      maxHeight: "min(60vh, 420px)",
+    });
+
+    await user.click(customItem);
+    expect(screen.getByText("New back end: Custom")).toBeInTheDocument();
+  });
 });

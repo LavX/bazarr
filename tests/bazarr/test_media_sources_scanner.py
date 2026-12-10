@@ -688,3 +688,100 @@ def test_scan_summary_singularizes_file_count(library):
     video(root / "Duo.2024.mkv")
     (plural_result,) = _scan(source_id)
     assert plural_result.message == "1 added, 0 changed, 0 removed, 2 files"
+
+
+def test_deleting_source_cancels_active_enumeration_promptly(library, monkeypatch):
+    import threading
+    from app.jobs_queue import JobCancelled
+    from media_sources import scanner, service
+
+    _session, source_id, library_id, root = library
+    for idx in range(5):
+        video(root / f"Movie.{2020 + idx}.mkv")
+
+    started = threading.Event()
+    calls = []
+    real_walk = scanner.get_kind("folder")._walk
+
+    def watched_walk(walk_root, listing, cancel, grouped=False):
+        started.set()
+        for item in real_walk(walk_root, listing, cancel, grouped=grouped):
+            calls.append(item.path)
+            if len(calls) == 1:
+                # Simulate deletion arriving mid-walk once enumeration has yielded its first item.
+                service.delete_source(source_id)
+            yield item
+
+    monkeypatch.setattr(type(scanner.get_kind("folder")), "_walk", lambda self, *a, **kw: watched_walk(*a, **kw))
+
+    with pytest.raises(JobCancelled):
+        _scan(source_id, library_id)
+
+    assert started.is_set()
+    assert len(calls) == 1
+
+
+def test_deleting_library_cancels_active_scan_and_matching_jobs(library, tmp_path):
+    from collections import deque
+    from types import SimpleNamespace
+    from app.jobs_queue import JobCancelled
+    from media_sources import scanner, service
+
+    _session, source_id, library_a_id, _root_a = library
+    root_b = tmp_path / "lib_b"
+    root_b.mkdir()
+    added_b = service.add_library(source_id, {"path": str(root_b), "content_kind": "movie"})
+    library_b_id = added_b["id"]
+
+    running_job = SimpleNamespace(
+        job_id=901,
+        module=scanner.__name__,
+        func=scanner.scan_media_source.__name__,
+        args=(),
+        kwargs={"source_id": source_id, "library_id": library_b_id},
+        status="running",
+        cancelled=False,
+        exclude_from_deduplication=False,
+    )
+    pending_job = SimpleNamespace(
+        job_id=902,
+        module=scanner.__name__,
+        func=scanner.scan_media_source.__name__,
+        args=(),
+        kwargs={"source_id": source_id, "library_id": library_b_id},
+        status="pending",
+        cancelled=False,
+        exclude_from_deduplication=False,
+    )
+    unrelated_job = SimpleNamespace(
+        job_id=903,
+        module=scanner.__name__,
+        func=scanner.scan_media_source.__name__,
+        args=(),
+        kwargs={"source_id": source_id, "library_id": library_a_id},
+        status="pending",
+        cancelled=False,
+        exclude_from_deduplication=False,
+    )
+
+    with scanner.jobs_queue._queue_lock:
+        original_pending = deque(scanner.jobs_queue.jobs_pending_queue)
+        scanner.jobs_queue.jobs_running_queue.append(running_job)
+        scanner.jobs_queue.jobs_pending_queue = deque([pending_job, unrelated_job])
+
+    try:
+        with scanner._cancellation_scope(None, source_id=source_id, library_id=library_b_id) as scoped_cancel:
+            scoped_cancel()
+            service.delete_library(source_id, library_b_id)
+            with pytest.raises(JobCancelled):
+                scoped_cancel()
+
+        assert running_job.cancelled is True
+        assert running_job.exclude_from_deduplication is True
+        assert pending_job not in scanner.jobs_queue.jobs_pending_queue
+        assert unrelated_job in scanner.jobs_queue.jobs_pending_queue
+    finally:
+        with scanner.jobs_queue._queue_lock:
+            if running_job in scanner.jobs_queue.jobs_running_queue:
+                scanner.jobs_queue.jobs_running_queue.remove(running_job)
+            scanner.jobs_queue.jobs_pending_queue = original_pending

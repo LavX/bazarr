@@ -358,6 +358,8 @@ def delete_source(source_id, session=None):
             raise SourceError('No such media source', 404, 'not_found')
         kinds = sorted(connection.scalars(select(history.item_kind).where(history.source_id == source_id).distinct()))
         repository.delete_source(source_id, connection)
+    from .scanner import cancel_scans_for_source
+    cancel_scans_for_source(source_id)
     refresh_tasks()
     try:
         event_stream('source-removed', payload={'kinds': kinds})
@@ -476,6 +478,8 @@ def delete_library(source_id, library_id, session=None):
     if library is None or library.source_id != source_id:
         raise SourceError('No such library', 404, 'not_found')
     repository.delete_library(library_id, session)
+    from .scanner import cancel_scans_for_library
+    cancel_scans_for_library(source_id, library_id)
     refresh_tasks()
 
 

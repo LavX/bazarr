@@ -805,4 +805,111 @@ describe("Settings layout refetch", () => {
     });
     expect(screen.getByLabelText("Use SSL")).toBeChecked();
   });
+
+  it("preserves edits staged on another field while an earlier save and refetch are in flight", async () => {
+    let stored = persisted();
+    const submitted: LooseObject[] = [];
+    serveSettings(() => stored);
+    server.use(
+      http.post("/api/system/settings", async ({ request }) => {
+        const values = Object.fromEntries((await request.formData()).entries());
+        submitted.push(values);
+        stored = {
+          ...stored,
+          sonarr: {
+            ...stored.sonarr,
+            ssl: values["settings-sonarr-ssl"] === "true",
+          },
+        };
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(
+      <Layout name="Test Settings">
+        <Check label="Use SSL" settingKey="settings-sonarr-ssl" />
+        <TextField label="Address" settingKey="settings-sonarr-ip" />
+        <Check label="Use Seerr" settingKey="settings-seerr-enabled" />
+        <TextField label="Seerr URL" settingKey="settings-seerr-url" />
+      </Layout>,
+    );
+
+    await waitForHydration();
+
+    const settings = holdSettings(() => stored);
+    await user.click(screen.getByLabelText("Use SSL"));
+    await user.click(
+      await screen.findByRole("button", { name: "Save 1 pending change" }),
+    );
+
+    await waitFor(() => expect(submitted).toHaveLength(1));
+    await settings.reached;
+
+    await user.click(screen.getByLabelText("Use Seerr"));
+    await user.type(screen.getByLabelText("Seerr URL"), "http://seerr:5055");
+    await user.tab();
+    expect(
+      await screen.findByRole("button", { name: "Save 3 pending changes" }),
+    ).toBeInTheDocument();
+
+    settings.release();
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Save 2 pending changes" }),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText("Use Seerr")).toBeChecked();
+    expect(screen.getByLabelText("Seerr URL")).toHaveValue("http://seerr:5055");
+  });
+
+  it("preserves a newer edit to the same field made while its save reload is in flight", async () => {
+    let stored = persisted();
+    serveSettings(() => stored);
+    server.use(
+      http.post("/api/system/settings", async ({ request }) => {
+        const values = Object.fromEntries((await request.formData()).entries());
+        stored = {
+          ...stored,
+          sonarr: {
+            ...stored.sonarr,
+            ip: String(values["settings-sonarr-ip"] ?? ""),
+          },
+        };
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(
+      <Layout name="Test Settings">
+        <Check label="Use SSL" settingKey="settings-sonarr-ssl" />
+        <TextField label="Address" settingKey="settings-sonarr-ip" />
+      </Layout>,
+    );
+
+    await waitForHydration();
+
+    const settings = holdSettings(() => stored);
+    const address = screen.getByLabelText("Address");
+    await user.clear(address);
+    await user.type(address, "sonarr-first");
+    await user.click(
+      await screen.findByRole("button", { name: "Save 1 pending change" }),
+    );
+
+    await settings.reached;
+    await user.clear(address);
+    await user.type(address, "sonarr-second");
+
+    settings.release();
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Save 1 pending change" }),
+      ).toBeInTheDocument();
+    });
+    expect(address).toHaveValue("sonarr-second");
+  });
 });

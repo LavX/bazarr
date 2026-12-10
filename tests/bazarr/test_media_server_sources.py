@@ -1163,3 +1163,26 @@ def test_deleting_a_media_server_instance_emits_source_removed_for_linked_source
     body, status = ms_service.delete_instance(saved.db, saved.instance)
     assert (body, status) == (None, 204)
     assert emitted == [(('source-removed',), {'payload': {'kinds': ['movie']}})]
+
+
+def test_deleting_media_server_instance_aborts_running_scan_mid_enumeration(saved):
+    from media_servers import service as ms_service
+
+    source = _register(saved, library=_library(saved))
+    library_id = source['libraries'][0]['id']
+    saved.rows[('movies', 'Movie')] = [_item(idx, f'/remote/Movie/Film.{idx}.mkv') for idx in range(600)]
+
+    def delete_mid_scan():
+        if len(saved.queried) == 1:
+            body, status = ms_service.delete_instance(saved.db, saved.instance)
+            assert (body, status) == (None, 204)
+
+    saved.on_page = delete_mid_scan
+
+    response = saved.client.post(f'{SOURCES}/{source["id"]}/libraries/{library_id}/scan', headers=HEADERS)
+    assert response.status_code == 202, response.json
+    job = saved.jobs._reserve_next_job()
+    assert job.job_id == response.json['job_id']
+    assert not saved.jobs._run_job(job)
+    assert job.status == 'cancelled'
+    assert len(saved.queried) == 1

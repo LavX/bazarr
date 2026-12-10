@@ -1429,6 +1429,36 @@ class JobsQueue:
                 if job.module == module and job.func == func and matches(job.kwargs):
                     job.exclude_from_deduplication = True
 
+    def cancel_running_job_matches(self, module, func, matches) -> int:
+        """Cancel matching running jobs and remove matching pending jobs from the queue."""
+        removed_pending = []
+        count = 0
+        with self._queue_lock:
+            for job in self.jobs_running_queue:
+                if job.module == module and job.func == func and matches(job.args, job.kwargs):
+                    job.cancelled = True
+                    job.exclude_from_deduplication = True
+                    count += 1
+            for job in list(self.jobs_pending_queue):
+                if (
+                    job.module == module
+                    and job.func == func
+                    and job.status == 'pending'
+                    and matches(job.args, job.kwargs)
+                ):
+                    try:
+                        self.jobs_pending_queue.remove(job)
+                    except ValueError:
+                        continue
+                    removed_pending.append(job)
+                    count += 1
+        for job in removed_pending:
+            try:
+                _job_event('delete', {"job_id": job.job_id})
+            except (AttributeError, RuntimeError):
+                logging.debug("Could not emit job delete event for cancelled job %s", job.job_id, exc_info=True)
+        return count
+
     def claim_inline_job(self, module, func, args=None, kwargs=None, job_id=None):
         """Claim an inline run of work the queue would refuse to duplicate.
 

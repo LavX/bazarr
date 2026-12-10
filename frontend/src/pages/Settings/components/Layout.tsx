@@ -21,6 +21,7 @@ import { useForm } from "@mantine/form";
 import { useDocumentTitle, useReducedMotion } from "@mantine/hooks";
 import { faFloppyDisk } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { isEqual } from "lodash";
 import {
   isMetadataFollowupError,
   isSettingsFollowupError,
@@ -104,23 +105,54 @@ const Layout: FunctionComponent<Props> = (props) => {
   // Resetting on every refetch threw away whatever the user had staged while a
   // response was in flight, took the Save control with it, and posted nothing.
   const savedRef = useRef(false);
+  const submittedSettingsRef = useRef<LooseObject>({});
+
+  const clearSubmittedFields = useCallback((submitted: LooseObject) => {
+    const { settings: currentSettings, hooks: currentHooks } =
+      formRef.current.values;
+    const remainingSettings: LooseObject = {};
+    const remainingHooks: typeof currentHooks = {};
+    let kept = false;
+    for (const [key, value] of Object.entries(currentSettings)) {
+      if (!(key in submitted) || !isEqual(value, submitted[key])) {
+        remainingSettings[key] = value;
+        if (currentHooks[key]) {
+          remainingHooks[key] = currentHooks[key];
+        }
+        kept = true;
+      }
+    }
+    if (!kept) {
+      formRef.current.reset();
+    } else {
+      formRef.current.setValues({
+        settings: remainingSettings,
+        hooks: remainingHooks,
+      });
+    }
+  }, []);
 
   const handleSaveError = useCallback(
-    (error: unknown, submitted: LooseObject) => {
+    (error: unknown, submitted: LooseObject, rawSubmitted: LooseObject) => {
       if (isMetadataFollowupError(error)) {
-        formRef.current.reset();
+        clearSubmittedFields(rawSubmitted);
         setMetadataRefreshFailed(true);
       } else if (isSettingsFollowupError(error)) {
-        // Written all the same, so the form is cleared as after a save: by the
-        // reload, or at once when the save carried a metadata field, which the
-        // reload leaves alone.
-        savedRef.current = true;
+        // Written all the same, so the submitted keys clear as after a save:
+        // by the reload, or at once when the save carried a metadata field,
+        // which clears immediately.
         if (Object.keys(submitted).some(isMetadataKey)) {
-          formRef.current.reset();
+          clearSubmittedFields(rawSubmitted);
+        } else {
+          submittedSettingsRef.current = {
+            ...submittedSettingsRef.current,
+            ...rawSubmitted,
+          };
+          savedRef.current = true;
         }
       }
     },
-    [],
+    [clearSubmittedFields],
   );
 
   useOnValueChange(isRefetching, (value) => {
@@ -128,11 +160,11 @@ const Layout: FunctionComponent<Props> = (props) => {
       return;
     }
 
+    const toClear = submittedSettingsRef.current;
+    submittedSettingsRef.current = {};
     savedRef.current = false;
 
-    if (!Object.keys(form.values.settings).some(isMetadataKey)) {
-      form.reset();
-    }
+    clearSubmittedFields(toClear);
   });
 
   const submit = useCallback(
@@ -140,6 +172,7 @@ const Layout: FunctionComponent<Props> = (props) => {
       if (canSave && !canSave()) return;
       const { settings, hooks } = values;
       if (Object.keys(settings).length > 0 || metadataRefreshFailed) {
+        const rawSubmitted = { ...settings };
         const settingsToSubmit = { ...settings };
         runHooks(hooks, settingsToSubmit);
         LOG("info", "submitting settings", Object.keys(settingsToSubmit));
@@ -148,13 +181,20 @@ const Layout: FunctionComponent<Props> = (props) => {
           mutate(settingsToSubmit, {
             onSuccess: () => {
               setMetadataRefreshFailed(false);
-              // The reload this save triggers is the refetch allowed to clear the
-              // form.
-              savedRef.current = true;
-              if (Object.keys(settingsToSubmit).some(isMetadataKey))
-                formRef.current.reset();
+              // Clear only the keys and values this save submitted once the
+              // reload finishes, or at once for metadata saves.
+              if (Object.keys(settingsToSubmit).some(isMetadataKey)) {
+                clearSubmittedFields(rawSubmitted);
+              } else {
+                submittedSettingsRef.current = {
+                  ...submittedSettingsRef.current,
+                  ...rawSubmitted,
+                };
+                savedRef.current = true;
+              }
             },
-            onError: (error) => handleSaveError(error, settingsToSubmit),
+            onError: (error) =>
+              handleSaveError(error, settingsToSubmit, rawSubmitted),
           });
         };
         if (Object.keys(settingsToSubmit).some(isGatedSettingsKey)) {
@@ -164,7 +204,14 @@ const Layout: FunctionComponent<Props> = (props) => {
         }
       }
     },
-    [mutate, metadataRefreshFailed, handleSaveError, runGated, canSave],
+    [
+      mutate,
+      metadataRefreshFailed,
+      clearSubmittedFields,
+      handleSaveError,
+      runGated,
+      canSave,
+    ],
   );
 
   const submitAndLeave = useCallback(async () => {
@@ -172,6 +219,7 @@ const Layout: FunctionComponent<Props> = (props) => {
       throw new Error("Settings cannot be saved while status is being checked");
     const { settings, hooks } = form.values;
     if (Object.keys(settings).length > 0 || metadataRefreshFailed) {
+      const rawSubmitted = { ...settings };
       const settingsToSubmit = { ...settings };
       runHooks(hooks, settingsToSubmit);
       LOG("info", "save & leave", Object.keys(settingsToSubmit));
@@ -183,9 +231,17 @@ const Layout: FunctionComponent<Props> = (props) => {
         try {
           await mutateAsync(settingsToSubmit);
           setMetadataRefreshFailed(false);
-          savedRef.current = true;
+          if (Object.keys(settingsToSubmit).some(isMetadataKey)) {
+            clearSubmittedFields(rawSubmitted);
+          } else {
+            submittedSettingsRef.current = {
+              ...submittedSettingsRef.current,
+              ...rawSubmitted,
+            };
+            savedRef.current = true;
+          }
         } catch (error) {
-          handleSaveError(error, settingsToSubmit);
+          handleSaveError(error, settingsToSubmit, rawSubmitted);
           // Written all the same: leaving loses nothing.
           if (!isSettingsFollowupError(error)) {
             throw error;
@@ -205,6 +261,7 @@ const Layout: FunctionComponent<Props> = (props) => {
     form.values,
     mutateAsync,
     metadataRefreshFailed,
+    clearSubmittedFields,
     handleSaveError,
     runGated,
     canSave,

@@ -105,6 +105,8 @@ class FolderKind:
             subdirectories = []
             with_files = []
             for entry in entries:
+                if cancel is not None:
+                    cancel()
                 try:
                     # A directory symlink is not followed; a file symlink is.
                     if entry.is_dir(follow_symlinks=False):
@@ -121,6 +123,8 @@ class FolderKind:
                     if error.errno in (errno.ENOENT, errno.ENOTDIR):
                         listing.unstable = True
             for entry in with_files:
+                if cancel is not None:
+                    cancel()
                 if grouped and group_key is None:
                     listing.ungrouped += 1
                     continue
