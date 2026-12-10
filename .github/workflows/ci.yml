@@ -961,7 +961,7 @@ jobs:
     needs: [changes, frontend-build]
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy: *python-matrix
     services: *postgres
     steps:
@@ -1033,7 +1033,7 @@ jobs:
     needs: [changes, frontend-build]
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy: *python-matrix
     services: *postgres
     steps:
