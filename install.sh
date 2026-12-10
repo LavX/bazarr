@@ -157,7 +157,7 @@ validate_directory() {
   dir="${dir/#\~/$HOME}"
   # Reject system directories
   case "$dir" in
-    /|/bin*|/sbin*|/usr*|/etc*|/dev*|/proc*|/sys*|/boot*|/var*|/lib*|/lib64*|/tmp*|/root*)
+    /|/bin*|/sbin*|/usr*|/etc*|/dev*|/proc*|/sys*|/boot*|/var*|/lib*|/tmp*|/root*)
       fatal "Cannot use system directory: $dir" ;;
   esac
   if [[ -e "$dir" ]] && [[ ! -d "$dir" ]]; then fatal "$dir exists but is not a directory"; fi
@@ -181,19 +181,6 @@ validate_media_path() {
   [[ "$absolute" -eq 0 ]] && dir="${PWD}/${dir}"
   [[ -d "$dir" ]] || { warn "Path does not exist yet: $dir (will be created by Docker)"; }
   printf '%s' "$dir"
-}
-
-# --- Parse .env safely (whitelist keys, no eval) ---
-parse_env_file() {
-  local file="$1"
-  declare -gA ENV_VALS
-  while IFS= read -r line; do
-    line="${line%%#*}"; line="${line// /}"
-    [[ -z "$line" ]] && continue
-    local key="${line%%=*}" val="${line#*=}"
-    case "$key" in PUID|PGID|TZ|OPENROUTER_API_KEY)
-      ENV_VALS["$key"]="$val" ;; esac
-  done < "$file"
 }
 
 # --- Detect distro ---
@@ -286,7 +273,7 @@ ensure_docker() {
   if ! sudo docker compose version >/dev/null 2>&1; then
     fatal "docker compose v2 is required but not available. Install docker-compose-plugin."
   fi
-  success "Docker $(sudo docker --version | grep -oP '\d+\.\d+\.\d+')"
+  success "Docker $(sudo docker --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
 }
 
 # --- Banner ---
@@ -739,21 +726,20 @@ do_upgrade() {
 
 # --- Generate compose ---
 generate_compose() {
-  local bazarr_port="$1" movies="$2" tv="$3" translator="$4" translator_port="$5" flaresolverr="$6"
-  local sports="${7:-}"
-  local movies_vol="" tv_vol="" sports_vol="" translator_block="" flare_block="" bazarr_depends="" volumes_block=""
+  local bazarr_port="$1" movies="$2" tv="$3" flaresolverr="$4"
+  local sports="${5:-}"
+  local movies_vol="" tv_vol="" sports_vol="" flare_block="" bazarr_depends=""
 
   [[ -n "$movies" ]] && movies_vol="      - ${movies}:/movies"
   [[ -n "$tv" ]]     && tv_vol="      - ${tv}:/tv"
   [[ -n "$sports" ]] && sports_vol="      - ${sports}:/sports"
 
-  # FlareSolverr service. The native OpenSubtitles.org plugin reads its FlareSolverr URL
-  # from the provider settings in the UI (http://flaresolverr:8191/v1), so no env var is
-  # wired here; we only make Bazarr wait for FlareSolverr to be healthy when it is enabled.
-  # Compose puts both services on the same network, so the flaresolverr hostname resolves.
-  # If you switch Bazarr to host networking, that hostname stops resolving: use
-  # http://localhost:8191/v1 and make port 8191 reachable on the host, either by adding a
-  # "8191:8191" ports mapping to flaresolverr below or running flaresolverr on host networking too.
+  # FlareSolverr service. When enabled, write_env sets FLARESOLVERR_URL=http://flaresolverr:8191/v1
+  # in .env so all FlareSolverr-capable Subtitle Hub providers share it automatically; here we
+  # only make Bazarr+ wait for FlareSolverr to be healthy. Compose puts both services on the
+  # same network, so the flaresolverr hostname resolves. If you switch Bazarr+ to host
+  # networking, switch FLARESOLVERR_URL to http://localhost:8191/v1 (or configure it under
+  # Subtitle Hub > My Providers > FlareSolverr) and publish port 8191:8191 on flaresolverr.
   if [[ "$flaresolverr" == "y" ]]; then
     flare_block="
   flaresolverr:
@@ -775,30 +761,6 @@ generate_compose() {
     bazarr_depends="    depends_on:
       flaresolverr:
         condition: service_healthy"
-  fi
-
-  # Translator service
-  if [[ "$translator" == "y" ]]; then
-    translator_block="
-  ai-subtitle-translator:
-    image: ghcr.io/lavx/ai-subtitle-translator:latest
-    container_name: ai-subtitle-translator
-    restart: unless-stopped
-    ports:
-      - \"${translator_port}:8765\"
-    env_file:
-      - .env
-    volumes:
-      - translator-data:/app/data
-    healthcheck:
-      test: [\"CMD\", \"curl\", \"-sf\", \"http://localhost:8765/health\"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s"
-    volumes_block="
-volumes:
-  translator-data:"
   fi
 
   local template
@@ -837,20 +799,16 @@ __SPORTS_VOLUME__
       timeout: 10s
       retries: 3
       start_period: 30s
-__FLARE_SERVICE__
-__TRANSLATOR_SERVICE__
-__VOLUMES_BLOCK__'
+__FLARE_SERVICE__'
 
   template="${template//__BAZARR_PORT__/$bazarr_port}"
   template="${template//__BAZARR_DEPENDS__/$bazarr_depends}"
   template="${template//__FLARE_SERVICE__/$flare_block}"
-  template="${template//__VOLUMES_BLOCK__/$volumes_block}"
   # The volume replacements are quoted: unquoted, bash 5.2 reads an & in a
   # folder name as the matched placeholder and writes it into the mount.
   template="${template//__MOVIES_VOLUME__/"$movies_vol"}"
   template="${template//__TV_VOLUME__/"$tv_vol"}"
   template="${template//__SPORTS_VOLUME__/"$sports_vol"}"
-  template="${template//__TRANSLATOR_SERVICE__/$translator_block}"
 
   # Remove blank lines from empty volume slots
   printf '%s\n' "$template" | sed '/^$/d'
@@ -875,15 +833,8 @@ generate_config() {
   local use_sonarr="false" use_radarr="false"
   [[ -n "$SONARR_KEY" ]] && use_sonarr="true"
   [[ -n "$RADARR_KEY" ]] && use_radarr="true"
-
-  # Build translator section
-  local translator_type="none" translator_url="" translator_key="" translator_enc_key=""
-  if [[ "$TRANSLATOR" == "y" ]]; then
-    translator_type="openrouter"
-    translator_url="http://ai-subtitle-translator:8765"
-    translator_key="$API_KEY"
-    translator_enc_key="$ENC_KEY"
-  fi
+  local sonarr_key_esc="${SONARR_KEY//\'/\'\'}"
+  local radarr_key_esc="${RADARR_KEY//\'/\'\'}"
 
   cat > "$config_file" <<YAML
 ---
@@ -901,10 +852,7 @@ general:
   debug: false
   embedded_subs_show_desired: false
   embedded_subtitles_parser: ffprobe
-  enabled_providers:
-  - opensubtitlescom
-  - opensubtitles
-  - embeddedsubtitles
+  enabled_providers: []
   flask_secret_key: ${flask_secret}
   hi_extension: hi
   ip: '*'
@@ -929,7 +877,7 @@ general:
   wanted_search_frequency: 6
   wanted_search_frequency_movie: 6
 sonarr:
-  apikey: '${SONARR_KEY}'
+  apikey: '${sonarr_key_esc}'
   base_url: '/'
   full_update: Daily
   http_timeout: 60
@@ -941,7 +889,7 @@ sonarr:
   ssl: false
   use_ffprobe_cache: true
 radarr:
-  apikey: '${RADARR_KEY}'
+  apikey: '${radarr_key_esc}'
   base_url: '/'
   full_update: Daily
   http_timeout: 60
@@ -952,15 +900,6 @@ radarr:
   port: ${RADARR_PORT}
   ssl: false
   use_ffprobe_cache: true
-translator:
-  openrouter_api_key: '${translator_key}'
-  openrouter_encryption_key: '${translator_enc_key}'
-  openrouter_model: google/gemini-2.5-flash-lite-preview-09-2025
-  openrouter_parallel_batches: 4
-  openrouter_max_concurrent: 2
-  openrouter_temperature: 0.3
-  openrouter_url: '${translator_url}'
-  translator_type: ${translator_type}
 subsync:
   gss: true
   max_offset_seconds: 60
@@ -981,18 +920,17 @@ YAML
 
 # --- Write .env atomically with mode 600 ---
 write_env() {
-  local dir="$1" puid="$2" pgid="$3" tz="$4" api_key="$5" enc_key="${6:-}"
+  local dir="$1" puid="$2" pgid="$3" tz="$4" flaresolverr="${5:-n}"
   local tmp; tmp=$(mktemp "${dir}/.env.XXXXXX")
   chmod 600 "$tmp"
   (
     umask 077
-    cat > "$tmp" <<EOF
-PUID=${puid}
-PGID=${pgid}
-TZ=${tz}
-EOF
-    [[ -n "$api_key" ]] && printf 'OPENROUTER_API_KEY=%s\n' "$api_key" >> "$tmp"
-    [[ -n "$enc_key" ]] && printf 'ENCRYPTION_KEY=%s\n' "$enc_key" >> "$tmp"
+    {
+      printf 'PUID=%s\nPGID=%s\nTZ=%s\n' "$puid" "$pgid" "$tz"
+      if [[ "$flaresolverr" == "y" ]]; then
+        printf 'FLARESOLVERR_URL=http://flaresolverr:8191/v1\n'
+      fi
+    } > "$tmp"
   )
   mv "$tmp" "${dir}/.env"
 }
@@ -1043,15 +981,6 @@ if confirm "Install FlareSolverr? (helps bypass Cloudflare challenges)"; then
   FLARESOLVERR="y"
 fi
 
-# AI translator
-TRANSLATOR="n"; API_KEY=""
-if confirm "Install AI subtitle translator?"; then
-  TRANSLATOR="y"
-  printf "${BLD}OpenRouter API key${RST}: " >&2
-  read -rs API_KEY </dev/tty; printf "\n" >&2
-  [[ -z "$API_KEY" ]] && warn "No API key provided. You can add it later in Settings > AI Translator."
-fi
-
 # Auto-detect system values
 TZ=$(detect_timezone)
 BAZARR_PORT=6767
@@ -1059,7 +988,6 @@ if check_port "$BAZARR_PORT"; then
   BAZARR_PORT=$(read_input "Port 6767 is in use. Bazarr port" "$(find_free_port 6767)")
   validate_port "$BAZARR_PORT"
 fi
-TRANSLATOR_PORT=$(find_free_port 8765)
 
 # --- Confirmation ---
 printf "\n"
@@ -1074,30 +1002,22 @@ printf "${DIM}%-24s${RST} %s\n" "User/Group:" "${PUID}:${PGID}"
 [[ "$FLARESOLVERR" == "y" ]] && printf "${DIM}%-24s${RST} %s\n" "FlareSolverr:" "enabled"
 [[ -n "$SONARR_KEY" ]] && printf "${DIM}%-24s${RST} %s\n" "Sonarr:" "${SONARR_IP}:${SONARR_PORT}"
 [[ -n "$RADARR_KEY" ]] && printf "${DIM}%-24s${RST} %s\n" "Radarr:" "${RADARR_IP}:${RADARR_PORT}"
-if [[ "$TRANSLATOR" == "y" ]]; then
-  printf "${DIM}%-24s${RST} %s\n" "AI translator:" "enabled (port ${TRANSLATOR_PORT})"
-  [[ -n "$API_KEY" ]] && printf "${DIM}%-24s${RST} %s\n" "API key:" "${API_KEY:0:8}..."
-fi
 printf "\n"
 
 confirm "Proceed with installation?" "y" || { info "Cancelled."; exit 0; }
 printf "\n"
 
 # --- Install ---
-cd "$INSTALL_DIR"
+cd "$INSTALL_DIR" || fatal "Cannot enter $INSTALL_DIR"
 mkdir -p config
 
-# Generate shared encryption key for translator communication
-ENC_KEY=""
-[[ "$TRANSLATOR" == "y" ]] && ENC_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-
-write_env "$INSTALL_DIR" "$PUID" "$PGID" "$TZ" "$API_KEY" "$ENC_KEY"
+write_env "$INSTALL_DIR" "$PUID" "$PGID" "$TZ" "$FLARESOLVERR"
 success "Created .env (mode 600)"
 
 # ./config is mounted as /config, and Bazarr+ reads /config/config/config.yaml.
 generate_config "$INSTALL_DIR/config"
 
-generate_compose "$BAZARR_PORT" "$MOVIES_PATH" "$TV_PATH" "$TRANSLATOR" "$TRANSLATOR_PORT" "$FLARESOLVERR" "$SPORTS_PATH" \
+generate_compose "$BAZARR_PORT" "$MOVIES_PATH" "$TV_PATH" "$FLARESOLVERR" "$SPORTS_PATH" \
   > docker-compose.yml
 success "Created docker-compose.yml"
 
@@ -1111,7 +1031,7 @@ run_with_spinner "Starting services" sudo docker compose up -d || fatal "Failed 
 # Wait for bazarr health
 info "Waiting for Bazarr+ to become healthy..."
 local elapsed=0
-while [[ $elapsed -lt 60 ]]; do
+while [[ $elapsed -lt 90 ]]; do
   if curl -sf "http://localhost:${BAZARR_PORT}/_supervisor/status" 2>/dev/null | grep -q '"running"'; then
     break
   fi
@@ -1120,14 +1040,13 @@ done
 
 # --- Success ---
 printf "\n"
-if [[ $elapsed -lt 60 ]]; then
+if [[ $elapsed -lt 90 ]]; then
   success "Bazarr+ is running."
 else
   warn "Bazarr+ is still starting. Check logs if it does not come up within a minute."
 fi
 
 printf "\n${BLD}${GRN}Bazarr+${RST}  http://localhost:${BAZARR_PORT}\n"
-[[ "$TRANSLATOR" == "y" ]] && printf "${BLD}${GRN}Translator${RST}  http://localhost:${TRANSLATOR_PORT}\n"
 printf "\n"
 printf "${DIM}Useful commands:${RST}\n"
 printf "  Logs:      docker compose -f %s/docker-compose.yml logs -f\n" "$INSTALL_DIR"

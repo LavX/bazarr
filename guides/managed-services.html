@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Managed Services &amp; FlareSolverr Setup - Bazarr+</title>
+  <meta name="description" content="Configure shared FlareSolverr and AI Harness services in Bazarr+: connect an external instance, enable Bazarr-managed Docker containers, or prepare bare-metal hosts for native archive services.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/guides/managed-services.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Managed Services &amp; FlareSolverr Setup - Bazarr+">
+  <meta property="og:description" content="Configure shared FlareSolverr and AI Harness services in Bazarr+: connect an external instance, enable Bazarr-managed Docker containers, or prepare bare-metal hosts for native archive services.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/guides/managed-services.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ subtitle management dashboard">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Managed Services &amp; FlareSolverr Setup - Bazarr+">
+  <meta name="twitter:description" content="Configure shared FlareSolverr and AI Harness services in Bazarr+: connect an external instance, enable Bazarr-managed Docker containers, or prepare bare-metal hosts for native archive services.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <!-- Geist font: self-hosted preload -->
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Guides",
+        "item": "https://lavx.github.io/bazarr/guides/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Managed Services",
+        "item": "https://lavx.github.io/bazarr/guides/managed-services.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Managed Services & FlareSolverr Setup",
+    "description": "Configure shared FlareSolverr and AI Harness services in Bazarr+: connect an external instance, enable Bazarr-managed Docker containers, or prepare bare-metal hosts for native archive services.",
+    "url": "https://lavx.github.io/bazarr/guides/managed-services.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="./" aria-current="page">Guides</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>Managed Services</span>
+    </nav>
+    <h1>Managed Services &amp; FlareSolverr <span class="badge-new" aria-label="New in v2.8">v2.8</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede">Subtitle providers such as OpenSubtitles.org, LegendasDivx, NapiProjekt, Prijevodi-Online, SubScene, Subs4Series, TurkceAltyazi.org, Wizdom, and Yavka.net need FlareSolverr when a site serves a Cloudflare browser challenge. Instead of configuring the same URL inside every provider, Bazarr+ supplies one shared setup across all nine FlareSolverr-capable official providers plus any third-party plugin declaring <code>requires: ["flaresolverr.v1"]</code>.</p>
+
+      <h2 id="three-options">Three ways to run FlareSolverr</h2>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Mode</th>
+            <th>Where it runs</th>
+            <th>Lifecycle</th>
+            <th>Prerequisites</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>External URL</strong></td>
+            <td>Your own FlareSolverr container or host service</td>
+            <td>Always managed by you</td>
+            <td>Set URL in <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr &gt; FlareSolverr address</strong> (or <code>FLARESOLVERR_URL</code>); no Docker access needed</td>
+          </tr>
+          <tr>
+            <td><strong>Bazarr-managed container</strong></td>
+            <td>Isolated sibling container started by Bazarr+</td>
+            <td>Starts on demand, stops after 10 min idle</td>
+            <td>Install <strong>FlareSolverr</strong> from <a href="provider-hub.html">Plugin Hub</a> on Docker (bridge network, not host mode), <code>BAZARR_MANAGED_CONTAINERS=true</code>, Docker socket or socket proxy</td>
+          </tr>
+          <tr>
+            <td><strong>Native archive runtime</strong></td>
+            <td>Verified archive binary supervised locally</td>
+            <td>Starts on demand, stops after 10 min idle</td>
+            <td>Bare-metal Linux x86_64 (<code>xvfb</code> installed) or Windows x86_64; host runtime built in, requires an archive service package (official catalog currently ships the Docker OCI package only)</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="note">
+        <strong>Three-tier precedence rule:</strong> An individual provider's own <code>flaresolverr_url</code> setting always wins for that provider only. When it is blank, Bazarr+ checks the global <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr &gt; FlareSolverr address</strong> (or <code>FLARESOLVERR_URL</code>) and uses that without starting a managed service. Only when both are unset does an eligible provider receive a managed FlareSolverr lease automatically.
+      </div>
+
+      <h2 id="managed-containers">Option 1: Bazarr-managed containers (Docker)</h2>
+      <p>On Docker hosts, Bazarr+ can pull the digest-pinned <code>ghcr.io/flaresolverr/flaresolverr</code> multi-arch image, place it on an isolated private network, and start or stop it automatically as providers need it. Because giving a container access to Docker is sensitive, this mode is off by default until you explicitly enable <code>BAZARR_MANAGED_CONTAINERS=true</code> and expose a Docker API endpoint.</p>
+
+      <div class="note">
+        <strong>Security notice:</strong> Access to the Docker socket or a Docker API proxy with write permissions on <code>CONTAINERS</code>, <code>IMAGES</code>, and <code>NETWORKS</code> is root-equivalent on the host machine. If you do not want Bazarr+ to talk to Docker, run FlareSolverr as a normal Compose container and enter its URL in <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr</strong>.
+      </div>
+
+      <h3 id="docker-requirements">Requirements</h3>
+      <ul>
+        <li>Bazarr+ must run inside a Docker container on a bridge or user-defined Docker network. <strong>Host networking (<code>network_mode: host</code>) is not supported</strong> for managed containers because Bazarr+ connects a private bridge network between its own container and an authenticating proxy container.</li>
+        <li>Set <code>BAZARR_MANAGED_CONTAINERS=true</code> on the Bazarr+ container environment.</li>
+        <li>Provide either a Docker socket proxy (<code>DOCKER_HOST</code>) or a mounted <code>/var/run/docker.sock</code>.</li>
+      </ul>
+
+      <h3 id="compose-socket-proxy">Compose example with a Docker socket proxy</h3>
+      <p>A read/scoped proxy container keeps <code>/var/run/docker.sock</code> out of Bazarr+ and exposes only the Docker API verbs needed for lifecycle management over an internal network:</p>
+
+      <div class="code">
+        <div class="code-head">
+          <span class="code-lang">YAML (docker-compose.yml)</span>
+          <button class="copy" data-copy-from="compose-proxy-snippet" aria-label="Copy Docker Compose configuration with socket proxy">Copy</button>
+        </div>
+        <pre id="compose-proxy-snippet"><code>services:
+  docker-socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    container_name: bazarr-docker-proxy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /run
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - CONTAINERS=1
+      - IMAGES=1
+      - NETWORKS=1
+      - INFO=1
+      - POST=1
+    networks:
+      - bazarr_docker_api
+
+  bazarr:
+    image: ghcr.io/lavx/bazarr:latest
+    container_name: bazarr
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "6767:6767"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=UTC
+      - BAZARR_MANAGED_CONTAINERS=true
+      - DOCKER_HOST=tcp://docker-socket-proxy:2375
+    volumes:
+      - ./config:/config
+      - ./media:/media
+    tmpfs:
+      - /tmp:size=512m
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - default
+      - bazarr_docker_api
+    depends_on:
+      - docker-socket-proxy
+
+networks:
+  bazarr_docker_api:
+    internal: true</code></pre>
+      </div>
+
+      <h3 id="compose-direct-socket">Compose example with direct socket mount</h3>
+      <p>If you prefer a direct socket mount instead of a proxy, mount <code>/var/run/docker.sock</code> and add your host's Docker group ID under <code>group_add</code> so the unprivileged <code>PUID:PGID</code> user can talk to the socket (do not switch <code>PUID</code> to <code>0</code>):</p>
+
+      <div class="code">
+        <div class="code-head">
+          <span class="code-lang">YAML (docker-compose.yml)</span>
+          <button class="copy" data-copy-from="compose-direct-snippet" aria-label="Copy Docker Compose configuration with direct socket">Copy</button>
+        </div>
+        <pre id="compose-direct-snippet"><code>  bazarr:
+    image: ghcr.io/lavx/bazarr:latest
+    container_name: bazarr
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "6767:6767"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=UTC
+      - BAZARR_MANAGED_CONTAINERS=true
+    group_add:
+      - "999" # Replace with your host docker group GID: stat -c '%g' /var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config:/config
+      - ./media:/media
+    tmpfs:
+      - /tmp:size=512m
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true</code></pre>
+      </div>
+
+      <h3 id="install-managed-container">Install in Plugin Hub</h3>
+      <ol>
+        <li>Restart Bazarr+ with the updated Compose configuration so it picks up <code>BAZARR_MANAGED_CONTAINERS=true</code> and the Docker endpoint.</li>
+        <li>Open <strong>Plugin Hub</strong> (<code>/plugin-hub</code>), filter by <strong>Service</strong>, and click <strong>Install</strong> on <strong>FlareSolverr</strong>.</li>
+        <li>Review the permissions (<code>docker</code>, <code>network</code>) and image reference in the consent dialog and confirm.</li>
+        <li>Leave <strong>FlareSolverr address</strong> blank under <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr</strong>. All FlareSolverr-capable official providers and any custom provider declaring <code>flaresolverr.v1</code> automatically receive short-lived lease URLs when a search or download needs them.</li>
+      </ol>
+
+      <h3 id="isolation-design">How Bazarr+ isolates the managed container</h3>
+      <ul>
+        <li><strong>Multi-arch digest pin:</strong> pulls only the signed catalog's pinned <code>sha256</code> index digest, never a mutable tag.</li>
+        <li><strong>Two-network split and authenticating front:</strong> FlareSolverr sits alone on a private bridge network; a locked-down read-only front container sits between Bazarr+ and FlareSolverr and accepts only per-call bearer lease tokens in memory. Neither the browser nor other provider workers can reach FlareSolverr without an active lease.</li>
+        <li><strong>Resource and lifetime bounds:</strong> enforces a 1.5 GiB memory cap (no swap), PID limits, dropped Linux capabilities, <code>LOG_LEVEL=warning</code> (so session cookies are not logged), 10-minute idle shutdown, orphan cleanup on boot, and full removal on uninstall.</li>
+      </ul>
+
+      <h2 id="native-service">Option 2: Bare-metal native runtime (Linux x64 &amp; Windows x64)</h2>
+      <p>Bazarr+ v2.8 includes host runtime support for supervised bare-metal <code>(archive, daemon)</code> service plugins on Linux <code>x86_64</code> and Windows <code>x86_64</code>. When a native FlareSolverr archive package is installed (from a community catalog, local <code>.zip</code>, or once published to the official plugin catalog), Bazarr+ downloads its exact SHA-256 pinned archive, verifies every extracted file before every start, supervises the whole Chromium process tree (subreaper launcher on Linux, Job Object on Windows), and exposes it only through a local loopback authenticating front on <code>127.0.0.1</code>.</p>
+      <p>Right now the official <a href="https://github.com/LavX/bazarr-plugin-catalog" target="_blank" rel="noopener">LavX/bazarr-plugin-catalog</a> publishes only the Docker OCI <strong>FlareSolverr</strong> plugin, so bare-metal hosts without Docker should run FlareSolverr directly on the host or in Docker and enter its URL under <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr</strong> unless installing a native archive package.</p>
+
+      <ul>
+        <li><strong>Linux <code>x86_64</code> prerequisites:</strong> install <code>xvfb</code> plus Chromium's standard system libraries (<code>libnss3</code>, <code>libatk1.0-0</code>, <code>libatk-bridge2.0-0</code>, <code>libcups2</code>, <code>libdrm2</code>, <code>libxkbcommon0</code>, <code>libxcomposite1</code>, <code>libxdamage1</code>, <code>libxfixes3</code>, <code>libxrandr2</code>, <code>libgbm1</code>, <code>libasound2t64</code> or <code>libasound2</code>, <code>libpango-1.0-0</code>, <code>libcairo2</code>) before running a native archive service.</li>
+        <li><strong>Windows <code>x86_64</code> prerequisites:</strong> none; native archive packages work out of the box once installed from Plugin Hub.</li>
+        <li><strong>Disk and memory footprint:</strong> checks disk integrity before each launch, uses 300 MB to 1 GB of RAM while solving, and shuts down cleanly after 10 minutes without active leases.</li>
+        <li><strong>Not offered inside Docker:</strong> inside Docker containers Bazarr+ keeps the app container free of Chromium and routes managed service plugins to the OCI Docker daemon mode instead.</li>
+      </ul>
+
+      <h2 id="ai-harness">AI Harness (Claude Code, Codex CLI, OpenCode)</h2>
+      <p>To keep the main Bazarr+ image small and decoupled from vendor CLI release cycles, CLI harnesses run in a dedicated container image (<code>ghcr.io/lavx/bazarr-ai-harness</code>) that exposes Claude Code (<code>claude -p</code>), OpenAI Codex CLI (<code>codex exec</code>), and OpenCode (<code>opencode run</code>) behind an OpenAI-compatible HTTP endpoint with shell, file, hook, MCP, and auto-updater features turned off per call.</p>
+
+      <h3 id="ai-harness-managed">Bazarr-managed mode</h3>
+      <ol>
+        <li>Enable <code>BAZARR_MANAGED_CONTAINERS=true</code> with a socket proxy or direct socket mount as described above.</li>
+        <li>Open <strong>Plugin Hub</strong> (<code>/plugin-hub</code>), filter by <strong>Service</strong>, and install <strong>AI Harness</strong>.</li>
+        <li>Open <strong>Translation</strong> (<code>/translation?tab=engine</code>), select <strong>AI Subtitle Translator</strong>, click <strong>Add a back end</strong>, and choose <strong>Claude Code</strong>, <strong>Codex CLI</strong>, or <strong>OpenCode</strong>.</li>
+        <li>Sign in interactively (<strong>Sign in with Claude</strong>, <strong>Sign in with ChatGPT</strong> device-code login, or <strong>Sign in with OpenCode</strong>) or open the manual fallback toggle to save a Claude <code>setup-token</code> / Anthropic key, Codex <code>auth.json</code> / <code>CODEX_API_KEY</code>, or OpenCode Zen / Go key. Bazarr+ stores those credentials encrypted on disk and syncs them only over per-call authenticating leases.</li>
+        <li>Click <strong>Add back end</strong> and drag the harness row wherever you want it in your failover order. Subscription harnesses share the same rolling usage limits as your interactive CLI sessions.</li>
+      </ol>
+
+      <h3 id="ai-harness-external">Standalone container mode</h3>
+      <p>If you run Bazarr+ without Docker daemon access, run the harness container yourself. In the <strong>Claude Code</strong>, <strong>Codex CLI</strong>, or <strong>OpenCode</strong> back-end form, click <strong>Harness endpoint</strong> and enter your container URL under <strong>External AI Harness URL</strong> and optional <strong>Bearer token</strong> (or set <code>AI_HARNESS_URL</code> and <code>AI_HARNESS_TOKEN</code> as environment variables):</p>
+      <div class="code">
+        <div class="code-head">
+          <span class="code-lang">YAML (docker-compose.yml)</span>
+          <button class="copy" data-copy-from="compose-ai-harness-snippet" aria-label="Copy AI Harness Docker Compose configuration">Copy</button>
+        </div>
+        <pre id="compose-ai-harness-snippet"><code>services:
+  ai-harness:
+    image: ghcr.io/lavx/bazarr-ai-harness:latest
+    container_name: bazarr-ai-harness
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "8195:8195"
+    environment:
+      - HARNESS_PORT=8195
+      - HARNESS_BEARER_TOKEN=replace-with-a-random-secret
+    tmpfs:
+      - /tmp:size=512m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true</code></pre>
+      </div>
+
+      <h2 id="troubleshooting">Troubleshooting</h2>
+      <p><strong>FlareSolverr container plugin shows Unavailable in Plugin Hub.</strong> Hover or check the card status. The most common causes are missing <code>BAZARR_MANAGED_CONTAINERS=true</code>, running Bazarr+ with <code>network_mode: host</code>, a missing or unreadable socket mount (wrong host GID under <code>group_add</code>), or a socket proxy missing one of <code>CONTAINERS=1</code>, <code>IMAGES=1</code>, <code>NETWORKS=1</code>, <code>INFO=1</code>, <code>POST=1</code>.</p>
+      <p><strong>Permission denied on <code>/var/run/docker.sock</code>.</strong> Run <code>stat -c '%g' /var/run/docker.sock</code> on the Docker host and pass that numeric GID in <code>group_add</code> on the Bazarr+ container, or switch to the socket proxy setup.</p>
+      <p><strong>Linux native install fails with missing <code>Xvfb</code>.</strong> Install the <code>xvfb</code> package from your distribution package manager, then retry starting the native archive service.</p>
+      <p><strong>Providers keep ignoring the managed service.</strong> Clear any stale URL from <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr &gt; FlareSolverr address</strong> (and unset <code>FLARESOLVERR_URL</code>), as well as any per-provider <code>flaresolverr_url</code> override you previously saved, so providers request a managed lease instead.</p>
+
+      <h2 id="next-steps">Next steps</h2>
+      <ul>
+        <li><a href="provider-hub.html">Plugin Hub &amp; Provider Hub</a> to install plugins, check permissions, and inspect activity logs</li>
+        <li><a href="ai-translation.html">AI Translation</a> to put CLI AI Harnesses in your translation failover order</li>
+        <li><a href="getting-started.html">Getting Started</a> for base Bazarr+ installation and container hardening</li>
+      </ul>
+
+    </article>
+  </div>
+</main>
+
+<!-- Footer -->
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="getting-started.html">Getting Started</a></li>
+      <li><a href="migration.html">Migration</a></li>
+      <li><a href="provider-hub.html">Provider Hub</a></li>
+      <li><a href="managed-services.html">Managed Services</a></li>
+      <li><a href="ai-translation.html">AI Translation</a></li>
+      <li><a href="bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="external-integration.html">External Integration</a></li>
+      <li><a href="./">All guides</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>
