@@ -1,0 +1,23 @@
+{
+  "app": {
+    "digest": "sha256:0f097fd270387146ead3b11ddc55a97463a5a16e0fd41d2a73badba56aa8f982",
+    "image": "ghcr.io/lavx/bazarr"
+  },
+  "companions": {
+    "flaresolverr": {
+      "digest": "sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767",
+      "image": "ghcr.io/flaresolverr/flaresolverr",
+      "tag": "v3.5.2"
+    }
+  },
+  "platform_revisions": {
+    "casaos": "2.0.0",
+    "runtipi": 4,
+    "stack": "2.0.0",
+    "truenas": "1.1.0",
+    "unraid": "1.0.0"
+  },
+  "runtime_profile": "cortex-inprocess",
+  "schema": 1,
+  "version": "2.8.0"
+}
