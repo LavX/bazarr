@@ -157,7 +157,7 @@ validate_directory() {
   dir="${dir/#\~/$HOME}"
   # Reject system directories
   case "$dir" in
-    /|/bin*|/sbin*|/usr*|/etc*|/dev*|/proc*|/sys*|/boot*|/var*|/lib*|/lib64*|/tmp*|/root*)
+    /|/bin*|/sbin*|/usr*|/etc*|/dev*|/proc*|/sys*|/boot*|/var*|/lib*|/tmp*|/root*)
       fatal "Cannot use system directory: $dir" ;;
   esac
   if [[ -e "$dir" ]] && [[ ! -d "$dir" ]]; then fatal "$dir exists but is not a directory"; fi
@@ -181,19 +181,6 @@ validate_media_path() {
   [[ "$absolute" -eq 0 ]] && dir="${PWD}/${dir}"
   [[ -d "$dir" ]] || { warn "Path does not exist yet: $dir (will be created by Docker)"; }
   printf '%s' "$dir"
-}
-
-# --- Parse .env safely (whitelist keys, no eval) ---
-parse_env_file() {
-  local file="$1"
-  declare -gA ENV_VALS
-  while IFS= read -r line; do
-    line="${line%%#*}"; line="${line// /}"
-    [[ -z "$line" ]] && continue
-    local key="${line%%=*}" val="${line#*=}"
-    case "$key" in PUID|PGID|TZ)
-      ENV_VALS["$key"]="$val" ;; esac
-  done < "$file"
 }
 
 # --- Detect distro ---
@@ -286,7 +273,7 @@ ensure_docker() {
   if ! sudo docker compose version >/dev/null 2>&1; then
     fatal "docker compose v2 is required but not available. Install docker-compose-plugin."
   fi
-  success "Docker $(sudo docker --version | grep -oP '\d+\.\d+\.\d+')"
+  success "Docker $(sudo docker --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
 }
 
 # --- Banner ---
@@ -747,13 +734,12 @@ generate_compose() {
   [[ -n "$tv" ]]     && tv_vol="      - ${tv}:/tv"
   [[ -n "$sports" ]] && sports_vol="      - ${sports}:/sports"
 
-  # FlareSolverr service. The native OpenSubtitles.org plugin reads its FlareSolverr URL
-  # from the provider settings in the UI (http://flaresolverr:8191/v1), so no env var is
-  # wired here; we only make Bazarr wait for FlareSolverr to be healthy when it is enabled.
-  # Compose puts both services on the same network, so the flaresolverr hostname resolves.
-  # If you switch Bazarr to host networking, that hostname stops resolving: use
-  # http://localhost:8191/v1 and make port 8191 reachable on the host, either by adding a
-  # "8191:8191" ports mapping to flaresolverr below or running flaresolverr on host networking too.
+  # FlareSolverr service. When enabled, write_env sets FLARESOLVERR_URL=http://flaresolverr:8191/v1
+  # in .env so all FlareSolverr-capable Subtitle Hub providers share it automatically; here we
+  # only make Bazarr+ wait for FlareSolverr to be healthy. Compose puts both services on the
+  # same network, so the flaresolverr hostname resolves. If you switch Bazarr+ to host
+  # networking, switch FLARESOLVERR_URL to http://localhost:8191/v1 (or configure it under
+  # Subtitle Hub > My Providers > FlareSolverr) and publish port 8191:8191 on flaresolverr.
   if [[ "$flaresolverr" == "y" ]]; then
     flare_block="
   flaresolverr:
@@ -847,6 +833,8 @@ generate_config() {
   local use_sonarr="false" use_radarr="false"
   [[ -n "$SONARR_KEY" ]] && use_sonarr="true"
   [[ -n "$RADARR_KEY" ]] && use_radarr="true"
+  local sonarr_key_esc="${SONARR_KEY//\'/\'\'}"
+  local radarr_key_esc="${RADARR_KEY//\'/\'\'}"
 
   cat > "$config_file" <<YAML
 ---
@@ -864,10 +852,7 @@ general:
   debug: false
   embedded_subs_show_desired: false
   embedded_subtitles_parser: ffprobe
-  enabled_providers:
-  - opensubtitlescom
-  - opensubtitles
-  - embeddedsubtitles
+  enabled_providers: []
   flask_secret_key: ${flask_secret}
   hi_extension: hi
   ip: '*'
@@ -892,7 +877,7 @@ general:
   wanted_search_frequency: 6
   wanted_search_frequency_movie: 6
 sonarr:
-  apikey: '${SONARR_KEY}'
+  apikey: '${sonarr_key_esc}'
   base_url: '/'
   full_update: Daily
   http_timeout: 60
@@ -904,7 +889,7 @@ sonarr:
   ssl: false
   use_ffprobe_cache: true
 radarr:
-  apikey: '${RADARR_KEY}'
+  apikey: '${radarr_key_esc}'
   base_url: '/'
   full_update: Daily
   http_timeout: 60
@@ -935,16 +920,17 @@ YAML
 
 # --- Write .env atomically with mode 600 ---
 write_env() {
-  local dir="$1" puid="$2" pgid="$3" tz="$4"
+  local dir="$1" puid="$2" pgid="$3" tz="$4" flaresolverr="${5:-n}"
   local tmp; tmp=$(mktemp "${dir}/.env.XXXXXX")
   chmod 600 "$tmp"
   (
     umask 077
-    cat > "$tmp" <<EOF
-PUID=${puid}
-PGID=${pgid}
-TZ=${tz}
-EOF
+    {
+      printf 'PUID=%s\nPGID=%s\nTZ=%s\n' "$puid" "$pgid" "$tz"
+      if [[ "$flaresolverr" == "y" ]]; then
+        printf 'FLARESOLVERR_URL=http://flaresolverr:8191/v1\n'
+      fi
+    } > "$tmp"
   )
   mv "$tmp" "${dir}/.env"
 }
@@ -1022,10 +1008,10 @@ confirm "Proceed with installation?" "y" || { info "Cancelled."; exit 0; }
 printf "\n"
 
 # --- Install ---
-cd "$INSTALL_DIR"
+cd "$INSTALL_DIR" || fatal "Cannot enter $INSTALL_DIR"
 mkdir -p config
 
-write_env "$INSTALL_DIR" "$PUID" "$PGID" "$TZ"
+write_env "$INSTALL_DIR" "$PUID" "$PGID" "$TZ" "$FLARESOLVERR"
 success "Created .env (mode 600)"
 
 # ./config is mounted as /config, and Bazarr+ reads /config/config/config.yaml.
@@ -1045,7 +1031,7 @@ run_with_spinner "Starting services" sudo docker compose up -d || fatal "Failed 
 # Wait for bazarr health
 info "Waiting for Bazarr+ to become healthy..."
 local elapsed=0
-while [[ $elapsed -lt 60 ]]; do
+while [[ $elapsed -lt 90 ]]; do
   if curl -sf "http://localhost:${BAZARR_PORT}/_supervisor/status" 2>/dev/null | grep -q '"running"'; then
     break
   fi
@@ -1054,7 +1040,7 @@ done
 
 # --- Success ---
 printf "\n"
-if [[ $elapsed -lt 60 ]]; then
+if [[ $elapsed -lt 90 ]]; then
   success "Bazarr+ is running."
 else
   warn "Bazarr+ is still starting. Check logs if it does not come up within a minute."
