@@ -58,16 +58,17 @@
       "https://lavx.github.io/bazarr/screenshots/v2.7.0/discover-title-subtitle-search.webp",
       "https://lavx.github.io/bazarr/screenshots/v2.7.0/connections-instances.webp",
       "https://lavx.github.io/bazarr/screenshots/v2.7.0/subtitle-editor.webp",
-      "https://lavx.github.io/bazarr/screenshots/v2.4.0/provider-hub-marketplace-wide.webp",
+      "https://lavx.github.io/bazarr/screenshots/v2.8.0/plugin-hub.webp",
       "https://lavx.github.io/bazarr/screenshots/v2.4.0/distribution-hub-overview.webp"
     ],
     "featureList": [
       "Standalone subtitle search and download, with no library connected",
       "Sonarr, Radarr and Sportarr as library sources, several of each",
       "Plex, Jellyfin, Emby and Silo library refresh, several of each",
-      "Provider Hub and Plugin Hub catalog for providers, translators and services",
+      "Plugin Hub and Subtitle Hub with split official catalogs, community sources, consent dialog, live attach and sandbox isolation",
+      "Managed FlareSolverr and AI Harness services for Cloudflare solving and CLI AI translation",
       "Distribution Hub: multi-tenant OpenSubtitles-compatible API",
-      "In-process AI translation via OpenRouter, OpenAI-compatible, Gemini and Google Translate",
+      "In-process AI translation via OpenRouter, OpenAI-compatible, Gemini, CLI AI Harnesses, Google Translate and Auto Translate",
       "Embedded subtitle track tools and manual Tesseract OCR for PGS and VobSub",
       "Standalone local, Jellyfin and Emby media sources for Movies, Series and Sports",
       "Play on media server links with per-destination Browser URLs",
@@ -130,7 +131,7 @@
       "url": "https://lavx.github.io/bazarr/#q5",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "It is a native Provider Hub plugin that fetches publicly available subtitle pages in-process, the way a browser would, so no OpenSubtitles account or API key is needed. FlareSolverr is strongly recommended as a fallback for Cloudflare browser challenges: run the container and set its URL in the plugin settings."
+        "text": "It is a native Subtitle Hub plugin that fetches publicly available subtitle pages in-process, the way a browser would, so no OpenSubtitles account or API key is needed. FlareSolverr is strongly recommended as a fallback for Cloudflare browser challenges: set one shared URL in Subtitle Hub or run the Managed Services FlareSolverr container."
       }
     },
     {
@@ -290,7 +291,7 @@
           <div class="layer-name">Translate</div>
           <div>
             <h3>Make the language you wanted, when nobody made it</h3>
-            <p>Some languages simply do not exist for some titles. Bazarr+ can translate an existing subtitle, or a track already embedded in the file (including PGS and VobSub via local OCR), using OpenRouter, OpenAI-compatible endpoints, Gemini or Google Translate. It can also compose a bilingual subtitle with two languages stacked, which is the one in the frame above. <a class="inline" href="guides/subtitle-processing.html">How subtitle processing works</a>.</p>
+            <p>Some languages simply do not exist for some titles. Bazarr+ can translate an existing subtitle, or a track already embedded in the file (including PGS and VobSub via local OCR), using OpenRouter, OpenAI-compatible endpoints, Gemini, CLI AI Harnesses (Claude Code, Codex CLI, OpenCode), Google Translate, or the built-in Auto Translate provider. It can also compose a bilingual subtitle with two languages stacked, which is the one in the frame above. <a class="inline" href="guides/subtitle-processing.html">How subtitle processing works</a>.</p>
           </div>
         </div>
 
@@ -360,7 +361,7 @@
         </div>
       </div>
 
-      <p class="prose">Two things worth knowing before you configure them. Emby and Silo find a file by its path, so they need path mappings; Jellyfin and Plex match another way and have never asked for them. And Plex is on the shared layer for refreshes only: its account panel, server discovery and webhook helpers still read the single Plex connection in settings. <a class="inline" href="guides/media-servers.html">How media server connections work</a>.</p>
+      <p class="prose">Two things worth knowing before you configure them. Emby and Silo refreshes match by file path, so they need path mappings (standalone Jellyfin and Emby media-source libraries also use root path mappings); Jellyfin and Plex subtitle refreshes match by provider identifier or title and do not need them. And Plex is on the shared layer for refreshes only: its account panel, server discovery and webhook helpers still read the single Plex connection in settings. <a class="inline" href="guides/media-servers.html">How media server connections work</a>.</p>
     </div>
   </section>
 
@@ -443,13 +444,13 @@
         </figure>
 
         <figure class="shot">
-          <button type="button" data-full="screenshots/v2.4.0/provider-hub-marketplace-wide.webp" aria-label="Enlarge: the Provider Hub marketplace">
+          <button type="button" data-full="screenshots/v2.8.0/plugin-hub.webp" aria-label="Enlarge: the Plugin Hub marketplace">
             <picture>
-              <source type="image/webp" srcset="screenshots/v2.4.0/provider-hub-marketplace-wide.webp 2864w" sizes="(max-width: 900px) 100vw, 560px">
-              <img src="screenshots/v2.4.0/provider-hub-marketplace-wide.png" width="1280" height="800" loading="lazy" decoding="async" alt="The Provider Hub marketplace: a grid of installable subtitle provider plugins carrying Trusted, Active and Installed badges">
+              <source type="image/webp" srcset="screenshots/v2.8.0/plugin-hub.webp 1024w" sizes="(max-width: 900px) 100vw, 560px">
+              <img src="screenshots/v2.8.0/plugin-hub.png" width="1024" height="640" loading="lazy" decoding="async" alt="Plugin Hub Marketplace showing cards for AI Harness, AI Subtitle Translator, FlareSolverr and Google Translate with Active, Trusted and Installed badges">
             </picture>
           </button>
-          <figcaption>Providers are installable plugins, so a broken source can be fixed without waiting for a release. <a href="guides/provider-hub.html">Provider Hub guide</a></figcaption>
+          <figcaption>Subtitle providers, translators and services install with explicit consent and attach live without a restart. <a href="guides/provider-hub.html">Plugin Hub &amp; Provider Hub guide</a></figcaption>
         </figure>
 
         <figure class="shot">
@@ -490,7 +491,7 @@
             <tr>
               <td class="feature">Plugin Hub and Subtitle Hub <span class="since">v2.8</span></td>
               <td class="up"><span class="mark no" aria-hidden="true">&ndash;</span>Not available</td>
-              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Marketplace of subtitle provider, translator and service plugins with an explicit install consent dialog, live attach and rollback for translators and services, offline catalog floor and mirror fallback</td>
+              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Dual-catalog marketplace for subtitle providers, translators and services with explicit install consent, live attach and rollback across all three kinds, community catalogs, local .zip uploads, Landlock sandbox, offline floors and mirror fallback</td>
             </tr>
             <tr>
               <td class="feature">OpenSubtitles.org</td>
@@ -524,7 +525,7 @@
             <tr>
               <td class="feature">In-process AI translation <span class="since">v2.8</span></td>
               <td class="up"><span class="mark no" aria-hidden="true">&ndash;</span>Not available</td>
-              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>OpenRouter, OpenAI-compatible (OpenAI, LM Studio, Ollama), Gemini and seeded Google Translate directly inside Bazarr+, with spending caps</td>
+              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>OpenRouter, OpenAI-compatible (OpenAI, LM Studio, Ollama), Gemini, CLI AI Harnesses (Claude Code, Codex CLI, OpenCode), seeded Google Translate and Auto Translate provider directly inside Bazarr+, with spending caps</td>
             </tr>
             <tr>
               <td class="feature">Subtitle editor</td>
@@ -543,7 +544,7 @@
             <tr>
               <td class="feature">First-run setup wizard <span class="since">v2.5</span></td>
               <td class="up"><span class="mark no" aria-hidden="true">&ndash;</span>Not available</td>
-              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>A guided wizard that asks first whether you are connecting a media stack or running without one, then walks a fresh install through the steps that answer needs, handling the restart and resuming afterwards</td>
+              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>A guided wizard that asks first whether you are connecting a media stack or running without one, then walks a fresh install through the steps that answer needs and resumes afterwards if a restart is triggered</td>
             </tr>
             <tr>
               <td class="feature">Bulk operations</td>
@@ -666,7 +667,7 @@
       </div>
       <p class="prose">Open <code class="inline">http://localhost:6767</code>, or use your server's IP or hostname instead of <code class="inline">localhost</code>. Choose standalone Discover in the setup wizard, or connect your library under <strong>Settings &gt; Connections</strong>. The TV, movie and sports mounts are for Sonarr, Radarr and Sportarr libraries respectively; only <code class="inline">/config</code> is needed for standalone search.</p>
       <p class="prose"><strong>Already using Bazarr?</strong> Stop the old container, back up its <code class="inline">/config</code> directory, then change its image to <code class="inline">ghcr.io/lavx/bazarr:latest</code> while keeping your existing mounts. See the <a href="guides/migration.html">migration guide</a>.</p>
-      <p class="prose"><strong>Optional extras:</strong> add FlareSolverr for OpenSubtitles.org Cloudflare challenges. AI translation is built in, so no translator sidecar container is needed. See the <a href="guides/getting-started.html">getting started guide</a> and <a href="guides/ai-translation.html">AI translation guide</a>.</p>
+      <p class="prose"><strong>Optional extras:</strong> add FlareSolverr via <a href="guides/managed-services.html">Managed Services</a> or an external container for Cloudflare-protected providers. AI translation is built in, so no translator sidecar container is needed. See the <a href="guides/getting-started.html">getting started guide</a> and <a href="guides/ai-translation.html">AI translation guide</a>.</p>
     </div>
   </section>
 
@@ -722,7 +723,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
           <div class="faq-answer" id="a5" role="region" aria-labelledby="q5"><div>
-            <p>It is a native Provider Hub plugin that fetches publicly available subtitle pages in-process, the way a browser would, so no OpenSubtitles account or API key is needed. FlareSolverr is strongly recommended as a fallback for Cloudflare browser challenges: run the container and set its URL in the plugin settings.</p>
+            <p>It is a native Subtitle Hub plugin that fetches publicly available subtitle pages in-process, the way a browser would, so no OpenSubtitles account or API key is needed. FlareSolverr is strongly recommended as a fallback for Cloudflare browser challenges: set one shared URL in Subtitle Hub or run the <a href="guides/managed-services.html">Managed Services</a> FlareSolverr container.</p>
           </div></div>
         </div>
 
@@ -752,7 +753,7 @@
         <li class="near">
           <h3>Shipped</h3>
           <span class="horizon-when">The v2 line so far</span>
-          <p><strong>v2.8.0 &ldquo;Cortex&rdquo;</strong> moves AI translation in-process onto a dedicated Translation page with OpenRouter, OpenAI-compatible endpoints (OpenAI API, LM Studio, Ollama), Gemini and seeded Google Translate support, removing the sidecar container. It adds Plugin Hub with an install consent dialog and live hot attach/rollback, gives embedded tracks on-demand extraction, tools, Hide track and manual local Tesseract OCR for PGS and VobSub, adds standalone local, Jellyfin and Emby media sources for Movies, Series and Sports, and adds Play on media server links with per-destination Browser URLs. Before it, <strong>v2.7.2</strong> masked short credentials in logs, guarded unauthenticated hostnames, moved editor playback to signed tokens, and added library filters; <strong>v2.7.1</strong> moved API keys out of URLs and bound Provider Hub trust to the catalog source; and <strong>v2.7.0 &ldquo;Atlas&rdquo;</strong> opened on Discover: search and pull subtitles
+          <p><strong>v2.8.0 &ldquo;Cortex&rdquo;</strong> moves AI translation in-process onto a dedicated Translation page with OpenRouter, OpenAI-compatible endpoints (OpenAI API, LM Studio, Ollama), Gemini, CLI AI Harnesses (Claude Code, Codex CLI, OpenCode), seeded Google Translate and Auto Translate support, removing the sidecar container. It splits the Plugin Hub and Subtitle Hub official catalogs, adds community catalogs and local <code>.zip</code> plugins alongside an explicit install consent dialog, live hot attach and rollback across all three plugin kinds, worker sandbox isolation and Managed Services, gives embedded tracks on-demand extraction, tools, Hide track and manual local Tesseract OCR for PGS and VobSub, adds standalone local, Jellyfin and Emby media sources for Movies, Series and Sports, and adds Play on media server links with per-destination Browser URLs. Before it, <strong>v2.7.2</strong> masked short credentials in logs, guarded unauthenticated hostnames, moved editor playback to signed tokens, and added library filters; <strong>v2.7.1</strong> moved API keys out of URLs and bound Provider Hub trust to the catalog source; and <strong>v2.7.0 &ldquo;Atlas&rdquo;</strong> opened on Discover: search and pull subtitles
             for any title, whether or not it is in your library, and run with no library at all,
             alongside Sports as a third media type, Emby and Silo media servers, Seerr requests, and Statistics.
             Before it, <strong>v2.6.2 &ldquo;Clockwork&rdquo;</strong> keeps subtitle history and sync outputs
@@ -811,6 +812,7 @@
       <li><a href="guides/getting-started.html">Getting Started</a></li>
       <li><a href="guides/migration.html">Migration</a></li>
       <li><a href="guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="guides/managed-services.html">Managed Services</a></li>
       <li><a href="guides/ai-translation.html">AI Translation</a></li>
       <li><a href="guides/bulk-operations.html">Bulk Operations</a></li>
       <li><a href="guides/external-integration.html">External Integration</a></li>

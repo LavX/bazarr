@@ -116,7 +116,7 @@
       <h2 id="prerequisites">Prerequisites</h2>
       <p>You need Docker and Docker Compose installed on your server. Any Linux distribution with Docker CE works. Bazarr+ also runs on macOS and Windows via Docker Desktop, though Linux is recommended for production.</p>
       <p>On x86-64 Linux, ffsubsync and autosubsync require an x86-64-v2 CPU with SSE4.2 and POPCNT because NumPy 2.4 and newer use that baseline. On older x86-64 Linux CPUs, Bazarr+ still starts with a warning, but ffsubsync and autosubsync are unavailable because they load numpy. ALASS remains available. The check reads <code>/proc/cpuinfo</code> inside Bazarr+, so it applies to Linux containers, including Docker Desktop on Windows and macOS, and to native Linux installs. It does not apply to native Windows or macOS installs. ARM64 is not affected.</p>
-      <p>That is the whole requirement, because there are two ways to run Bazarr+. You can connect Sonarr, Radarr or Sportarr and have it fetch subtitles for the library you already have, or you can run it with no library at all and search any film or show by name. Both start from the same install below. If you do run a media stack, keep its host, port and API key to hand for the connection step.</p>
+      <p>That is the whole requirement. You can connect Sonarr, Radarr, or Sportarr, index local folders or Jellyfin/Emby libraries as standalone media sources, or run with no library at all and search any film or show by name in Discover. Both library and standalone workflows start from the same install below. If you do run a media stack, keep its host, port and API key to hand for the connection step.</p>
 
       <h2 id="one-liner-install">One-liner install</h2>
       <p>The fastest way to get running. This script creates a directory (default: <code>./bazarr-plus</code>), writes a <code>docker-compose.yml</code>, and starts the containers.</p>
@@ -174,9 +174,9 @@
       retries: 3
       start_period: 30s
 
-  # Recommended for the OpenSubtitles.org Provider Hub plugin: solves
-  # Cloudflare browser challenges when the in-process scraper is itself
-  # challenged. Set this container's /v1 URL in the plugin's FlareSolverr URL.
+  # Recommended for OpenSubtitles.org and other Cloudflare-protected providers.
+  # Configure its URL once under Subtitle Hub > My Providers > FlareSolverr,
+  # or let Managed Services run it for you (see managed-services.html).
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:latest
     container_name: flaresolverr
@@ -240,18 +240,18 @@
       </div>
 
       <div class="note">
-        <strong>OpenSubtitles.org:</strong> OpenSubtitles.org is a native <a href="provider-hub.html">Provider Hub</a> plugin you install from the Marketplace. It scrapes the site in-process, so there is no separate scraper container. The FlareSolverr service above is recommended: set its <code>/v1</code> URL (e.g. <code>http://flaresolverr:8191/v1</code>) in the plugin's <strong>FlareSolverr URL</strong> setting so it can solve Cloudflare challenges when needed. If you run Bazarr+ with host networking (<code>network_mode: host</code>), the <code>flaresolverr</code> hostname stops resolving: use <code>http://localhost:8191/v1</code> and make port 8191 reachable on the host, either by adding a <code>8191:8191</code> ports mapping to the FlareSolverr service above or running it with host networking too.
+        <strong>OpenSubtitles.org and FlareSolverr:</strong> OpenSubtitles.org is a native <a href="provider-hub.html">Subtitle Hub</a> plugin you install from the Marketplace. It scrapes in-process, so there is no separate scraper container. The FlareSolverr service above is recommended for Cloudflare challenges: enter <code>http://flaresolverr:8191/v1</code> once under <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr</strong> (or use <code>http://localhost:8191/v1</code> with host networking and port <code>8191:8191</code>). You can also let Bazarr+ start and stop FlareSolverr automatically through <a href="managed-services.html">Managed Services</a>.
       </div>
 
       <h2 id="first-login">First login</h2>
-      <p>Open <code>http://localhost:6767</code> in your browser. On a fresh install, a guided <strong>setup wizard</strong> opens automatically. The first thing it asks is what you want Bazarr+ to do: connect the Sonarr, Radarr or Sportarr library you already have, or run on its own with no library. That answer decides which steps it walks you through, so it never asks you for a service you do not run. Installing providers needs a restart to load them; the wizard handles that and resumes where you left off. You can leave it at any time with <strong>Set up later</strong> and configure everything from <strong>Settings</strong> instead. It does not come back on its own after that; <strong>Settings &gt; General &gt; Run first-time setup</strong> starts it again from the beginning.</p>
+      <p>Open <code>http://localhost:6767</code> in your browser. On a fresh install, a guided <strong>setup wizard</strong> opens automatically. The first thing it asks is what you want Bazarr+ to do: connect the Sonarr, Radarr, Sportarr, local folder, or media-server library you already have, or run on its own with no library. That answer decides which steps it walks you through, so it never asks you for a service you do not run. You can leave it at any time with <strong>Set up later</strong> and configure everything from <strong>Settings</strong> instead. It does not come back on its own after that; <strong>Settings &gt; General &gt; Run first-time setup</strong> starts it again from the beginning.</p>
 
       <p>Whichever path you take, these are the settings that matter:</p>
 
       <ol class="steps">
         <li><strong>Set a password.</strong> Bazarr+ uses PBKDF2 with 600k iterations, a significant upgrade from upstream's MD5 hashing. Pick something strong.</li>
         <li><strong>Choose your languages.</strong> Select the subtitle languages you want Bazarr+ to search for. You can set defaults per profile or override per series/movie later.</li>
-        <li><strong>Add subtitle providers.</strong> Enable built-in providers under Subtitle Hub &gt; My Providers. You can also install providers from the Provider Hub Marketplace, which serves a versioned catalog of provider plugins. A catalog plugin can reuse a built-in id and replace the shipped provider, so the two collapse into a single card.</li>
+        <li><strong>Add subtitle providers.</strong> Enable built-in providers under Subtitle Hub &gt; My Providers. You can also install providers from the Subtitle Hub Marketplace, which serves a versioned catalog of provider plugins. A catalog plugin can reuse a built-in id and replace the shipped provider, so the two collapse into a single card.</li>
         <li><strong>Set provider priority.</strong> Use Subtitle Hub &gt; My Providers to order providers. Bazarr+ can try them in priority order and stop early once it finds a match, saving time and API calls.</li>
       </ol>
 
@@ -264,10 +264,10 @@
 
       <p>Discover authenticates with a metadata key the application carries, so a fresh install can search the moment it is up. If you would rather supply your own, store a TMDB key under <strong>Subtitle Hub &gt; My Providers &gt; TMDB</strong>.</p>
 
-      <p>To run this way, take the Discover path when the wizard asks at first login and connect nothing. The languages and providers from that same wizard are all Discover needs. The <a href="provider-hub.html">Provider Hub</a> and <a href="subtitle-processing.html">Subtitle Processing</a> guides apply unchanged, and the section below is for readers who do have a library. More on what Discover is and does is on the <a href="../#standalone">home page</a>.</p>
+      <p>To run this way, take the Discover path when the wizard asks at first login and connect nothing. The languages and providers from that same wizard are all Discover needs. The <a href="provider-hub.html">Plugin Hub &amp; Provider Hub</a> and <a href="subtitle-processing.html">Subtitle Processing</a> guides apply unchanged, and the section below is for readers who do have a library. More on what Discover is and does is on the <a href="../#standalone">home page</a>.</p>
 
-      <h2 id="connecting-to-sonarr-and-radarr">Connecting Sonarr, Radarr or Sportarr</h2>
-      <p>Go to <strong>Settings &gt; Connections</strong>, choose <strong>Sonarr</strong>, <strong>Radarr</strong> or <strong>Sportarr</strong>, and add an instance with:</p>
+      <h2 id="connecting-to-sonarr-and-radarr">Connecting Sonarr, Radarr, Sportarr or standalone folders</h2>
+      <p>Go to <strong>Settings &gt; Connections</strong>, choose <strong>Sonarr</strong>, <strong>Radarr</strong> or <strong>Sportarr</strong>, and add an instance with (or use <strong>Local folders</strong>, <strong>Jellyfin</strong>, or <strong>Emby</strong> libraries directly as <a href="media-servers.html#standalone-sources">standalone media sources</a> without an *arr stack):</p>
 
       <ul>
         <li><strong>Host and port</strong> of the instance, for example <code>192.168.1.10:8989</code></li>
@@ -284,10 +284,12 @@
       <h2 id="next-steps">Next steps</h2>
       <ul>
         <li><a href="../#standalone">Run Bazarr+ with no library</a>: how Discover searches any film or show on its own, and how to supply your own metadata key</li>
-        <li><a href="provider-hub.html">Install Provider Hub plugins</a> from the official catalog source</li>
+        <li><a href="provider-hub.html">Plugin Hub &amp; Provider Hub</a> to install subtitle providers, translators, services, and local packages</li>
+        <li><a href="managed-services.html">Managed Services</a> to configure shared FlareSolverr and AI Harness containers</li>
+        <li><a href="media-servers.html">Media Servers &amp; Sources</a> for server refreshes, Play on links, and standalone local/Jellyfin/Emby sources</li>
         <li><a href="subtitle-processing.html">Process subtitles</a> with combined bilingual output, embedded-track scoring, and multi-engine sync</li>
         <li><a href="distribution-hub.html">Serve subtitles to other apps</a> with the Distribution Hub multi-tenant API and named keys</li>
-        <li><a href="ai-translation.html">Set up AI translation</a> to translate subtitles into any language with OpenRouter, OpenAI-compatible endpoints, Gemini, or Google Translate</li>
+        <li><a href="ai-translation.html">Set up AI translation</a> to translate subtitles into any language with OpenRouter, OpenAI-compatible endpoints, Gemini, CLI AI Harnesses, Google Translate, or Auto Translate</li>
         <li><a href="migration.html">Migrating from upstream?</a> Your existing config and database carry over</li>
       </ul>
 
@@ -304,6 +306,7 @@
       <li><a href="getting-started.html">Getting Started</a></li>
       <li><a href="migration.html">Migration</a></li>
       <li><a href="provider-hub.html">Provider Hub</a></li>
+      <li><a href="managed-services.html">Managed Services</a></li>
       <li><a href="ai-translation.html">AI Translation</a></li>
       <li><a href="bulk-operations.html">Bulk Operations</a></li>
       <li><a href="external-integration.html">External Integration</a></li>
