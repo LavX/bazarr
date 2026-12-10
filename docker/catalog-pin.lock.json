@@ -1,20 +1,8 @@
 {
   "branch": "main",
-  "commit": "1597737ad8fbf05849618aafce238c6764ff35e3",
+  "commit": "feb51a60b941407ade50a378d92ac2086bfefb52",
   "files": {
     "catalog.json": "5a1c629f323ad2d3cf6c223263a9b10a09df4053e37454159b880fc08f63181a",
-    "plugins/ai_translator/ai_translator.py": "1d4573a365ea9800a668776dbfb899c0a0e60cc8bc88a620f7c24c55cc4a89b3",
-    "plugins/flaresolverr/README.md": "07241faa8b8267a3a16e1987b36bb854c6a76b79c9c9972c7db5cc66504e1744",
-    "plugins/google_translate/google_translate.py": "5237e530cabf55d54fe36565d4d44b2ae05009487d999cc3edc7987278188274",
-    "plugins/google_translate/wheels/beautifulsoup4-4.15.0-py3-none-any.whl": "d6f88de62e1d4e38ecb1077eb9724cd0eff29d2a08ca16a401e9b9e93f117cf9",
-    "plugins/google_translate/wheels/certifi-2026.10.23-py3-none-any.whl": "e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1",
-    "plugins/google_translate/wheels/charset_normalizer-3.5.2-py3-none-any.whl": "b6b751274acb69d77b3323d6b7dbaa3c7fdfc1eb829b7eb61d262f32e1af9685",
-    "plugins/google_translate/wheels/deep_translator-1.11.4-py3-none-any.whl": "d635df037e23fa35d12fd42dab72a0b55c9dd19e6292009ee7207e3f30b9e60a",
-    "plugins/google_translate/wheels/idna-3.20-py3-none-any.whl": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
-    "plugins/google_translate/wheels/requests-2.34.2-py3-none-any.whl": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
-    "plugins/google_translate/wheels/soupsieve-4.1.1-py3-none-any.whl": "8ff3422dab0b720fb667ee79864d80531a0e57994a13eb701697719ffcb751f6",
-    "plugins/google_translate/wheels/typing_extensions-4.16.0-py3-none-any.whl": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
-    "plugins/google_translate/wheels/urllib3-2.8.0-py3-none-any.whl": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3",
     "providers/addic7ed/provider.py": "d62614ad4d62f7cb4faf2521dc9add153641e4ad23845833f7169c304187a134",
     "providers/animekalesi/provider.py": "f994a8ae0af5fbc834e8d2d6d11ad8c4354d30812db4039c44eefdd4f59da377",
     "providers/animesubinfo/provider.py": "57d3a1312ef2da985ef8edf03ce7c1f60efb89d4000a8979fe66822e56c75b64",
@@ -94,8 +82,8 @@
   "lock_version": 1,
   "opaque_files": {
     "keys/catalog-signing-keys.json": "cad7a1d557a3f2c3f8237a00b4be520266e1c19f04a293cef98ecec72d985925",
-    "signed/main/catalog.json": "6311bb378b2d604f1eea68f631b4584ede4bb230df91bb4e1cc26d4549dfb1b3",
-    "signed/main/catalog.json.sig": "03f8bdfe9b126fa4236543f74bca25004b4b1a18a8a6fd6f6850bb93fc1f227d"
+    "signed/main/catalog.json": "a5dfc7403fabd5d959d03c10cc2739bc5cce38546cf43c6483becd7b06abc6eb",
+    "signed/main/catalog.json.sig": "de110f41b8d8b0028d66866e5c12cd4006a7c0ffd6001f5ccb97c226b419a053"
   },
   "repo": "LavX/bazarr-provider-catalog"
 }
