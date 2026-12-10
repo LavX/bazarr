@@ -696,7 +696,7 @@ jobs:
   # The PG suites need a driver and the postgres service (env below).
 
   backend-isolation-1:
-    name: Backend isolation 1/5 (Python ${{ matrix.python-version }})
+    name: Backend isolation 1/6 (Python ${{ matrix.python-version }})
     needs: [changes, frontend-build]
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
@@ -726,7 +726,7 @@ jobs:
       - *python-dependencies
       - *dev-dependencies
 
-      - name: pytest cross-instance isolation guards 1/5 (isolated per file)
+      - name: pytest cross-instance isolation guards 1/6 (isolated per file)
         env: &postgres-url
           # Same throwaway credentials, in URL form. The driver is the one the
           # image installs from postgres-requirements.txt, named explicitly:
@@ -770,7 +770,7 @@ jobs:
           done
 
   backend-isolation-2:
-    name: Backend isolation 2/5 (Python ${{ matrix.python-version }})
+    name: Backend isolation 2/6 (Python ${{ matrix.python-version }})
     needs: [changes, frontend-build]
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
@@ -785,7 +785,7 @@ jobs:
       - *python-dependencies
       - *dev-dependencies
 
-      - name: pytest cross-instance isolation guards 2/5 (isolated per file)
+      - name: pytest cross-instance isolation guards 2/6 (isolated per file)
         env: *postgres-url
         run: |
           set -e
@@ -822,7 +822,7 @@ jobs:
           done
 
   backend-isolation-3:
-    name: Backend isolation 3/5 (Python ${{ matrix.python-version }})
+    name: Backend isolation 3/6 (Python ${{ matrix.python-version }})
     needs: [changes, frontend-build]
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
@@ -837,7 +837,7 @@ jobs:
       - *python-dependencies
       - *dev-dependencies
 
-      - name: pytest cross-instance isolation guards 3/5 (isolated per file)
+      - name: pytest cross-instance isolation guards 3/6 (isolated per file)
         env: *postgres-url
         run: |
           set -e
@@ -875,7 +875,7 @@ jobs:
           done
 
   backend-isolation-4:
-    name: Backend isolation 4/5 (Python ${{ matrix.python-version }})
+    name: Backend isolation 4/6 (Python ${{ matrix.python-version }})
     needs: [changes, frontend-build]
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
@@ -890,7 +890,7 @@ jobs:
       - *python-dependencies
       - *dev-dependencies
 
-      - name: pytest cross-instance isolation guards 4/5 (isolated per file)
+      - name: pytest cross-instance isolation guards 4/6 (isolated per file)
         env: *postgres-url
         run: |
           set -e
@@ -957,12 +957,11 @@ jobs:
           done
 
   backend-isolation-5:
-    name: Backend isolation 5/5 (Python ${{ matrix.python-version }})
+    name: Backend isolation 5/6 (Python ${{ matrix.python-version }})
     needs: [changes, frontend-build]
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
-    # The translator and media-source integration files can exceed 25 minutes together.
-    timeout-minutes: 35
+    timeout-minutes: 25
     strategy: *python-matrix
     services: *postgres
     steps:
@@ -973,7 +972,7 @@ jobs:
       - *python-dependencies
       - *dev-dependencies
 
-      - name: pytest cross-instance isolation guards 5/5 (isolated per file)
+      - name: pytest cross-instance isolation guards 5/6 (isolated per file)
         env: *postgres-url
         run: |
           set -e
@@ -1023,7 +1022,34 @@ jobs:
             tests/bazarr/test_translator_dispatch_entrypoints.py \
             tests/bazarr/test_translator_worker_binding.py \
             tests/bazarr/test_translator_detach.py \
-            tests/bazarr/test_translation_manual_pick.py \
+            tests/bazarr/test_translation_manual_pick.py ; do
+            echo "::group::$f"
+            pytest "$f" -p no:cacheprovider -q
+            echo "::endgroup::"
+          done
+
+  backend-isolation-6:
+    name: Backend isolation 6/6 (Python ${{ matrix.python-version }})
+    needs: [changes, frontend-build]
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy: *python-matrix
+    services: *postgres
+    steps:
+      - *backend-checkout
+      - *setup-python
+      - *install-ui
+      - *system-packages
+      - *python-dependencies
+      - *dev-dependencies
+
+      - name: pytest cross-instance isolation guards 6/6 (isolated per file)
+        env: *postgres-url
+        run: |
+          set -e
+          pip install -r postgres-requirements.txt
+          for f in \
             tests/bazarr/test_sportarr_library_migration.py \
             tests/bazarr/test_sportarr_review_guards.py \
             tests/bazarr/test_sportarr_output.py \
@@ -1089,6 +1115,7 @@ jobs:
       - backend-isolation-3
       - backend-isolation-4
       - backend-isolation-5
+      - backend-isolation-6
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1123,6 +1150,7 @@ jobs:
               "backend-isolation-3": "code",
               "backend-isolation-4": "code",
               "backend-isolation-5": "code",
+              "backend-isolation-6": "code",
           }
           wanted = {}
           for name in needs:
