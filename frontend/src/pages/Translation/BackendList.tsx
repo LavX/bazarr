@@ -542,7 +542,11 @@ const BackendList: FunctionComponent<{
           />
         </div>
       ) : (
-        <Menu position="bottom-start" withinPortal>
+        <Menu
+          position="bottom-start"
+          withinPortal
+          middlewares={{ flip: true, shift: true }}
+        >
           <Menu.Target>
             <Button
               mt="sm"
@@ -553,7 +557,9 @@ const BackendList: FunctionComponent<{
               Add a back end
             </Button>
           </Menu.Target>
-          <Menu.Dropdown>
+          <Menu.Dropdown
+            style={{ maxHeight: "min(60vh, 420px)", overflowY: "auto" }}
+          >
             {plain.map((point) => (
               <Menu.Item key={point.key} onClick={() => open(point)}>
                 {point.label}

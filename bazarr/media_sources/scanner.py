@@ -94,6 +94,68 @@ _scan_lock = threading.Lock()
 _active_scans_lock = threading.Lock()
 _active_source_scans = Counter()
 _active_library_scans = Counter()
+_active_scan_cancels = []
+
+
+def _scan_job_matches(args, kwargs, source_id, library_id=None):
+    job_source = kwargs.get('source_id')
+    if job_source is None and args:
+        job_source = args[0]
+    if job_source != source_id:
+        return False
+    if library_id is None:
+        return True
+    job_library = kwargs.get('library_id')
+    if job_library is None and len(args) > 1:
+        job_library = args[1]
+    return job_library in (None, library_id)
+
+
+@contextmanager
+def _cancellation_scope(cancel, *, source_id=None, library_id=None):
+    event = threading.Event()
+    entry = (source_id, library_id, event)
+    with _active_scans_lock:
+        _active_scan_cancels.append(entry)
+
+    def combined_cancel():
+        if event.is_set():
+            if library_id is not None:
+                raise JobCancelled(f'Library {library_id} was removed during scan')
+            raise JobCancelled(f'Media source {source_id} was removed during scan')
+        if cancel is not None:
+            cancel()
+
+    try:
+        yield combined_cancel
+    finally:
+        with _active_scans_lock:
+            try:
+                _active_scan_cancels.remove(entry)
+            except ValueError:
+                pass
+
+
+def cancel_scans_for_source(source_id):
+    """Signal cancellation to active and pending scans belonging to ``source_id``."""
+    with _active_scans_lock:
+        for sid, _lid, event in _active_scan_cancels:
+            if sid == source_id:
+                event.set()
+    jobs_queue.cancel_running_job_matches(
+        __name__, scan_media_source.__name__,
+        lambda args, kwargs: _scan_job_matches(args, kwargs, source_id))
+
+
+def cancel_scans_for_library(source_id, library_id):
+    """Signal cancellation to active and pending scans touching ``library_id``."""
+    with _active_scans_lock:
+        for sid, lid, event in _active_scan_cancels:
+            if sid == source_id and lid in (None, library_id):
+                event.set()
+    jobs_queue.cancel_running_job_matches(
+        __name__, scan_media_source.__name__,
+        lambda args, kwargs: _scan_job_matches(args, kwargs, source_id, library_id))
 
 
 def scanning_ids():
@@ -206,23 +268,23 @@ def scan_library(source, library, *, cancel=None, session=None, shadow_context=N
         return LibraryScan(library_id=library.id, status='busy',
                            message='Another scan of this library is already running. Nothing was changed.')
     try:
-        # A scan can take another library's item and put it in a different group. Serialize scans across
-        # libraries so no scan can apply item or group decisions made before another scan's handover.
-        while not _scan_lock.acquire(timeout=0.25):
-            if cancel is not None:
-                cancel()
-        try:
-            current_source = repository.get_source(source.id, session)
-            current_library = repository.get_library(library.id, session)
-            if current_source is None or current_library is None or current_library.source_id != source.id:
-                return LibraryScan(library.id, status='unavailable', message='The library was removed before its scan.')
-            if not current_source.enabled or not current_library.enabled:
-                return LibraryScan(library.id, status='disabled', message='The library was disabled before its scan.')
-            with _track_scan(library_id=current_library.id):
-                return _scan_library(current_source, current_library, cancel, session,
-                                     shadow_context or ShadowContext(session), progress=progress)
-        finally:
-            _scan_lock.release()
+        with _cancellation_scope(cancel, source_id=source.id, library_id=library.id) as scoped_cancel:
+            # A scan can take another library's item and put it in a different group. Serialize scans across
+            # libraries so no scan can apply item or group decisions made before another scan's handover.
+            while not _scan_lock.acquire(timeout=0.25):
+                scoped_cancel()
+            try:
+                current_source = repository.get_source(source.id, session)
+                current_library = repository.get_library(library.id, session)
+                if current_source is None or current_library is None or current_library.source_id != source.id:
+                    return LibraryScan(library.id, status='unavailable', message='The library was removed before its scan.')
+                if not current_source.enabled or not current_library.enabled:
+                    return LibraryScan(library.id, status='disabled', message='The library was disabled before its scan.')
+                with _track_scan(library_id=current_library.id):
+                    return _scan_library(current_source, current_library, scoped_cancel, session,
+                                         shadow_context or ShadowContext(session), progress=progress)
+            finally:
+                _scan_lock.release()
     finally:
         lock.release()
 
@@ -1567,13 +1629,14 @@ def run_scan(source_id, library_id=None, *, cancel=None, session=None, progress=
     status = 'ok'
     shadow_context = ShadowContext(session)
     try:
-        with _track_scan(source_id=source_id):
-            for library in libraries:
-                outcome = scan_library(source, library, cancel=cancel, session=session,
-                                       shadow_context=shadow_context, progress=progress)
-                results.append(outcome)
-                if outcome.status != 'ok':
-                    status = 'partial'
+        with _cancellation_scope(cancel, source_id=source_id) as scoped_cancel:
+            with _track_scan(source_id=source_id):
+                for library in libraries:
+                    outcome = scan_library(source, library, cancel=scoped_cancel, session=session,
+                                           shadow_context=shadow_context, progress=progress)
+                    results.append(outcome)
+                    if outcome.status != 'ok':
+                        status = 'partial'
     except BaseException as error:
         # A stop is not a failure: what was read before it was kept.
         if whole:

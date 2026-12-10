@@ -159,6 +159,7 @@ def _write(session, operation, instance_id=None, body=None, *, removed_sources=N
                         ).all()
                         if linked_ids:
                             removed_sources['found'] = True
+                            removed_sources['source_ids'] = list(linked_ids)
                             removed_sources['kinds'] = sorted(session.scalars(
                                 select(TableSourceHistory.item_kind)
                                 .where(TableSourceHistory.source_id.in_(linked_ids))
@@ -257,11 +258,14 @@ def delete_instance(session, instance_id):
         # The next startup would rebuild it from the signed-in account, so it is
         # removed by disconnecting from Plex rather than by a delete.
         return {'error_code': 'account_owned'}, 409
-    removed_sources = {'found': False, 'kinds': []}
+    removed_sources = {'found': False, 'kinds': [], 'source_ids': []}
     result = _write(session, 'delete', instance_id, removed_sources=removed_sources)
     if result[1] == 204:
+        from media_sources.scanner import cancel_scans_for_source
         from media_sources.schedule import refresh_tasks
 
+        for source_id in removed_sources['source_ids']:
+            cancel_scans_for_source(source_id)
         refresh_tasks()
         if removed_sources['found']:
             from app.event_handler import event_stream
