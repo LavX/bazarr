@@ -6,7 +6,7 @@
     "**/__pycache__"
   ],
   "extraPaths": ["bazarr", "custom_libs"],
-  "pythonVersion": "3.14",
+  "pythonVersion": "3.15",
   "pythonPlatform": "All",
   "typeCheckingMode": "standard",
   "baselineFile": ".basedpyright/baseline.json",

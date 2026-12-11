@@ -807,7 +807,7 @@ def _glob(pattern: str) -> list:
 
     `recurse_symlinks` arrived in 3.13, and the default changed with it: 3.12
     follows a directory symlink inside a `**` and 3.13 onward does not. CI runs
-    3.12, 3.13 and 3.14, so the argument is passed where it exists, and
+    3.12, 3.13, 3.14 and 3.15, so the argument is passed where it exists, and
     _inside_repo covers the version that has no such argument. Without both, the
     same workflow means different things on different rows of the matrix.
 
@@ -1944,7 +1944,7 @@ def _planner_problem() -> str:
                         "direction the planner must never fail in"
                     )
             for name in sorted(_backend_files_a_test_can_depend_on()):
-                decision = plan(event, base, [name], image_python="3.14")
+                decision = plan(event, base, [name], image_python="3.15")
                 if (
                     decision.get("backend") is not True
                     or decision.get("ui_build") is not True
@@ -1954,7 +1954,7 @@ def _planner_problem() -> str:
                         "backend suites, but a backend test can depend on it"
                     )
             for name in sorted(_DOCUMENTS_TESTS_READ):
-                decision = plan(event, base, [name], image_python="3.14")
+                decision = plan(event, base, [name], image_python="3.15")
                 if event == "pull_request" and base != "master":
                     if decision.get("docs") is not True:
                         return (
@@ -1970,7 +1970,7 @@ def _planner_problem() -> str:
                         "backend suites on a tested document outside routine PRs"
                     )
             for name in sorted(_frontend_files_a_test_can_depend_on()):
-                decision = plan(event, base, [name], image_python="3.14")
+                decision = plan(event, base, [name], image_python="3.15")
                 if (
                     decision.get("frontend") is not True
                     or decision.get("ui_build") is not True
@@ -3317,7 +3317,7 @@ def test_a_matrix_with_rows_left_is_still_coverage(constructed_workflow):
                 "fail-fast": False,
                 "max-parallel": 2,
                 "matrix": {
-                    "python-version": ["3.12", "3.13", "3.14"],
+                    "python-version": ["3.12", "3.13", "3.14", "3.15"],
                     "exclude": [{"python-version": "3.12"}],
                 },
             },
@@ -3499,24 +3499,24 @@ _PLANNER_BYPASSES = {
     "it skips the suites when it cannot read the change": (
         "def plan(event, base, changed, image_python=None):\n"
         "    ok = changed is not None\n"
-        "    return {'backend': ok, 'frontend': ok, 'ui_build': ok, 'docs': True, 'python': ['3.14']}\n",
+        "    return {'backend': ok, 'frontend': ok, 'ui_build': ok, 'docs': True, 'python': ['3.15']}\n",
         "could not read",
     ),
     "it calls the test tree documentation": (
         "def plan(event, base, changed, image_python=None):\n"
         "    skip = bool(changed) and all(p.startswith(('docs/', 'tests/')) for p in changed)\n"
-        "    return {'backend': not skip, 'frontend': True, 'ui_build': True, 'docs': True, 'python': ['3.14']}\n",
+        "    return {'backend': not skip, 'frontend': True, 'ui_build': True, 'docs': True, 'python': ['3.15']}\n",
         "tests/",
     ),
     "it calls a document a test reads documentation": (
         "def plan(event, base, changed, image_python=None):\n"
         "    skip = bool(changed) and all(p.endswith(('.md', '.html')) for p in changed)\n"
-        "    return {'backend': not skip, 'frontend': True, 'ui_build': True, 'docs': not skip, 'python': ['3.14']}\n",
+        "    return {'backend': not skip, 'frontend': True, 'ui_build': True, 'docs': not skip, 'python': ['3.15']}\n",
         "README.md",
     ),
     "it hands back no versions": (
         "def plan(event, base, changed, image_python=None):\n"
-        "    return {'backend': True, 'frontend': True, 'ui_build': True, 'docs': True, 'python': [] if event == 'schedule' else ['3.14']}\n",
+        "    return {'backend': True, 'frontend': True, 'ui_build': True, 'docs': True, 'python': [] if event == 'schedule' else ['3.15']}\n",
         "empty matrix",
     ),
     "it raises": (
@@ -4111,11 +4111,11 @@ def _add_python_version(workflow: dict) -> dict:
     matrix = _test_bearing_job(workflow)["strategy"]["matrix"]
     versions = matrix["python-version"]
     if versions == _PLANNED_MATRIX:
-        versions = ["3.12", "3.13", "3.14"]
+        versions = ["3.12", "3.13", "3.14", "3.15"]
     assert isinstance(versions, list), (
         f"the matrix is {versions!r}, re-anchor this case"
     )
-    matrix["python-version"] = list(versions) + ["3.15"]
+    matrix["python-version"] = list(versions) + ["3.16"]
     return workflow
 
 

@@ -34,7 +34,7 @@ ci_plan = _load()
 FULL = list(ci_plan.FULL_MATRIX)
 
 
-def _plan(event, base, changed, image="3.14"):
+def _plan(event, base, changed, image="3.15"):
     return ci_plan.plan(event, base, changed, image_python=image)
 
 
@@ -96,7 +96,7 @@ def test_a_documentation_only_pull_request_skips_the_suites():
         "frontend": False,
         "backend": False,
         "ui_build": False,
-        "python": ["3.14"],
+        "python": ["3.15"],
         "hero": False,
     }
 
@@ -116,7 +116,7 @@ def test_a_code_only_pull_request_needs_no_docs_job():
         "frontend": False,
         "backend": True,
         "ui_build": True,
-        "python": ["3.14"],
+        "python": ["3.15"],
         "hero": False,
     }
 
@@ -130,7 +130,7 @@ def test_a_document_a_test_reads_runs_the_docs_job_only_on_pr(path):
         "frontend": False,
         "backend": False,
         "ui_build": False,
-        "python": ["3.14"],
+        "python": ["3.15"],
         "hero": False,
     }
     assert _plan("pull_request", "master", [path])["backend"] is True
@@ -152,7 +152,7 @@ def test_frontend_only_pull_request_skips_backend(path):
         "frontend": True,
         "backend": False,
         "ui_build": True,
-        "python": ["3.14"],
+        "python": ["3.15"],
         "hero": False,
     }
 
@@ -167,7 +167,7 @@ def test_frontend_nvmrc_triggers_both_frontend_and_backend():
 
 @pytest.mark.parametrize("base", ["development", "feature/stacked-on-something"])
 def test_a_pull_request_not_into_master_runs_the_image_python_only(base):
-    assert _plan("pull_request", base, ["bazarr/main.py"])["python"] == ["3.14"]
+    assert _plan("pull_request", base, ["bazarr/main.py"])["python"] == ["3.15"]
 
 
 def test_the_release_pull_request_runs_the_full_matrix():
@@ -449,23 +449,23 @@ def test_local_ci_job_name_stays_linear_on_pathological_50k_whitespace():
 
     local_ci = _load_local_ci()
     assert (
-        local_ci._job_name("backend", {"name": "Backend (Python 3.14)"}, "3.14")
+        local_ci._job_name("backend", {"name": "Backend (Python 3.15)"}, "3.15")
         == "Backend"
     )
     assert (
         local_ci._job_name(
             "backend-isolation",
-            {"name": "Backend isolation ${{ matrix.shard }}/6 (Python 3.14)"},
-            "3.14",
+            {"name": "Backend isolation ${{ matrix.shard }}/6 (Python 3.15)"},
+            "3.15",
         )
         == "Backend isolation"
     )
     assert (
-        local_ci._job_name("backend", {"name": "Test (Python a) b)"}, "3.14")
+        local_ci._job_name("backend", {"name": "Test (Python a) b)"}, "3.15")
         == "Test (Python a) b)"
     )
 
     payload = (" " * 50000) + "x"
     start = time.perf_counter()
-    assert local_ci._job_name("backend", {"name": payload}, "3.14") == "x"
+    assert local_ci._job_name("backend", {"name": payload}, "3.15") == "x"
     assert (time.perf_counter() - start) * 1000 < 50.0

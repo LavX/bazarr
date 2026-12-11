@@ -103,11 +103,11 @@ def _packages_in_stage(stage, lines=None):
 def test_a_package_only_in_a_builder_stage_does_not_count():
     """The guard above is only worth anything if it reads the stage users run."""
     lines = [
-        "FROM python:3.14-slim-trixie AS python-builder",
+        "FROM python:3.15-slim-trixie AS python-builder",
         "RUN apt-get install -y \\",
         "    unar \\",
         "    build-essential",
-        "FROM python:3.14-slim-trixie AS production",
+        "FROM python:3.15-slim-trixie AS production",
         "RUN apt-get install -y \\",
         "    p7zip-full",
     ]

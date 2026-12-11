@@ -33,7 +33,7 @@ Plan decides three things:
   master, runs the backend on the version the Docker image ships. A push to
   development or master, the release pull request into master, the weekly
   schedule (which GitHub runs on master, the default branch) and a manual run
-  use 3.12, 3.13 and 3.14, with the same jobs and steps on each.
+  use 3.12, 3.13, 3.14 and 3.15, with the same jobs and steps on each.
 - **The Docs job** runs when a pull request touches documentation, or one of
   the documents a test reads, and checks those as well.
 

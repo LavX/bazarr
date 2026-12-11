@@ -41,9 +41,9 @@ def check_python_version():
             + ". Please upgrade Python."
         )
         exit_program(EXIT_PYTHON_UPGRADE_NEEDED)
-    elif int(python_version[0]) == 3 and int(python_version[1]) > 14:
+    elif int(python_version[0]) == 3 and int(python_version[1]) > 15:
         print(
-            "Python version greater than 3.14.x is unsupported. Current version is "
+            "Python version greater than 3.15.x is unsupported. Current version is "
             + platform.python_version()
             + ". Keep in mind that even if it works, you're on your own."
         )

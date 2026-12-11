@@ -22,7 +22,7 @@ deathbycaptcha-official==4.7.1
 deep-translator==1.11.4
 dnspython==2.8.0
 dogpile.cache==1.5.0
-dynaconf==3.3.5
+dynaconf==3.2.13
 emoji==2.16.0
 enzyme==0.5.2
 fcache==0.6.0
@@ -79,15 +79,14 @@ subliminal[rar]==2.7.1
 # 24.2 to 25.3 raise InvalidVersion when a marker compares it. Nor can it see
 # musl or a 32-bit userland on a 64-bit ARM kernel, so a hand-run pip install
 # on those stops at these lines (README gives the fallback).
-# tesserocr 2.11.0 asks for any cysignals but imports a C function that only
-# 1.12.6 and later export, hence the floor. 1.12.6 has Linux wheels for x86_64
-# only, so on aarch64 pip compiles it, which needs a C compiler and the Python
-# headers (the image's builder stage has both). No --only-binary on this line:
-# pip applies that option to the whole install, whatever the marker says.
+# tesserocr needs cysignals >=1.12.6. On Linux x86_64/aarch64, cysignals 1.13.1
+# publishes cp313-cp315 wheels (1.12.6 builds from source on aarch64 for 3.12).
+# No --only-binary on the cysignals line: pip applies that option to the whole
+# install, whatever the marker says.
 # bazarr/app/requirements.py installs these lines after the required set and
 # carries on without OCR if they fail.
 cysignals>=1.12.6; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64")
-tesserocr==2.11.0; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64") --only-binary=tesserocr
+tesserocr==2.13.0; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64") --only-binary=tesserocr
 tld==0.13.2
 tomlkit>=0.15.1
 tzlocal==5.4.4

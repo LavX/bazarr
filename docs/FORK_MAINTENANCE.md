@@ -56,7 +56,7 @@ Key files that define Bazarr+ and differentiate it from upstream:
 | `package_info` | Fork identification (shown in System Status) |
 | `bazarr/app/check_update.py` | Uses fork's releases, not upstream |
 | `.github/workflows/build-docker.yml` | Docker build workflow |
-| `Dockerfile` | Production Docker image (Python 3.14) |
+| `Dockerfile` | Production Docker image (Python 3.15) |
 | `docker-compose.yml` | User deployment template |
 | `bazarr/utilities/analytics.py` | Deleted (contained GA4 + UA telemetry) |
 

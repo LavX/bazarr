@@ -120,7 +120,7 @@ RUNTIME_REQUIREMENTS = {
     "deep_translator": ("deep-translator", "==1.11.4"),
     "dns": ("dnspython", "==2.8.0"),
     "dogpile": ("dogpile.cache", "==1.5.0"),
-    "dynaconf": ("dynaconf", "==3.3.5"),
+    "dynaconf": ("dynaconf", "==3.2.13"),
     "emoji": ("emoji", "==2.16.0"),
     "enzyme": ("enzyme", "==0.5.2"),
     "fcache": ("fcache", "==0.6.0"),
@@ -189,10 +189,10 @@ WINDOWS_RUNTIME_REQUIREMENTS = {
 # install them runs without that feature, which then reports itself
 # unavailable.
 OPTIONAL_RUNTIME_REQUIREMENTS = {
-    # OCR of bitmap subtitle tracks. tesserocr 2.11.0 needs cysignals 1.12.6
+    # OCR of bitmap subtitle tracks. tesserocr needs cysignals 1.12.6
     # or later without saying so (see requirements.txt).
     "cysignals": ("cysignals", ">=1.12.6"),
-    "tesserocr": ("tesserocr", "==2.11.0"),
+    "tesserocr": ("tesserocr", "==2.13.0"),
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

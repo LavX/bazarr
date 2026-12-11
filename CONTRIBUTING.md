@@ -2,7 +2,7 @@
 
 ## Tools required
 
-- Python 3.12+ (3.14 recommended, matches Docker image)
+- Python 3.12+ (3.15 recommended, matches Docker image)
 - Node.js (version in `frontend/.nvmrc`)
 - Git
 - Docker and Docker Compose (for integration testing)

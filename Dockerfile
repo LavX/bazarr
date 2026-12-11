@@ -16,7 +16,7 @@ ARG ALASS_CLI_VERSION=2.0.0
 # =============================================================================
 # Stage 1: Install Python Dependencies (cached heavily)
 # =============================================================================
-FROM python:3.14-slim-trixie AS python-builder
+FROM python:3.15-slim-trixie AS python-builder
 
 # Install build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -77,7 +77,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # result but a valid signature. The build is unsigned only when the locked
 # commit carries no signed/<branch>/catalog.json; once it does, the lock must
 # pin the signed files.
-FROM python:3.14-slim-trixie AS catalog-floor
+FROM python:3.15-slim-trixie AS catalog-floor
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -115,7 +115,7 @@ RUN python -I /opt/catalog_floor.py build \
 # =============================================================================
 # Stage 4: Production Image
 # =============================================================================
-FROM python:3.14-slim-trixie AS production
+FROM python:3.15-slim-trixie AS production
 
 ARG BAZARR_VERSION
 ARG BUILD_DATE

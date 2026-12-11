@@ -250,7 +250,7 @@ def test_startup_requirements_probe_uses_security_patched_dependency_versions():
 
     expected_versions = {
         "cryptography": ("cryptography", ">=50.0.2"),
-        "dynaconf": ("dynaconf", "==3.3.5"),
+        "dynaconf": ("dynaconf", "==3.2.13"),
         "urllib3": ("urllib3", "==2.8.0"),
     }
 
@@ -744,7 +744,7 @@ def test_tesserocr_marker_limits_it_to_platforms_with_wheels(
 
 
 def test_cysignals_is_held_at_the_release_tesserocr_can_import():
-    """tesserocr 2.11.0 asks for any cysignals, but imports a C function that
+    """tesserocr asks for any cysignals, but imports a C function that
     only 1.12.6 and later export: with 1.12.5, the last release with aarch64
     wheels, it does not import."""
     line = _requirement_line("cysignals")
@@ -765,11 +765,11 @@ def test_requirements_split_keeps_optional_lines_apart():
 
     required, optional = split_requirement_lines(
         "Pillow>=12.3.0 --only-binary=Pillow\n# tesserocr is optional\n"
-        'tesserocr==2.11.0; sys_platform == "linux" --only-binary=tesserocr\nsix==1.17.0\n'
+        'tesserocr==2.13.0; sys_platform == "linux" --only-binary=tesserocr\nsix==1.17.0\n'
     )
 
     assert optional == [
-        'tesserocr==2.11.0; sys_platform == "linux" --only-binary=tesserocr'
+        'tesserocr==2.13.0; sys_platform == "linux" --only-binary=tesserocr'
     ]
     assert required == [
         "Pillow>=12.3.0 --only-binary=Pillow",

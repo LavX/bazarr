@@ -2411,7 +2411,13 @@ def remove_settings_section(name):
     """
     key = name.upper()
     settings.unset(key, force=True)
-    settings.__core__.config.defaults.pop(key, None)
+    core = getattr(settings, "__core__", None)
+    if core is not None:
+        core.config.defaults.pop(key, None)
+    else:
+        defaults = getattr(settings, "_defaults", None)
+        if isinstance(defaults, dict):
+            defaults.pop(key, None)
 
 
 base_url = settings.general.base_url.rstrip("/")

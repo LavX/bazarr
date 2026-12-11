@@ -126,7 +126,7 @@ BACKEND_HOST_FIELD_KEYS = frozenset(
 SECRET_FLAG_TYPES = frozenset({"text", "secret", "key_list"})
 HOST_CAPABILITY_PREFIX = "host."
 # CPython compatibility tags of the wheels an entry's closure ships (cp312,
-# cp313, cp314), or py3 when every wheel is pure Python.
+# cp313, cp314, cp315), or py3 when every wheel is pure Python.
 PYTHON_TAG_RE = re.compile(r"^(?:cp3[0-9]{1,2}|py3)$")
 
 
