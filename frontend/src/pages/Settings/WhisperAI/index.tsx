@@ -14,7 +14,9 @@ import {
   Autocomplete,
   Badge,
   Button,
+  Code,
   Container,
+  CopyButton,
   Group,
   LoadingOverlay,
   NumberInput,
@@ -31,6 +33,8 @@ import {
 import { useDocumentTitle } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import {
+  faCheck,
+  faCopy,
   faDownload,
   faFloppyDisk,
   faPlug,
@@ -209,6 +213,90 @@ const REMOTE_PRESET_MODELS: WhisperModelOption[] = [
   { value: "base", label: "base" },
   { value: "tiny", label: "tiny" },
 ];
+
+const MANAGED_GPU_GUIDE_URL =
+  "https://lavx.github.io/bazarr/guides/managed-services.html#whisper-gpu";
+
+const NVIDIA_CTK_FIX_COMMAND =
+  "sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker";
+
+const VULKAN_DRI_CHECK_COMMAND = "ls -l /dev/dri";
+
+function GpuFixTip({ errorText }: { errorText: string }) {
+  const isNvidiaToolkitError =
+    /nvidia container toolkit|device driver.*nvidia|unknown runtime.*nvidia|nvidia-container-toolkit/i.test(
+      errorText,
+    );
+  const isVulkanDriError =
+    !isNvidiaToolkitError && /\/dev\/dri|vulkan/i.test(errorText);
+
+  const command = isNvidiaToolkitError
+    ? NVIDIA_CTK_FIX_COMMAND
+    : isVulkanDriError
+      ? VULKAN_DRI_CHECK_COMMAND
+      : null;
+
+  return (
+    <Stack gap={6}>
+      {isNvidiaToolkitError && (
+        <Text size="xs">
+          Fix on the Docker host (after installing{" "}
+          <Code>nvidia-container-toolkit</Code>):
+        </Text>
+      )}
+      {isVulkanDriError && (
+        <Text size="xs">
+          Verify DRM render nodes exist on the Docker host and ensure host Mesa
+          Vulkan drivers are installed:
+        </Text>
+      )}
+      {command && (
+        <Group gap="xs" align="center" wrap="nowrap">
+          <Code
+            block
+            style={{
+              flex: 1,
+              minWidth: 0,
+              overflowX: "auto",
+              whiteSpace: "pre",
+            }}
+          >
+            {command}
+          </Code>
+          <CopyButton value={command} timeout={2000}>
+            {({ copied, copy }) => (
+              <Button
+                size="xs"
+                variant="default"
+                onClick={copy}
+                leftSection={
+                  <FontAwesomeIcon icon={copied ? faCheck : faCopy} />
+                }
+              >
+                {copied ? "Copied" : "Copy"}
+              </Button>
+            )}
+          </CopyButton>
+        </Group>
+      )}
+      <Group gap="md" wrap="wrap">
+        <Anchor
+          href={MANAGED_GPU_GUIDE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          size="xs"
+        >
+          GPU container setup guide
+        </Anchor>
+        {isNvidiaToolkitError && (
+          <Anchor component={Link} to="/plugin-hub?type=service" size="xs">
+            Install Whisper GPU (AMD / Intel Vulkan) in Plugin Hub
+          </Anchor>
+        )}
+      </Group>
+    </Stack>
+  );
+}
 
 function extractErrorMessage(error: unknown, fallback: string): string {
   if (error && typeof error === "object") {
@@ -1016,17 +1104,22 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                     activeGpuPhase !== "error" && (
                       <Text size="xs" c="dimmed">
                         The container image has not been downloaded to Docker
-                        yet (~6 GB for NVIDIA CUDA, ~2 GB for Vulkan). Click
+                        yet (~8.6 GB for NVIDIA CUDA, ~2 GB for Vulkan). Click
                         Pull &amp; Start GPU Container once to download and
                         start it with live progress.
                       </Text>
                     )}
 
-                  {activeGpuPhase === "error" && activeGpuPrepare?.error && (
-                    <Alert color="red" title="GPU Container Setup Failed">
-                      <Text size="sm">{activeGpuPrepare.error}</Text>
-                    </Alert>
-                  )}
+                  {activeGpuPhase === "error" &&
+                    activeGpuPrepare?.error &&
+                    testError !== activeGpuPrepare.error && (
+                      <Alert color="red" title="GPU Container Setup Failed">
+                        <Stack gap="xs">
+                          <Text size="sm">{activeGpuPrepare.error}</Text>
+                          <GpuFixTip errorText={activeGpuPrepare.error} />
+                        </Stack>
+                      </Alert>
+                    )}
                 </Stack>
               )}
 
@@ -1045,7 +1138,7 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                         ? ` Host status: ${managedContainersReason}`
                         : ""}
                     </Text>
-                    <Group>
+                    <Group gap="md" align="center" wrap="wrap">
                       <Button
                         size="xs"
                         variant="default"
@@ -1055,6 +1148,14 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                       >
                         Open Plugin Hub Services
                       </Button>
+                      <Anchor
+                        href={MANAGED_GPU_GUIDE_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        size="xs"
+                      >
+                        GPU container setup guide
+                      </Anchor>
                     </Group>
                   </Stack>
                 </Alert>
@@ -1158,7 +1259,10 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                     : "Connection Test Failed"
               }
             >
-              <Text size="sm">{testError}</Text>
+              <Stack gap="xs">
+                <Text size="sm">{testError}</Text>
+                {isManagedGpuMode && <GpuFixTip errorText={testError} />}
+              </Stack>
             </Alert>
           )}
         </Section>

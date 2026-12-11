@@ -756,4 +756,105 @@ describe("WhisperAI dynamic Settings route and page", () => {
     ).toBeVisible();
     expect(screen.getByText(/Layers: 4\/9/i)).toBeVisible();
   });
+
+  it("shows copyable NVIDIA Container Toolkit fix command and guide link when CUDA check fails", async () => {
+    const cudaSvc = {
+      id: "whisper_gpu_cuda",
+      name: "Whisper GPU (NVIDIA CUDA)",
+      capability: "whisper_gpu_cuda.v1",
+      installed: true,
+      enabled: true,
+      active: true,
+      ready: true,
+      image_present: true,
+      prepare: {
+        service_id: "whisper_gpu_cuda",
+        phase: "idle",
+        image_present: true,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        percent: 100,
+        layers_done: 0,
+        layers_total: 0,
+        message: "Container image is cached locally and ready to start.",
+        error: "",
+        updated_at: 0,
+      },
+      version: "0.9.0",
+    };
+
+    server.use(
+      http.get("/api/system/status", () =>
+        HttpResponse.json({ data: { whisper_plugin_installed: true } }),
+      ),
+      http.get("/api/whisper/settings", () =>
+        HttpResponse.json({
+          data: {
+            installed: true,
+            transcriber_plugin_installed: true,
+            active: true,
+            enabled: true,
+            configured: true,
+            available: true,
+            plugin_id: "whisper",
+            version: "2.2.0",
+            reason: "",
+            managed_containers_available: true,
+            managed_containers_reason: "",
+            gpu_services: [cudaSvc],
+            config: {
+              ...BASE_CONFIG,
+              api_mode: "managed_gpu",
+              gpu_service_id: "whisper_gpu_cuda",
+              model: "Systran/faster-whisper-large-v3",
+            },
+            api_key_configured: false,
+            use_whisper_fallback: false,
+            use_whisper_fallback_series: false,
+          },
+        }),
+      ),
+      http.get("/api/whisper/gpu/status", () =>
+        HttpResponse.json({
+          data: {
+            managed_containers_available: true,
+            managed_containers_reason: "",
+            gpu_services: [cudaSvc],
+          },
+        }),
+      ),
+      http.post("/api/whisper/test", () =>
+        HttpResponse.json(
+          {
+            message:
+              "Docker on this host does not have the NVIDIA Container Toolkit runtime enabled. Configure nvidia-container-toolkit on the Docker host, or install 'Whisper GPU (AMD / Intel Vulkan)' which works via /dev/dri with standard runc.",
+          },
+          { status: 502 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<SettingsWhisperAIView />);
+
+    await user.click(
+      await screen.findByRole("button", { name: /Test GPU Container/i }),
+    );
+
+    expect(
+      await screen.findByText(/GPU Container Check Failed/i),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker/i,
+      ),
+    ).toBeVisible();
+    const guideLink = screen.getByRole("link", {
+      name: /GPU container setup guide/i,
+    });
+    expect(guideLink).toHaveAttribute(
+      "href",
+      "https://lavx.github.io/bazarr/guides/managed-services.html#whisper-gpu",
+    );
+  });
 });
