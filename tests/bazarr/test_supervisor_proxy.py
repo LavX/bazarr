@@ -1019,3 +1019,82 @@ async def test_bare_api_path_is_proxied_across_methods_and_base_urls(monkeypatch
         match_info = await app.router.resolve(request)
         response = await match_info.handler(request)
         assert response.text == "proxied", f"{method} {request_path} was not proxied"
+
+
+@pytest.mark.asyncio
+async def test_backend_manager_run_and_read_stdout_propagate_cancelled_error(monkeypatch, tmp_path):
+    import asyncio
+
+    class _HangingStream:
+        async def readline(self):
+            await asyncio.sleep(60)
+            return b""
+
+    class _HangingProcess:
+        def __init__(self):
+            self.pid = 4242
+            self.returncode = None
+            self.stdout = _HangingStream()
+
+        async def wait(self):
+            await asyncio.sleep(60)
+            return 0
+
+        def terminate(self):
+            self.returncode = -15
+
+        def kill(self):
+            self.returncode = -9
+
+    proc = _HangingProcess()
+
+    async def fake_exec(*args, **kwargs):
+        return proc
+
+    monkeypatch.setattr(supervisor.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(supervisor, "_pick_backend_port", lambda: 16767)
+
+    manager = supervisor.BackendManager([])
+    run_task = asyncio.create_task(manager.run())
+    await asyncio.sleep(0.05)
+    run_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run_task
+    assert supervisor.BACKEND_PORT is None
+
+    # _read_stdout must also propagate CancelledError cleanly.
+    manager.process = proc
+    reader_task = asyncio.create_task(manager._read_stdout())
+    await asyncio.sleep(0.02)
+    reader_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reader_task
+
+
+@pytest.mark.asyncio
+async def test_refusal_reporter_stop_drain_cancellation_semantics(monkeypatch, tmp_path):
+    import asyncio
+
+    reporter = supervisor._RefusalReporter(
+        str(tmp_path),
+        supervisor._BaseUrlState(str(tmp_path)),
+    )
+
+    async def fake_drain(_rep):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(supervisor, "_drain_refusal_notices", fake_drain)
+
+    # Normal shutdown: stop_drain cancels child drain task and absorbs child's CancelledError.
+    reporter.start_drain()
+    await asyncio.sleep(0.02)
+    await reporter.stop_drain()
+    assert reporter._drain_task is None
+
+    # If the caller of stop_drain itself is cancelled, stop_drain must re-raise CancelledError.
+    reporter.start_drain()
+    await asyncio.sleep(0.02)
+    stop_task = asyncio.create_task(reporter.stop_drain())
+    stop_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stop_task

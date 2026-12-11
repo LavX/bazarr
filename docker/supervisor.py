@@ -206,6 +206,7 @@ class BackendManager:
             self._stage_index = 0
             self._child_starts = 0
             _set_backend_port(None)
+            reader_task = None
             try:
                 # A fresh port per launch. If something takes it before the
                 # backend binds, the backend exits and the next launch picks
@@ -231,7 +232,12 @@ class BackendManager:
                     print(f"[supervisor] Backend exited ({code}), restarting in 3s...")
                     await asyncio.sleep(3)
             except asyncio.CancelledError:
-                break
+                _set_backend_port(None)
+                if reader_task is not None and not reader_task.done():
+                    reader_task.cancel()
+                if self._ready_task is not None and not self._ready_task.done():
+                    self._ready_task.cancel()
+                raise
             except Exception as e:
                 _set_backend_port(None)
                 self._last_exit_code = -1
@@ -258,7 +264,7 @@ class BackendManager:
                             self._stage_index = idx
                             break
         except asyncio.CancelledError:
-            pass
+            raise
 
     def _watch_for_restart(self, text: str) -> None:
         """Hold the proxy while an in-app restart swaps the backend.
@@ -2767,7 +2773,9 @@ class _RefusalReporter:
             try:
                 await task
             except asyncio.CancelledError:
-                pass
+                current = asyncio.current_task()
+                if (current is not None and current.cancelling() > 0) or not task.cancelled():
+                    raise
 
 
 def _refusal_line_text(host: str) -> str:
