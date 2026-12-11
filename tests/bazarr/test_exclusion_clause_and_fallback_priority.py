@@ -444,6 +444,8 @@ def test_score_mode_prefers_regular_over_autotranslate_and_whisper_last(
             if state["at_ok"]:
                 subtitle.content = b"1\n00:00:01,000 --> 00:00:02,000\nTranslated\n"
 
+    whisper_list_calls = 0
+
     class _FakeWhisper(Provider):
         provider_name = "whisperai"
         languages = {lang}
@@ -456,6 +458,8 @@ def test_score_mode_prefers_regular_over_autotranslate_and_whisper_last(
             return True
 
         def list_subtitles(self, vid, langs):
+            nonlocal whisper_list_calls
+            whisper_list_calls += 1
             return [_WhisperSub(lang, vid)]
 
         def download_subtitle(self, subtitle):
@@ -468,7 +472,8 @@ def test_score_mode_prefers_regular_over_autotranslate_and_whisper_last(
     monkeypatch.setitem(provider_registry._providers, "whisperai", _FakeWhisper)
 
     # Case 1: Score-only mode (use_provider_priority=False): regular provider meets min_score
-    # -> regular beats autotranslate even though autotranslate has a hash match score.
+    # -> regular beats autotranslate even though autotranslate has a hash match score, and
+    # whisperai is not even listed.
     pool = SZAsyncProviderPool(providers=["test_regular", "autotranslate", "whisperai"])
     try:
         res1 = download_best_subtitles(
@@ -480,8 +485,10 @@ def test_score_mode_prefers_regular_over_autotranslate_and_whisper_last(
             fallback_allowed=True,
         )
         assert [s.provider_name for s in res1[video]] == ["test_regular"]
+        assert whisper_list_calls == 0
 
-        # Case 2: Regular returns nothing -> autotranslate runs before whisperai.
+        # Case 2: Regular returns nothing -> autotranslate runs before whisperai, and
+        # whisperai is still not listed.
         state["regular_matches"] = set()
         res2 = download_best_subtitles(
             {video},
@@ -492,8 +499,10 @@ def test_score_mode_prefers_regular_over_autotranslate_and_whisper_last(
             fallback_allowed=True,
         )
         assert [s.provider_name for s in res2[video]] == ["autotranslate"]
+        assert whisper_list_calls == 0
 
-        # Case 3: Both regular and autotranslate fail -> whisperai runs when fallback_allowed=True.
+        # Case 3: Both regular and autotranslate fail -> whisperai is listed and runs
+        # when fallback_allowed=True.
         state["at_ok"] = False
         res3 = download_best_subtitles(
             {video},
@@ -504,8 +513,9 @@ def test_score_mode_prefers_regular_over_autotranslate_and_whisper_last(
             fallback_allowed=True,
         )
         assert [s.provider_name for s in res3[video]] == ["whisperai"]
+        assert whisper_list_calls == 1
 
-        # Case 4: Both fail and fallback_allowed=False -> whisperai does NOT run.
+        # Case 4: Both fail and fallback_allowed=False -> whisperai is neither listed nor run.
         res4 = download_best_subtitles(
             {video},
             {lang},
@@ -515,5 +525,6 @@ def test_score_mode_prefers_regular_over_autotranslate_and_whisper_last(
             fallback_allowed=False,
         )
         assert res4[video] == []
+        assert whisper_list_calls == 1
     finally:
         pool.terminate()

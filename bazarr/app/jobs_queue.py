@@ -1658,13 +1658,21 @@ class JobsQueue:
         """
         return self._find_existing_job(module, func, args, kwargs) is not None
 
+    _DEDUPE_IGNORED_KWARGS = ("job_id", "ignore_exclusions")
+
+    @classmethod
+    def _dedupe_kwargs(cls, kwargs):
+        cleaned = dict(kwargs or {})
+        for key in cls._DEDUPE_IGNORED_KWARGS:
+            cleaned.pop(key, None)
+        return cleaned
+
     def _find_existing_job(self, module, func, args, kwargs):
         """The pending or running job with the same module, function and arguments, or None.
 
-        A ``job_id`` in either set of keyword arguments is not part of the comparison.
+        ``job_id`` and ``ignore_exclusions`` are not part of the deduplication key.
         """
-        cleaned_kwargs = kwargs.copy()
-        cleaned_kwargs.pop("job_id", None)
+        cleaned_kwargs = self._dedupe_kwargs(kwargs)
         with self._queue_lock:
             queues_to_check = list(self.jobs_pending_queue) + list(
                 self.jobs_running_queue
@@ -1673,8 +1681,7 @@ class JobsQueue:
             for job in queues_to_check:
                 if job.exclude_from_deduplication:
                     continue
-                cleaned_job_kwargs = job.kwargs.copy()
-                cleaned_job_kwargs.pop("job_id", None)
+                cleaned_job_kwargs = self._dedupe_kwargs(job.kwargs)
                 if (
                     job.module == module
                     and job.func == func
@@ -1755,8 +1762,7 @@ class JobsQueue:
         :rtype: int
         """
         args = list(args or [])
-        cleaned_kwargs = dict(kwargs or {})
-        cleaned_kwargs.pop("job_id", None)
+        cleaned_kwargs = self._dedupe_kwargs(kwargs)
         with self._queue_lock:
             existing = self._find_existing_job(module, func, args, cleaned_kwargs)
             if existing is not None:
@@ -1792,8 +1798,7 @@ class JobsQueue:
         :type kwargs: dict
         """
         args = list(args or [])
-        cleaned_kwargs = dict(kwargs or {})
-        cleaned_kwargs.pop("job_id", None)
+        cleaned_kwargs = self._dedupe_kwargs(kwargs)
         with self._queue_lock:
             for claim in self._inline_claims:
                 if (
@@ -1808,11 +1813,10 @@ class JobsQueue:
     def _find_inline_claim(self, module, func, args, kwargs):
         """The inline claim for the same work, or None.
 
-        A ``job_id`` in either set of keyword arguments is not part of the
-        comparison, exactly as in ``_find_existing_job``.
+        ``job_id`` and ``ignore_exclusions`` are not part of the comparison,
+        matching ``_find_existing_job``.
         """
-        cleaned_kwargs = dict(kwargs or {})
-        cleaned_kwargs.pop("job_id", None)
+        cleaned_kwargs = self._dedupe_kwargs(kwargs)
         for claim in self._inline_claims:
             if (
                 claim["module"] == module

@@ -1393,7 +1393,7 @@ class SZProviderPool(ProviderPool):
             # queued on this provider sees them.
             _outcome_recorded(invoked[-1][0] if invoked else initialized_provider)
 
-    def list_subtitles(self, video, languages):
+    def list_subtitles(self, video, languages, exclude_providers=()):
         """List subtitles.
 
         patch: handle LanguageReverseError
@@ -1407,8 +1407,11 @@ class SZProviderPool(ProviderPool):
 
         """
         subtitles = []
+        excluded = set(exclude_providers or ())
 
         for name in self.providers:
+            if name in excluded:
+                continue
             # check discarded providers
             if name in self.discarded_providers:
                 logger.debug('Skipping discarded provider %r', name)
@@ -1950,17 +1953,20 @@ class SZProviderPool(ProviderPool):
                 entry for entry in scored_subtitles
                 if entry[0].provider_name not in self._FALLBACK_PROVIDER_NAMES
             ]
-            autotranslate_scored = [
-                entry for entry in scored_subtitles
-                if entry[0].provider_name == 'autotranslate'
-            ]
             _try_tier(regular_scored)
-            if (
-                autotranslate_scored
-                and not (only_one and downloaded_subtitles)
-                and {str(s.language) for s in downloaded_subtitles} != languages
-            ):
-                _try_tier(autotranslate_scored)
+            for tier_name in ('autotranslate', 'whisperai'):
+                if tier_name == 'whisperai' and fallback_allowed:
+                    break  # handled by download_fallback_subtitles below
+                tier = [
+                    entry for entry in scored_subtitles
+                    if entry[0].provider_name == tier_name
+                ]
+                if (
+                    tier
+                    and not (only_one and downloaded_subtitles)
+                    and {str(s.language) for s in downloaded_subtitles} != languages
+                ):
+                    _try_tier(tier)
         else:
             _try_tier(scored_subtitles)
 
@@ -2142,17 +2148,24 @@ class SZAsyncProviderPool(SZProviderPool):
 
         return provider, provider_subtitles
 
-    def list_subtitles(self, video, languages, blacklist=None, ban_list=None):
+    def list_subtitles(self, video, languages, blacklist=None, ban_list=None, exclude_providers=()):
         if is_windows_special_path:
-            return super(SZAsyncProviderPool, self).list_subtitles(video, languages)
+            return super(SZAsyncProviderPool, self).list_subtitles(
+                video, languages, exclude_providers=exclude_providers
+            )
+
+        excluded = set(exclude_providers or ())
+        providers = [p for p in self.providers if p not in excluded]
+        if not providers:
+            return []
 
         subtitles = []
 
         with ThreadPoolExecutor(self.max_workers) as executor:
             for _, provider_subtitles in executor.map(partial(self.list_subtitles_provider,
-                                                                     discard_on_failure=True), self.providers,
-                                                             itertools.repeat(video, len(self.providers)),
-                                                             itertools.repeat(languages, len(self.providers))):
+                                                                     discard_on_failure=True), providers,
+                                                             itertools.repeat(video, len(providers)),
+                                                             itertools.repeat(languages, len(providers))):
                 if provider_subtitles is not None:
                     subtitles.extend(provider_subtitles)
 
