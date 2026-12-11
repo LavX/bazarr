@@ -57,7 +57,8 @@ jobs:
           "$RUNNER_TEMP/audit-venv/bin/pip" install --quiet -r requirements.txt -r postgres-requirements.txt
           "$RUNNER_TEMP/audit-venv/bin/pip" install --quiet --no-deps signalrcore==1.0.2
           "$RUNNER_TEMP/audit-venv/bin/pip" install --quiet pip-audit
-          "$RUNNER_TEMP/audit-venv/bin/pip-audit" --local
+          # PYSEC-2022-252 affects deep-translator==1.11.4, which has no upstream fix release.
+          "$RUNNER_TEMP/audit-venv/bin/pip-audit" --local --ignore-vuln PYSEC-2022-252
 
   frontend-audit:
     name: Frontend dependency audit
