@@ -106,7 +106,16 @@ __all__ = [
     "remove_plugin",
     "remove_private_network",
     "remove_stale_container",
+    "whisper_gpu_cuda_spec",
+    "whisper_gpu_vulkan_spec",
 ]
+
+ALLOWED_GPU_DEVICES = frozenset({"/dev/dri", "/dev/kfd"})
+_NVIDIA_GPU_DEVICE_REQUEST: dict[str, Any] = {
+    "Driver": "nvidia",
+    "Count": -1,
+    "Capabilities": [["gpu"]],
+}
 
 MIB = 1024 * 1024
 GIB = 1024 * MIB
@@ -333,6 +342,9 @@ class ContainerSpec:
     health: HealthSpec | None = None
     start_timeout: float = DEFAULT_START_TIMEOUT
     stop_timeout: int = DEFAULT_STOP_TIMEOUT
+    # Strictly allowlisted GPU device nodes (e.g. /dev/dri for AMD/Intel Vulkan) and NVIDIA CUDA passthrough.
+    devices: tuple[str, ...] = ()
+    nvidia_gpu: bool = False
 
     def __post_init__(self):
         if not PLUGIN_ID_RE.fullmatch(str(self.plugin_id)):
@@ -385,6 +397,11 @@ class ContainerSpec:
             raise ValueError("user is not a user or a user:group")
         if not 1 <= self.start_timeout <= 900 or not 0 <= self.stop_timeout <= 120:
             raise ValueError("timeouts are out of range")
+        for device in self.devices:
+            if device not in ALLOWED_GPU_DEVICES:
+                raise ValueError(f"device {device!r} is not an allowlisted GPU device")
+        if not isinstance(self.nvidia_gpu, bool):
+            raise ValueError("nvidia_gpu must be a bool")
 
     @property
     def reference(self) -> str:
@@ -480,6 +497,76 @@ def ai_harness_spec(
     return ContainerSpec(**values)
 
 
+def whisper_gpu_cuda_spec(
+    plugin_id: str, image: str, index_digest: str, **overrides
+) -> ContainerSpec:
+    """The spec for a managed NVIDIA CUDA Whisper/Parakeet daemon (Speaches on port 8000)."""
+    values: dict[str, Any] = {
+        "plugin_id": plugin_id,
+        "image": image,
+        "index_digest": index_digest,
+        "port": 8000,
+        "env": {
+            "UVICORN_HOST": "0.0.0.0",
+            "UVICORN_PORT": "8000",
+            "WHISPER__INFERENCE_DEVICE": "cuda",
+        },
+        "memory_bytes": 8 * GIB,
+        "pids_limit": 512,
+        "shm_bytes": 512 * MIB,
+        "read_only_rootfs": False,
+        "tmpfs": (("/tmp", 512 * MIB),),
+        "start_timeout": 300.0,
+        "nvidia_gpu": True,
+        "health": HealthSpec(
+            test=(
+                "python3",
+                "-c",
+                "import urllib.request,sys;"
+                "sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=4).status==200 else 1)",
+            ),
+            start_period=30.0,
+        ),
+    }
+    values.update(overrides)
+    return ContainerSpec(**values)
+
+
+def whisper_gpu_vulkan_spec(
+    plugin_id: str, image: str, index_digest: str, **overrides
+) -> ContainerSpec:
+    """The spec for a managed AMD/Intel Vulkan Whisper daemon (/dev/dri on port 8000)."""
+    values: dict[str, Any] = {
+        "plugin_id": plugin_id,
+        "image": image,
+        "index_digest": index_digest,
+        "port": 8000,
+        "env": {
+            "UVICORN_HOST": "0.0.0.0",
+            "UVICORN_PORT": "8000",
+            "TRANSCRIBE_BACKEND": "vulkan",
+        },
+        "memory_bytes": 6 * GIB,
+        "pids_limit": 512,
+        "shm_bytes": 256 * MIB,
+        "read_only_rootfs": False,
+        "tmpfs": (("/tmp", 512 * MIB),),
+        "start_timeout": 300.0,
+        "devices": ("/dev/dri",),
+        "health": HealthSpec(
+            test=(
+                "python3",
+                "-c",
+                "import urllib.request,sys;"
+                "sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=4).status==200 else 1)",
+            ),
+            start_period=30.0,
+        ),
+    }
+    values.update(overrides)
+    return ContainerSpec(**values)
+
+
 def _endpoint(
     network_id: str | None, aliases: Sequence[str] = (DAEMON_ALIAS,)
 ) -> dict[str, Any]:
@@ -538,6 +625,19 @@ def container_config(
         },
     }
     host["Tmpfs"].update(dict(extra_tmpfs or {}))
+    raw_devices: Any = getattr(spec, "devices", ()) or ()
+    spec_devices: tuple[str, ...] = tuple(str(dev) for dev in raw_devices)
+    if spec_devices:
+        host["Devices"] = [
+            {
+                "PathOnHost": dev,
+                "PathInContainer": dev,
+                "CgroupPermissions": "rwm",
+            }
+            for dev in spec_devices
+        ]
+    if bool(getattr(spec, "nvidia_gpu", False)):
+        host["DeviceRequests"] = [dict(_NVIDIA_GPU_DEVICE_REQUEST)]
     body: dict[str, Any] = {
         "Image": spec.reference,
         "Env": [f"{key}={value}" for key, value in sorted(dict(spec.env).items())],
@@ -1589,7 +1689,6 @@ def _audit(
         return "it is privileged"
     for key in (
         "Binds",
-        "Devices",
         "CapAdd",
         "VolumesFrom",
         "Links",
@@ -1598,6 +1697,46 @@ def _audit(
     ):
         if host.get(key):
             return "it sets " + key
+    raw_expected_devices: Any = getattr(spec, "devices", ()) or ()
+    expected_devices: tuple[str, ...] = tuple(str(dev) for dev in raw_expected_devices)
+    actual_devices = host.get("Devices") or []
+    if not expected_devices:
+        if actual_devices:
+            return "it sets Devices"
+    else:
+        seen_devices: set[str] = set()
+        for entry in actual_devices:
+            if not isinstance(entry, Mapping):
+                return "it sets unexpected Devices"
+            host_path = str(entry.get("PathOnHost") or "")
+            container_path = str(entry.get("PathInContainer") or "")
+            if (
+                host_path != container_path
+                or host_path not in ALLOWED_GPU_DEVICES
+                or host_path not in expected_devices
+            ):
+                return "it sets unexpected Devices"
+            seen_devices.add(host_path)
+        if seen_devices != set(expected_devices):
+            return "its GPU devices differ"
+    expected_nvidia = bool(getattr(spec, "nvidia_gpu", False))
+    actual_requests = host.get("DeviceRequests") or []
+    if not expected_nvidia:
+        if actual_requests:
+            return "it sets DeviceRequests"
+    else:
+        valid_nvidia = bool(actual_requests) and all(
+            isinstance(req, Mapping)
+            and str(req.get("Driver") or "").lower() in ("nvidia", "")
+            and any(
+                "gpu" in [str(c).lower() for c in group]
+                for group in (req.get("Capabilities") or [])
+                if isinstance(group, (list, tuple))
+            )
+            for req in actual_requests
+        )
+        if not valid_nvidia:
+            return "its GPU DeviceRequests differ"
     if host.get("PortBindings") or host.get("PublishAllPorts"):
         return "it publishes ports"
     for key in ("PidMode", "UsernsMode", "UTSMode"):

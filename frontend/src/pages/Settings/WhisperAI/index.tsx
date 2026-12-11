@@ -60,6 +60,7 @@ import { Message, Section } from "@/pages/Settings/components";
 const DEFAULT_CONFIG: WhisperConfig = {
   api_mode: "local",
   endpoint: "",
+  gpu_service_id: "",
   model: "large-v3-turbo-q5_0",
   custom_model_path: "",
   threads: 0,
@@ -86,6 +87,11 @@ const API_MODE_OPTIONS = [
       "Built-in Parakeet TDT v3 (sherpa-onnx, Fastest CPU, 25 European languages)",
   },
   {
+    value: "managed_gpu",
+    label:
+      "Managed GPU Container (NVIDIA CUDA / AMD & Intel Vulkan via Plugin Hub)",
+  },
+  {
     value: "whisper_asr",
     label: "External Whisper ASR Webservice / Subgen (GPU / Remote)",
   },
@@ -93,6 +99,45 @@ const API_MODE_OPTIONS = [
     value: "openai_compatible",
     label:
       "External OpenAI-Compatible Audio API (Speaches, vLLM, Groq, OpenAI)",
+  },
+];
+
+const GPU_SERVICE_OPTIONS = [
+  { value: "", label: "Automatic (use active GPU service plugin)" },
+  {
+    value: "whisper_gpu_cuda",
+    label: "Whisper GPU (NVIDIA CUDA: Whisper Large-v3 & Parakeet TDT v3)",
+  },
+  {
+    value: "whisper_gpu_vulkan",
+    label: "Whisper GPU (AMD / Intel Vulkan via /dev/dri)",
+  },
+];
+
+const GPU_PRESET_MODELS: WhisperModelOption[] = [
+  {
+    value: "deepdml/faster-whisper-large-v3-turbo-ct2",
+    label: "deepdml/faster-whisper-large-v3-turbo-ct2 (NVIDIA CUDA Turbo)",
+  },
+  {
+    value: "Systran/faster-whisper-large-v3",
+    label: "Systran/faster-whisper-large-v3 (NVIDIA CUDA, supports translate)",
+  },
+  {
+    value: "nemo-parakeet-tdt-0.6b-v3",
+    label: "nemo-parakeet-tdt-0.6b-v3 (NVIDIA CUDA, 25 European languages)",
+  },
+  {
+    value: "large-v3-turbo-q5_0",
+    label: "large-v3-turbo-q5_0 (AMD / Intel Vulkan Turbo)",
+  },
+  {
+    value: "large-v3-turbo-q8_0",
+    label: "large-v3-turbo-q8_0 (AMD / Intel Vulkan Turbo Q8)",
+  },
+  {
+    value: "large-v3-q5_0",
+    label: "large-v3-q5_0 (AMD / Intel Vulkan, supports translate)",
   },
 ];
 
@@ -238,7 +283,20 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   const isLocalWhisperMode = config.api_mode === "local";
   const isLocalParakeetMode = config.api_mode === "local_parakeet";
   const isLocalMode = isLocalWhisperMode || isLocalParakeetMode;
+  const isManagedGpuMode = config.api_mode === "managed_gpu";
   const isOpenAiMode = config.api_mode === "openai_compatible";
+  const gpuServices = useMemo(() => data?.gpu_services ?? [], [data]);
+  const activeGpuService = useMemo(
+    () =>
+      gpuServices.find(
+        (svc) =>
+          svc.installed &&
+          svc.enabled &&
+          svc.active &&
+          (!config.gpu_service_id || svc.id === config.gpu_service_id),
+      ),
+    [config.gpu_service_id, gpuServices],
+  );
 
   const refreshLocalModels = useCallback(
     (targetMode: "local" | "local_parakeet" = "local") => {
@@ -296,6 +354,7 @@ const SettingsWhisperAIView: FunctionComponent = () => {
     if (
       value === "local" ||
       value === "local_parakeet" ||
+      value === "managed_gpu" ||
       value === "whisper_asr" ||
       value === "openai_compatible"
     ) {
@@ -303,10 +362,23 @@ const SettingsWhisperAIView: FunctionComponent = () => {
         let nextModel = prev.model;
         if (value === "local_parakeet") {
           nextModel = "parakeet-tdt-0.6b-v3-int8";
+        } else if (value === "managed_gpu") {
+          if (
+            !prev.model ||
+            prev.model === "parakeet-tdt-0.6b-v3-int8" ||
+            prev.model.startsWith("custom/")
+          ) {
+            nextModel =
+              prev.gpu_service_id === "whisper_gpu_vulkan"
+                ? "large-v3-turbo-q5_0"
+                : "Systran/faster-whisper-large-v3";
+          }
         } else if (
           value === "local" &&
           !prev.model.startsWith("custom/") &&
-          (prev.model === "parakeet-tdt-0.6b-v3-int8" || !prev.model)
+          (prev.model === "parakeet-tdt-0.6b-v3-int8" ||
+            prev.model.includes("/") ||
+            !prev.model)
         ) {
           nextModel = "large-v3-turbo-q5_0";
         }
@@ -570,8 +642,16 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   );
 
   const remoteAutocompleteData = useMemo(
-    () => Array.from(new Set(remoteModels.map((item) => item.value))),
-    [remoteModels],
+    () =>
+      Array.from(
+        new Set(
+          (isManagedGpuMode
+            ? [...GPU_PRESET_MODELS, ...remoteModels]
+            : remoteModels
+          ).map((item) => item.value),
+        ),
+      ),
+    [isManagedGpuMode, remoteModels],
   );
 
   if (!isLoading && data && !data.installed) {
@@ -695,10 +775,72 @@ const SettingsWhisperAIView: FunctionComponent = () => {
               ? "Bazarr+ runs NVIDIA Parakeet TDT 0.6B v3 locally via sherpa-onnx (5x to 18x real-time on CPU, 25 European languages, native word timestamps). No separate container or endpoint is needed."
               : isLocalWhisperMode
                 ? "Bazarr+ runs whisper.cpp locally inside the WhisperAI plugin worker (99 languages) and manages model downloads automatically. No separate container or endpoint is needed."
-                : "Connect to a remote GPU server (NVIDIA CUDA via speaches:latest-cuda or whisper-asr-webservice:latest-gpu, AMD/Intel via whisper.cpp Vulkan/ROCm/OpenVINO, or cloud APIs like Groq/OpenAI)."}
+                : isManagedGpuMode
+                  ? "Bazarr+ launches a GPU-accelerated managed container on demand via Plugin Hub (NVIDIA CUDA or AMD/Intel Vulkan) and automatically shuts it down when idle to free VRAM."
+                  : "Connect to a remote GPU server (NVIDIA CUDA via speaches:latest-cuda or whisper-asr-webservice:latest-gpu, AMD/Intel via whisper.cpp Vulkan/ROCm/OpenVINO, or cloud APIs like Groq/OpenAI)."}
           </Message>
 
-          {!isLocalMode && (
+          {isManagedGpuMode && (
+            <>
+              <Group align="flex-end" gap="sm" wrap="nowrap">
+                <Select
+                  style={{ flex: 1 }}
+                  label="GPU Container Service"
+                  data={GPU_SERVICE_OPTIONS}
+                  value={config.gpu_service_id}
+                  onChange={(value) =>
+                    updateField("gpu_service_id", value ?? "")
+                  }
+                  allowDeselect={false}
+                />
+                <Button
+                  variant="default"
+                  leftSection={<FontAwesomeIcon icon={faVial} />}
+                  onClick={handleTest}
+                  loading={testMutation.isPending}
+                  disabled={!activeGpuService}
+                >
+                  Test GPU Container
+                </Button>
+              </Group>
+              <Message>
+                Select NVIDIA CUDA (Speaches with Whisper Large-v3 and Parakeet
+                TDT v3) or AMD / Intel Vulkan (/dev/dri).
+              </Message>
+
+              {!activeGpuService && (
+                <Alert
+                  color="yellow"
+                  title="GPU Container Service Plugin Required"
+                >
+                  <Stack gap="xs">
+                    <Text size="sm">
+                      Install either Whisper GPU (NVIDIA CUDA) or Whisper GPU
+                      (AMD / Intel Vulkan) from Plugin Hub to run managed GPU
+                      transcription.
+                      {data?.managed_containers_available === false &&
+                      data?.managed_containers_reason
+                        ? ` Host status: ${data.managed_containers_reason}`
+                        : ""}
+                    </Text>
+                    <Group>
+                      <Button
+                        size="xs"
+                        variant="default"
+                        component={Link}
+                        to="/plugin-hub?type=service"
+                        leftSection={<FontAwesomeIcon icon={faPlug} />}
+                      >
+                        Open Plugin Hub Services
+                      </Button>
+                    </Group>
+                  </Stack>
+                </Alert>
+              )}
+            </>
+          )}
+
+          {!isLocalMode && !isManagedGpuMode && (
             <>
               <Group align="flex-end" gap="sm" wrap="nowrap">
                 <TextInput
@@ -789,7 +931,9 @@ const SettingsWhisperAIView: FunctionComponent = () => {
               title={
                 isLocalMode
                   ? "Local Engine Check Failed"
-                  : "Connection Test Failed"
+                  : isManagedGpuMode
+                    ? "GPU Container Check Failed"
+                    : "Connection Test Failed"
               }
             >
               <Text size="sm">{testError}</Text>
@@ -1053,9 +1197,11 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                   style={{ flex: 1 }}
                   label="Model"
                   placeholder={
-                    isOpenAiMode
-                      ? "whisper-1 or Systran/faster-whisper-large-v3"
-                      : "Leave blank for server default"
+                    isManagedGpuMode
+                      ? "Systran/faster-whisper-large-v3, nemo-parakeet-tdt-0.6b-v3, or large-v3-turbo-q5_0"
+                      : isOpenAiMode
+                        ? "whisper-1 or Systran/faster-whisper-large-v3"
+                        : "Leave blank for server default"
                   }
                   data={remoteAutocompleteData}
                   value={config.model}
@@ -1066,18 +1212,22 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                   leftSection={<FontAwesomeIcon icon={faRotate} />}
                   onClick={handleFetchRemoteModels}
                   loading={modelsMutation.isPending}
-                  disabled={!config.endpoint.trim()}
+                  disabled={
+                    isManagedGpuMode
+                      ? !activeGpuService
+                      : !config.endpoint.trim()
+                  }
                 >
                   Fetch Models
                 </Button>
               </Group>
               <Message>
-                Pick a model reported by your server, choose a preset, or type
-                any model identifier. Leave blank in Whisper ASR mode to let the
-                server use its configured model.
+                {isManagedGpuMode
+                  ? "Choose a GPU model preset or click Fetch Models to list models from your managed GPU container. NVIDIA CUDA supports both Faster-Whisper and Parakeet TDT v3; AMD/Intel Vulkan runs GGML Whisper models."
+                  : "Pick a model reported by your server, choose a preset, or type any model identifier. Leave blank in Whisper ASR mode to let the server use its configured model."}
               </Message>
 
-              {isOpenAiMode && (
+              {(isOpenAiMode || isManagedGpuMode) && (
                 <>
                   <Select
                     label="Audio Format"
@@ -1120,7 +1270,7 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                 </>
               )}
 
-              {!isOpenAiMode && (
+              {!isOpenAiMode && !isManagedGpuMode && (
                 <>
                   <Switch
                     label="Enable VAD Filter"

@@ -78,6 +78,7 @@ __all__ = [
     "MAX_LEASES",
     "ROUTE_PROFILE_AI_HARNESS",
     "ROUTE_PROFILE_FLARESOLVERR",
+    "ROUTE_PROFILE_WHISPER_GPU",
     "main",
     "token_digest",
 ]
@@ -96,7 +97,12 @@ ENV_UPSTREAM_TIMEOUT = "BAZARR_FRONT_UPSTREAM_TIMEOUT"
 ENV_ROUTE_PROFILE = "BAZARR_FRONT_ROUTE_PROFILE"
 ROUTE_PROFILE_FLARESOLVERR = "flaresolverr"
 ROUTE_PROFILE_AI_HARNESS = "ai_harness"
-_ROUTE_PROFILES = (ROUTE_PROFILE_FLARESOLVERR, ROUTE_PROFILE_AI_HARNESS)
+ROUTE_PROFILE_WHISPER_GPU = "whisper_gpu"
+_ROUTE_PROFILES = (
+    ROUTE_PROFILE_FLARESOLVERR,
+    ROUTE_PROFILE_AI_HARNESS,
+    ROUTE_PROFILE_WHISPER_GPU,
+)
 
 MAX_LEASES = 256
 DEFAULT_MAX_BODY = 1024 * 1024
@@ -129,6 +135,12 @@ _AI_HARNESS_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = (
     ),
     ("POST", re.compile(r"\A/auth/claude/code/[A-Za-z0-9_-]{8,64}\Z")),
     ("DELETE", re.compile(r"\A/auth/(?:claude|codex|opencode)\Z")),
+)
+_WHISPER_GPU_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = (
+    ("GET", re.compile(r"\A/health\Z")),
+    ("GET", re.compile(r"\A/v1/models\Z")),
+    ("POST", re.compile(r"\A/v1/audio/transcriptions\Z")),
+    ("POST", re.compile(r"\A/v1/audio/translations\Z")),
 )
 _UPSTREAM_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9.-]{0,252}):([0-9]{1,5})\Z")
 _CONTENT_TYPE_RE = re.compile(r'[A-Za-z0-9!#$&^_.+/;=" -]{1,200}\Z')
@@ -199,11 +211,11 @@ class FrontConfig:
         if port and port == admin_port:
             raise ValueError("the proxy and admin ports must differ")
         if (
-            not 1 <= max_body <= 64 * 1024 * 1024
+            not 1 <= max_body <= 128 * 1024 * 1024
             or not 1 <= max_response <= 256 * 1024 * 1024
         ):
             raise ValueError("a size cap is out of range")
-        if not 1 <= upstream_timeout <= 900:
+        if not 1 <= upstream_timeout <= 1800:
             raise ValueError("the upstream timeout is out of range")
         if route_profile not in _ROUTE_PROFILES:
             raise ValueError("route_profile is invalid")
@@ -378,19 +390,27 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if target != ADMIN_PATH:
                 return self._unauthorized()
             return self._admin(server)
-        if server.config.route_profile == ROUTE_PROFILE_AI_HARNESS:
+        if server.config.route_profile in (
+            ROUTE_PROFILE_AI_HARNESS,
+            ROUTE_PROFILE_WHISPER_GPU,
+        ):
+            route_table = (
+                _WHISPER_GPU_ROUTES
+                if server.config.route_profile == ROUTE_PROFILE_WHISPER_GPU
+                else _AI_HARNESS_ROUTES
+            )
             matched = _AI_HARNESS_PATH_RE.fullmatch(target)
             if matched is None or not server.leases.allows(matched.group(1)):
                 return self._unauthorized()
             subpath = matched.group(2)
             path_known = any(
-                pat.fullmatch(subpath) is not None for _, pat in _AI_HARNESS_ROUTES
+                pat.fullmatch(subpath) is not None for _, pat in route_table
             )
             if not path_known:
                 return self._reply(404, b'{"error": "not found"}')
             allowed = any(
                 m == self.command and pat.fullmatch(subpath) is not None
-                for m, pat in _AI_HARNESS_ROUTES
+                for m, pat in route_table
             )
             if not allowed:
                 return self._reply(405, b"{}")

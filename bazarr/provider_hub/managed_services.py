@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 _FLARESOLVERR_CAPABILITY = "flaresolverr.v1"
 _AI_HARNESS_CAPABILITY = "ai_harness.v1"
+_WHISPER_GPU_CAPABILITY = "whisper_gpu.v1"
+_WHISPER_GPU_CUDA_CAPABILITY = "whisper_gpu_cuda.v1"
+_WHISPER_GPU_VULKAN_CAPABILITY = "whisper_gpu_vulkan.v1"
 _OWNER_ID_FILENAME = "oci_owner_id"
 
 
@@ -79,6 +82,20 @@ def build_service_spec(plugin: PluginManifest) -> oci.ContainerSpec:
         raise ValueError("the manifest does not declare an (oci, daemon) runtime")
     if _AI_HARNESS_CAPABILITY in plugin.provides or plugin.plugin_id == "ai_harness":
         return oci.ai_harness_spec(
+            plugin.plugin_id, plugin.oci_image, plugin.oci_index_digest
+        )
+    if (
+        _WHISPER_GPU_CUDA_CAPABILITY in plugin.provides
+        or plugin.plugin_id == "whisper_gpu_cuda"
+    ):
+        return oci.whisper_gpu_cuda_spec(
+            plugin.plugin_id, plugin.oci_image, plugin.oci_index_digest
+        )
+    if (
+        _WHISPER_GPU_VULKAN_CAPABILITY in plugin.provides
+        or plugin.plugin_id == "whisper_gpu_vulkan"
+    ):
+        return oci.whisper_gpu_vulkan_spec(
             plugin.plugin_id, plugin.oci_image, plugin.oci_index_digest
         )
     if (
@@ -362,19 +379,29 @@ class ManagedOciService(_ManagedFrontService):
             _AI_HARNESS_CAPABILITY in self.capabilities
             or self.plugin_id == "ai_harness"
         )
+        is_whisper_gpu = (
+            _WHISPER_GPU_CAPABILITY in self.capabilities
+            or _WHISPER_GPU_CUDA_CAPABILITY in self.capabilities
+            or _WHISPER_GPU_VULKAN_CAPABILITY in self.capabilities
+            or self.plugin_id in ("whisper_gpu_cuda", "whisper_gpu_vulkan")
+        )
+        if is_whisper_gpu:
+            route_profile = front_server.ROUTE_PROFILE_WHISPER_GPU
+            max_body_bytes = 128 * 1024 * 1024
+            upstream_timeout = 1800.0
+        elif is_harness:
+            route_profile = front_server.ROUTE_PROFILE_AI_HARNESS
+            max_body_bytes = 4 * 1024 * 1024
+            upstream_timeout = 300.0
+        else:
+            route_profile = front_server.ROUTE_PROFILE_FLARESOLVERR
+            max_body_bytes = front_server.DEFAULT_MAX_BODY
+            upstream_timeout = front_server.DEFAULT_UPSTREAM_TIMEOUT
         front_spec = FrontSpec.for_daemon(
             self.spec,
-            route_profile=(
-                front_server.ROUTE_PROFILE_AI_HARNESS
-                if is_harness
-                else front_server.ROUTE_PROFILE_FLARESOLVERR
-            ),
-            max_body_bytes=(4 * 1024 * 1024)
-            if is_harness
-            else front_server.DEFAULT_MAX_BODY,
-            upstream_timeout=300.0
-            if is_harness
-            else front_server.DEFAULT_UPSTREAM_TIMEOUT,
+            route_profile=route_profile,
+            max_body_bytes=max_body_bytes,
+            upstream_timeout=upstream_timeout,
         )
         return FrontRuntime(
             front_spec,

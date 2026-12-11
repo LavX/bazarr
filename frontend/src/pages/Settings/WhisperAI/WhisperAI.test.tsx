@@ -31,6 +31,7 @@ function SettingsRoutesObserver() {
 const BASE_CONFIG = {
   api_mode: "local",
   endpoint: "",
+  gpu_service_id: "",
   model: "large-v3-turbo-q5_0",
   custom_model_path: "",
   threads: 0,
@@ -549,5 +550,77 @@ describe("WhisperAI dynamic Settings route and page", () => {
         expect.objectContaining({ model: "silero-vad-onnx" }),
       );
     });
+  });
+
+  it("supports Managed GPU Container mode with active CUDA service test", async () => {
+    server.use(
+      http.get("/api/system/status", () =>
+        HttpResponse.json({ data: { whisper_plugin_installed: true } }),
+      ),
+      http.get("/api/whisper/settings", () =>
+        HttpResponse.json({
+          data: {
+            installed: true,
+            active: true,
+            enabled: true,
+            configured: true,
+            available: true,
+            plugin_id: "whisper",
+            version: "2.2.0",
+            reason: "",
+            managed_containers_available: true,
+            managed_containers_reason: "",
+            gpu_services: [
+              {
+                id: "whisper_gpu_cuda",
+                name: "Whisper GPU (NVIDIA CUDA)",
+                capability: "whisper_gpu_cuda.v1",
+                installed: true,
+                enabled: true,
+                active: true,
+                ready: true,
+                version: "0.9.0",
+              },
+            ],
+            config: {
+              ...BASE_CONFIG,
+              api_mode: "managed_gpu",
+              gpu_service_id: "whisper_gpu_cuda",
+              model: "Systran/faster-whisper-large-v3",
+            },
+            api_key_configured: false,
+            use_whisper_fallback: false,
+            use_whisper_fallback_series: false,
+          },
+        }),
+      ),
+      http.post("/api/whisper/test", () =>
+        HttpResponse.json({
+          data: {
+            ok: true,
+            api_mode: "managed_gpu",
+            server: "Managed GPU Container (whisper_gpu_cuda)",
+            version: "2 models listed",
+            latency_ms: 12,
+            ffmpeg_available: true,
+            ffmpeg_version: "ffmpeg 7.1",
+            message:
+              "Connected to OpenAI-compatible server (2 models available).",
+          },
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<SettingsWhisperAIView />);
+
+    const testBtn = await screen.findByRole("button", {
+      name: /Test GPU Container/i,
+    });
+    expect(testBtn).toBeEnabled();
+    await user.click(testBtn);
+    expect(
+      await screen.findByText(/Managed GPU Container \(whisper_gpu_cuda\)/i),
+    ).toBeVisible();
   });
 });

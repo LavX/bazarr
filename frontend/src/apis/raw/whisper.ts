@@ -3,6 +3,7 @@ import BaseApi from "./base";
 export type WhisperApiMode =
   | "local"
   | "local_parakeet"
+  | "managed_gpu"
   | "whisper_asr"
   | "openai_compatible";
 export type WhisperAudioFormat = "flac" | "wav" | "mp3" | "ogg";
@@ -10,6 +11,7 @@ export type WhisperAudioFormat = "flac" | "wav" | "mp3" | "ogg";
 export interface WhisperConfig {
   api_mode: WhisperApiMode;
   endpoint: string;
+  gpu_service_id: string;
   model: string;
   custom_model_path: string;
   threads: number;
@@ -25,6 +27,17 @@ export interface WhisperConfig {
   pass_video_name: boolean;
 }
 
+export interface WhisperGpuServiceInfo {
+  id: string;
+  name: string;
+  capability: string;
+  installed: boolean;
+  enabled: boolean;
+  active: boolean;
+  ready: boolean;
+  version: string | null;
+}
+
 export interface WhisperSettingsData {
   installed: boolean;
   active: boolean;
@@ -34,6 +47,9 @@ export interface WhisperSettingsData {
   plugin_id: string;
   version: string | null;
   reason: string;
+  managed_containers_available?: boolean;
+  managed_containers_reason?: string;
+  gpu_services?: WhisperGpuServiceInfo[];
   config: WhisperConfig;
   api_key_configured: boolean;
   use_whisper_fallback: boolean;

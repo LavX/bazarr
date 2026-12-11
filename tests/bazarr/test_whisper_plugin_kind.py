@@ -467,3 +467,202 @@ def test_real_transcriber_sdk_worker_smoke_test(tmp_path):
         timeout=20.0,
         data_dir=data_dir,
     )
+
+
+def test_gpu_container_specs_audit_and_front_route_profile():
+    from provider_hub import managed_services
+    from provider_hub.plugin_manifest import parse_plugin_manifest
+    from provider_hub.runtime import front as front_server
+    from provider_hub.runtime import front_runtime, oci
+
+    cuda_manifest = parse_plugin_manifest(
+        {
+            "schema_version": 2,
+            "id": "whisper_gpu_cuda",
+            "kind": "service",
+            "kind_api": "bazarr.service.v1",
+            "name": "Whisper GPU (NVIDIA CUDA)",
+            "version": "0.9.0",
+            "files": {"README.md": "a" * 64},
+            "bundle_sha256": "b" * 64,
+            "dependencies": {"requirements": []},
+            "permissions": ["docker", "network"],
+            "platforms": ["linux-x86_64", "linux-aarch64"],
+            "provides": ["whisper_gpu.v1", "whisper_gpu_cuda.v1"],
+            "runtime": {
+                "artifact": "oci",
+                "process": "daemon",
+                "image": "ghcr.io/speaches-ai/speaches",
+                "index_digest": "sha256:" + "1" * 64,
+            },
+        }
+    )
+    vulkan_manifest = parse_plugin_manifest(
+        {
+            "schema_version": 2,
+            "id": "whisper_gpu_vulkan",
+            "kind": "service",
+            "kind_api": "bazarr.service.v1",
+            "name": "Whisper GPU (AMD / Intel Vulkan)",
+            "version": "0.9.0",
+            "files": {"README.md": "a" * 64},
+            "bundle_sha256": "b" * 64,
+            "dependencies": {"requirements": []},
+            "permissions": ["docker", "network"],
+            "platforms": ["linux-x86_64"],
+            "provides": ["whisper_gpu.v1", "whisper_gpu_vulkan.v1"],
+            "runtime": {
+                "artifact": "oci",
+                "process": "daemon",
+                "image": "ghcr.io/godsquantum/speaches-reloaded",
+                "index_digest": "sha256:" + "2" * 64,
+            },
+        }
+    )
+
+    cuda_spec = managed_services.build_service_spec(cuda_manifest)
+    vulkan_spec = managed_services.build_service_spec(vulkan_manifest)
+    assert cuda_spec.nvidia_gpu is True
+    assert cuda_spec.devices == ()
+    assert vulkan_spec.nvidia_gpu is False
+    assert vulkan_spec.devices == ("/dev/dri",)
+
+    # Reject non-allowlisted host devices
+    with pytest.raises(ValueError):
+        oci.ContainerSpec(
+            plugin_id="whisper_gpu_vulkan",
+            image="ghcr.io/godsquantum/speaches-reloaded",
+            index_digest="sha256:" + "2" * 64,
+            port=8000,
+            devices=("/dev/sda",),
+        )
+
+    owner_id = "0123456789abcdef"
+    net_cuda = oci.network_name(owner_id, cuda_spec.plugin_id)
+    cuda_cfg = oci.container_config(cuda_spec, owner_id=owner_id, network_id="net1")
+    assert cuda_cfg["HostConfig"]["DeviceRequests"][0]["Driver"] == "nvidia"
+    assert "Devices" not in cuda_cfg["HostConfig"]
+    cuda_inspect = {
+        "Image": "img1",
+        "Config": {"Labels": cuda_cfg["Labels"]},
+        "HostConfig": cuda_cfg["HostConfig"],
+        "NetworkSettings": {"Networks": {net_cuda: {"NetworkID": "net1"}}},
+        "Mounts": [],
+    }
+    assert (
+        oci._audit(cuda_inspect, cuda_spec, owner_id, net_cuda, "net1", "img1", None)
+        is None
+    )
+
+    net_vk = oci.network_name(owner_id, vulkan_spec.plugin_id)
+    vk_cfg = oci.container_config(vulkan_spec, owner_id=owner_id, network_id="net2")
+    assert vk_cfg["HostConfig"]["Devices"][0]["PathOnHost"] == "/dev/dri"
+    assert "DeviceRequests" not in vk_cfg["HostConfig"]
+    vk_inspect = {
+        "Image": "img2",
+        "Config": {"Labels": vk_cfg["Labels"]},
+        "HostConfig": vk_cfg["HostConfig"],
+        "NetworkSettings": {"Networks": {net_vk: {"NetworkID": "net2"}}},
+        "Mounts": [],
+    }
+    assert (
+        oci._audit(vk_inspect, vulkan_spec, owner_id, net_vk, "net2", "img2", None)
+        is None
+    )
+
+    # Non-GPU spec must reject DeviceRequests or Devices in _audit
+    plain_spec = oci.flaresolverr_spec(
+        "flaresolverr", "ghcr.io/flaresolverr/flaresolverr", "sha256:" + "3" * 64
+    )
+    plain_net = oci.network_name(owner_id, plain_spec.plugin_id)
+    plain_cfg = oci.container_config(plain_spec, owner_id=owner_id, network_id="net3")
+    tampered = {
+        "Image": "img3",
+        "Config": {"Labels": plain_cfg["Labels"]},
+        "HostConfig": {
+            **plain_cfg["HostConfig"],
+            "DeviceRequests": [{"Driver": "nvidia", "Capabilities": [["gpu"]]}],
+        },
+        "NetworkSettings": {"Networks": {plain_net: {"NetworkID": "net3"}}},
+        "Mounts": [],
+    }
+    assert (
+        oci._audit(tampered, plain_spec, owner_id, plain_net, "net3", "img3", None)
+        == "it sets DeviceRequests"
+    )
+
+    # FrontSpec & FrontConfig support whisper_gpu route profile with 128 MiB body and 1800s timeout
+    fspec = front_runtime.FrontSpec.for_daemon(
+        cuda_spec,
+        route_profile=front_server.ROUTE_PROFILE_WHISPER_GPU,
+        max_body_bytes=128 * 1024 * 1024,
+        upstream_timeout=1800.0,
+    )
+    assert fspec.route_profile == "whisper_gpu"
+    fcfg = front_server.FrontConfig(
+        admin_sha256="a" * 64,
+        upstream_host="daemon",
+        upstream_port=8000,
+        max_body=128 * 1024 * 1024,
+        upstream_timeout=1800.0,
+        route_profile=front_server.ROUTE_PROFILE_WHISPER_GPU,
+    )
+    assert fcfg.route_profile == "whisper_gpu"
+
+
+def test_managed_gpu_mode_leases_service_and_forwards_openai_endpoint(monkeypatch):
+    assert whisper_runtime._sanitize_config_patch(
+        {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}
+    ) == {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}
+    with pytest.raises(ValueError):
+        whisper_runtime._sanitize_config_patch({"gpu_service_id": "unknown_gpu"})
+
+    closed: list[bool] = []
+
+    class _FakeLease:
+        service_id = "whisper_gpu_cuda"
+
+        def url(self):
+            return "http://172.30.0.2:8080/l/secret-token/v1"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            closed.append(True)
+
+    calls: list[tuple[str, dict, dict]] = []
+    monkeypatch.setattr(
+        whisper_runtime, "_open_managed_gpu_lease", lambda _cfg: _FakeLease()
+    )
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_merge_draft_config_and_secrets",
+        lambda draft: (
+            {
+                **whisper_runtime.DEFAULT_WHISPER_CONFIG,
+                "api_mode": "managed_gpu",
+                "gpu_service_id": "whisper_gpu_cuda",
+                "model": "Systran/faster-whisper-large-v3",
+            },
+            {},
+        ),
+    )
+
+    def fake_call(op, params, **kwargs):
+        calls.append((op, params, kwargs))
+        return {"ok": True, "server": "OpenAI-compatible Audio API"}
+
+    monkeypatch.setattr(whisper_runtime, "call_transcriber", fake_call)
+
+    res = whisper_runtime.test_whisper_connection(
+        {"config": {"api_mode": "managed_gpu"}}
+    )
+    assert res["api_mode"] == "managed_gpu"
+    assert "whisper_gpu_cuda" in res["server"]
+    assert calls[-1][1]["config"]["api_mode"] == "openai_compatible"
+    assert (
+        calls[-1][1]["config"]["endpoint"] == "http://172.30.0.2:8080/l/secret-token/v1"
+    )
+    assert calls[-1][2]["endpoint_hint"] == "http://172.30.0.2:8080/l/secret-token/v1"
+    assert closed == [True]

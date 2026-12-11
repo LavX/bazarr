@@ -193,12 +193,12 @@ class FrontSpec:
         ):
             raise ValueError("a limit is out of range")
         if (
-            not 1 <= self.max_body_bytes <= 64 * MIB
+            not 1 <= self.max_body_bytes <= 128 * MIB
             or not 1 <= self.max_response_bytes <= 256 * MIB
         ):
             raise ValueError("a size cap is out of range")
         if (
-            not 1 <= self.upstream_timeout <= 900
+            not 1 <= self.upstream_timeout <= 1800
             or not 1 <= self.start_timeout <= 900
             or not 0 <= self.stop_timeout <= 120
         ):
@@ -206,6 +206,7 @@ class FrontSpec:
         if self.route_profile not in (
             front_server.ROUTE_PROFILE_FLARESOLVERR,
             front_server.ROUTE_PROFILE_AI_HARNESS,
+            front_server.ROUTE_PROFILE_WHISPER_GPU,
         ):
             raise ValueError("route_profile is invalid")
 
