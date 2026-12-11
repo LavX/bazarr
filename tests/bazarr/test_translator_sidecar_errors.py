@@ -428,3 +428,50 @@ def test_a_very_long_service_message_is_truncated(service, monkeypatch):
     reason = str(raised.value)
     assert 'HTTP 500' in reason
     assert reason.count('x') == 500
+
+
+@pytest.mark.parametrize('bad_url', [
+    'file:///etc/passwd',
+    'ftp://translator.local/file',
+    'http://',
+    'https://user:pass@sidecar:8765',
+])
+def test_translator_test_rejects_invalid_schemes_and_malformed_urls(monkeypatch, bad_url):
+    body, status, calls = _call_test_endpoint(
+        monkeypatch,
+        SimpleNamespace(status_code=200, json=lambda: {'ok': True}),
+        request_json={'serviceUrl': bad_url},
+    )
+
+    assert status == 400
+    assert 'error' in body
+    assert calls == []
+
+
+@pytest.mark.parametrize('allowed_url', [
+    'http://ai-subtitle-translator:8765',
+    'http://127.0.0.1:8765',
+    'https://translator.internal:8443/subpath',
+])
+def test_translator_test_allows_admin_configured_http_and_https_sidecars(monkeypatch, allowed_url):
+    body, status, calls = _call_test_endpoint(
+        monkeypatch,
+        SimpleNamespace(status_code=200, json=lambda: {'ok': True}),
+        request_json={'serviceUrl': allowed_url},
+    )
+
+    assert status == 200
+    assert body == {'ok': True}
+    assert calls[0][0] == f'{allowed_url}/api/v1/test'
+
+
+def test_translator_test_requires_authentication(monkeypatch):
+    from werkzeug.exceptions import Unauthorized
+
+    app = Flask(__name__)
+    monkeypatch.setattr('api.utils.settings.auth.type', 'form', raising=False)
+    monkeypatch.setattr('api.utils.settings.auth.apikey', 'expected-secret-key', raising=False)
+
+    with app.test_request_context('/api/translator/test', method='POST', json={}):
+        with pytest.raises(Unauthorized):
+            api_mod.TranslatorTest().post()

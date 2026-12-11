@@ -421,7 +421,7 @@ def _stub_binary(monkeypatch, tmp_path, payload):
     monkeypatch.setattr(binaries, 'get_binaries_from_json', lambda: [{
         'system': 'Linux', 'machine': 'x86_64', 'directory': 'ffmpeg',
         'name': 'ffmpeg', 'checksum': hashlib.md5(payload).hexdigest(),
-        'url': 'https://example.invalid/ffmpeg',
+        'url': 'https://github.com/LavX/bazarr-binaries/raw/master/bin/Linux/x86_64/ffmpeg/ffmpeg',
     }])
 
     requested = []
@@ -465,7 +465,7 @@ def test_a_downloaded_binary_is_only_ever_written_under_the_config_directory(mon
     expected = tmp_path / 'config' / 'managed' / 'bin' / 'Linux' / 'x86_64' / 'ffmpeg' / 'ffmpeg'
     assert resolved == str(expected.resolve())
     assert expected.read_bytes() == payload
-    assert requested == ['https://example.invalid/ffmpeg']
+    assert requested == ['https://github.com/LavX/bazarr-binaries/raw/master/bin/Linux/x86_64/ffmpeg/ffmpeg']
     assert not (tmp_path / 'app' / 'bin').exists(), (
         'the downloader created its directory inside the application tree, which is '
         'root-owned and read-only in the image')
@@ -486,7 +486,7 @@ def test_a_stale_legacy_binary_does_not_win_over_a_fresh_download(monkeypatch, t
 
     resolved = binaries.get_binary('ffmpeg')
 
-    assert requested == ['https://example.invalid/ffmpeg']
+    assert requested == ['https://github.com/LavX/bazarr-binaries/raw/master/bin/Linux/x86_64/ffmpeg/ffmpeg']
     assert resolved.startswith(str(tmp_path / 'config' / 'managed' / 'bin'))
     assert legacy_exe.read_bytes() == b'an older build\n', 'the old tree was written to'
 
@@ -775,3 +775,43 @@ def test_no_health_check_is_pinned_to_6767_any_more():
             assert 'localhost:6767/_supervisor' not in handle.read(), (
                 f'{name} still probes a fixed port 6767, which is not this instance on a '
                 'non-default general.port')
+
+
+@pytest.mark.parametrize('bad_url', [
+    'file:///etc/passwd',
+    'http://github.com/LavX/bazarr-binaries/raw/master/ffmpeg',
+    'https://127.0.0.1/ffmpeg',
+    'https://10.0.0.1/ffmpeg',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://evil.example/ffmpeg',
+])
+def test_get_binary_rejects_untrusted_urls_and_redirects(monkeypatch, tmp_path, bad_url):
+    from utilities import binaries
+
+    _stub_binary(monkeypatch, tmp_path, b'bin')
+    monkeypatch.setattr(binaries, 'get_binaries_from_json', lambda: [{
+        'system': 'Linux', 'machine': 'x86_64', 'directory': 'ffmpeg',
+        'name': 'ffmpeg', 'checksum': 'abc',
+        'url': bad_url,
+    }])
+
+    requested = []
+    monkeypatch.setattr(binaries.requests, 'get', lambda url, *a, **kw: requested.append(url))
+
+    with pytest.raises(binaries.BinaryNotFound):
+        binaries.get_binary('ffmpeg')
+    assert requested == []
+
+    # Untrusted redirect target from github.com must also be rejected.
+    monkeypatch.setattr(binaries, 'get_binaries_from_json', lambda: [{
+        'system': 'Linux', 'machine': 'x86_64', 'directory': 'ffmpeg',
+        'name': 'ffmpeg', 'checksum': 'abc',
+        'url': 'https://github.com/LavX/bazarr-binaries/raw/master/bin/Linux/x86_64/ffmpeg/ffmpeg',
+    }])
+    monkeypatch.setattr(
+        binaries.requests, 'get',
+        lambda url, *a, **kw: SimpleNamespace(status_code=302, headers={'Location': bad_url}),
+    )
+
+    with pytest.raises(binaries.BinaryNotFound):
+        binaries.get_binary('ffmpeg')

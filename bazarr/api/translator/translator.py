@@ -1,6 +1,7 @@
 # coding=utf-8
 
 import logging
+import urllib.parse
 import requests
 from flask import request as flask_request
 from flask_restx import Resource, Namespace
@@ -25,6 +26,30 @@ KEY_HELD_MESSAGE = (
     "No OpenRouter key is saved in Bazarr. If the translator service holds its own key, "
     "Bazarr cannot test it from here; a translation will show whether the service can use it."
 )
+
+
+def _validate_service_url(raw_url):
+    """Validate an admin-configured translator sidecar URL.
+
+    ``TranslatorTest.post`` is ``@authenticate``-protected for administrators
+    testing a self-hosted translator sidecar, so local, loopback, and LAN/container
+    hostnames (for example ``http://ai-subtitle-translator:8765``) are
+    intentionally permitted. Non-HTTP(S) schemes (``file://``, ``ftp://``, etc.),
+    missing hostnames, and embedded credentials are rejected.
+    """
+    if not isinstance(raw_url, str):
+        return None, "serviceUrl must be a string"
+    cleaned = raw_url.strip().rstrip("/")
+    if not cleaned:
+        return None, None
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return None, "Translator service URL must use http:// or https://"
+    if not parsed.hostname:
+        return None, "Translator service URL must include a valid hostname"
+    if parsed.username or parsed.password:
+        return None, "Translator service URL must not embed credentials"
+    return cleaned, None
 
 
 def get_service_url():
@@ -297,9 +322,17 @@ class TranslatorTest(Resource):
         """
         data = flask_request.get_json(silent=True) or {}
 
-        service_url = data.get("serviceUrl") or get_service_url()
-        if service_url:
-            service_url = service_url.rstrip("/")
+        raw_override = data.get("serviceUrl")
+        if raw_override is not None:
+            if not isinstance(raw_override, str):
+                return {"error": "serviceUrl must be a string"}, 400
+            raw_override = raw_override.strip()
+        service_url = raw_override or get_service_url()
+        if not service_url:
+            return {"error": "AI Subtitle Translator service URL not configured"}, 503
+        service_url, url_error = _validate_service_url(service_url)
+        if url_error:
+            return {"error": url_error}, 400
         if not service_url:
             return {"error": "AI Subtitle Translator service URL not configured"}, 503
 

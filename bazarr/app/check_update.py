@@ -1,10 +1,12 @@
 # coding=utf-8
 
+import ipaddress
 import os
 import re
 import logging
 import json
 import hashlib
+import urllib.parse
 import requests
 import semver
 import sys
@@ -308,6 +310,56 @@ def check_if_new_update(job_id=None, startup=False, wait_for_completion=False):
         jobs_queue.update_job_name(job_id=job_id, new_job_name="Checked for Bazarr+ updates")
 
 
+_TRUSTED_RELEASE_HOSTS = frozenset({
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+})
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
+_MAX_DOWNLOAD_REDIRECTS = 5
+
+
+def validate_release_url(url):
+    """Validate that a release download URL uses HTTPS on a trusted GitHub release host."""
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("Release download URL must be a non-empty string")
+    cleaned = url.strip()
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"Release download URL must use https:// (got {parsed.scheme or 'none'})")
+    if parsed.username or parsed.password:
+        raise ValueError("Release download URL must not contain embedded credentials")
+    hostname = (parsed.hostname or "").rstrip(".").lower()
+    if not hostname:
+        raise ValueError("Release download URL must include a valid hostname")
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        pass
+    else:
+        raise ValueError(f"Release download URL must not target an IP address ({hostname})")
+    if hostname not in _TRUSTED_RELEASE_HOSTS:
+        raise ValueError(f"Release download URL host {hostname!r} is not a trusted GitHub release host")
+    return cleaned
+
+
+def _download_trusted_release(url, timeout=300):
+    """Fetch a release archive while validating the initial URL and every redirect target."""
+    current_url = validate_release_url(url)
+    for _ in range(_MAX_DOWNLOAD_REDIRECTS + 1):
+        response = requests.get(current_url, allow_redirects=False, timeout=timeout)
+        if getattr(response, "status_code", None) in _REDIRECT_STATUS_CODES:
+            headers = getattr(response, "headers", None) or {}
+            location = headers.get("location") or headers.get("Location")
+            if not location:
+                raise ValueError("Release download redirect missing Location header")
+            current_url = validate_release_url(urllib.parse.urljoin(current_url, location))
+            continue
+        return response
+    raise ValueError("Too many redirects while downloading release")
+
+
 def download_release(url, job_id=None):
     """Download a release and install it.
 
@@ -317,6 +369,14 @@ def download_release(url, job_id=None):
     if not url:
         logging.debug('BAZARR release has no download URL, skipping update')
         return
+    try:
+        validate_release_url(url)
+    except ValueError as error:
+        logging.warning('Bazarr+ update refused untrusted release URL: %s', error)
+        if job_id:
+            raise JobFailed("Bazarr+ refused to download the release from an untrusted URL.",
+                            reason="untrusted_download_url") from None
+        raise
     r = None
     update_dir = os.path.join(args.config_dir, 'update')
     try:
@@ -330,7 +390,13 @@ def download_release(url, job_id=None):
     else:
         logging.debug(f'BAZARR downloading release from Github: {url}')  # noqa: G004
         try:
-            r = requests.get(url, allow_redirects=True, timeout=300)
+            r = _download_trusted_release(url, timeout=300)
+        except ValueError as error:
+            logging.warning('Bazarr+ update refused untrusted redirect URL: %s', error)
+            if not job_id:
+                raise
+            raise JobFailed("Bazarr+ refused to follow a release redirect to an untrusted URL.",
+                            reason="untrusted_download_url") from None
         except requests.RequestException as error:
             if not job_id:
                 raise

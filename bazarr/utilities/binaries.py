@@ -1,8 +1,10 @@
 # coding=utf-8
 
+import ipaddress
 import os
 import platform
 import logging
+import urllib.parse
 import requests
 import json
 import hashlib
@@ -30,6 +32,59 @@ region = make_region().configure(
 
 class BinaryNotFound(Exception):
     pass
+
+
+_TRUSTED_BINARY_HOSTS = frozenset({
+    "github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+})
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
+_MAX_DOWNLOAD_REDIRECTS = 5
+
+
+def validate_binary_url(url):
+    """Validate that a binary download URL uses HTTPS on a trusted GitHub host."""
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("Binary download URL must be a non-empty string")
+    cleaned = url.strip()
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"Binary download URL must use https:// (got {parsed.scheme or 'none'})")
+    if parsed.username or parsed.password:
+        raise ValueError("Binary download URL must not contain embedded credentials")
+    hostname = (parsed.hostname or "").rstrip(".").lower()
+    if not hostname:
+        raise ValueError("Binary download URL must include a valid hostname")
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        pass
+    else:
+        raise ValueError(f"Binary download URL must not target an IP address ({hostname})")
+    if hostname not in _TRUSTED_BINARY_HOSTS:
+        raise ValueError(f"Binary download URL host {hostname!r} is not a trusted GitHub host")
+    return cleaned
+
+
+def _download_trusted_binary(url, timeout=120):
+    """Download a binary while validating the initial URL and every redirect hop."""
+    current_url = validate_binary_url(url)
+    for _ in range(_MAX_DOWNLOAD_REDIRECTS + 1):
+        response = requests.get(current_url, allow_redirects=False, timeout=timeout)
+        if getattr(response, "status_code", None) in _REDIRECT_STATUS_CODES:
+            headers = getattr(response, "headers", None) or {}
+            location = headers.get("location") or headers.get("Location")
+            if not location:
+                raise ValueError("Binary download redirect missing Location header")
+            current_url = validate_binary_url(urllib.parse.urljoin(current_url, location))
+            continue
+        if callable(getattr(response, "raise_for_status", None)):
+            response.raise_for_status()
+        return response
+    raise ValueError("Too many redirects while downloading binary")
 
 
 @region.cache_on_arguments()
@@ -133,10 +188,11 @@ def get_binary(name):
                 return candidate
 
         try:
+            validate_binary_url(binary['url'])
             logging.debug(f'BAZARR creating directory tree for {exe_dir}')  # noqa: G004
             os.makedirs(exe_dir, exist_ok=True)
             logging.debug(f'BAZARR downloading {name} from {binary["url"]}')  # noqa: G004
-            r = requests.get(binary['url'])
+            r = _download_trusted_binary(binary['url'])
             logging.debug(f'BAZARR saving {name} to {exe_dir}')  # noqa: G004
             with open(exe, 'wb') as f:
                 f.write(r.content)

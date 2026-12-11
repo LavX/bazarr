@@ -54,7 +54,8 @@ def _releases(tmp_path, *names):
     import json
 
     (tmp_path / "config" / "releases.txt").write_text(json.dumps([
-        {"name": name, "prerelease": False, "download_link": f"https://example.invalid/{name}.zip"}
+        {"name": name, "prerelease": False,
+         "download_link": f"https://github.com/LavX/bazarr/releases/download/{name}/bazarr.zip"}
         for name in names]))
 
 
@@ -124,7 +125,7 @@ def test_a_newer_release_is_downloaded_for_the_job(queued, installed, monkeypatc
 
     check_update.check_if_new_update(job_id=7)
 
-    assert downloads == [{"url": "https://example.invalid/v2.8.0.zip", "job_id": 7}]
+    assert downloads == [{"url": "https://github.com/LavX/bazarr/releases/download/v2.8.0/bazarr.zip", "job_id": 7}]
 
 
 class _Download:
@@ -151,10 +152,12 @@ def test_every_way_the_download_can_fail_names_what_to_do(installed, monkeypatch
     applied = []
     monkeypatch.setattr(check_update, "apply_update", lambda job_id=None: applied.append(job_id))
 
+    release_url = "https://github.com/LavX/bazarr/releases/download/v2.8.0/bazarr.zip"
+
     # The server refuses the file: the response is falsy, and was ignored.
     monkeypatch.setattr(check_update.requests, "get", lambda *args, **kwargs: _Download(404))
     with caplog.at_level("WARNING"):
-        failure = _fails(lambda: check_update.download_release("https://example.invalid/r.zip", job_id=7),
+        failure = _fails(lambda: check_update.download_release(release_url, job_id=7),
                          "download_refused")
     assert "404" in str(failure)
     assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
@@ -164,24 +167,25 @@ def test_every_way_the_download_can_fail_names_what_to_do(installed, monkeypatch
         raise requests.ConnectionError("no route")
 
     monkeypatch.setattr(check_update.requests, "get", offline)
-    _fails(lambda: check_update.download_release("https://example.invalid/r.zip", job_id=7), "download_failed")
+    _fails(lambda: check_update.download_release(release_url, job_id=7), "download_failed")
 
     # The file cannot be saved.
     monkeypatch.setattr(check_update.requests, "get", lambda *args, **kwargs: _Download())
     monkeypatch.setattr("builtins.open", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("full")))
-    _fails(lambda: check_update.download_release("https://example.invalid/r.zip", job_id=7), "update_not_saved")
+    _fails(lambda: check_update.download_release(release_url, job_id=7), "update_not_saved")
     assert applied == []
 
 
 def test_the_update_folder_that_cannot_be_made_fails_the_job(installed, monkeypatch):
     from app import check_update
 
+    release_url = "https://github.com/LavX/bazarr/releases/download/v2.8.0/bazarr.zip"
     monkeypatch.setattr(check_update.os, "makedirs", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("ro")))
 
-    _fails(lambda: check_update.download_release("https://example.invalid/r.zip", job_id=7),
+    _fails(lambda: check_update.download_release(release_url, job_id=7),
            "update_folder_unwritable")
     # At startup nothing can show it, so it is still only logged.
-    check_update.download_release("https://example.invalid/r.zip")
+    check_update.download_release(release_url)
 
 
 def test_a_release_that_cannot_be_unpacked_fails_the_job(installed, monkeypatch):
@@ -299,3 +303,75 @@ def test_a_paused_environment_cleanup_is_published_with_the_check_message(queued
     assert "2 update(s) available: A, B" in progress[0]
     assert "Environment cleanup is paused" in progress[0]
     assert "state.json.20260101T000000.corrupt" in progress[0]
+
+
+@pytest.mark.parametrize("bad_url", [
+    "file:///etc/passwd",
+    "http://github.com/LavX/bazarr/releases/download/v2.8.0/bazarr.zip",
+    "https://127.0.0.1/bazarr.zip",
+    "https://10.0.0.1/bazarr.zip",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://evil.example/bazarr.zip",
+    "https://user:pass@github.com/LavX/bazarr/releases/download/v2.8.0/bazarr.zip",
+])
+def test_download_release_rejects_untrusted_urls(installed, monkeypatch, bad_url):
+    from app import check_update
+
+    called = []
+    monkeypatch.setattr(check_update.requests, "get", lambda *a, **kw: called.append(a) or _Download())
+
+    with pytest.raises(ValueError):
+        check_update.download_release(bad_url)
+    _fails(lambda: check_update.download_release(bad_url, job_id=7), "untrusted_download_url")
+    assert called == []
+
+
+@pytest.mark.parametrize("redirect_target", [
+    "http://127.0.0.1/secret",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://evil.example/payload.zip",
+    "file:///etc/passwd",
+])
+def test_download_release_rejects_untrusted_redirect_targets(installed, monkeypatch, redirect_target):
+    from app import check_update
+
+    class _Redirect:
+        status_code = 302
+        headers = {"Location": redirect_target}
+
+    monkeypatch.setattr(check_update.requests, "get", lambda *a, **kw: _Redirect())
+
+    release_url = "https://github.com/LavX/bazarr/releases/download/v2.8.0/bazarr.zip"
+    with pytest.raises(ValueError):
+        check_update.download_release(release_url)
+    _fails(lambda: check_update.download_release(release_url, job_id=7), "untrusted_download_url")
+
+
+def test_download_release_allows_trusted_github_redirect(installed, monkeypatch):
+    from app import check_update
+
+    seen = []
+    applied = []
+    monkeypatch.setattr(check_update, "apply_update", lambda job_id=None: applied.append(job_id))
+
+    def fake_get(url, allow_redirects=True, timeout=300):
+        assert allow_redirects is False
+        seen.append(url)
+        if "github.com/" in url:
+            return SimpleNamespace(
+                status_code=302,
+                headers={"Location": "https://objects.githubusercontent.com/github-production-release-asset/bazarr.zip"},
+            )
+        return _Download(200, b"zipbytes")
+
+    monkeypatch.setattr(check_update.requests, "get", fake_get)
+
+    check_update.download_release(
+        "https://github.com/LavX/bazarr/releases/download/v2.8.0/bazarr.zip",
+        job_id=7,
+    )
+    assert seen == [
+        "https://github.com/LavX/bazarr/releases/download/v2.8.0/bazarr.zip",
+        "https://objects.githubusercontent.com/github-production-release-asset/bazarr.zip",
+    ]
+    assert applied == [7]
