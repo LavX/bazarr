@@ -23,12 +23,16 @@ def test_get_providers_auth():
 
 
 def test_get_providers_auth_with_provider_registry():
-    """Make sure all providers will be properly initialized with bazarr
-    configs"""
+    """Make sure all registered providers will be properly initialized with bazarr
+    configs, and legacy auth entries stay limited to migrated built-in ids."""
+    from provider_hub.migration import MIGRATED_BUILT_IN_PROVIDER_IDS
     from subliminal_patch.extensions import provider_registry
 
     auths = get_providers.get_providers_auth()
     for key, val in auths.items():
+        if key not in provider_registry:
+            assert key in MIGRATED_BUILT_IN_PROVIDER_IDS
+            continue
         provider = provider_registry[key]
         sign = inspect.signature(provider.__init__)
         for sub_key in val.keys():
@@ -283,6 +287,9 @@ class TestProviderIsUsable:
 
         monkeypatch.setattr(
             get_providers.settings.general, "enabled_providers", ["opensubtitlescom"]
+        )
+        monkeypatch.setattr(
+            get_providers.provider_registry, "names", lambda: ["opensubtitlescom"]
         )
         until = datetime.datetime.now() + datetime.timedelta(hours=1)
         monkeypatch.setattr(
@@ -734,10 +741,17 @@ def test_correcting_credentials_clears_a_throttle_stored_under_an_auth_subclass(
     raised a subclass of AuthenticationError sits in the table under that
     name. The credential reset has to match the hierarchy, not three literals,
     and an entry written by an older build must be matched the same way."""
-    from subliminal_patch.providers.opensubtitles import NoSession, Unauthorized
+    class _FixtureUnauthorized(AuthenticationError):
+        pass
+
+    class _FixtureNoSession(_FixtureUnauthorized):
+        pass
+
+    class _FixtureBadCredentials(ConfigurationError):
+        pass
 
     name = _throttle_test_state(monkeypatch, tmp_path)
-    for subclass in (Unauthorized, NoSession):
+    for subclass in (_FixtureUnauthorized, _FixtureNoSession, _FixtureBadCredentials):
         monkeypatch.setitem(get_providers.tp, name, _legacy_entry(subclass.__name__))
         assert get_providers.reset_throttled_provider(name) is True
         assert name not in get_providers.tp

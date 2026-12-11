@@ -1504,7 +1504,7 @@ def test_opt_in_provider_activates_after_the_real_application_migration(
     monkeypatch.setattr(state, "state_file", lambda: state_snapshot)
     monkeypatch.setattr(settings.general, "provider_hub_auto_install", True)
     monkeypatch.setattr(settings.general, "enabled_providers", ["exampleother"])
-    monkeypatch.setattr(settings.general, "disabled_providers", ["embeddedsubtitles"])
+    monkeypatch.setattr(settings.general, "disabled_providers", ["autotranslate"])
     monkeypatch.setattr(settings.general, "provider_priorities", {"exampleother": 60})
     monkeypatch.setattr(settings.translator, "runtime_v2", False)
     monkeypatch.setattr("app.config.write_config", lambda: True)
@@ -1558,7 +1558,7 @@ def test_opt_in_provider_activates_after_the_real_application_migration(
         assert state_snapshot.is_file()
         assert "exampleother" in provider_registry.names()
         assert settings.general.enabled_providers == ["exampleother"]
-        assert settings.general.disabled_providers == ["embeddedsubtitles"]
+        assert settings.general.disabled_providers == ["autotranslate"]
         assert settings.general.provider_priorities == {"exampleother": 60}
     finally:
         session.remove()

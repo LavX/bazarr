@@ -185,7 +185,13 @@ class _AdoptedProvider:
     pass
 
 
+class _SurvivingProvider:
+    pass
+
+
 provider_registry.register(ADOPTED, _AdoptedProvider)
+for _surviving in SURVIVING:
+    provider_registry.register(_surviving, _SurvivingProvider)
 
 # The real startup path, not a copy of it: registers Provider Hub plugins, strips
 # ids with no provider class out of enabled_providers, drops the config sections

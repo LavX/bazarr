@@ -214,31 +214,88 @@ def test_manual_search_still_builds_an_unmatched_episode_video(source_db, tmp_pa
     assert video.series == "Mystery Show"
     assert video.season is None and video.episode is None
 
+    from subliminal.video import Episode, Movie
     from subliminal_patch import core
-    from subliminal_patch.providers.legendasdivx import LegendasdivxProvider
-    from subliminal_patch.providers.napiprojekt import NapiProjektProvider
-    from subliminal_patch.providers.shooter import ShooterProvider
+    from subliminal_patch.providers import Provider
+    from subliminal_patch.subtitle import Subtitle
     from subzero.language import Language
 
-    monkeypatch.setattr(LegendasdivxProvider, 'initialize', lambda self: None)
-    monkeypatch.setattr(LegendasdivxProvider, 'terminate', lambda self: None)
     file_searches = []
 
-    class FileProvider(LegendasdivxProvider):
+    class _LegendasdivxStub(Provider):
+        languages = {Language('por')}
+        video_types = (Episode, Movie)
+
+        def __init__(self, username=None, password=None):
+            pass
+
+        def initialize(self):
+            pass
+
+        def terminate(self):
+            pass
+
+        def list_subtitles(self, video, languages):
+            return []
+
+    class FileProvider(_LegendasdivxStub):
         def list_subtitles(self, video, languages):
             file_searches.append(video.original_path)
             return []
 
-    monkeypatch.setattr(ShooterProvider, 'initialize', lambda self: None)
-    monkeypatch.setattr(ShooterProvider, 'terminate', lambda self: None)
-    monkeypatch.setattr(ShooterProvider, 'query', lambda self, language, filename, hash:
-                        [self.subtitle_class(language, hash, 'https://example.invalid/hash-result')])
-    monkeypatch.setattr(NapiProjektProvider, 'initialize', lambda self: None)
-    monkeypatch.setattr(NapiProjektProvider, 'terminate', lambda self: None)
-    monkeypatch.setattr(NapiProjektProvider, 'query', lambda *args: None)
-    monkeypatch.setattr(NapiProjektProvider, '_find_title', lambda *args: ('Mystery Show', set()))
-    libraries = {'legendasdivx': LegendasdivxProvider, 'embeddedsubtitles': FileProvider, 'shooter': ShooterProvider,
-                 'napiprojekt': NapiProjektProvider}
+    class _NapiProjektStub(Provider):
+        languages = {Language('pol')}
+        video_types = (Episode, Movie)
+
+        def initialize(self):
+            pass
+
+        def terminate(self):
+            pass
+
+        def list_subtitles(self, video, languages):
+            return []
+
+    class _ShooterSubtitle(Subtitle):
+        provider_name = 'shooter'
+
+        def __init__(self, language, hash_value, download_link):
+            super().__init__(language)
+            self.hash = hash_value
+            self.download_link = download_link
+            self.release_info = hash_value
+            self.page_link = download_link
+            self.matches = set()
+
+        @property
+        def id(self):
+            return self.download_link
+
+        def get_matches(self, video):
+            self.matches = set()
+            if 'shooter' in video.hashes and video.hashes['shooter'] == self.hash:
+                self.matches.add('hash')
+            return self.matches
+
+    class _ShooterStub(Provider):
+        languages = {Language('eng')}
+        video_types = (Episode, Movie)
+        subtitle_class = _ShooterSubtitle
+
+        def initialize(self):
+            pass
+
+        def terminate(self):
+            pass
+
+        def list_subtitles(self, video, languages):
+            return [
+                self.subtitle_class(language, video.hashes.get('shooter'), 'https://example.invalid/hash-result')
+                for language in languages
+            ]
+
+    libraries = {'legendasdivx': _LegendasdivxStub, 'embeddedsubtitles': FileProvider, 'shooter': _ShooterStub,
+                 'napiprojekt': _NapiProjektStub}
     monkeypatch.setattr(core, 'provider_registry', libraries)
     configuration = {provider: {'username': None, 'password': None}
                      for provider in ('legendasdivx', 'embeddedsubtitles')}
@@ -736,10 +793,12 @@ def test_manual_source_job_hashes_scores_and_saves_a_shooter_result(source_db, t
     from media_servers import dispatcher
     from media_sources import indexer, repository, service
     from media_source_helpers import add_profile
+    from subliminal.video import Episode, Movie
     from subliminal_patch import core
     from subliminal_patch.hashes import hash_shooter
-    from subliminal_patch.providers.shooter import ShooterProvider
+    from subliminal_patch.providers import Provider
     from subliminal_patch.score import DEFAULT_SCORES
+    from subliminal_patch.subtitle import Subtitle
     from subtitles import download, pool, processing, sync
     from subzero.language import Language
 
@@ -776,15 +835,53 @@ def test_manual_source_job_hashes_scores_and_saves_a_shooter_result(source_db, t
     requests = []
     content = b'1\n00:00:01,000 --> 00:00:02,000\nA matching subtitle.\n'
 
-    def query(provider, language, filename, hash):
-        requests.append((language, filename, hash))
-        return [provider.subtitle_class(language, hash, 'https://example.invalid/subtitle')]
+    class _ShooterSubtitle(Subtitle):
+        provider_name = 'shooter'
 
-    monkeypatch.setattr(ShooterProvider, 'initialize', lambda self: None)
-    monkeypatch.setattr(ShooterProvider, 'terminate', lambda self: None)
-    monkeypatch.setattr(ShooterProvider, 'query', query)
-    monkeypatch.setattr(ShooterProvider, 'download_subtitle', lambda self, subtitle: setattr(subtitle, 'content', content))
-    monkeypatch.setattr(core, 'provider_registry', {'shooter': ShooterProvider})
+        def __init__(self, language, hash_value, download_link):
+            super().__init__(language)
+            self.hash = hash_value
+            self.download_link = download_link
+            self.release_info = hash_value
+            self.page_link = download_link
+            self.matches = set()
+
+        @property
+        def id(self):
+            return self.download_link
+
+        def get_matches(self, video):
+            self.matches = set()
+            if 'shooter' in video.hashes and video.hashes['shooter'] == self.hash:
+                self.matches.add('hash')
+            return self.matches
+
+    class _ShooterStub(Provider):
+        languages = {english}
+        video_types = (Episode, Movie)
+        subtitle_class = _ShooterSubtitle
+
+        def initialize(self):
+            pass
+
+        def terminate(self):
+            pass
+
+        def list_subtitles(self, video, languages):
+            return [
+                sub
+                for language in languages
+                for sub in self.query(language, video.name, video.hashes.get('shooter'))
+            ]
+
+        def query(self, language, filename, hash_value):
+            requests.append((language, filename, hash_value))
+            return [self.subtitle_class(language, hash_value, 'https://example.invalid/subtitle')]
+
+        def download_subtitle(self, subtitle):
+            subtitle.content = content
+
+    monkeypatch.setattr(core, 'provider_registry', {'shooter': _ShooterStub})
     with core.SZProviderPool(['shooter']) as search_pool:
         monkeypatch.setattr(download, '_get_pool', lambda *args, **kwargs: search_pool)
         service.search_source_item(item.id, job_id=3)

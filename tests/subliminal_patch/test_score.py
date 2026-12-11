@@ -3,19 +3,19 @@ from types import SimpleNamespace
 import pytest
 
 from subliminal_patch import score
-from subliminal_patch.providers.karagarga import KaragargaSubtitle
+from subliminal_patch.subtitle import Subtitle
 
 
 # def __call__(self, matches, subtitle, video, hearing_impaired=None):
 
 
 def test_compute_score_set_var(movies, languages):
-    subtitle = KaragargaSubtitle(languages["en"], "", "", "")
+    subtitle = Subtitle(languages["en"], "test-id")
     score.compute_score({"hash"}, subtitle, movies["dune"])
 
 
 def test_compute_score_set_var_w_episode(episodes, languages):
-    subtitle = KaragargaSubtitle(languages["en"], "", "", "")
+    subtitle = Subtitle(languages["en"], "test-id")
     score.compute_score({"hash"}, subtitle, episodes["breaking_bad_s01e01"])
 
 

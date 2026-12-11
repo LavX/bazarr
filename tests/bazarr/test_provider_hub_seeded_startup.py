@@ -251,13 +251,39 @@ def _search(provider_pool, provider_id, video=None):
     return provider_pool.list_subtitles_provider(provider_id, video, {Language("eng")}, detailed=True)
 
 
+class _StubGestdownSession:
+    def get(self, url, **kwargs):
+        raise AssertionError(f"Unexpected unmocked GET: {url}")
+
+    def close(self):
+        pass
+
+
 @pytest.fixture
 def discovered_gestdown_provider():
-    from subliminal_patch.extensions import provider_registry
-    from subliminal_patch.providers.gestdown import GestdownProvider
+    from subliminal.video import Episode
+    from subliminal_patch.providers import Provider
+    from subliminal_patch.subtitle import Subtitle
+    from subzero.language import Language
 
-    assert provider_registry["gestdown"] is GestdownProvider
-    return GestdownProvider
+    class _StubGestdownProvider(Provider):
+        provider_name = "gestdown"
+        languages = {Language("eng")}
+        video_types = (Episode,)
+        subtitle_class = Subtitle
+
+        def initialize(self):
+            self._session = _StubGestdownSession()
+
+        def terminate(self):
+            self._session.close()
+
+        def list_subtitles(self, video, languages):
+            response = self._session.get(f"https://api.gestdown.info/shows/external/tvdb/{video.series_tvdb_id}")
+            response.raise_for_status()
+            return []
+
+    return _StubGestdownProvider
 
 
 def _write_fixture_file(path, data):
@@ -278,7 +304,6 @@ def test_normal_lookup_after_healthy_boot_and_recovery(
     from provider_hub import registry, releases, state
     from provider_hub.service import stage_enabled_providers_from_seed
     from subtitles.pool import _get_pool, _update_pool
-    from subliminal_patch.providers.gestdown import Session
     from test_provider_hub_floor import SIGNED_FILES, _tamper
 
     active = "gestdown"
@@ -332,7 +357,7 @@ def test_normal_lookup_after_healthy_boot_and_recovery(
         assert finish.wait(20)
         return response
 
-    monkeypatch.setattr(Session, "get", rate_limited)
+    monkeypatch.setattr(_StubGestdownSession, "get", rate_limited)
     with ThreadPoolExecutor(max_workers=1) as executor:
         inflight = executor.submit(_search, pool, active, video)
         try:
