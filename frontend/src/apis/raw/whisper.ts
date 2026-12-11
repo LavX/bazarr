@@ -1,12 +1,14 @@
 import BaseApi from "./base";
 
-export type WhisperApiMode = "whisper_asr" | "openai_compatible";
+export type WhisperApiMode = "local" | "whisper_asr" | "openai_compatible";
 export type WhisperAudioFormat = "flac" | "wav" | "mp3" | "ogg";
 
 export interface WhisperConfig {
   api_mode: WhisperApiMode;
   endpoint: string;
   model: string;
+  threads: number;
+  beam_size: number;
   audio_format: WhisperAudioFormat;
   vad_filter: boolean;
   word_timestamps: boolean;
@@ -51,6 +53,9 @@ export interface WhisperTestResult {
   ffmpeg_version: string | null;
   models_count?: number;
   model_matched?: boolean;
+  model_downloaded?: boolean;
+  model_size_bytes?: number | null;
+  cpu_count?: number;
   capabilities?: string[];
   message: string;
 }
@@ -58,6 +63,19 @@ export interface WhisperTestResult {
 export interface WhisperModelOption {
   value: string;
   label: string;
+  approx_size?: string;
+  note?: string;
+  recommended?: boolean;
+  downloaded?: boolean;
+  size_bytes?: number | null;
+}
+
+export interface WhisperModelActionResult {
+  model: string;
+  downloaded?: boolean;
+  deleted?: boolean;
+  size_bytes?: number;
+  path?: string;
 }
 
 class WhisperApi extends BaseApi {
@@ -91,6 +109,22 @@ class WhisperApi extends BaseApi {
     const response = await this.postRaw<DataWrapper<WhisperModelOption[]>>(
       "/models",
       draft,
+    );
+    return response.data.data;
+  }
+
+  async downloadModel(model: string, draft?: WhisperSavePayload) {
+    const response = await this.postRaw<DataWrapper<WhisperModelActionResult>>(
+      "/models/download",
+      { ...(draft ?? {}), model },
+    );
+    return response.data.data;
+  }
+
+  async deleteModel(model: string, draft?: WhisperSavePayload) {
+    const response = await this.postRaw<DataWrapper<WhisperModelActionResult>>(
+      "/models/delete",
+      { ...(draft ?? {}), model },
     );
     return response.data.data;
   }

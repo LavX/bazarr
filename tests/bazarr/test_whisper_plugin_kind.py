@@ -100,6 +100,8 @@ def test_transcriber_kind_and_sdk_are_registered(monkeypatch):
         "test",
         "detect_language",
         "transcribe",
+        "download_model",
+        "delete_model",
     } <= set(sdk_spec.methods)
 
     validated = kind.validate_manifest(_sample_whisper_manifest(), trusted=True)
@@ -168,6 +170,67 @@ def test_migrate_legacy_whisper_settings_moves_endpoint_and_cleans_waterfall(
     ]
     assert fake_settings.general.enabled_providers == ["subdl"]
     assert written == [True]
+
+
+def test_fresh_install_does_not_falsely_migrate_default_endpoint(monkeypatch):
+    manifest = _sample_whisper_manifest()
+    state_doc = {
+        "installations": {
+            "whisper": {
+                "provider_id": "whisper",
+                "kind": TRANSCRIBER,
+                "state": "active",
+                "active_version": "2.0.0",
+                "enabled": True,
+                "manifest": manifest,
+                "config": {},
+            }
+        }
+    }
+    updates = []
+    monkeypatch.setattr("provider_hub.state.load_state", lambda: state_doc)
+    monkeypatch.setattr(
+        "provider_hub.service.update_provider",
+        lambda pid, enabled=None, config=None: updates.append((pid, config)),
+    )
+    fake_settings = SimpleNamespace(
+        whisperai=SimpleNamespace(
+            endpoint="http://127.0.0.1:9000",
+            response=5,
+            timeout=3600,
+            pass_video_name=False,
+        ),
+        general=SimpleNamespace(enabled_providers=["subdl"]),
+    )
+    monkeypatch.setattr("app.config.settings", fake_settings)
+
+    assert whisper_runtime.migrate_legacy_whisper_settings("whisper") is False
+    assert updates == []
+
+
+def test_local_mode_is_available_without_endpoint(monkeypatch):
+    manifest = _sample_whisper_manifest()
+    installation = {
+        "provider_id": "whisper",
+        "kind": TRANSCRIBER,
+        "state": "active",
+        "active_version": "2.0.0",
+        "enabled": True,
+        "manifest": manifest,
+        "config": {},
+    }
+    monkeypatch.setattr(
+        whisper_runtime, "_load_installations", lambda: {"whisper": installation}
+    )
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_effective_config_and_secrets",
+        lambda _inst: (dict(whisper_runtime.DEFAULT_WHISPER_CONFIG), {}),
+    )
+    avail = whisper_runtime.whisper_availability()
+    assert avail["installed"] is True
+    assert avail["configured"] is True
+    assert avail["available"] is True
 
 
 def test_whisper_availability_and_fallback_via_plugin(monkeypatch):

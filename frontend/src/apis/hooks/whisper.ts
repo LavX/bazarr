@@ -46,3 +46,27 @@ export function useWhisperModels() {
     mutationFn: (draft: WhisperSavePayload) => api.whisper.listModels(draft),
   });
 }
+
+export function useDownloadWhisperModel() {
+  return useMutation({
+    mutationFn: ({
+      model,
+      draft,
+    }: {
+      model: string;
+      draft?: WhisperSavePayload;
+    }) => api.whisper.downloadModel(model, draft),
+  });
+}
+
+export function useDeleteWhisperModel() {
+  return useMutation({
+    mutationFn: ({
+      model,
+      draft,
+    }: {
+      model: string;
+      draft?: WhisperSavePayload;
+    }) => api.whisper.deleteModel(model, draft),
+  });
+}

@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Link } from "react-router";
@@ -29,14 +30,18 @@ import {
 import { useDocumentTitle } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import {
+  faDownload,
   faFloppyDisk,
   faPlug,
   faRotate,
+  faTrash,
   faVial,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useAppTitle } from "@/apis/hooks/site";
 import {
+  useDeleteWhisperModel,
+  useDownloadWhisperModel,
   useSaveWhisperSettings,
   useTestWhisperConnection,
   useWhisperModels,
@@ -53,9 +58,11 @@ import type {
 import { Message, Section } from "@/pages/Settings/components";
 
 const DEFAULT_CONFIG: WhisperConfig = {
-  api_mode: "whisper_asr",
-  endpoint: "http://127.0.0.1:9000",
-  model: "",
+  api_mode: "local",
+  endpoint: "",
+  model: "base",
+  threads: 0,
+  beam_size: 5,
   audio_format: "flac",
   vad_filter: false,
   word_timestamps: false,
@@ -69,13 +76,17 @@ const DEFAULT_CONFIG: WhisperConfig = {
 
 const API_MODE_OPTIONS = [
   {
+    value: "local",
+    label: "Built-in Local Whisper (Managed by Bazarr+)",
+  },
+  {
     value: "whisper_asr",
-    label: "Whisper ASR Webservice / Subgen",
+    label: "External Whisper ASR Webservice / Subgen",
   },
   {
     value: "openai_compatible",
     label:
-      "OpenAI-Compatible Audio API (Speaches, faster-whisper-server, Groq, OpenAI)",
+      "External OpenAI-Compatible Audio API (Speaches, faster-whisper-server, Groq, OpenAI)",
   },
 ];
 
@@ -86,7 +97,35 @@ const AUDIO_FORMAT_OPTIONS = [
   { value: "ogg", label: "OGG Opus (48 kbps mono)" },
 ];
 
-const PRESET_MODELS: WhisperModelOption[] = [
+const LOCAL_MODEL_FALLBACKS: WhisperModelOption[] = [
+  { value: "tiny", label: "tiny (~75 MB) - Fastest, lowest accuracy" },
+  { value: "tiny-q5_1", label: "tiny-q5_1 (~31 MB) - Quantized tiny" },
+  { value: "base", label: "base (~148 MB) - Balanced default for CPU" },
+  { value: "base-q5_1", label: "base-q5_1 (~57 MB) - Quantized base" },
+  { value: "small", label: "small (~488 MB) - Good multilingual accuracy" },
+  { value: "small-q5_1", label: "small-q5_1 (~190 MB) - Quantized small" },
+  { value: "medium", label: "medium (~1.5 GB) - High accuracy" },
+  { value: "medium-q5_0", label: "medium-q5_0 (~539 MB) - Quantized medium" },
+  {
+    value: "large-v3-turbo-q5_0",
+    label: "large-v3-turbo-q5_0 (~574 MB) - Best quality/speed balance",
+  },
+  {
+    value: "large-v3-turbo-q8_0",
+    label: "large-v3-turbo-q8_0 (~874 MB) - High quality quantized turbo",
+  },
+  {
+    value: "large-v3-turbo",
+    label: "large-v3-turbo (~1.6 GB) - Full precision turbo",
+  },
+  {
+    value: "large-v3-q5_0",
+    label: "large-v3-q5_0 (~1.1 GB) - Quantized large-v3",
+  },
+  { value: "large-v3", label: "large-v3 (~3.1 GB) - Maximum accuracy" },
+];
+
+const REMOTE_PRESET_MODELS: WhisperModelOption[] = [
   { value: "whisper-1", label: "whisper-1" },
   { value: "whisper-large-v3-turbo", label: "whisper-large-v3-turbo" },
   { value: "whisper-large-v3", label: "whisper-large-v3" },
@@ -130,6 +169,17 @@ function extractErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+function formatModelSize(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) {
+    return "";
+  }
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) {
+    return `${(mb / 1024).toFixed(2)} GB`;
+  }
+  return `${Math.round(mb)} MB`;
+}
+
 const SettingsWhisperAIView: FunctionComponent = () => {
   const appTitle = useAppTitle();
   useDocumentTitle(`WhisperAI - ${appTitle}`);
@@ -138,6 +188,8 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   const saveMutation = useSaveWhisperSettings();
   const testMutation = useTestWhisperConnection();
   const modelsMutation = useWhisperModels();
+  const downloadMutation = useDownloadWhisperModel();
+  const deleteMutation = useDeleteWhisperModel();
 
   const [config, setConfig] = useState<WhisperConfig>(DEFAULT_CONFIG);
   const [apiKey, setApiKey] = useState("");
@@ -145,10 +197,14 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   const [useFallback, setUseFallback] = useState(false);
   const [useFallbackSeries, setUseFallbackSeries] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [modelOptions, setModelOptions] =
-    useState<WhisperModelOption[]>(PRESET_MODELS);
+  const [localModels, setLocalModels] = useState<WhisperModelOption[]>(
+    LOCAL_MODEL_FALLBACKS,
+  );
+  const [remoteModels, setRemoteModels] =
+    useState<WhisperModelOption[]>(REMOTE_PRESET_MODELS);
   const [testResult, setTestResult] = useState<WhisperTestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+  const loadedLocalModelsRef = useRef(false);
 
   useEffect(() => {
     if (data && !dirty) {
@@ -160,6 +216,34 @@ const SettingsWhisperAIView: FunctionComponent = () => {
     }
   }, [data, dirty]);
 
+  const isLocalMode = config.api_mode === "local";
+  const isOpenAiMode = config.api_mode === "openai_compatible";
+
+  const refreshLocalModels = useCallback(() => {
+    modelsMutation.mutate(
+      { config: { ...config, api_mode: "local" } },
+      {
+        onSuccess: (models) => {
+          if (models.length > 0) {
+            setLocalModels(models);
+          }
+        },
+      },
+    );
+  }, [config, modelsMutation]);
+
+  useEffect(() => {
+    if (
+      data?.installed &&
+      data?.active &&
+      isLocalMode &&
+      !loadedLocalModelsRef.current
+    ) {
+      loadedLocalModelsRef.current = true;
+      refreshLocalModels();
+    }
+  }, [data?.active, data?.installed, isLocalMode, refreshLocalModels]);
+
   const updateField = useCallback(
     <K extends keyof WhisperConfig>(key: K, value: WhisperConfig[K]) => {
       setConfig((prev) => ({ ...prev, [key]: value }));
@@ -167,6 +251,27 @@ const SettingsWhisperAIView: FunctionComponent = () => {
     },
     [],
   );
+
+  const handleModeChange = useCallback((value: string | null) => {
+    if (
+      value === "local" ||
+      value === "whisper_asr" ||
+      value === "openai_compatible"
+    ) {
+      setConfig((prev) => ({
+        ...prev,
+        api_mode: value as WhisperApiMode,
+        model:
+          value === "local" &&
+          !LOCAL_MODEL_FALLBACKS.some((m) => m.value === prev.model)
+            ? "base"
+            : prev.model,
+      }));
+      setTestResult(null);
+      setTestError(null);
+      setDirty(true);
+    }
+  }, []);
 
   const buildDraftPayload = useCallback((): WhisperSavePayload => {
     const payload: WhisperSavePayload = {
@@ -216,17 +321,17 @@ const SettingsWhisperAIView: FunctionComponent = () => {
       },
       onError: (error: unknown) => {
         setTestError(
-          extractErrorMessage(error, "Could not connect to WhisperAI server."),
+          extractErrorMessage(error, "WhisperAI verification failed."),
         );
       },
     });
   }, [buildDraftPayload, testMutation]);
 
-  const handleFetchModels = useCallback(() => {
+  const handleFetchRemoteModels = useCallback(() => {
     modelsMutation.mutate(buildDraftPayload(), {
       onSuccess: (models) => {
         if (models.length > 0) {
-          setModelOptions(models);
+          setRemoteModels(models);
           notifications.show({
             title: "Models Updated",
             message: `Loaded ${models.length} model options.`,
@@ -254,12 +359,78 @@ const SettingsWhisperAIView: FunctionComponent = () => {
     });
   }, [buildDraftPayload, modelsMutation]);
 
-  const autocompleteData = useMemo(
-    () => Array.from(new Set(modelOptions.map((item) => item.value))),
-    [modelOptions],
+  const handleDownloadModel = useCallback(() => {
+    const targetModel = config.model || "base";
+    downloadMutation.mutate(
+      { model: targetModel, draft: buildDraftPayload() },
+      {
+        onSuccess: (res) => {
+          notifications.show({
+            title: "Model Downloaded",
+            message: `Whisper model "${res.model}" is ready${res.size_bytes ? ` (${formatModelSize(res.size_bytes)})` : ""}.`,
+            color: "green",
+          });
+          refreshLocalModels();
+        },
+        onError: (error: unknown) => {
+          notifications.show({
+            title: "Model Download Failed",
+            message: extractErrorMessage(
+              error,
+              `Could not download model "${targetModel}".`,
+            ),
+            color: "red",
+          });
+        },
+      },
+    );
+  }, [buildDraftPayload, config.model, downloadMutation, refreshLocalModels]);
+
+  const handleDeleteModel = useCallback(() => {
+    const targetModel = config.model || "base";
+    deleteMutation.mutate(
+      { model: targetModel, draft: buildDraftPayload() },
+      {
+        onSuccess: () => {
+          notifications.show({
+            title: "Model Deleted",
+            message: `Removed downloaded Whisper model "${targetModel}".`,
+            color: "blue",
+          });
+          refreshLocalModels();
+        },
+        onError: (error: unknown) => {
+          notifications.show({
+            title: "Could Not Delete Model",
+            message: extractErrorMessage(
+              error,
+              `Could not delete model "${targetModel}".`,
+            ),
+            color: "red",
+          });
+        },
+      },
+    );
+  }, [buildDraftPayload, config.model, deleteMutation, refreshLocalModels]);
+
+  const selectedLocalModel = useMemo(
+    () => localModels.find((m) => m.value === (config.model || "base")),
+    [config.model, localModels],
   );
 
-  const isOpenAiMode = config.api_mode === "openai_compatible";
+  const localSelectData = useMemo(
+    () =>
+      localModels.map((item) => ({
+        value: item.value,
+        label: item.label,
+      })),
+    [localModels],
+  );
+
+  const remoteAutocompleteData = useMemo(
+    () => Array.from(new Set(remoteModels.map((item) => item.value))),
+    [remoteModels],
+  );
 
   if (!isLoading && data && !data.installed) {
     return (
@@ -270,8 +441,8 @@ const SettingsWhisperAIView: FunctionComponent = () => {
             <Stack gap="xs">
               <Text size="sm">
                 WhisperAI is provided as a Plugin Hub transcriber plugin.
-                Install it from Plugin Hub to configure transcription settings,
-                models, and automatic fallback.
+                Install it from Plugin Hub to run Whisper locally inside Bazarr+
+                or connect to an external Whisper server.
               </Text>
               <Group>
                 <Button
@@ -356,53 +527,101 @@ const SettingsWhisperAIView: FunctionComponent = () => {
           </Alert>
         )}
 
-        <Section header="Connection">
-          <Select
-            label="API Mode"
-            data={API_MODE_OPTIONS}
-            value={config.api_mode}
-            onChange={(value) => {
-              if (value === "whisper_asr" || value === "openai_compatible") {
-                updateField("api_mode", value as WhisperApiMode);
-              }
-            }}
-            allowDeselect={false}
-          />
-          <Message>
-            Choose Whisper ASR Webservice / Subgen for servers exposing /asr and
-            /detect-language, or OpenAI-Compatible Audio API for Speaches,
-            faster-whisper-server, whisper.cpp, Groq, or OpenAI.
-          </Message>
-
+        <Section header="Engine">
           <Group align="flex-end" gap="sm" wrap="nowrap">
-            <TextInput
+            <Select
               style={{ flex: 1 }}
-              label="Endpoint URL"
-              placeholder={
-                isOpenAiMode
-                  ? "http://127.0.0.1:8000/v1"
-                  : "http://127.0.0.1:9000"
-              }
-              value={config.endpoint}
-              onChange={(event) =>
-                updateField("endpoint", event.currentTarget.value)
-              }
-              required
+              label="Engine Mode"
+              data={API_MODE_OPTIONS}
+              value={config.api_mode}
+              onChange={handleModeChange}
+              allowDeselect={false}
             />
-            <Button
-              variant="default"
-              leftSection={<FontAwesomeIcon icon={faVial} />}
-              onClick={handleTest}
-              loading={testMutation.isPending}
-              disabled={!config.endpoint.trim()}
-            >
-              Test Connection
-            </Button>
+            {isLocalMode && (
+              <Button
+                variant="default"
+                leftSection={<FontAwesomeIcon icon={faVial} />}
+                onClick={handleTest}
+                loading={testMutation.isPending}
+              >
+                Test Local Engine
+              </Button>
+            )}
           </Group>
           <Message>
-            Include the scheme and any reverse-proxy base path (for example
-            http://127.0.0.1:9000 or https://whisper.example.com/v1).
+            {isLocalMode
+              ? "Bazarr+ runs whisper.cpp locally inside the WhisperAI plugin worker and manages model downloads automatically. No separate container or endpoint is needed."
+              : "Connect to a remote GPU Whisper ASR / Subgen server or an OpenAI-compatible audio API (Speaches, faster-whisper-server, Groq, OpenAI)."}
           </Message>
+
+          {!isLocalMode && (
+            <>
+              <Group align="flex-end" gap="sm" wrap="nowrap">
+                <TextInput
+                  style={{ flex: 1 }}
+                  label="Endpoint URL"
+                  placeholder={
+                    isOpenAiMode
+                      ? "http://127.0.0.1:8000/v1"
+                      : "http://127.0.0.1:9000"
+                  }
+                  value={config.endpoint}
+                  onChange={(event) =>
+                    updateField("endpoint", event.currentTarget.value)
+                  }
+                  required
+                />
+                <Button
+                  variant="default"
+                  leftSection={<FontAwesomeIcon icon={faVial} />}
+                  onClick={handleTest}
+                  loading={testMutation.isPending}
+                  disabled={!config.endpoint.trim()}
+                >
+                  Test Connection
+                </Button>
+              </Group>
+              <Message>
+                Include the scheme and any reverse-proxy base path (for example
+                http://192.168.1.50:9000 or https://whisper.example.com/v1).
+              </Message>
+
+              <Group align="flex-end" gap="sm" wrap="nowrap">
+                <PasswordInput
+                  style={{ flex: 1 }}
+                  label="API Key (Optional)"
+                  placeholder={
+                    data?.api_key_configured && !clearApiKey
+                      ? "Stored securely (enter a new key to replace)"
+                      : "Optional Bearer token"
+                  }
+                  value={apiKey}
+                  onChange={(event) => {
+                    setApiKey(event.currentTarget.value);
+                    setClearApiKey(false);
+                    setDirty(true);
+                  }}
+                />
+                {data?.api_key_configured && !clearApiKey && (
+                  <Button
+                    variant="default"
+                    onClick={() => {
+                      setApiKey("");
+                      setClearApiKey(true);
+                      setDirty(true);
+                    }}
+                  >
+                    Clear Key
+                  </Button>
+                )}
+              </Group>
+              <Message>
+                {clearApiKey
+                  ? "Stored API key will be removed when you save."
+                  : "Encrypted at rest in Bazarr+. Sent as an Authorization Bearer header when configured."}
+              </Message>
+            </>
+          )}
 
           {testResult && (
             <Alert color="green" title={testResult.server}>
@@ -421,147 +640,217 @@ const SettingsWhisperAIView: FunctionComponent = () => {
             </Alert>
           )}
           {testError && (
-            <Alert color="red" title="Connection Test Failed">
+            <Alert
+              color="red"
+              title={
+                isLocalMode
+                  ? "Local Engine Check Failed"
+                  : "Connection Test Failed"
+              }
+            >
               <Text size="sm">{testError}</Text>
             </Alert>
           )}
-
-          <Group align="flex-end" gap="sm" wrap="nowrap">
-            <PasswordInput
-              style={{ flex: 1 }}
-              label="API Key (Optional)"
-              placeholder={
-                data?.api_key_configured && !clearApiKey
-                  ? "Stored securely (enter a new key to replace)"
-                  : "Optional Bearer token"
-              }
-              value={apiKey}
-              onChange={(event) => {
-                setApiKey(event.currentTarget.value);
-                setClearApiKey(false);
-                setDirty(true);
-              }}
-            />
-            {data?.api_key_configured && !clearApiKey && (
-              <Button
-                variant="default"
-                onClick={() => {
-                  setApiKey("");
-                  setClearApiKey(true);
-                  setDirty(true);
-                }}
-              >
-                Clear Key
-              </Button>
-            )}
-          </Group>
-          <Message>
-            {clearApiKey
-              ? "Stored API key will be removed when you save."
-              : "Encrypted at rest in Bazarr+. Sent as an Authorization Bearer header when configured."}
-          </Message>
         </Section>
 
         <Section header="Model and Transcription">
-          <Group align="flex-end" gap="sm" wrap="nowrap">
-            <Autocomplete
-              style={{ flex: 1 }}
-              label="Model"
-              placeholder={
-                isOpenAiMode
-                  ? "whisper-1 or Systran/faster-whisper-large-v3"
-                  : "Leave blank for server default"
-              }
-              data={autocompleteData}
-              value={config.model}
-              onChange={(value) => updateField("model", value)}
-            />
-            <Button
-              variant="default"
-              leftSection={<FontAwesomeIcon icon={faRotate} />}
-              onClick={handleFetchModels}
-              loading={modelsMutation.isPending}
-              disabled={!config.endpoint.trim()}
-            >
-              Fetch Models
-            </Button>
-          </Group>
-          <Message>
-            Pick a model reported by your server, choose a preset, or type any
-            model identifier. Leave blank in Whisper ASR mode to let the server
-            use its configured model.
-          </Message>
-
-          {isOpenAiMode && (
+          {isLocalMode ? (
             <>
-              <Select
-                label="Audio Format"
-                data={AUDIO_FORMAT_OPTIONS}
-                value={config.audio_format}
-                onChange={(value) => {
-                  if (
-                    value === "flac" ||
-                    value === "wav" ||
-                    value === "mp3" ||
-                    value === "ogg"
-                  ) {
-                    updateField("audio_format", value as WhisperAudioFormat);
+              <Group align="flex-end" gap="sm" wrap="nowrap">
+                <Select
+                  style={{ flex: 1 }}
+                  label="Whisper Model"
+                  data={localSelectData}
+                  value={config.model || "base"}
+                  onChange={(value) => {
+                    if (value) {
+                      updateField("model", value);
+                    }
+                  }}
+                  searchable
+                  allowDeselect={false}
+                />
+                {selectedLocalModel?.downloaded ? (
+                  <Button
+                    variant="default"
+                    color="red"
+                    leftSection={<FontAwesomeIcon icon={faTrash} />}
+                    onClick={handleDeleteModel}
+                    loading={deleteMutation.isPending}
+                  >
+                    Delete Model
+                  </Button>
+                ) : (
+                  <Button
+                    variant="default"
+                    leftSection={<FontAwesomeIcon icon={faDownload} />}
+                    onClick={handleDownloadModel}
+                    loading={downloadMutation.isPending}
+                  >
+                    Download Model
+                  </Button>
+                )}
+              </Group>
+              <Message>
+                {selectedLocalModel?.downloaded
+                  ? `Model "${selectedLocalModel.value}" is downloaded locally (${formatModelSize(selectedLocalModel.size_bytes)}) and ready for offline transcription.`
+                  : "Models are stored persistently inside Bazarr+'s WhisperAI plugin folder. Click Download Model now or let Bazarr+ download it automatically on first transcription."}
+              </Message>
+
+              <Group grow align="flex-start">
+                <NumberInput
+                  label="CPU Threads (0 = Auto)"
+                  min={0}
+                  max={64}
+                  value={config.threads}
+                  onChange={(value) =>
+                    updateField(
+                      "threads",
+                      typeof value === "number" ? value : 0,
+                    )
                   }
-                }}
-                allowDeselect={false}
-              />
+                />
+                <NumberInput
+                  label="Beam Size"
+                  min={1}
+                  max={10}
+                  value={config.beam_size}
+                  onChange={(value) =>
+                    updateField(
+                      "beam_size",
+                      typeof value === "number" ? value : 5,
+                    )
+                  }
+                />
+                <NumberInput
+                  label="Temperature"
+                  min={0}
+                  max={1}
+                  step={0.1}
+                  decimalScale={2}
+                  value={config.temperature}
+                  onChange={(value) =>
+                    updateField(
+                      "temperature",
+                      typeof value === "number" ? value : 0,
+                    )
+                  }
+                />
+              </Group>
               <Message>
-                FLAC is lossless and compact, keeping audio uploads well below
-                cloud API size limits.
-              </Message>
-
-              <NumberInput
-                label="Temperature"
-                min={0}
-                max={1}
-                step={0.1}
-                decimalScale={2}
-                value={config.temperature}
-                onChange={(value) =>
-                  updateField(
-                    "temperature",
-                    typeof value === "number" ? value : 0,
-                  )
-                }
-              />
-              <Message>
-                Lower values (0.0) produce the most deterministic timestamps and
-                reduce hallucinations.
-              </Message>
-            </>
-          )}
-
-          {!isOpenAiMode && (
-            <>
-              <Switch
-                label="Enable VAD Filter"
-                checked={config.vad_filter}
-                onChange={(event) =>
-                  updateField("vad_filter", event.currentTarget.checked)
-                }
-              />
-              <Message>
-                Voice Activity Detection skips silence and music segments on
-                faster-whisper / Whisper ASR servers to prevent repeated filler
-                subtitles.
+                Leave CPU Threads at 0 for automatic sizing (up to 8 threads).
+                Lower temperature (0.0) gives the most consistent timestamps.
               </Message>
 
               <Switch
-                label="Request Word Timestamps"
+                label="Enable Token-Level Timestamps"
                 checked={config.word_timestamps}
                 onChange={(event) =>
                   updateField("word_timestamps", event.currentTarget.checked)
                 }
               />
+            </>
+          ) : (
+            <>
+              <Group align="flex-end" gap="sm" wrap="nowrap">
+                <Autocomplete
+                  style={{ flex: 1 }}
+                  label="Model"
+                  placeholder={
+                    isOpenAiMode
+                      ? "whisper-1 or Systran/faster-whisper-large-v3"
+                      : "Leave blank for server default"
+                  }
+                  data={remoteAutocompleteData}
+                  value={config.model}
+                  onChange={(value) => updateField("model", value)}
+                />
+                <Button
+                  variant="default"
+                  leftSection={<FontAwesomeIcon icon={faRotate} />}
+                  onClick={handleFetchRemoteModels}
+                  loading={modelsMutation.isPending}
+                  disabled={!config.endpoint.trim()}
+                >
+                  Fetch Models
+                </Button>
+              </Group>
               <Message>
-                Ask Whisper ASR for word-level timestamp refinement when the
-                server supports it.
+                Pick a model reported by your server, choose a preset, or type
+                any model identifier. Leave blank in Whisper ASR mode to let the
+                server use its configured model.
               </Message>
+
+              {isOpenAiMode && (
+                <>
+                  <Select
+                    label="Audio Format"
+                    data={AUDIO_FORMAT_OPTIONS}
+                    value={config.audio_format}
+                    onChange={(value) => {
+                      if (
+                        value === "flac" ||
+                        value === "wav" ||
+                        value === "mp3" ||
+                        value === "ogg"
+                      ) {
+                        updateField(
+                          "audio_format",
+                          value as WhisperAudioFormat,
+                        );
+                      }
+                    }}
+                    allowDeselect={false}
+                  />
+                  <Message>
+                    FLAC is lossless and compact, keeping audio uploads well
+                    below cloud API size limits.
+                  </Message>
+
+                  <NumberInput
+                    label="Temperature"
+                    min={0}
+                    max={1}
+                    step={0.1}
+                    decimalScale={2}
+                    value={config.temperature}
+                    onChange={(value) =>
+                      updateField(
+                        "temperature",
+                        typeof value === "number" ? value : 0,
+                      )
+                    }
+                  />
+                </>
+              )}
+
+              {!isOpenAiMode && (
+                <>
+                  <Switch
+                    label="Enable VAD Filter"
+                    checked={config.vad_filter}
+                    onChange={(event) =>
+                      updateField("vad_filter", event.currentTarget.checked)
+                    }
+                  />
+                  <Message>
+                    Voice Activity Detection skips silence and music segments on
+                    faster-whisper / Whisper ASR servers to prevent repeated
+                    filler subtitles.
+                  </Message>
+
+                  <Switch
+                    label="Request Word Timestamps"
+                    checked={config.word_timestamps}
+                    onChange={(event) =>
+                      updateField(
+                        "word_timestamps",
+                        event.currentTarget.checked,
+                      )
+                    }
+                  />
+                </>
+              )}
             </>
           )}
 
@@ -575,8 +864,8 @@ const SettingsWhisperAIView: FunctionComponent = () => {
             }
           />
           <Message>
-            Passed to Whisper as initial_prompt (Whisper ASR) or prompt
-            (OpenAI-compatible) to guide spelling and terminology.
+            Guides Whisper spelling, terminology, and punctuation across local
+            and external engines.
           </Message>
         </Section>
 
@@ -624,7 +913,7 @@ const SettingsWhisperAIView: FunctionComponent = () => {
             transcription timeout covers full audio extraction and decoding.
           </Message>
 
-          {!isOpenAiMode && (
+          {config.api_mode === "whisper_asr" && (
             <>
               <Switch
                 label="Pass Video Filename to Whisper (for logging)"

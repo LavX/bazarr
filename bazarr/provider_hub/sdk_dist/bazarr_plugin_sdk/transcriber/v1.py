@@ -72,6 +72,23 @@ class TranscriberPlugin:
         """Extract audio and transcribe (or translate to English) into SRT subtitles."""
         raise NotImplementedError
 
+    async def download_model(
+        self,
+        model: str,
+        config: dict[str, Any],
+        ctx: PluginContext | None = None,
+    ) -> dict[str, Any]:
+        """Download a local model into the plugin's persistent data directory."""
+        raise NotImplementedError
+
+    async def delete_model(
+        self,
+        model: str,
+        config: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Remove a previously downloaded local model from the plugin's data directory."""
+        raise NotImplementedError
+
 
 SPEC = KindSpec(
     kind_api=KIND_API,
@@ -90,6 +107,8 @@ SPEC = KindSpec(
         "transcribe": MethodSpec(
             "transcribe", ("request",), embed_secrets_in="request"
         ),
+        "download_model": MethodSpec("download_model", ("model", "config")),
+        "delete_model": MethodSpec("delete_model", ("model", "config")),
     },
 )
 

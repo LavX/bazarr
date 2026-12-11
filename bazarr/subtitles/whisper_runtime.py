@@ -33,9 +33,11 @@ _ENTRY_PART_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)
 _CLASS_NAME_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 
 DEFAULT_WHISPER_CONFIG: dict[str, Any] = {
-    "api_mode": "whisper_asr",
+    "api_mode": "local",
     "endpoint": "",
-    "model": "",
+    "model": "base",
+    "threads": 0,
+    "beam_size": 5,
     "audio_format": "flac",
     "vad_filter": False,
     "word_timestamps": False,
@@ -46,6 +48,8 @@ DEFAULT_WHISPER_CONFIG: dict[str, Any] = {
     "transcription_timeout_seconds": 3600,
     "pass_video_name": False,
 }
+
+_LEGACY_DEFAULT_ENDPOINT = "http://127.0.0.1:9000"
 
 NON_SECRET_CONFIG_KEYS = frozenset(DEFAULT_WHISPER_CONFIG)
 ALL_CONFIG_KEYS = NON_SECRET_CONFIG_KEYS | frozenset({"api_key"})
@@ -225,8 +229,9 @@ def whisper_availability() -> dict[str, Any]:
         config, _ = _effective_config_and_secrets(installation)
     except Exception:
         config = dict(DEFAULT_WHISPER_CONFIG)
+    api_mode = str(config.get("api_mode") or "local").strip().lower()
     endpoint = str(config.get("endpoint") or "").strip()
-    if not endpoint:
+    if api_mode != "local" and not endpoint:
         return {
             "installed": True,
             "active": True,
@@ -235,7 +240,7 @@ def whisper_availability() -> dict[str, Any]:
             "available": False,
             "plugin_id": plugin_id,
             "version": version,
-            "reason": "WhisperAI endpoint is not configured.",
+            "reason": "WhisperAI external endpoint is not configured.",
         }
     return {
         "installed": True,
@@ -290,9 +295,11 @@ def _coerce_bool(value: Any, default: bool = False) -> bool:
 def _sanitize_config_patch(raw: Mapping[str, Any]) -> dict[str, Any]:
     patch: dict[str, Any] = {}
     if "api_mode" in raw:
-        mode = str(raw["api_mode"] or "whisper_asr").strip().lower()
-        if mode not in {"whisper_asr", "openai_compatible"}:
-            raise ValueError("api_mode must be whisper_asr or openai_compatible")
+        mode = str(raw["api_mode"] or "local").strip().lower()
+        if mode not in {"local", "whisper_asr", "openai_compatible"}:
+            raise ValueError(
+                "api_mode must be local, whisper_asr, or openai_compatible"
+            )
         patch["api_mode"] = mode
     if "endpoint" in raw:
         endpoint = str(raw["endpoint"] or "").strip()
@@ -303,6 +310,16 @@ def _sanitize_config_patch(raw: Mapping[str, Any]) -> dict[str, Any]:
         patch["endpoint"] = endpoint
     if "model" in raw:
         patch["model"] = str(raw["model"] or "").strip()
+    if "threads" in raw:
+        val = int(raw["threads"]) if raw["threads"] not in (None, "") else 0
+        if val < 0 or val > 64:
+            raise ValueError("threads must be between 0 and 64")
+        patch["threads"] = val
+    if "beam_size" in raw:
+        val = int(raw["beam_size"]) if raw["beam_size"] not in (None, "") else 5
+        if val < 1 or val > 10:
+            raise ValueError("beam_size must be between 1 and 10")
+        patch["beam_size"] = val
     if "audio_format" in raw:
         fmt = str(raw["audio_format"] or "flac").strip().lower()
         if fmt not in {"flac", "wav", "mp3", "ogg"}:
@@ -407,7 +424,7 @@ def migrate_legacy_whisper_settings(plugin_id: str = WHISPER_PLUGIN_ID) -> bool:
 
     raw_existing = target.get("config")
     existing_cfg = raw_existing if isinstance(raw_existing, dict) else {}
-    if str(existing_cfg.get("endpoint") or "").strip():
+    if existing_cfg.get("api_mode") or str(existing_cfg.get("endpoint") or "").strip():
         return False
 
     migrated: dict[str, Any] = {}
@@ -428,11 +445,17 @@ def migrate_legacy_whisper_settings(plugin_id: str = WHISPER_PLUGIN_ID) -> bool:
         if "pass_video_name" in lcfg:
             migrated["pass_video_name"] = _coerce_bool(lcfg["pass_video_name"])
 
+    enabled = list(getattr(settings.general, "enabled_providers", None) or [])
     if not migrated.get("endpoint"):
         legacy_section = getattr(settings, "whisperai", None)
         if legacy_section is not None:
             endpoint = str(getattr(legacy_section, "endpoint", "") or "").strip()
-            if endpoint:
+            # Only migrate config.yaml whisperai settings when the user actually
+            # enabled whisperai or customized the endpoint away from the built-in default.
+            customized = bool(
+                endpoint and endpoint.rstrip("/") != _LEGACY_DEFAULT_ENDPOINT
+            )
+            if endpoint and (LEGACY_WHISPER_PROVIDER_ID in enabled or customized):
                 migrated["endpoint"] = endpoint
                 resp = getattr(legacy_section, "response", None)
                 if resp:
@@ -453,7 +476,6 @@ def migrate_legacy_whisper_settings(plugin_id: str = WHISPER_PLUGIN_ID) -> bool:
     hub_service.update_provider(plugin_id, config=migrated)
 
     # Remove whisperai from Subtitle Hub waterfall enabled_providers so it does not run twice.
-    enabled = list(getattr(settings.general, "enabled_providers", None) or [])
     if LEGACY_WHISPER_PROVIDER_ID in enabled:
         settings.general.enabled_providers = [
             p for p in enabled if p != LEGACY_WHISPER_PROVIDER_ID
@@ -691,8 +713,10 @@ def call_transcriber(
         origins.append(str(cfg["endpoint"]))
     ports = frozenset((DEFAULT_PORTS | _ports_of(origins)) - _reserved_ports())
 
-    call_dir = provider_hub_dir() / "run" / pid / "call" / uuid.uuid4().hex[:12]
-    data_dir = call_dir / "data"
+    # Persistent data directory keeps downloaded GGML Whisper models across calls and restarts.
+    plugin_run_dir = provider_hub_dir() / "run" / pid
+    data_dir = plugin_run_dir / "data"
+    call_dir = plugin_run_dir / "call" / uuid.uuid4().hex[:12]
     temp_dir = call_dir / "tmp"
     session = None
     session_key = f"{pid}:{call_dir.name}"
@@ -795,7 +819,7 @@ def test_whisper_connection(draft: Mapping[str, Any] | None = None) -> dict[str,
 
 
 def list_whisper_models(draft: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Fetch live model options from the WhisperAI server via the plugin worker."""
+    """Fetch live model options (local GGML inventory or remote server models)."""
     config, secrets = _merge_draft_config_and_secrets(draft)
     timeout = max(5, min(int(config.get("response_timeout_seconds") or 30), 120))
     result = call_transcriber(
@@ -807,6 +831,49 @@ def list_whisper_models(draft: Mapping[str, Any] | None = None) -> list[dict[str
         include_media=False,
     )
     return result if isinstance(result, list) else []
+
+
+def download_whisper_model(
+    model: str, draft: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Download a GGML Whisper model into the plugin's persistent data directory."""
+    model_name = str(model or "").strip()
+    if not model_name:
+        raise ValueError("model is required")
+    config, secrets = _merge_draft_config_and_secrets(draft)
+    timeout = max(600, int(config.get("transcription_timeout_seconds") or 3600))
+    result = call_transcriber(
+        "download_model",
+        {"model": model_name, "config": config},
+        secrets=secrets,
+        timeout=timeout,
+        include_media=False,
+    )
+    return (
+        result
+        if isinstance(result, dict)
+        else {"model": model_name, "downloaded": True}
+    )
+
+
+def delete_whisper_model(
+    model: str, draft: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Delete a downloaded GGML Whisper model from the plugin's data directory."""
+    model_name = str(model or "").strip()
+    if not model_name:
+        raise ValueError("model is required")
+    config, secrets = _merge_draft_config_and_secrets(draft)
+    result = call_transcriber(
+        "delete_model",
+        {"model": model_name, "config": config},
+        secrets=secrets,
+        timeout=30.0,
+        include_media=False,
+    )
+    return (
+        result if isinstance(result, dict) else {"model": model_name, "deleted": True}
+    )
 
 
 def transcribe_video(

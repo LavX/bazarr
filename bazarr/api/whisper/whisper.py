@@ -75,3 +75,49 @@ class WhisperModels(Resource):
                 "field_errors": exc.field_errors,
             }, exc.status_code
         return {"data": models}
+
+
+@api_ns_whisper.route("/whisper/models/download")
+class WhisperModelDownload(Resource):
+    @authenticate
+    def post(self):
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return {"message": "Request body must be a JSON object."}, 400
+        model = str(payload.get("model") or "").strip()
+        if not model:
+            return {"message": "model is required."}, 400
+        try:
+            result = whisper_runtime.download_whisper_model(model, payload)
+        except ValueError as exc:
+            return {"message": str(exc)}, 400
+        except whisper_runtime.WhisperRuntimeError as exc:
+            return {
+                "message": exc.message,
+                "code": exc.code,
+                "field_errors": exc.field_errors,
+            }, exc.status_code
+        return {"data": result}
+
+
+@api_ns_whisper.route("/whisper/models/delete")
+class WhisperModelDelete(Resource):
+    @authenticate
+    def post(self):
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return {"message": "Request body must be a JSON object."}, 400
+        model = str(payload.get("model") or "").strip()
+        if not model:
+            return {"message": "model is required."}, 400
+        try:
+            result = whisper_runtime.delete_whisper_model(model, payload)
+        except ValueError as exc:
+            return {"message": str(exc)}, 400
+        except whisper_runtime.WhisperRuntimeError as exc:
+            return {
+                "message": exc.message,
+                "code": exc.code,
+                "field_errors": exc.field_errors,
+            }, exc.status_code
+        return {"data": result}
