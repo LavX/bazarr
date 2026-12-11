@@ -1117,8 +1117,15 @@ def test_the_settings_read_keeps_an_unset_password_empty(monkeypatch):
 @pytest.fixture
 def real_save(monkeypatch):
     """The real settings writer with the disk write and the database stubbed out."""
+    import copy
     import sys
     from app import config
+
+    # save_settings can replace top-level Dynaconf section mappings, detaching
+    # monkeypatch.setitem targets on the previous DynaBox. Snapshot the touched
+    # sections so teardown always restores the process-wide settings object.
+    original_auth = copy.deepcopy(dict(settings.auth))
+    original_general = copy.deepcopy(dict(settings.general))
 
     class _FakeUpdate:
         def values(self, **_kwargs):
@@ -1135,7 +1142,11 @@ def real_save(monkeypatch):
             System=object,
         ),
     )
-    return config
+    try:
+        yield config
+    finally:
+        settings.set("auth", original_auth)
+        settings.set("general", original_general)
 
 
 def test_saving_the_masked_password_back_keeps_the_stored_one(monkeypatch, real_save):
