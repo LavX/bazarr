@@ -91,25 +91,78 @@ def test_code_and_tested_documents_are_not_documentation(path):
 
 def test_a_documentation_only_pull_request_skips_the_suites():
     decision = _plan("pull_request", "development", ["docs/a.md", "site/index.html"])
-    assert decision == {"code": False, "docs": True, "python": ["3.14"], "hero": False}
+    assert decision == {
+        "docs": True,
+        "frontend": False,
+        "backend": False,
+        "ui_build": False,
+        "python": ["3.14"],
+        "hero": False,
+    }
 
 
 def test_one_code_file_runs_everything():
     decision = _plan("pull_request", "development", ["docs/a.md", "bazarr/main.py"])
-    assert decision["code"] is True
+    assert decision["backend"] is True
+    assert decision["frontend"] is False
+    assert decision["ui_build"] is True
     assert decision["docs"] is True
 
 
 def test_a_code_only_pull_request_needs_no_docs_job():
     decision = _plan("pull_request", "development", ["bazarr/main.py"])
-    assert decision == {"code": True, "docs": False, "python": ["3.14"], "hero": False}
+    assert decision == {
+        "docs": False,
+        "frontend": False,
+        "backend": True,
+        "ui_build": True,
+        "python": ["3.14"],
+        "hero": False,
+    }
 
 
 @pytest.mark.parametrize("path", sorted(ci_plan.TESTED_DOCUMENTS))
-def test_a_document_a_test_reads_runs_the_suites_and_the_docs_job(path):
-    """It counts as code for the suites, and it is still prose for the dash check."""
+def test_a_document_a_test_reads_runs_the_docs_job_only_on_pr(path):
+    """On routine PRs the docs job runs the document guards without the full matrix."""
     decision = _plan("pull_request", "development", [path])
-    assert decision == {"code": True, "docs": True, "python": ["3.14"], "hero": False}
+    assert decision == {
+        "docs": True,
+        "frontend": False,
+        "backend": False,
+        "ui_build": False,
+        "python": ["3.14"],
+        "hero": False,
+    }
+    assert _plan("pull_request", "master", [path])["backend"] is True
+    assert _plan("push", "", [path])["backend"] is True
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "frontend/src/App.tsx",
+        "frontend/package.json",
+        "frontend/e2e/lib/a11y.ts",
+    ],
+)
+def test_frontend_only_pull_request_skips_backend(path):
+    decision = _plan("pull_request", "development", [path])
+    assert decision == {
+        "docs": False,
+        "frontend": True,
+        "backend": False,
+        "ui_build": True,
+        "python": ["3.14"],
+        "hero": False,
+    }
+
+
+def test_frontend_nvmrc_triggers_both_frontend_and_backend():
+    decision = _plan("pull_request", "development", ["frontend/.nvmrc"])
+    assert decision["frontend"] is True
+    assert decision["backend"] is True
+    assert decision["ui_build"] is True
+    assert decision["hero"] is True
 
 
 @pytest.mark.parametrize("base", ["development", "feature/stacked-on-something"])
@@ -121,29 +174,40 @@ def test_the_release_pull_request_runs_the_full_matrix():
     assert _plan("pull_request", "master", ["bazarr/main.py"])["python"] == FULL
 
 
-@pytest.mark.parametrize("event", ["push", "schedule", "workflow_dispatch", "merge_group"])
+@pytest.mark.parametrize(
+    "event", ["push", "schedule", "workflow_dispatch", "merge_group"]
+)
 def test_everything_but_a_pull_request_runs_the_full_matrix(event):
     decision = _plan(event, "", ["bazarr/main.py"])
     assert decision["python"] == FULL
-    assert decision["code"] is True
+    assert decision["backend"] is True
+    assert decision["ui_build"] is True
     assert decision["docs"] is False
 
 
 def test_a_documentation_only_push_skips_the_suites():
-    assert _plan("push", "", ["docs/a.md"])["code"] is False
+    decision = _plan("push", "", ["docs/a.md"])
+    assert decision["frontend"] is False
+    assert decision["backend"] is False
+    assert decision["ui_build"] is False
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push", "schedule"])
 def test_an_unreadable_change_list_runs_everything(event):
     decision = _plan(event, "development", None)
-    assert decision["code"] is True
+    assert decision["frontend"] is True
+    assert decision["backend"] is True
+    assert decision["ui_build"] is True
     assert decision["docs"] is (event == "pull_request")
+    assert decision["python"] == FULL
 
 
 def test_an_empty_change_list_runs_everything():
-    assert _plan("pull_request", "development", [])["code"] is True
-    assert _plan("pull_request", "development", ["", "  "])["code"] is True
+    assert _plan("pull_request", "development", [])["backend"] is True
+    assert _plan("pull_request", "development", [])["frontend"] is True
+    assert _plan("pull_request", "development", ["", "  "])["backend"] is True
     assert _plan("pull_request", "development", [])["hero"] is True
+    assert _plan("pull_request", "development", [])["python"] == FULL
 
 
 @pytest.mark.parametrize(
@@ -168,7 +232,9 @@ def test_a_change_to_what_the_hero_builds_from_renders_it(event, path):
 def test_a_font_only_change_renders_the_hero_and_skips_the_suites():
     decision = _plan("pull_request", "development", ["site/fonts/Geist-Variable.woff2"])
     assert decision["hero"] is True
-    assert decision["code"] is False
+    assert decision["frontend"] is False
+    assert decision["backend"] is False
+    assert decision["ui_build"] is False
 
 
 @pytest.mark.parametrize(
@@ -197,13 +263,18 @@ def test_an_unrelated_change_does_not_render_the_hero(event, path):
         ("pull_request", "master", ["bazarr/main.py"]),
     ],
 )
-def test_the_hero_renders_whenever_the_change_is_unknown_or_a_release(event, base, changed):
+def test_the_hero_renders_whenever_the_change_is_unknown_or_a_release(
+    event, base, changed
+):
     assert _plan(event, base, changed)["hero"] is True
 
 
 @pytest.mark.parametrize("image", ["", "3.11", "4.0"])
 def test_an_image_version_outside_the_matrix_runs_the_full_matrix(image):
-    assert _plan("pull_request", "development", ["bazarr/main.py"], image)["python"] == FULL
+    assert (
+        _plan("pull_request", "development", ["bazarr/main.py"], image)["python"]
+        == FULL
+    )
 
 
 def test_the_image_python_is_read_from_the_dockerfile(tmp_path):
@@ -286,7 +357,9 @@ def test_main_writes_the_outputs_the_workflow_reads(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     assert ci_plan.main() == 0
     written = dict(line.split("=", 1) for line in output.read_text().splitlines())
-    assert written["code"] == "true"
+    assert written["frontend"] == "true"
+    assert written["backend"] == "true"
+    assert written["ui_build"] == "true"
     assert written["docs"] == "false"
     assert written["hero"] == "true"
     assert json.loads(written["python"]) == FULL
@@ -294,7 +367,9 @@ def test_main_writes_the_outputs_the_workflow_reads(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("path", sorted(ci_plan.TESTED_DOCUMENTS))
-def test_the_docs_check_still_checks_a_document_a_test_reads(tmp_path, monkeypatch, capsys, path):
+def test_the_docs_check_still_checks_a_document_a_test_reads(
+    tmp_path, monkeypatch, capsys, path
+):
     """The Docs job runs .github/scripts/docs_check.py, which picks its files through the planner.
 
     Every document that schedules the job is scanned, the installer included: it
@@ -332,7 +407,9 @@ def _load_local_ci():
     return module
 
 
-def test_the_mirror_installs_the_hero_only_when_its_stamp_is_stale(tmp_path, monkeypatch):
+def test_the_mirror_installs_the_hero_only_when_its_stamp_is_stale(
+    tmp_path, monkeypatch
+):
     """The hero's `pnpm install` runs when no stamp stands for it, records one,
     and is skipped once the stamp matches, as the job skips it on a cache hit.
     Only the install records the stamp, so a failed install is retried. The
@@ -341,7 +418,9 @@ def test_the_mirror_installs_the_hero_only_when_its_stamp_is_stale(tmp_path, mon
     local_ci = _load_local_ci()
     stamp = tmp_path / "node_modules" / ".bazarr-ci-stamp"
     monkeypatch.setattr(local_ci, "HERO_STAMP", stamp)
-    jobs = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
+    jobs = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())[
+        "jobs"
+    ]
 
     fresh = local_ci.hero_tasks(jobs, tmp_path)
     corepack = next(task for task in fresh if "corepack enable" in task.argv[3])
@@ -369,8 +448,22 @@ def test_local_ci_job_name_stays_linear_on_pathological_50k_whitespace():
     import time
 
     local_ci = _load_local_ci()
-    assert local_ci._job_name("backend", {"name": "Backend (Python 3.14)"}, "3.14") == "Backend"
-    assert local_ci._job_name("backend", {"name": "Test (Python a) b)"}, "3.14") == "Test (Python a) b)"
+    assert (
+        local_ci._job_name("backend", {"name": "Backend (Python 3.14)"}, "3.14")
+        == "Backend"
+    )
+    assert (
+        local_ci._job_name(
+            "backend-isolation",
+            {"name": "Backend isolation ${{ matrix.shard }}/6 (Python 3.14)"},
+            "3.14",
+        )
+        == "Backend isolation"
+    )
+    assert (
+        local_ci._job_name("backend", {"name": "Test (Python a) b)"}, "3.14")
+        == "Test (Python a) b)"
+    )
 
     payload = (" " * 50000) + "x"
     start = time.perf_counter()

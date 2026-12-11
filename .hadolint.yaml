@@ -1,0 +1,10 @@
+# Hadolint configuration for the Bazarr+ production Dockerfile.
+ignored:
+  # Debian packages intentionally track unpinned Trixie versions so security
+  # updates apply on rebuilds (tini is explicitly version-pinned separately).
+  - DL3008
+  # Separate VERSION and BUILD RUN instructions keep layer intent clear.
+  - DL3059
+  # HEALTHCHECK deliberately uses shell form to read /tmp/bazarr-supervisor.port
+  # (enforced by tests/bazarr/test_container_hardening.py).
+  - DL3025

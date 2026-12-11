@@ -179,6 +179,10 @@ RUN ln -s /usr/local/bin/alass-cli /usr/local/bin/alass
 # candidate must equal TINI_VERSION, optionally followed by Debian's
 # binary-only rebuild suffix (+bN), or the build fails, and it fails too if tini
 # is not where entrypoint.sh expects it.
+# Override the default /bin/sh -c shell in production so piped RUN checks
+# (such as apt-cache policy | sed) fail closed on upstream pipe errors.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 ARG TINI_VERSION=0.19.0-3
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \

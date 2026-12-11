@@ -55,10 +55,12 @@ jobs:
           exit 1
 
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Setup NodeJS
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: "${{ env.UI_DIRECTORY }}/.nvmrc"
 
@@ -131,7 +133,7 @@ jobs:
 
       - name: Upload report
         if: ${{ !cancelled() && !inputs.release_pair }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-report
           path: |
@@ -143,7 +145,7 @@ jobs:
         # Only when the root run actually happened: after a refusal or a
         # failed build there is no report to keep.
         if: ${{ !cancelled() && inputs.release_pair && (steps.root.outcome == 'success' || steps.root.outcome == 'failure') }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-report-pair
           path: |

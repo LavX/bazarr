@@ -17,4 +17,7 @@ requests-mock
 # imports it deserves its own declaration.
 brotli==1.2.1
 ruff==0.17.2
+deptry>=0.25.0
+basedpyright>=1.40.0
+zizmor>=1.33.0
 setuptools
