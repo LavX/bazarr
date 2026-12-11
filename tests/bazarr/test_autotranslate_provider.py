@@ -952,7 +952,8 @@ def test_host_translation_handler_availability_discover_and_translate(
     assert captured_call["video"].season == 1
     assert captured_call["video"].episode == 2
     assert captured_call["video"].series_imdb_id == "tt000"
-    assert captured_call["kwargs"]["ffmpeg_path"] == "/usr/bin/ffmpeg"
+    # Worker-supplied binary paths must be ignored so host resolves host-managed ffmpeg.
+    assert captured_call["kwargs"]["ffmpeg_path"] is None
     assert captured_call["kwargs"]["timeout"] == 12.5
     assert translated["engine_name"] == "OpenRouter"
     assert base64.b64decode(translated["srt_b64"]) == HUNGARIAN_SRT.encode("utf-8")
