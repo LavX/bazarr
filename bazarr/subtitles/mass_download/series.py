@@ -55,7 +55,9 @@ def series_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
                TableEpisodes.season,
                TableEpisodes.episode,
                TableEpisodes.title.label('episodeTitle'),
-               TableEpisodes.missing_subtitles)
+               TableEpisodes.missing_subtitles,
+               TableEpisodes.whisper_fallback,
+               TableShows.whisper_fallback.label('series_whisper_fallback'))
         .select_from(TableEpisodes)
         .join(TableShows)
         .where(reduce(operator.and_, conditions)),
@@ -75,7 +77,9 @@ def series_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
                TableEpisodes.season,
                TableEpisodes.episode,
                TableEpisodes.title.label('episodeTitle'),
-               TableEpisodes.missing_subtitles)
+               TableEpisodes.missing_subtitles,
+               TableEpisodes.whisper_fallback,
+               TableShows.whisper_fallback.label('series_whisper_fallback'))
         .select_from(TableEpisodes)
         .join(TableShows)
         .where(reduce(operator.and_, flagged_conditions)),
@@ -122,6 +126,17 @@ def series_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
                                            arr_instance_id=episode.arr_instance_id,
                                            forced=(episode.arr_instance_id, episode.sonarrEpisodeId) in flagged_keys)
             else:
+                if any(
+                    whisper_fallback_available_for(
+                        'series',
+                        series_override=getattr(rem, 'series_whisper_fallback', None),
+                        item_override=getattr(rem, 'whisper_fallback', None),
+                        default_global=fallback_allowed,
+                        settings_obj=settings,
+                    )
+                    for rem in episodes_details[i:]
+                ):
+                    continue
                 if not job_sub_function:
                     jobs_queue.update_job_progress(job_id=job_id, progress_value=count_episodes_details)
                 logging.info("BAZARR All providers are throttled")

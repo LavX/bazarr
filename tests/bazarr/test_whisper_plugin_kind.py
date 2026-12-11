@@ -2097,3 +2097,107 @@ def test_codex_review_regressions(monkeypatch, tmp_path):
     (payload / backup_mod.WHISPER_SETTINGS_ARCHIVE_NAME).unlink()
     backup_mod._restore_whisper_settings(payload)
     assert not (cfg_dir / backup_mod.WHISPER_SETTINGS_ARCHIVE_NAME).exists()
+
+
+def test_direct_gpu_cancel_tears_down_in_flight_socket_before_headers(
+    monkeypatch, tmp_path
+):
+    """Cancelling while the GPU server is still transcribing (pre-headers) must abort the TCP socket."""
+    import http.server
+    import select
+    import threading
+    import time
+
+    request_arrived = threading.Event()
+    client_disconnected = threading.Event()
+    release_server = threading.Event()
+
+    class _SlowGpuHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            del format, args
+
+        def do_POST(self):
+            content_length = int(self.headers.get("Content-Length") or "0")
+            if content_length:
+                self.rfile.read(content_length)
+            request_arrived.set()
+            # Block before sending headers (mimics Speaches/transcribe.cpp mid-transcription),
+            # watching for peer FIN/RST on the socket.
+            deadline = time.monotonic() + 10.0
+            while not release_server.is_set() and time.monotonic() < deadline:
+                readable, _, _ = select.select([self.connection], [], [], 0.05)
+                if readable:
+                    try:
+                        peek = self.connection.recv(1)
+                    except OSError:
+                        peek = b""
+                    if peek == b"":
+                        client_disconnected.set()
+                        return
+            if not client_disconnected.is_set():
+                self.send_response(200)
+                self.end_headers()
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _SlowGpuHandler)
+    port = server.server_address[1]
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+
+    try:
+        video = tmp_path / "clip.mkv"
+        video.write_bytes(b"00")
+        cancelled = threading.Event()
+
+        class _LoopbackLease:
+            service_id = "whisper_gpu_cuda"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def url(self):
+                return f"http://127.0.0.1:{port}/v1"
+
+        monkeypatch.setattr(
+            whisper_runtime,
+            "_direct_extract_audio",
+            lambda *_a, **_kw: ("audio.flac", "audio/flac", b"fLaC"),
+        )
+        monkeypatch.setattr(
+            whisper_runtime, "_open_managed_gpu_lease", lambda _cfg: _LoopbackLease()
+        )
+
+        def _trigger_cancel() -> None:
+            if request_arrived.wait(5.0):
+                cancelled.set()
+
+        canceller = threading.Thread(target=_trigger_cancel, daemon=True)
+        canceller.start()
+
+        started = time.monotonic()
+        with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_info:
+            whisper_runtime._direct_gpu_transcribe(
+                str(video),
+                "eng",
+                audio_languages=["eng"],
+                task="transcribe",
+                config={
+                    "api_mode": "managed_gpu",
+                    "model": "Systran/faster-whisper-large-v3",
+                },
+                timeout=30,
+                cancel_check=cancelled.is_set,
+            )
+        elapsed = time.monotonic() - started
+        assert exc_info.value.code == "cancelled"
+        assert exc_info.value.status_code == 499
+        assert elapsed < 5.0
+        assert client_disconnected.wait(2.0), (
+            "Server did not observe socket teardown after cancellation"
+        )
+    finally:
+        release_server.set()
+        server.shutdown()
+        server.server_close()

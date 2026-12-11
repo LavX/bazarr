@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
+import http.client
 import json
 import logging
 import math
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import threading
@@ -2508,9 +2511,148 @@ def _direct_probe_ffmpeg(ffmpeg_path: str) -> str | None:
     return first[0].strip() if first else "ffmpeg"
 
 
+class _TrackingHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(
+        self, on_connection: Callable[[http.client.HTTPConnection], None]
+    ) -> None:
+        super().__init__()
+        self._on_connection = on_connection
+
+    def http_open(self, req: urllib.request.Request) -> Any:
+        def _factory(host: str, **kwargs: Any) -> http.client.HTTPConnection:
+            conn = http.client.HTTPConnection(host, **kwargs)
+            self._on_connection(conn)
+            return conn
+
+        return self.do_open(_factory, req)
+
+
+class _TrackingHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(
+        self, on_connection: Callable[[http.client.HTTPConnection], None]
+    ) -> None:
+        super().__init__()
+        self._on_connection = on_connection
+
+    def https_open(self, req: urllib.request.Request) -> Any:
+        def _factory(host: str, **kwargs: Any) -> http.client.HTTPSConnection:
+            conn = http.client.HTTPSConnection(host, **kwargs)
+            self._on_connection(conn)
+            return conn
+
+        return self.do_open(_factory, req)
+
+
+def _cancellable_http_opener(
+    on_connection: Callable[[http.client.HTTPConnection], None],
+) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _TrackingHTTPHandler(on_connection),
+        _TrackingHTTPSHandler(on_connection),
+    )
+
+
+def _abort_http_holder(conn_lock: threading.Lock, holder: dict[str, Any]) -> None:
+    with conn_lock:
+        conn = holder.get("conn")
+        resp = holder.get("resp")
+    if conn is not None:
+        sock = getattr(conn, "sock", None)
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+        with contextlib.suppress(OSError, http.client.HTTPException):
+            conn.close()
+    if resp is not None:
+        with contextlib.suppress(OSError, http.client.HTTPException):
+            resp.close()
+
+
+def _open_cancellable_request(
+    req: urllib.request.Request,
+    *,
+    req_timeout: float,
+    service_id: str,
+    cancel_check: Callable[[], bool],
+    remaining_seconds: Callable[[], float],
+) -> bytes:
+    """Execute a blocking HTTP POST on a worker thread and tear down its socket on cancel."""
+    done = threading.Event()
+    abort_requested = threading.Event()
+    conn_lock = threading.Lock()
+    holder: dict[str, Any] = {"conn": None, "resp": None, "data": None, "exc": None}
+
+    def _abort() -> None:
+        abort_requested.set()
+        _abort_http_holder(conn_lock, holder)
+
+    def _register_conn(conn: http.client.HTTPConnection) -> None:
+        with conn_lock:
+            holder["conn"] = conn
+        if abort_requested.is_set():
+            _abort()
+
+    def _do_request() -> None:
+        try:
+            opener = (
+                _cancellable_http_opener(_register_conn)
+                if _direct_http_opener is _DEFAULT_DIRECT_HTTP_OPENER
+                else _direct_http_opener()
+            )
+            resp = opener.open(req, timeout=req_timeout)
+            with conn_lock:
+                holder["resp"] = resp
+            try:
+                holder["data"] = _read_bounded_response(resp, _MAX_RESPONSE_BYTES)
+            finally:
+                resp.close()
+        except Exception as exc:
+            holder["exc"] = exc
+        finally:
+            done.set()
+
+    worker = threading.Thread(
+        target=_do_request,
+        name=f"whisper-gpu-http-{service_id or 'default'}",
+        daemon=True,
+    )
+    worker.start()
+    while not done.wait(0.25):
+        if cancel_check():
+            _abort()
+            worker.join(0.5)
+            if worker.is_alive():
+                _abort()
+                worker.join(1.5)
+            raise WhisperRuntimeError(
+                "WhisperAI transcription cancelled.",
+                code="cancelled",
+                status_code=499,
+            )
+        try:
+            remaining_seconds()
+        except Exception:
+            _abort()
+            worker.join(1.0)
+            raise
+    if cancel_check():
+        raise WhisperRuntimeError(
+            "WhisperAI transcription cancelled.",
+            code="cancelled",
+            status_code=499,
+        )
+    if holder["exc"] is not None:
+        raise holder["exc"]
+    return bytes(holder["data"] or b"")
+
+
 def _direct_http_opener() -> urllib.request.OpenerDirector:
     # Bypass any ambient HTTP proxy when talking to Bazarr+'s private authenticating front.
     return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+_DEFAULT_DIRECT_HTTP_OPENER = _direct_http_opener
 
 
 def _read_bounded_response(resp: Any, max_bytes: int = _MAX_RESPONSE_BYTES) -> bytes:
@@ -2538,6 +2680,7 @@ class _StreamingMultipartBody:
         filename: str,
         mime_type: str,
         file_source: Path | bytes,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> None:
         boundary = "----BazarrWhisperGpu" + uuid.uuid4().hex
         prefix_parts: list[bytes] = []
@@ -2558,6 +2701,7 @@ class _StreamingMultipartBody:
         self._prefix = b"".join(prefix_parts)
         self._suffix = f"\r\n--{boundary}--\r\n".encode("ascii")
         self._source = file_source
+        self._cancel_check = cancel_check
         if isinstance(file_source, Path):
             self._file_size = file_source.stat().st_size
         else:
@@ -2568,11 +2712,21 @@ class _StreamingMultipartBody:
     def __len__(self) -> int:
         return self.content_length
 
+    def _raise_if_cancelled(self) -> None:
+        if self._cancel_check is not None and self._cancel_check():
+            raise WhisperRuntimeError(
+                "WhisperAI transcription cancelled.",
+                code="cancelled",
+                status_code=499,
+            )
+
     def __iter__(self) -> Iterator[bytes]:
+        self._raise_if_cancelled()
         yield self._prefix
         if isinstance(self._source, Path):
             with open(self._source, "rb") as fh:
                 while True:
+                    self._raise_if_cancelled()
                     chunk = fh.read(_STREAM_CHUNK_BYTES)
                     if not chunk:
                         break
@@ -2580,7 +2734,9 @@ class _StreamingMultipartBody:
         else:
             view = memoryview(self._source)
             for offset in range(0, len(view), _STREAM_CHUNK_BYTES):
+                self._raise_if_cancelled()
                 yield bytes(view[offset : offset + _STREAM_CHUNK_BYTES])
+        self._raise_if_cancelled()
         yield self._suffix
 
     def to_bytes(self) -> bytes:
@@ -3128,6 +3284,7 @@ def _direct_gpu_transcribe(
                 filename=filename,
                 mime_type=mime_type,
                 file_source=audio_source,
+                cancel_check=cancel_check,
             )
 
             def _post_transcribe() -> bytes:
@@ -3150,56 +3307,13 @@ def _direct_gpu_transcribe(
                 if cancel_check is None:
                     with _direct_http_opener().open(req, timeout=req_timeout) as resp:
                         return _read_bounded_response(resp, _MAX_RESPONSE_BYTES)
-
-                # Run the blocking HTTP exchange on a helper thread so Stop/cancel
-                # closes the response/socket promptly and releases the GPU lease.
-                done = threading.Event()
-                holder: dict[str, Any] = {"resp": None, "data": None, "exc": None}
-
-                def _do_request() -> None:
-                    try:
-                        resp = _direct_http_opener().open(req, timeout=req_timeout)
-                        holder["resp"] = resp
-                        try:
-                            holder["data"] = _read_bounded_response(
-                                resp, _MAX_RESPONSE_BYTES
-                            )
-                        finally:
-                            resp.close()
-                    except BaseException as exc:
-                        holder["exc"] = exc
-                    finally:
-                        done.set()
-
-                worker = threading.Thread(
-                    target=_do_request,
-                    name=f"whisper-gpu-http-{service_id or 'default'}",
-                    daemon=True,
+                return _open_cancellable_request(
+                    req,
+                    req_timeout=req_timeout,
+                    service_id=service_id,
+                    cancel_check=cancel_check,
+                    remaining_seconds=_remaining_seconds,
                 )
-                worker.start()
-                while not done.wait(0.25):
-                    if cancel_check():
-                        resp = holder.get("resp")
-                        if resp is not None:
-                            try:
-                                resp.close()
-                            except Exception:
-                                pass
-                        raise WhisperRuntimeError(
-                            "WhisperAI transcription cancelled.",
-                            code="cancelled",
-                            status_code=499,
-                        )
-                    _remaining_seconds()
-                if cancel_check():
-                    raise WhisperRuntimeError(
-                        "WhisperAI transcription cancelled.",
-                        code="cancelled",
-                        status_code=499,
-                    )
-                if holder["exc"] is not None:
-                    raise holder["exc"]
-                return bytes(holder["data"] or b"")
 
             if on_progress:
                 on_progress(

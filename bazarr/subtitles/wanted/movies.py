@@ -425,7 +425,8 @@ def wanted_search_missing_subtitles_movies(job_id=None, wait_for_completion=Fals
                TableMovies.arr_instance_id,
                TableMovies.tags,
                TableMovies.monitored,
-               TableMovies.title)
+               TableMovies.title,
+               TableMovies.whisper_fallback)
         .where(reduce(operator.and_, conditions))) \
         .all()
 
@@ -466,6 +467,15 @@ def wanted_search_missing_subtitles_movies(job_id=None, wait_for_completion=Fals
             # make sure to override the progress value updated by the subtitles synchronization
             jobs_queue.update_job_progress(job_id=job_id, progress_value=i, progress_max=count_movies)
         else:
+            if any(
+                whisper_fallback_available_for(
+                    'movie',
+                    item_override=getattr(rem, 'whisper_fallback', None),
+                    settings_obj=settings,
+                )
+                for rem in movies[i:]
+            ):
+                continue
             logging.info("BAZARR All providers are throttled")
             throttled = True
             break

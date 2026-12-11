@@ -461,7 +461,9 @@ def wanted_search_missing_subtitles_series(job_id=None, wait_for_completion=Fals
                TableEpisodes.season,
                TableEpisodes.episode,
                TableEpisodes.title.label('episodeTitle'),
-               TableShows.seriesType)
+               TableShows.seriesType,
+               TableEpisodes.whisper_fallback,
+               TableShows.whisper_fallback.label('series_whisper_fallback'))
         .select_from(TableEpisodes)
         .join(TableShows)
         .where(reduce(operator.and_, conditions))) \
@@ -483,7 +485,9 @@ def wanted_search_missing_subtitles_series(job_id=None, wait_for_completion=Fals
                TableEpisodes.season,
                TableEpisodes.episode,
                TableEpisodes.title.label('episodeTitle'),
-               TableShows.seriesType)
+               TableShows.seriesType,
+               TableEpisodes.whisper_fallback,
+               TableShows.whisper_fallback.label('series_whisper_fallback'))
         .select_from(TableEpisodes)
         .join(TableShows)
         .where(reduce(operator.and_, flagged_conditions))) \
@@ -534,6 +538,16 @@ def wanted_search_missing_subtitles_series(job_id=None, wait_for_completion=Fals
             # make sure to override the progress value updated by the subtitles synchronization
             jobs_queue.update_job_progress(job_id=job_id, progress_value=i, progress_max=count_episodes)
         else:
+            if any(
+                whisper_fallback_available_for(
+                    'series',
+                    series_override=getattr(rem, 'series_whisper_fallback', None),
+                    item_override=getattr(rem, 'whisper_fallback', None),
+                    settings_obj=settings,
+                )
+                for rem in episodes[i:]
+            ):
+                continue
             logging.info("BAZARR All providers are throttled")
             throttled = True
             break
