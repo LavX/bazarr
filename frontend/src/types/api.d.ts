@@ -185,6 +185,8 @@ declare namespace Item {
       // present only when the list is requested with scores=1. null when the
       // item has no current subtitle with a known score; absent otherwise.
       lowest_subtitle_score?: number | null;
+      whisper_fallback?: boolean | null;
+      effective_whisper_fallback?: boolean;
     };
 
   type Series = Base &
@@ -216,6 +218,8 @@ declare namespace Item {
       // True while a duplicate search is requested for this episode and no run
       // has finished it yet. Absent from an older backend.
       forced_search_pending?: boolean;
+      whisper_fallback?: boolean | null;
+      effective_whisper_fallback?: boolean;
     };
 
   type RefTracks = {

@@ -4,7 +4,7 @@ import os
 
 from io import BytesIO
 from flask import request
-from flask_restx import Resource, Namespace, reqparse
+from flask_restx import Resource, Namespace, inputs, reqparse
 from subliminal_patch.core import SUBTITLE_EXTENSIONS
 from werkzeug.datastructures import FileStorage
 
@@ -20,6 +20,8 @@ from subtitles.tools.combine.main import try_combine_for_video
 from app.event_handler import event_stream  # noqa: F401
 from app.config import settings  # noqa: F401
 from app.jobs_queue import jobs_queue  # noqa: F401
+from api.queued_job import queued_job_model, queued_job_response
+from subtitles.whisper import WhisperUnavailableError, queue_whisper_transcription
 
 from ..utils import (MAX_SUBTITLE_UPLOAD_SIZE, UploadTooLarge, authenticate, read_bounded_upload,
                      upload_declared_too_large, upload_too_large_message)
@@ -214,3 +216,52 @@ class MoviesSubtitlesCombine(Resource):
         }
         http_status = 500 if result.status == 'failed' else 200
         return body, http_status
+
+
+@api_ns_movies_subtitles.route('movies/whisper')
+class MoviesWhisper(Resource):
+    post_request_parser = reqparse.RequestParser()
+    post_request_parser.add_argument('radarrid', type=int, required=True, location=('args', 'form', 'json'),
+                                     help='Radarr movie ID')
+    post_request_parser.add_argument('arr_instance_id', type=int, required=False, location=('args', 'form', 'json'),
+                                     help='Owning Radarr instance id')
+    post_request_parser.add_argument('language', type=str, required=True, location=('args', 'form', 'json'),
+                                     help='Language code2')
+    post_request_parser.add_argument('hi', type=inputs.boolean, required=False, default=False,
+                                     location=('args', 'form', 'json'), help='Hearing impaired flag')
+    post_request_parser.add_argument('forced', type=inputs.boolean, required=False, default=False,
+                                     location=('args', 'form', 'json'), help='Forced flag')
+    post_request_parser.add_argument('translate', type=inputs.boolean, required=False, default=False,
+                                     location=('args', 'form', 'json'),
+                                     help='Translate into other profile languages after transcription')
+
+    post_response_model = api_ns_movies_subtitles.model('MovieWhisperQueued', queued_job_model)
+
+    @authenticate
+    @api_ns_movies_subtitles.doc(parser=post_request_parser)
+    @api_ns_movies_subtitles.response(202, 'WhisperAI transcription queued', post_response_model)
+    @api_ns_movies_subtitles.response(400, 'Bad request')
+    @api_ns_movies_subtitles.response(401, 'Not Authenticated')
+    @api_ns_movies_subtitles.response(404, 'Movie not found')
+    @api_ns_movies_subtitles.response(409, 'WhisperAI disabled/unconfigured or ambiguous movie')
+    @api_ns_movies_subtitles.response(503, 'WhisperAI unavailable')
+    def post(self):
+        """Queue an on-demand WhisperAI transcription for a movie"""
+        args = self.post_request_parser.parse_args()
+        try:
+            job_id, error = queue_whisper_transcription(
+                'movie',
+                radarr_id=args.get('radarrid'),
+                arr_instance_id=args.get('arr_instance_id'),
+                language=args.get('language'),
+                hi=bool(args.get('hi')),
+                forced=bool(args.get('forced')),
+                translate=bool(args.get('translate')),
+            )
+        except WhisperUnavailableError as exc:
+            return {'message': exc.message}, exc.status_code
+        except ValueError as exc:
+            return {'message': str(exc)}, 400
+        if error:
+            return {'message': error[0]}, error[1]
+        return queued_job_response(job_id or None), 202

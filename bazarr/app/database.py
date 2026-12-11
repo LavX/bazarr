@@ -444,6 +444,7 @@ class TableEpisodes(Base):
     tvdbId = mapped_column(Integer)
     updated_at_timestamp = mapped_column(DateTime)
     video_codec = mapped_column(Text)
+    whisper_fallback = mapped_column(Boolean, nullable=True)
 
     def to_dict(self):
         return {column.name: getattr(self, column.name) for column in self.__table__.columns}
@@ -598,6 +599,7 @@ class TableMovies(Base):
     tmdbId = mapped_column(Text, nullable=False)
     updated_at_timestamp = mapped_column(DateTime)
     video_codec = mapped_column(Text)
+    whisper_fallback = mapped_column(Boolean, nullable=True)
     year = mapped_column(Text)
 
     def to_dict(self):
@@ -753,6 +755,7 @@ class TableShows(Base):
     tags = mapped_column(Text)
     title = mapped_column(Text, nullable=False)
     updated_at_timestamp = mapped_column(DateTime)
+    whisper_fallback = mapped_column(Boolean, nullable=True)
     year = mapped_column(Text)
 
     def to_dict(self):
@@ -846,6 +849,7 @@ class TableSportsEvents(Base):
     ffprobe_cache = mapped_column(LargeBinary)
     created_at_timestamp = mapped_column(DateTime)
     updated_at_timestamp = mapped_column(DateTime)
+    whisper_fallback = mapped_column(Boolean, nullable=True)
 
     def to_dict(self):
         return {column.name: getattr(self, column.name) for column in self.__table__.columns}

@@ -7,10 +7,12 @@ from flask_restx import Namespace, Resource
 
 from app.config import settings
 from app.database import TableSportsEvents, database, select
+from app.event_handler import event_stream
 from sportarr import library, rootfolder
+from subtitles.whisper import parse_whisper_fallback_value
 from utilities.path_mappings import path_mappings
 from utilities.security_guards import subtitle_path_within_area
-from .leagues import _body, _owner
+from .leagues import _body, _optional_owner, _owner
 from ..utils import authenticate
 from sportarr.errors import SportsNotFound
 
@@ -94,6 +96,23 @@ class SportsEvent(Resource):
             owner = _owner(owner) if owner is not None else None
             result = library.get_event(database, event_id, owner)
             return (result, 200) if result else ({'message': 'Event not found'}, 404)
+        except SportsNotFound as exc:
+            return {'message': str(exc)}, 404
+        except ValueError as exc:
+            return {'message': str(exc)}, 400
+
+    @authenticate
+    def patch(self, event_id):
+        try:
+            body = _body()
+            owner = _optional_owner(body.get('arr_instance_id'))
+            if 'whisper_fallback' not in body:
+                raise ValueError('whisper_fallback is required')
+            whisper_fallback = parse_whisper_fallback_value(body['whisper_fallback'])
+            if not library.set_event_whisper_fallback(database, event_id, owner, whisper_fallback):
+                return {'message': 'Event not found'}, 404
+            event_stream(type='sports', action='update', payload=event_id)
+            return '', 204
         except SportsNotFound as exc:
             return {'message': str(exc)}, 404
         except ValueError as exc:

@@ -163,6 +163,39 @@ class EpisodeApi extends BaseApi {
     });
   }
 
+  async setWhisperFallback(
+    id: number,
+    whisperFallback: boolean | null,
+    arrInstanceId?: number,
+  ) {
+    await this.patchRaw("", {
+      id,
+      whisper_fallback: whisperFallback,
+      ...(arrInstanceId !== undefined
+        ? { arr_instance_id: arrInstanceId }
+        : {}),
+    });
+  }
+
+  async transcribeWithWhisper(
+    seriesid: number,
+    episodeid: number,
+    form: FormType.WhisperTranscribe,
+    arrInstanceId?: number,
+  ) {
+    const response = await this.postRaw<{
+      queued: boolean;
+      job_id: number | null;
+      session?: string;
+    }>("/whisper", {
+      seriesid,
+      episodeid,
+      arr_instance_id: arrInstanceId,
+      ...form,
+    });
+    return response.data;
+  }
+
   async blacklist(scope: Blacklist.Scope = {}, signal?: AbortSignal) {
     const response = await this.get<DataWrapper<Blacklist.Episode[]>>(
       "/blacklist",

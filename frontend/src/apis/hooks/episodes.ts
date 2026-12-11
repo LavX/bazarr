@@ -10,7 +10,7 @@ import { usePaginationQuery } from "@/apis/queries/hooks";
 import { episodesHistoryKey, QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import { useDeleteBlacklistMutation } from "./blacklistMutations";
-import { whenJobFinishes } from "./jobWatch";
+import { refreshWhenJobFinishes, whenJobFinishes } from "./jobWatch";
 
 const cacheEpisodes = (client: QueryClient, episodes: Item.Episode[]) => {
   episodes.forEach((item) => {
@@ -229,4 +229,59 @@ export function useEpisodeForcedSearch() {
   });
 
   return { set, clear };
+}
+
+export function useEpisodeWhisperOverride() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationKey: [QueryKeys.Series, QueryKeys.Episodes, "whisper-override"],
+    mutationFn: ({
+      id,
+      whisperFallback,
+      arrInstanceId,
+    }: {
+      id: number;
+      whisperFallback: boolean | null;
+      arrInstanceId?: number;
+    }) => api.episodes.setWhisperFallback(id, whisperFallback, arrInstanceId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: [QueryKeys.Series] });
+      void client.invalidateQueries({ queryKey: [QueryKeys.Episodes] });
+    },
+  });
+}
+
+export function useEpisodeWhisperTranscribe() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationKey: [QueryKeys.Series, QueryKeys.Episodes, "whisper-transcribe"],
+    mutationFn: ({
+      seriesId,
+      episodeId,
+      form,
+      arrInstanceId,
+    }: {
+      seriesId: number;
+      episodeId: number;
+      form: FormType.WhisperTranscribe;
+      arrInstanceId?: number;
+    }) =>
+      api.episodes.transcribeWithWhisper(
+        seriesId,
+        episodeId,
+        form,
+        arrInstanceId,
+      ),
+    onSuccess: (data, param) =>
+      refreshWhenJobFinishes(client, data?.job_id, () => {
+        void client.invalidateQueries({ queryKey: [QueryKeys.Series] });
+        void client.invalidateQueries({ queryKey: [QueryKeys.Episodes] });
+        void invalidateEpisodeHistory(client, {
+          seriesId: param.seriesId,
+          arrInstanceId: param.arrInstanceId,
+        });
+      }),
+  });
 }

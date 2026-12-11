@@ -26,6 +26,7 @@ from subtitles.utils import upload_fake_score
 
 from ..adaptive_searching import is_search_active, updateFailedAttempts
 from ..download import generate_subtitles
+from ..whisper import resolve_whisper_fallback
 from ..language_profiles import build_translate_from_map
 from ..tools.translate.failure_record import translation_recently_failed
 from .forced_flag import run_flagged_search
@@ -35,10 +36,17 @@ from .utils import (SOURCE_HISTORY_ACTIONS, _find_existing_subtitle_path, _provi
 
 
 def _wanted_episode(episode, providers_list, job_id=None, translation_gate=True):
+    fallback_allowed = resolve_whisper_fallback(
+        'series',
+        series_override=getattr(episode, 'series_whisper_fallback', None),
+        item_override=getattr(episode, 'whisper_fallback', None),
+        default_global=getattr(settings.general, 'use_whisper_fallback', False),
+        settings_obj=settings,
+    )
     if getattr(episode, 'forced_search_requested_at', None) is not None:
         # A flagged episode gets the forced duplicate search in place of the normal one. It looks at
         # every profile language, ignores the adaptive window and does not translate from another language.
-        run_flagged_search(episode, job_id=job_id, fallback_allowed=settings.general.use_whisper_fallback)
+        run_flagged_search(episode, job_id=job_id, fallback_allowed=fallback_allowed)
         return
 
     arr_instance_id = getattr(episode, 'arr_instance_id', None)
@@ -312,7 +320,7 @@ def _wanted_episode(episode, providers_list, job_id=None, translation_gate=True)
                                      episode.profileId,
                                      check_if_still_required=True,
                                      job_id=job_id,
-                                     fallback_allowed=settings.general.use_whisper_fallback,
+                                     fallback_allowed=fallback_allowed,
                                      arr_instance_id=arr_instance_id):
         if result:
             found_any = True
@@ -355,7 +363,9 @@ def wanted_download_subtitles(sonarr_episode_id, job_id=None, arr_instance_id=No
                TableShows.title,
                TableShows.profileId,
                TableEpisodes.subtitles,
-               TableEpisodes.forced_search_requested_at)
+               TableEpisodes.forced_search_requested_at,
+               TableEpisodes.whisper_fallback,
+               TableShows.whisper_fallback.label('series_whisper_fallback'))
         .select_from(TableEpisodes)
         .join(TableShows)
         .where((TableEpisodes.sonarrEpisodeId == sonarr_episode_id)),

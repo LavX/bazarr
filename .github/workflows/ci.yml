@@ -984,6 +984,8 @@ jobs:
             tests/bazarr/test_translator_legacy_drain.py \
             tests/bazarr/test_episode_forced_search_migration.py \
             tests/bazarr/test_episode_forced_search_api.py \
+            tests/bazarr/test_whisper_override_migration.py \
+            tests/bazarr/test_whisper_per_item.py \
             tests/bazarr/test_provider_hub_state_pg.py \
             tests/bazarr/test_provider_hub_state_migration.py \
             tests/bazarr/test_provider_hub_releases.py \

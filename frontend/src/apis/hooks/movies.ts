@@ -194,3 +194,24 @@ export function useMovieHistory(movieId?: number) {
     },
   });
 }
+
+export function useMovieWhisperTranscribe() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationKey: [QueryKeys.Movies, "whisper-transcribe"],
+    mutationFn: ({
+      radarrId,
+      form,
+      arrInstanceId,
+    }: {
+      radarrId: number;
+      form: FormType.WhisperTranscribe;
+      arrInstanceId?: number;
+    }) => api.movies.transcribeWithWhisper(radarrId, form, arrInstanceId),
+    onSuccess: (data) =>
+      refreshWhenJobFinishes(client, data?.job_id, () => {
+        void client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
+      }),
+  });
+}

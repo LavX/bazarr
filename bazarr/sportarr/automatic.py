@@ -1,6 +1,7 @@
 """Automatic provider selection for an immutable, owned sports file."""
 
 import ast
+import inspect
 import logging
 import os
 from queue import Empty, Queue
@@ -34,6 +35,7 @@ from subtitles.download import _get_language_obj
 from subtitles.indexer.sports import _missing, store_subtitles_sports
 from subtitles.pool import _init_pool
 from subtitles.utils import get_video, _get_scores
+from subtitles.whisper import resolve_whisper_fallback
 
 _provider_slots = BoundedSemaphore(4)
 
@@ -64,7 +66,7 @@ def eligibility_reason(event_monitored, league_monitored, tags, sport, has_profi
     return None
 
 
-def _provider_result(video, languages, pool, minimum, profile, cancel, candidate_sink=None):
+def _provider_result(video, languages, pool, minimum, profile, cancel, candidate_sink=None, fallback_allowed=None):
     # A private pool keeps a cancelled search from changing a later search's state.
     # Set here for the same reason subtitles/download.py:38 and manual.py:165
     # set it: subliminal reads it out of the environment at download time. The
@@ -108,7 +110,17 @@ def _provider_result(video, languages, pool, minimum, profile, cancel, candidate
                         use_original_format=profile["originalFormat"]
                         in (1, "1", True, "True"),
                         use_provider_priority=settings.general.use_provider_priority,
-                        fallback_allowed=settings.general.use_whisper_fallback,
+                        fallback_allowed=(
+                            resolve_whisper_fallback(
+                                "sports",
+                                default_global=getattr(
+                                    settings.general, "use_whisper_fallback", False
+                                ),
+                                settings_obj=settings,
+                            )
+                            if fallback_allowed is None
+                            else bool(fallback_allowed)
+                        ),
                         candidate_sink=candidate_sink,
                     ),
                 )
@@ -277,9 +289,21 @@ def search_event(
                 pool.terminate()
                 raise OSError("Could not analyze sports video")
             candidate_sink = []
+            fallback_allowed = resolve_whisper_fallback(
+                "sports",
+                item_override=getattr(row, "whisper_fallback", None),
+                default_global=getattr(settings.general, "use_whisper_fallback", False),
+                settings_obj=settings,
+            )
+            params = inspect.signature(_provider_result).parameters
+            supports_fallback = "fallback_allowed" in params or any(
+                param.kind == inspect.Parameter.VAR_KEYWORD
+                for param in params.values()
+            )
+            extra = {"fallback_allowed": fallback_allowed} if supports_fallback else {}
             selected = _provider_result(
                 video, language_set, pool, threshold, profile, cancel,
-                candidate_sink=candidate_sink,
+                candidate_sink=candidate_sink, **extra,
             )
             if not selected and language is None and upgraded_from_id is None:
                 # Series and movies report this from generate_subtitles, which the

@@ -20,6 +20,7 @@ from api.queued_job import queued_job_model, queued_job_response
 from api.swaggerui import subtitles_model, subtitles_language_model, audio_language_model, job_queued_model
 
 from api.utils import authenticate, None_Keys, lowest_subtitle_scores, chunked
+from subtitles.whisper import parse_whisper_fallback_value, resolve_whisper_fallback
 from media_sources import repository
 from media_sources.library_rows import library_page, library_row, library_row_fields, show_rows
 from media_sources.union import SourceKeyFilter, add_source_arguments, includes_sources
@@ -71,6 +72,8 @@ class Series(Resource):
         'tags': fields.List(fields.String),
         'title': fields.String(),
         'tvdbId': fields.Integer(),
+        'whisper_fallback': fields.Boolean(default=None),
+        'effective_whisper_fallback': fields.Boolean(),
         'year': fields.String(),
     })
 
@@ -199,6 +202,18 @@ class Series(Resource):
                      else database.execute(count_query).scalar())
         results = [library_row(row, mixed) for row in rows]
 
+        arr_ids = [item['id'] for item in results if not mixed or item.get('origin') != 'source']
+        wf_map = {}
+        if arr_ids:
+            for chunk in chunked(arr_ids):
+                wf_map.update(database.execute(
+                    select(TableShows.id, TableShows.whisper_fallback).where(TableShows.id.in_(chunk))
+                ).all())
+        for item in results:
+            wf = wf_map.get(item['id']) if (not mixed or item.get('origin') != 'source') else None
+            item['whisper_fallback'] = wf
+            item['effective_whisper_fallback'] = resolve_whisper_fallback('series', series_override=wf)
+
         if scores:
             arr_rows = [row for row in rows if not mixed or row.origin == 'arr']
             score_map = self._series_lowest_subtitle_scores([x.id for x in arr_rows])
@@ -255,32 +270,58 @@ class Series(Resource):
                                      help='Owning Sonarr instance id for legacy seriesid fallback (#156)')
     post_request_parser.add_argument('profileid', type=str, action='append', required=False, default=[],
                                      help='Languages profile(s) ID or "none"')
+    post_request_parser.add_argument('whisper_fallback', type=str, action='append', required=False, default=[],
+                                     help='WhisperAI fallback override (true, false, or null)')
 
     @authenticate
     @api_ns_series.doc(parser=post_request_parser)
     @api_ns_series.response(204, 'Success')
+    @api_ns_series.response(400, 'Invalid whisper_fallback value or ambiguous series ID')
     @api_ns_series.response(401, 'Not Authenticated')
     @api_ns_series.response(404, 'Languages profile not found')
     def post(self):
-        """Update specific series languages profile"""
+        """Update specific series languages profile or WhisperAI fallback override"""
+        payload = request.get_json(silent=True) if request.is_json else None
         args = self.post_request_parser.parse_args()
-        seriesIdList = args.get('seriesid')
-        localIdList = args.get('id')
-        arrInstanceIdList = args.get('arr_instance_id')
-        profileIdList = args.get('profileid')
+
+        def _extract(key, fallback):
+            if isinstance(payload, dict) and key in payload:
+                val = payload[key]
+                return val if isinstance(val, list) else [val]
+            return fallback
+
+        seriesIdList = _extract('seriesid', args.get('seriesid'))
+        localIdList = _extract('id', args.get('id'))
+        arrInstanceIdList = _extract('arr_instance_id', args.get('arr_instance_id'))
+        profileIdList = _extract('profileid', args.get('profileid'))
+        whisperFallbackList = _extract('whisper_fallback', args.get('whisper_fallback'))
         targetList = localIdList if localIdList else seriesIdList
         changed = []
 
         for idx in range(len(targetList)):
-            profileId = profileIdList[idx]
+            values = {}
+            profile_updated = False
+            if idx < len(profileIdList):
+                profileId = profileIdList[idx]
 
-            if profileId in None_Keys:
-                profileId = None
-            else:
+                if profileId in None_Keys or profileId is None:
+                    profileId = None
+                else:
+                    try:
+                        profileId = int(profileId)
+                    except Exception:
+                        return 'Languages profile not found', 404
+                values['profileId'] = profileId
+                profile_updated = True
+
+            if idx < len(whisperFallbackList):
                 try:
-                    profileId = int(profileId)
-                except Exception:
-                    return 'Languages profile not found', 404
+                    values['whisper_fallback'] = parse_whisper_fallback_value(whisperFallbackList[idx])
+                except ValueError as exc:
+                    return str(exc), 400
+
+            if not values:
+                continue
 
             if localIdList:
                 localId = targetList[idx]
@@ -292,7 +333,7 @@ class Series(Resource):
                     continue
                 database.execute(
                     update(TableShows)
-                    .values(profileId=profileId)
+                    .values(**values)
                     .where(TableShows.id == localId))
                 seriesId = series.sonarrSeriesId
                 arr_instance_id = series.arr_instance_id
@@ -318,19 +359,21 @@ class Series(Resource):
                 database.execute(
                     scoped(
                         update(TableShows)
-                        .values(profileId=profileId)
+                        .values(**values)
                         .where(TableShows.sonarrSeriesId == seriesId),
                         TableShows.arr_instance_id,
                         arr_instance_id,
                     ))
 
-            changed.append((seriesId, arr_instance_id))
+            if profile_updated:
+                changed.append((seriesId, arr_instance_id))
             event_stream(type='series', payload=seriesId)
 
         # What is missing is recalculated by a queued job, which announces the
         # episodes and the badges once it has. Doing it here, one full pass per
         # series, held the save for as long as the whole selection took.
-        queue_missing_subtitles_recalculation(series=changed)
+        if changed:
+            queue_missing_subtitles_recalculation(series=changed)
 
         return '', 204
 

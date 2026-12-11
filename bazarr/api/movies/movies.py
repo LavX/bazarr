@@ -1,5 +1,6 @@
 # coding=utf-8
 
+from flask import request
 from flask_restx import Resource, Namespace, inputs, reqparse, fields, marshal
 
 from arr_instances.resolution import scoped
@@ -13,7 +14,8 @@ from subtitles.mass_download import movies_download_subtitles
 from api.queued_job import queued_job_model, queued_job_response
 from api.swaggerui import subtitles_model, subtitles_language_model, audio_language_model, job_queued_model
 
-from api.utils import authenticate, None_Keys, lowest_subtitle_scores
+from api.utils import authenticate, None_Keys, lowest_subtitle_scores, chunked
+from subtitles.whisper import parse_whisper_fallback_value, resolve_whisper_fallback
 from media_sources import repository
 from media_sources.library_rows import library_page, library_row, library_row_fields, movie_rows
 from media_sources.union import SourceKeyFilter, add_source_arguments, includes_sources
@@ -62,6 +64,8 @@ class Movies(Resource):
         'subtitles': fields.Nested(get_subtitles_model),
         'tags': fields.List(fields.String),
         'title': fields.String(),
+        'whisper_fallback': fields.Boolean(default=None),
+        'effective_whisper_fallback': fields.Boolean(),
         'year': fields.String(),
     })
 
@@ -150,6 +154,18 @@ class Movies(Resource):
             count = len(rows) if length <= 0 and start == 0 else database.execute(count_query).scalar()
         results = [library_row(row, mixed) for row in rows]
 
+        arr_ids = [item['id'] for item in results if not mixed or item.get('origin') != 'source']
+        wf_map = {}
+        if arr_ids:
+            for chunk in chunked(arr_ids):
+                wf_map.update(database.execute(
+                    select(TableMovies.id, TableMovies.whisper_fallback).where(TableMovies.id.in_(chunk))
+                ).all())
+        for item in results:
+            wf = wf_map.get(item['id']) if (not mixed or item.get('origin') != 'source') else None
+            item['whisper_fallback'] = wf
+            item['effective_whisper_fallback'] = resolve_whisper_fallback('movie', item_override=wf)
+
         if scores:
             arr_rows = [row for row in rows if not mixed or row.origin == 'arr']
             score_map = lowest_subtitle_scores(database, {x.id: x.subtitles for x in arr_rows},
@@ -175,32 +191,58 @@ class Movies(Resource):
                                      help='Owning Radarr instance id for legacy radarrid fallback (#156)')
     post_request_parser.add_argument('profileid', type=str, action='append', required=False, default=[],
                                      help='Languages profile(s) ID or "none"')
+    post_request_parser.add_argument('whisper_fallback', type=str, action='append', required=False, default=[],
+                                     help='WhisperAI fallback override (true, false, or null)')
 
     @authenticate
     @api_ns_movies.doc(parser=post_request_parser)
     @api_ns_movies.response(204, 'Success')
+    @api_ns_movies.response(400, 'Invalid whisper_fallback value or ambiguous movie ID')
     @api_ns_movies.response(401, 'Not Authenticated')
     @api_ns_movies.response(404, 'Languages profile not found')
     def post(self):
-        """Update specific movies languages profile"""
+        """Update specific movies languages profile or WhisperAI fallback override"""
+        payload = request.get_json(silent=True) if request.is_json else None
         args = self.post_request_parser.parse_args()
-        radarrIdList = args.get('radarrid')
-        localIdList = args.get('id')
-        arrInstanceIdList = args.get('arr_instance_id')
-        profileIdList = args.get('profileid')
+
+        def _extract(key, fallback):
+            if isinstance(payload, dict) and key in payload:
+                val = payload[key]
+                return val if isinstance(val, list) else [val]
+            return fallback
+
+        radarrIdList = _extract('radarrid', args.get('radarrid'))
+        localIdList = _extract('id', args.get('id'))
+        arrInstanceIdList = _extract('arr_instance_id', args.get('arr_instance_id'))
+        profileIdList = _extract('profileid', args.get('profileid'))
+        whisperFallbackList = _extract('whisper_fallback', args.get('whisper_fallback'))
         targetList = localIdList if localIdList else radarrIdList
         changed = []
 
         for idx in range(len(targetList)):
-            profileId = profileIdList[idx]
+            values = {}
+            profile_updated = False
+            if idx < len(profileIdList):
+                profileId = profileIdList[idx]
 
-            if profileId in None_Keys:
-                profileId = None
-            else:
+                if profileId in None_Keys or profileId is None:
+                    profileId = None
+                else:
+                    try:
+                        profileId = int(profileId)
+                    except Exception:
+                        return 'Languages profile not found', 404
+                values['profileId'] = profileId
+                profile_updated = True
+
+            if idx < len(whisperFallbackList):
                 try:
-                    profileId = int(profileId)
-                except Exception:
-                    return 'Languages profile not found', 404
+                    values['whisper_fallback'] = parse_whisper_fallback_value(whisperFallbackList[idx])
+                except ValueError as exc:
+                    return str(exc), 400
+
+            if not values:
+                continue
 
             if localIdList:
                 localId = targetList[idx]
@@ -212,7 +254,7 @@ class Movies(Resource):
                     continue
                 database.execute(
                     update(TableMovies)
-                    .values(profileId=profileId)
+                    .values(**values)
                     .where(TableMovies.id == localId))
                 radarrId = movie.radarrId
                 arr_instance_id = movie.arr_instance_id
@@ -238,18 +280,20 @@ class Movies(Resource):
                 database.execute(
                     scoped(
                         update(TableMovies)
-                        .values(profileId=profileId)
+                        .values(**values)
                         .where(TableMovies.radarrId == radarrId),
                         TableMovies.arr_instance_id,
                         arr_instance_id,
                     ))
 
-            changed.append((radarrId, arr_instance_id))
+            if profile_updated:
+                changed.append((radarrId, arr_instance_id))
             event_stream(type='movie', payload=radarrId)
 
         # Recalculated by a queued job, which announces the wanted rows and the
         # badges once it has, so the save no longer waits for it.
-        queue_missing_subtitles_recalculation(movies=changed)
+        if changed:
+            queue_missing_subtitles_recalculation(movies=changed)
 
         return '', 204
 

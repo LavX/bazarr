@@ -80,6 +80,8 @@ export interface SportsEvent extends SportsEventReference {
   sync_status?: Record<string, SubtitleSyncStatus>;
   /** Current manual percentages, keyed by the exact indexed subtitle path. */
   manual_subtitle_scores?: Record<string, number>;
+  whisper_fallback?: boolean | null;
+  effective_whisper_fallback?: boolean;
 }
 
 export interface SportsPublication {
@@ -429,6 +431,31 @@ class SportsApi extends BaseApi {
     return this.postRaw<SportsEvent>(`/events/${id}/subtitles`, {
       arr_instance_id: owner,
     });
+  }
+
+  setWhisperFallback(
+    eventId: number,
+    whisperFallback: boolean | null,
+    owner?: number,
+  ) {
+    return this.patchRaw(`/events/${eventId}`, {
+      whisper_fallback: whisperFallback,
+      ...(owner !== undefined ? { arr_instance_id: owner } : {}),
+    });
+  }
+
+  async transcribeWithWhisper(
+    event: Pick<SportsEventReference, "id" | "arr_instance_id">,
+    form: FormType.WhisperTranscribe,
+  ): Promise<SportsJob> {
+    const response = await this.postRaw<SportsJob>(
+      `/events/${event.id}/whisper`,
+      {
+        arr_instance_id: event.arr_instance_id,
+        ...form,
+      },
+    );
+    return response.data;
   }
 }
 export default new SportsApi();

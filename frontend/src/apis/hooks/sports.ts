@@ -656,3 +656,42 @@ export function useSportsJob(
       : undefined;
   return { data, isError: detail.isError };
 }
+
+export function useSportsEventWhisperOverride() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationKey: [QueryKeys.Sports, "whisper-override"],
+    mutationFn: ({
+      eventId,
+      whisperFallback,
+      owner,
+    }: {
+      eventId: number;
+      whisperFallback: boolean | null;
+      owner?: number;
+    }) => sports.setWhisperFallback(eventId, whisperFallback, owner),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+    },
+  });
+}
+
+export function useSportsEventWhisperTranscribe() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationKey: [QueryKeys.Sports, "whisper-transcribe"],
+    mutationFn: ({
+      event,
+      form,
+    }: {
+      event: Pick<SportsEventReference, "id" | "arr_instance_id">;
+      form: FormType.WhisperTranscribe;
+    }) => sports.transcribeWithWhisper(event, form),
+    onSuccess: (data) =>
+      refreshWhenJobFinishes(client, data?.job_id, () => {
+        void client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+      }),
+  });
+}

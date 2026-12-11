@@ -14,7 +14,9 @@ import {
   faHistory,
   faLayerGroup,
   faMagnifyingGlass,
+  faMicrophone,
   faRotate,
+  faSliders,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -34,6 +36,8 @@ import { useShowOnlyDesired } from "@/apis/hooks/site";
 import { Action, GroupTable } from "@/components";
 import { AudioList } from "@/components/bazarr";
 import { CombineModal } from "@/components/forms/CombineForm";
+import { WhisperOverrideModal } from "@/components/forms/WhisperOverrideForm";
+import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm";
 import HiddenTracks from "@/components/HiddenTracks";
 import { EpisodeHistoryModal } from "@/components/modals";
 import { EpisodeSearchModal } from "@/components/modals/ManualSearchModal";
@@ -105,6 +109,7 @@ interface Props {
   history?: History.Episode[];
   disabled?: boolean;
   profile?: Language.Profile;
+  seriesWhisperFallback?: boolean | null;
   onAllRowsExpandedChanged: (isAllRowsExpanded: boolean) => void;
 }
 
@@ -162,6 +167,7 @@ interface EpisodesTableValue {
   profileItems: ReturnType<typeof useProfileItemsToLanguages>;
   // The raw profile: its items carry the audio rules the languages above lack.
   profile?: Language.Profile;
+  seriesWhisperFallback?: boolean | null;
   historyMap: Map<string, History.Episode>;
   // The manual score (action 9) of a file that no newer record replaced.
   manualScoreMap: Map<string, History.Episode>;
@@ -330,13 +336,29 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
           </Badge>
         </Tooltip>
       )}
+      {episode.whisper_fallback !== null &&
+        episode.whisper_fallback !== undefined && (
+          <Badge
+            variant="light"
+            color={episode.whisper_fallback ? "teal" : "gray"}
+          >
+            WhisperAI:{" "}
+            {episode.whisper_fallback ? "Always Allow" : "Never Allow"}
+          </Badge>
+        )}
     </Group>
   );
 });
 
 const ActionsCell = ({ episode }: { episode: Item.Episode }) => {
-  const { disabled, download, embeddedAsDownloaded, episodeIds, profile } =
-    useEpisodesTable();
+  const {
+    disabled,
+    download,
+    embeddedAsDownloaded,
+    episodeIds,
+    profile,
+    seriesWhisperFallback,
+  } = useEpisodesTable();
   const modals = useModals();
   const { set: setForcedSearch, clear: clearForcedSearch } =
     useEpisodeForcedSearch();
@@ -457,6 +479,43 @@ const ActionsCell = ({ episode }: { episode: Item.Episode }) => {
           ></Action>
         )
       )}
+      <Action
+        label="WhisperAI Rule"
+        disabled={disabled}
+        className={tableStyles.actionIcon}
+        onClick={() => {
+          modals.openContextModal(WhisperOverrideModal, {
+            target: {
+              kind: "episode",
+              id: episode.id,
+              arrInstanceId: episode.arr_instance_id ?? undefined,
+              title: `${episodeCode(episode.season, episode.episode)} ${episode.title}`,
+              whisperFallback: episode.whisper_fallback,
+              effectiveWhisperFallback: episode.effective_whisper_fallback,
+              seriesWhisperFallback,
+            },
+          });
+        }}
+        icon={faSliders}
+      ></Action>
+      <Action
+        label="Transcribe with WhisperAI"
+        disabled={disabled}
+        className={tableStyles.actionIcon}
+        onClick={() => {
+          modals.openContextModal(WhisperTranscribeModal, {
+            target: {
+              kind: "episode",
+              seriesId: episode.sonarrSeriesId,
+              episodeId: episode.sonarrEpisodeId,
+              arrInstanceId: episode.arr_instance_id ?? undefined,
+              title: `${episodeCode(episode.season, episode.episode)} ${episode.title}`,
+              profileId: profile?.profileId ?? null,
+            },
+          });
+        }}
+        icon={faMicrophone}
+      ></Action>
     </Group>
   );
 };
@@ -557,7 +616,17 @@ const columns: ColumnDef<Item.Episode>[] = [
 const getEpisodeRowId = (episode: Item.Episode) => String(episode.id);
 
 const Table = forwardRef<TableInstance<Item.Episode> | null, Props>(
-  ({ episodes, history, profile, disabled, onAllRowsExpandedChanged }, ref) => {
+  (
+    {
+      episodes,
+      history,
+      profile,
+      seriesWhisperFallback,
+      disabled,
+      onAllRowsExpandedChanged,
+    },
+    ref,
+  ) => {
     const onlyDesired = useShowOnlyDesired();
 
     const orderedHistory = useMemo(
@@ -693,6 +762,7 @@ const Table = forwardRef<TableInstance<Item.Episode> | null, Props>(
         onlyDesired,
         profileItems,
         profile,
+        seriesWhisperFallback,
         historyMap,
         manualScoreMap,
         localScore,
@@ -706,6 +776,7 @@ const Table = forwardRef<TableInstance<Item.Episode> | null, Props>(
         onlyDesired,
         profileItems,
         profile,
+        seriesWhisperFallback,
         historyMap,
         manualScoreMap,
         localScore,

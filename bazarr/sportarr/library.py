@@ -11,6 +11,7 @@ from sportarr.pagination import validate_page
 from utilities.path_mappings import apply_sports_mapping, read_sports_mappings
 from sportarr.errors import SportsNotFound
 from subtitles.score_override import add_sports_score_overrides
+from subtitles.whisper import resolve_whisper_fallback
 
 
 def leagues_query():
@@ -215,8 +216,26 @@ def _serialize_event(row):
     result['monitored'] = result['monitored'] == 'True'
     result['partNumber'] = result['partNumber'] or None
     result['tags'] = parse_stored_list(league_tags)
-    return result | {'profileId': profile, 'hasFile': True,
-                     'mapped_path': apply_sports_mapping(event.path, read_sports_mappings(mappings))}
+    wf = result.get('whisper_fallback')
+    return result | {
+        'profileId': profile,
+        'hasFile': True,
+        'mapped_path': apply_sports_mapping(event.path, read_sports_mappings(mappings)),
+        'effective_whisper_fallback': resolve_whisper_fallback('sports', item_override=wf),
+    }
+
+
+def set_event_whisper_fallback(session, event_id, arr_instance_id, whisper_fallback):
+    if whisper_fallback is not None and type(whisper_fallback) is not bool:
+        raise ValueError('whisper_fallback must be true, false, or null')
+    with sports_transaction(session) as transaction:
+        if arr_instance_id is not None:
+            require_sportarr(transaction, arr_instance_id)
+        stmt = update(TableSportsEvents).where(TableSportsEvents.id == event_id)
+        if arr_instance_id is not None:
+            stmt = stmt.where(TableSportsEvents.arr_instance_id == arr_instance_id)
+        result = transaction.execute(stmt.values(whisper_fallback=whisper_fallback))
+        return result.rowcount == 1
 
 
 def list_events(session, league_id, arr_instance_id=None, start=0, length=100):

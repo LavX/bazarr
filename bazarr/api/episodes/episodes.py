@@ -2,12 +2,14 @@
 
 from datetime import datetime
 
+from flask import request
 from flask_restx import Resource, Namespace, reqparse, fields, marshal
 
-from app.database import TableEpisodes, database, select, update
+from app.database import TableEpisodes, TableShows, database, select, update
 from app.event_handler import event_stream
 from arr_instances.resolution import scoped
 from api.swaggerui import subtitles_model, subtitles_language_model, audio_language_model
+from subtitles.whisper import parse_whisper_fallback_value, resolve_whisper_fallback
 
 from ..utils import authenticate, postprocess
 
@@ -48,6 +50,8 @@ class Episodes(Resource):
         'title': fields.String(),
         'sceneName': fields.String(),
         'forced_search_pending': fields.Boolean(),
+        'whisper_fallback': fields.Boolean(default=None),
+        'effective_whisper_fallback': fields.Boolean(),
     })
 
     @authenticate
@@ -79,7 +83,9 @@ class Episodes(Resource):
                 TableEpisodes.title,
                 TableEpisodes.sceneName,
                 TableEpisodes.forced_search_requested_at,
-            )
+                TableEpisodes.whisper_fallback,
+                TableShows.whisper_fallback.label('series_whisper_fallback'),
+            ).select_from(TableEpisodes).outerjoin(TableShows, TableShows.id == TableEpisodes.series_id)
 
         # Prefer the canonical local ids (#156); fall back to upstream ids.
         if len(localEpisodeId) > 0:
@@ -123,7 +129,96 @@ class Episodes(Resource):
                 'title': x.title,
                 'sceneName': x.sceneName,
                 'forced_search_pending': x.forced_search_requested_at is not None,
+                'whisper_fallback': x.whisper_fallback,
+                'effective_whisper_fallback': resolve_whisper_fallback(
+                    'series',
+                    series_override=x.series_whisper_fallback,
+                    item_override=x.whisper_fallback,
+                ),
                 }) for x in stmt_query], self.get_response_model, envelope='data')
+
+    patch_request_parser = reqparse.RequestParser()
+    patch_request_parser.add_argument('id', type=int, required=False, location=('args', 'form', 'json'),
+                                      help='Canonical local episode ID')
+    patch_request_parser.add_argument('seriesid', type=int, required=False, location=('args', 'form', 'json'),
+                                      help='Upstream Sonarr series ID')
+    patch_request_parser.add_argument('episodeid', type=int, required=False, location=('args', 'form', 'json'),
+                                      help='Upstream Sonarr episode ID')
+    patch_request_parser.add_argument('arr_instance_id', type=int, required=False, location=('args', 'form', 'json'),
+                                      help='Owning Sonarr instance id')
+    patch_request_parser.add_argument('whisper_fallback', type=str, required=False, location=('args', 'form', 'json'),
+                                      help='WhisperAI fallback override (true, false, or null)')
+
+    @authenticate
+    @api_ns_episodes.doc(parser=patch_request_parser)
+    @api_ns_episodes.response(204, 'Success')
+    @api_ns_episodes.response(400, 'Bad request')
+    @api_ns_episodes.response(401, 'Not Authenticated')
+    @api_ns_episodes.response(404, 'Episode not found')
+    @api_ns_episodes.response(409, 'Owning instance is ambiguous')
+    def patch(self):
+        """Update per-episode WhisperAI fallback override"""
+        payload = request.get_json(silent=True) if request.is_json else None
+        args = self.patch_request_parser.parse_args()
+
+        local_id = payload.get('id') if isinstance(payload, dict) and 'id' in payload else args.get('id')
+        series_id = payload.get('seriesid') if isinstance(payload, dict) and 'seriesid' in payload else args.get('seriesid')
+        episode_id = payload.get('episodeid') if isinstance(payload, dict) and 'episodeid' in payload else args.get('episodeid')
+        arr_instance_id = (
+            payload.get('arr_instance_id')
+            if isinstance(payload, dict) and 'arr_instance_id' in payload
+            else args.get('arr_instance_id')
+        )
+
+        if isinstance(payload, dict) and 'whisper_fallback' in payload:
+            raw_wf = payload['whisper_fallback']
+        elif 'whisper_fallback' in request.form:
+            raw_wf = request.form['whisper_fallback']
+        elif 'whisper_fallback' in request.args:
+            raw_wf = request.args['whisper_fallback']
+        else:
+            return 'whisper_fallback is required', 400
+
+        try:
+            whisper_fallback = parse_whisper_fallback_value(raw_wf)
+        except ValueError as exc:
+            return str(exc), 400
+
+        if local_id is not None:
+            query = select(
+                TableEpisodes.id,
+                TableEpisodes.arr_instance_id,
+                TableEpisodes.sonarrSeriesId,
+            ).where(TableEpisodes.id == local_id)
+            if arr_instance_id is not None:
+                query = query.where(TableEpisodes.arr_instance_id == arr_instance_id)
+            rows = database.execute(query.limit(2)).all()
+        elif episode_id is not None:
+            query = select(
+                TableEpisodes.id,
+                TableEpisodes.arr_instance_id,
+                TableEpisodes.sonarrSeriesId,
+            ).where(TableEpisodes.sonarrEpisodeId == episode_id)
+            if series_id is not None:
+                query = query.where(TableEpisodes.sonarrSeriesId == series_id)
+            rows = database.execute(scoped(query, TableEpisodes.arr_instance_id, arr_instance_id).limit(2)).all()
+        else:
+            return 'id or episodeid is required', 400
+
+        if not rows:
+            return 'Episode not found', 404
+        if len(rows) > 1:
+            return 'This episode exists in more than one instance; specify arr_instance_id', 409
+
+        row = rows[0]
+        database.execute(
+            update(TableEpisodes)
+            .where(TableEpisodes.id == row.id)
+            .values(whisper_fallback=whisper_fallback)
+        )
+        event_stream(type='series', action='update', payload=row.sonarrSeriesId)
+        event_stream(type='episode', action='update', payload=row.id)
+        return '', 204
 
 
 @api_ns_episodes.route('episodes/forced-search')

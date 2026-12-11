@@ -14,6 +14,7 @@ from sportarr.identity import resolve_event_in_session
 from sportarr.manual_jobs import queue_sports_search, sports_manually_download_subtitle
 from sportarr.subtitles import requested_search_language
 from sportarr.workflows import require_sports_enabled
+from subtitles.whisper import WhisperUnavailableError, queue_whisper_transcription
 from .leagues import _body, _optional_owner, _owner
 from ..queued_job import queued_job_model, queued_job_response
 from ..swaggerui import job_queued_model
@@ -107,6 +108,49 @@ class SportsDownload(Resource):
         # sentence this route used to answer 409 with.
         job_id = sports_manually_download_subtitle(event_id, candidate, owner)
         return {"job_id": job_id or None}, 202
+
+
+@api_ns_sports_subtitles.route("/sports/events/<int:event_id>/whisper")
+class SportsWhisper(Resource):
+    post_job_model = api_ns_sports_subtitles.model('SportsWhisperQueued', queued_job_model)
+
+    @authenticate
+    @api_ns_sports_subtitles.response(202, "WhisperAI transcription queued as a job", post_job_model)
+    @api_ns_sports_subtitles.response(400, "Bad request, or Sportarr is turned off")
+    @api_ns_sports_subtitles.response(401, "Not Authenticated")
+    @api_ns_sports_subtitles.response(404, "Sports event not found for this owner")
+    @api_ns_sports_subtitles.response(409, "WhisperAI is disabled or unconfigured")
+    @api_ns_sports_subtitles.response(503, "WhisperAI is unavailable")
+    def post(self, event_id):
+        """Queue an on-demand WhisperAI transcription for a sports event"""
+        try:
+            body = _body()
+            owner = _optional_owner(body.get("arr_instance_id"))
+            language = body.get("language")
+            hi = body.get("hi", False)
+            forced = body.get("forced", False)
+            translate = body.get("translate", False)
+            if type(hi) is not bool or type(forced) is not bool or type(translate) is not bool:
+                raise ValueError("hi, forced, and translate must be booleans")
+            requested_search_language(language, hi, forced)
+            job_id, error = queue_whisper_transcription(
+                "sports",
+                event_id=event_id,
+                arr_instance_id=owner,
+                language=language,
+                hi=hi,
+                forced=forced,
+                translate=translate,
+            )
+        except SportsNotFound as exc:
+            return {"message": str(exc)}, 404
+        except WhisperUnavailableError as exc:
+            return {"message": exc.message}, exc.status_code
+        except ValueError as exc:
+            return {"message": str(exc)}, 400
+        if error:
+            return {"message": error[0]}, error[1]
+        return queued_job_response(job_id or None), 202
 
 
 @api_ns_sports_subtitles.route("/sports/events/<int:event_id>/subtitles/combine")

@@ -25,6 +25,7 @@ from subliminal_patch.score import MAX_SCORES
 
 from ..adaptive_searching import is_search_active, updateFailedAttempts
 from ..download import generate_subtitles
+from ..whisper import resolve_whisper_fallback
 from ..language_profiles import build_translate_from_map
 from ..tools.translate.failure_record import translation_recently_failed
 from .utils import (SOURCE_HISTORY_ACTIONS, _find_existing_subtitle_path, _provider_file_on_disk,
@@ -289,6 +290,12 @@ def _wanted_movie(movie, providers_list, job_id=None, translation_gate=True):
                          f"language: {language}")
 
     found_any = False
+    fallback_allowed = resolve_whisper_fallback(
+        'movie',
+        item_override=getattr(movie, 'whisper_fallback', None),
+        default_global=getattr(settings.general, 'use_whisper_fallback', False),
+        settings_obj=settings,
+    )
     for result in generate_subtitles(video_path,
                                      languages,
                                      audio_language,
@@ -298,7 +305,7 @@ def _wanted_movie(movie, providers_list, job_id=None, translation_gate=True):
                                      movie.profileId,
                                      check_if_still_required=True,
                                      job_id=job_id,
-                                     fallback_allowed=settings.general.use_whisper_fallback,
+                                     fallback_allowed=fallback_allowed,
                                      arr_instance_id=arr_instance_id):
 
         if result:
@@ -336,7 +343,8 @@ def wanted_download_subtitles_movie(radarr_id, job_id=None, arr_instance_id=None
                TableMovies.failedAttempts,
                TableMovies.title,
                TableMovies.profileId,
-               TableMovies.subtitles)
+               TableMovies.subtitles,
+               TableMovies.whisper_fallback)
         .where(TableMovies.radarrId == radarr_id),
         TableMovies.arr_instance_id, arr_instance_id)
     movie = database.execute(stmt).first()

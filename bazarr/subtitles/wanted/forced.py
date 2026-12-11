@@ -442,7 +442,15 @@ def run_forced_search(episode, job_id=None, cancel=None, fallback_allowed=None):
     must both be on.
     """
     if fallback_allowed is None:
-        fallback_allowed = bool(settings.general.use_whisper_fallback and settings.general.use_whisper_fallback_series)
+        from ..whisper import resolve_whisper_fallback
+
+        fallback_allowed = resolve_whisper_fallback(
+            'series',
+            series_override=getattr(episode, 'series_whisper_fallback', None),
+            item_override=getattr(episode, 'whisper_fallback', None),
+            default_global=bool(settings.general.use_whisper_fallback and settings.general.use_whisper_fallback_series),
+            settings_obj=settings,
+        )
     return _run(episode, profile_id=episode.profileId, media_type='series', job_id=job_id, cancel=cancel,
                 fallback_allowed=fallback_allowed)
 
