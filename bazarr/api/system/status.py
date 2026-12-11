@@ -202,4 +202,26 @@ class SystemStatus(Resource):
         # gate. The Discover nudge answers from the same function.
         system_status.update({"ai_translator_configured": ai_translator_configured()})
 
+        try:
+            from subtitles import whisper_runtime
+
+            whisper_avail = whisper_runtime.whisper_availability()
+        except Exception:
+            whisper_avail = {
+                "installed": False,
+                "active": False,
+                "enabled": False,
+                "configured": False,
+                "available": False,
+                "plugin_id": "whisper",
+                "version": None,
+                "reason": "",
+            }
+        system_status.update(
+            {
+                "whisper_plugin_installed": bool(whisper_avail.get("installed")),
+                "whisper_availability": whisper_avail,
+            }
+        )
+
         return {"data": system_status}

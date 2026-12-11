@@ -26,6 +26,7 @@ from .plugins import api_ns_list_plugins
 from .distribution_hub import api_ns_list_distribution_hub
 from .discover import api_ns_list_discover
 from .seerr import api_ns_list_seerr
+from .whisper import api_ns_list_whisper
 from .swaggerui import swaggerui_api_params
 
 api_ns_list = [
@@ -52,6 +53,7 @@ api_ns_list = [
     api_ns_list_distribution_hub,
     api_ns_list_discover,
     api_ns_list_seerr,
+    api_ns_list_whisper,
 ]
 
 # The v2 translation runtime's routes exist only while its switch is on, and a switched-off boot does not

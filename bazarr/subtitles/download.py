@@ -174,6 +174,17 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                         logging.exception(f'BAZARR Error downloading Subtitles for this file {path}: {repr(e)}')  # noqa: G004
                         return None
 
+                    if not downloaded_subtitles.get(video) and fallback_allowed and not is_upgrade and not forced_minimum_score:
+                        from .whisper import whisper_fallback_subtitle
+
+                        whisper_subs = whisper_fallback_subtitle(
+                            video,
+                            language,
+                            audio_languages=[audio_language] if audio_language and audio_language != "None" else None,
+                        )
+                        if whisper_subs:
+                            downloaded_subtitles[video] = whisper_subs
+
                     # An upgrade search raises the minimum above the score of
                     # the subtitle the user already has, so every candidate is
                     # "rejected" by construction and nothing is actually

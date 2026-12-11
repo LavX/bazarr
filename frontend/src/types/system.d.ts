@@ -159,6 +159,19 @@ declare namespace System {
      * tolerate undefined.
      */
     ai_translator_configured?: boolean;
+    /** True when the WhisperAI Plugin Hub transcriber plugin is installed. */
+    whisper_plugin_installed?: boolean;
+    /** Live availability state for the WhisperAI Plugin Hub transcriber plugin. */
+    whisper_availability?: {
+      installed: boolean;
+      active: boolean;
+      enabled: boolean;
+      configured: boolean;
+      available: boolean;
+      plugin_id: string;
+      version: string | null;
+      reason: string;
+    };
     /**
      * What confines plugin workers on this host. Absent on responses from
      * before the field existed, so every reader must tolerate undefined.

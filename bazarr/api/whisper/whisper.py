@@ -1,0 +1,77 @@
+# coding=utf-8
+"""API routes for the WhisperAI Plugin Hub settings page."""
+
+from flask import request
+from flask_restx import Namespace, Resource
+
+from api.utils import authenticate
+from subtitles import whisper_runtime
+
+api_ns_whisper = Namespace(
+    "Whisper",
+    description="WhisperAI plugin configuration, connection test, and model discovery",
+)
+
+
+@api_ns_whisper.route("/whisper/settings")
+class WhisperSettings(Resource):
+    @authenticate
+    def get(self):
+        return {"data": whisper_runtime.get_whisper_settings()}
+
+    @authenticate
+    def post(self):
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return {"message": "Request body must be a JSON object."}, 400
+        try:
+            updated = whisper_runtime.save_whisper_settings(payload)
+        except ValueError as exc:
+            return {"message": str(exc)}, 400
+        except whisper_runtime.WhisperRuntimeError as exc:
+            return {
+                "message": exc.message,
+                "code": exc.code,
+                "field_errors": exc.field_errors,
+            }, exc.status_code
+        return {"data": updated}
+
+
+@api_ns_whisper.route("/whisper/test")
+class WhisperTest(Resource):
+    @authenticate
+    def post(self):
+        payload = request.get_json(silent=True)
+        if payload is not None and not isinstance(payload, dict):
+            return {"message": "Request body must be a JSON object."}, 400
+        try:
+            result = whisper_runtime.test_whisper_connection(payload or {})
+        except ValueError as exc:
+            return {"message": str(exc)}, 400
+        except whisper_runtime.WhisperRuntimeError as exc:
+            return {
+                "message": exc.message,
+                "code": exc.code,
+                "field_errors": exc.field_errors,
+            }, exc.status_code
+        return {"data": result}
+
+
+@api_ns_whisper.route("/whisper/models")
+class WhisperModels(Resource):
+    @authenticate
+    def post(self):
+        payload = request.get_json(silent=True)
+        if payload is not None and not isinstance(payload, dict):
+            return {"message": "Request body must be a JSON object."}, 400
+        try:
+            models = whisper_runtime.list_whisper_models(payload or {})
+        except ValueError as exc:
+            return {"message": str(exc)}, 400
+        except whisper_runtime.WhisperRuntimeError as exc:
+            return {
+                "message": exc.message,
+                "code": exc.code,
+                "field_errors": exc.field_errors,
+            }, exc.status_code
+        return {"data": models}

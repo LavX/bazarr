@@ -1,6 +1,8 @@
 # coding=utf-8
 """WhisperAI per-item fallback resolution and on-demand transcription."""
 
+import base64
+import hashlib
 import logging
 import os
 import sys
@@ -9,6 +11,7 @@ from subzero.language import Language
 from subliminal_patch.core import save_subtitles
 from subliminal_patch.extensions import provider_registry
 from subliminal_patch.score import MAX_SCORES
+from subliminal_patch.subtitle import Subtitle
 
 from app import activity
 from app.config import settings
@@ -135,12 +138,146 @@ def _whisper_hub_installation():
         return None
 
 
+class WhisperSubtitle(Subtitle):
+    """Subtitle produced by the WhisperAI Plugin Hub transcriber plugin."""
+
+    provider_name = WHISPER_PROVIDER
+    hash_verifiable = False
+    hearing_impaired_verifiable = False
+
+    def __init__(self, language, content, subtitle_id=None, page_link=None):
+        super().__init__(
+            language,
+            hearing_impaired=bool(getattr(language, "hi", False)),
+            page_link=page_link,
+        )
+        self.content = content
+        self.format = "srt"
+        self.encoding = "utf-8"
+        digest = hashlib.sha1(content or b"").hexdigest()[:16]
+        self._id = subtitle_id or f"whisperai-{digest}"
+        self.release_info = "WhisperAI"
+        self.arr_instance_id = None
+
+    @property
+    def id(self):
+        return self._id
+
+    def get_matches(self, video):
+        return {"hash"}
+
+
+def _video_audio_languages(video, extra_languages=None):
+    found = []
+    for item in extra_languages or []:
+        if isinstance(item, dict):
+            code = item.get("code3") or item.get("code2") or item.get("name")
+            if code:
+                found.append(str(code))
+        elif item:
+            found.append(str(item))
+    for attr in ("audio_languages",):
+        raw = getattr(video, attr, None)
+        if raw:
+            for item in raw:
+                if item and str(item) not in found:
+                    found.append(str(item))
+    return found
+
+
+def transcribe_via_plugin(video, target_language, *, audio_languages=None, cancel=None):
+    """Run WhisperAI transcription via the Plugin Hub transcriber worker."""
+    from . import whisper_runtime
+
+    video_path = getattr(video, "original_path", None) or getattr(video, "name", None)
+    if not video_path:
+        raise JobFailed("Video path is unavailable for WhisperAI transcription.")
+
+    cancel_check = None
+    if cancel is not None:
+        if callable(cancel):
+
+            def _check_cancel():
+                return bool(cancel())
+
+            cancel_check = _check_cancel
+        elif hasattr(cancel, "is_set"):
+            cancel_check = cancel.is_set
+
+    try:
+        result = whisper_runtime.transcribe_video(
+            str(video_path),
+            str(getattr(target_language, "alpha3", target_language)),
+            audio_languages=_video_audio_languages(video, audio_languages),
+            cancel_check=cancel_check,
+        )
+    except whisper_runtime.WhisperRuntimeError as exc:
+        if exc.code == "cancelled":
+            raise JobCancelled("WhisperAI transcription cancelled.") from exc
+        raise JobFailed(exc.message) from exc
+
+    if not isinstance(result, dict):
+        return []
+    raw_b64 = result.get("content_b64") or ""
+    if not raw_b64 or result.get("empty"):
+        return []
+    content = base64.b64decode(raw_b64)
+    if not content.strip():
+        return []
+    sha = result.get("content_sha256") or hashlib.sha256(content).hexdigest()
+    return [
+        WhisperSubtitle(
+            language=target_language,
+            content=content,
+            subtitle_id=f"whisperai-{sha[:16]}",
+        )
+    ]
+
+
+def whisper_fallback_subtitle(
+    video, target_language, *, audio_languages=None, cancel=None
+):
+    """Automatic WhisperAI fallback using the Plugin Hub transcriber plugin."""
+    from . import whisper_runtime
+
+    availability = whisper_runtime.whisper_availability()
+    if not availability.get("available"):
+        return []
+    try:
+        return transcribe_via_plugin(
+            video,
+            target_language,
+            audio_languages=audio_languages,
+            cancel=cancel,
+        )
+    except JobCancelled:
+        raise
+    except Exception:
+        logging.exception(
+            "BAZARR WhisperAI plugin fallback failed for %s",
+            getattr(video, "original_path", getattr(video, "name", "unknown")),
+        )
+        return []
+
+
 def ensure_whisper_available():
     """Verify WhisperAI is installed, enabled, unblocked, and configured."""
+    from . import whisper_runtime
+
+    if whisper_runtime.whisper_plugin_installed():
+        availability = whisper_runtime.whisper_availability()
+        if not availability["available"]:
+            status_code = 503 if not availability["active"] else 409
+            raise WhisperUnavailableError(
+                availability["reason"], status_code=status_code
+            )
+        return
+
     _ensure_provider_hub_registered()
     if WHISPER_PROVIDER not in provider_registry.names():
         raise WhisperUnavailableError(
-            "WhisperAI provider is not installed.", status_code=503
+            "WhisperAI plugin is not installed. Install it from Plugin Hub.",
+            status_code=503,
         )
 
     enabled = list(getattr(settings.general, "enabled_providers", None) or [])
@@ -363,6 +500,11 @@ def _run_whisper_pool(
     context=None,
     cancel=None,
 ):
+    from . import whisper_runtime
+
+    if whisper_runtime.whisper_plugin_installed():
+        return transcribe_via_plugin(video, target_language, cancel=cancel)
+
     pool = _init_pool(
         media_type,
         profile_id=profile_id,

@@ -432,14 +432,22 @@ def installation_secret_fields(
 
 
 def _manifest_field_names(manifest) -> set[str]:
-    """Every field name a manifest declares in its config_schema."""
+    """Every field name a manifest declares in config_schema or schema-2 settings."""
     if not isinstance(manifest, dict):
         return set()
+    names: set[str] = set()
     schema = manifest.get("config_schema")
     properties = schema.get("properties") if isinstance(schema, dict) else None
-    if not isinstance(properties, dict):
-        return set()
-    return {key for key in properties if isinstance(key, str)}
+    if isinstance(properties, dict):
+        names.update(key for key in properties if isinstance(key, str))
+    settings_block = manifest.get("settings")
+    if isinstance(settings_block, dict):
+        fields = settings_block.get("fields")
+        if isinstance(fields, list):
+            for field in fields:
+                if isinstance(field, dict) and isinstance(field.get("key"), str):
+                    names.add(field["key"])
+    return names
 
 
 def _installation_secret_paths(state) -> set[str]:

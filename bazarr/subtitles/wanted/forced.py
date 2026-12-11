@@ -548,15 +548,25 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
                 # Whisper is the costliest source and the one that is not a provider's answer: it runs only for
                 # a language every applicable provider answered cleanly, never in place of a candidate that was
                 # skipped and could still be fetched on the next run.
-                if fallback_allowed and answered and not holds and fallback_candidates:
-                    downloaded = pool.download_fallback_subtitles(fallback_candidates, video, {language},
-                                                                  hearing_impaired=download_options[
-                                                                      'hearing_impaired'],
-                                                                  use_original_format=download_options[
-                                                                      'use_original_format'])
-                    if not downloaded:
-                        # A transcription that timed out or found the provider busy is not an answer either.
-                        holds = holds + run.download_holds(fallback_candidates)
+                if fallback_allowed and answered and not holds:
+                    if fallback_candidates:
+                        downloaded = pool.download_fallback_subtitles(fallback_candidates, video, {language},
+                                                                      hearing_impaired=download_options[
+                                                                          'hearing_impaired'],
+                                                                      use_original_format=download_options[
+                                                                          'use_original_format'])
+                        if not downloaded:
+                            # A transcription that timed out or found the provider busy is not an answer either.
+                            holds = holds + run.download_holds(fallback_candidates)
+                    else:
+                        from ..whisper import whisper_fallback_subtitle
+
+                        downloaded = whisper_fallback_subtitle(
+                            video,
+                            language,
+                            audio_languages=audio_language_list,
+                            cancel=stop,
+                        )
         except JobCancelled as error:
             if error.job_id == job_id:
                 raise

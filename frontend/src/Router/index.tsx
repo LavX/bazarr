@@ -25,6 +25,7 @@ import {
 import { useBadges } from "@/apis/hooks";
 import { useMediaNavigation } from "@/apis/hooks/site";
 import { useTranslationRouteStatus } from "@/apis/hooks/translation";
+import { useWhisperPluginInstalled } from "@/apis/hooks/whisper";
 import App from "@/App";
 import { Lazy } from "@/components/async";
 import Authentication from "@/pages/Authentication";
@@ -50,6 +51,7 @@ import SettingsProvidersView from "@/pages/Settings/Providers";
 import SettingsSchedulerView from "@/pages/Settings/Scheduler";
 import SettingsSubtitlesView from "@/pages/Settings/Subtitles";
 import SettingsUIView from "@/pages/Settings/UI";
+import SettingsWhisperAIView from "@/pages/Settings/WhisperAI";
 import OnboardingWizardView from "@/pages/Setup/OnboardingWizard";
 import {
   SourceLeagueDetailView,
@@ -351,6 +353,10 @@ const STATIC_ROUTES: CustomRouteObject[] = [
             element: <SettingsSubtitlesView></SettingsSubtitlesView>,
           },
           {
+            path: "whisperai",
+            element: <SettingsWhisperAIView></SettingsWhisperAIView>,
+          },
+          {
             path: "translator",
             element: <TranslationSettingsRoute />,
           },
@@ -484,6 +490,7 @@ export function useRoutes(): CustomRouteObject[] {
   const { runtime } = useTranslationRouteStatus();
   const translationReady = runtime === "ready";
   const showLegacyTranslator = runtime === "legacy";
+  const whisperPluginInstalled = useWhisperPluginInstalled();
 
   return useMemo(
     () => [
@@ -756,6 +763,12 @@ export function useRoutes(): CustomRouteObject[] {
                 element: <SettingsSubtitlesView></SettingsSubtitlesView>,
               },
               {
+                path: "whisperai",
+                name: "WhisperAI",
+                hidden: !whisperPluginInstalled,
+                element: <SettingsWhisperAIView></SettingsWhisperAIView>,
+              },
+              {
                 path: "translator",
                 name: "AI Translator",
                 hidden: !showLegacyTranslator,
@@ -932,6 +945,7 @@ export function useRoutes(): CustomRouteObject[] {
       folderSportsSearchable,
       translationReady,
       showLegacyTranslator,
+      whisperPluginInstalled,
     ],
   );
 }

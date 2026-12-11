@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 SUBTITLE_PROVIDER = "subtitle_provider"
 TRANSLATOR = "translator"
+TRANSCRIBER = "transcriber"
 SERVICE = "service"
 
 ATTACH_ON_RESTART = "restart"
@@ -270,3 +271,4 @@ def of_kind(items: Iterable[Any], kind: str | None) -> list[Any]:
 # Registers the built-in kinds. Imported last because the modules subclass Kind.
 from . import subtitle_provider as _subtitle_provider  # noqa: E402,F401
 from . import service as _service  # noqa: E402,F401
+from . import transcriber as _transcriber  # noqa: E402,F401

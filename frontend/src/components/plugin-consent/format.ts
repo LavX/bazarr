@@ -37,6 +37,7 @@ export function permissionLabel(name: string): string {
 const KIND_LABELS: Record<string, string> = {
   translator: "Translator",
   translator_backend: "Translator back end",
+  transcriber: "Transcriber",
   service: "Service",
   subtitle_provider: "Subtitle provider",
 };
