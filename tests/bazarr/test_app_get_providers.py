@@ -1079,3 +1079,17 @@ def test_a_download_that_recovers_still_writes_the_line_once(monkeypatch, tmp_pa
     warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
     assert len(warnings) == 1
     assert stored_until.strftime("%y/%m/%d %H:%M") in warnings[0].getMessage()
+
+
+def test_traceback_re_stays_linear_on_pathological_50k_input():
+    import time
+
+    payload = 'File "' + ("providers/" * 6000) + 'no_quote_end'
+    start = time.perf_counter()
+    assert get_providers._TRACEBACK_RE.findall(payload) == []
+    assert (time.perf_counter() - start) * 1000 < 50.0
+
+    sample = 'File "/app/custom_libs/subliminal_patch/providers/autotranslate.py", line 42'
+    assert get_providers._TRACEBACK_RE.findall(sample) == [
+        ("/app/custom_libs/subliminal_patch/providers/autotranslate.py", "42")
+    ]

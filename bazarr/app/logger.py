@@ -35,7 +35,7 @@ class FileHandlerFormatter(logging.Formatter):
     APIKEY_RE = re.compile(r'((?:api)?key|token)(?:=|%3D)([^\s&\'"|\\]+)', re.IGNORECASE)
     IPv4_RE = re.compile(r'\b(?<!Failed\sauthentication\sfrom\s)(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.)'
                          r'{3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\b')
-    PLEX_URL_RE = re.compile(r'(?:https?://)?[0-9\-]+\.[a-f0-9]+\.plex\.direct(?::\d+)?')
+    PLEX_URL_RE = re.compile(r'(?:https?://)?[0-9\-]{1,63}\.[a-f0-9]{1,63}\.plex\.direct(?::\d{1,5})?')
 
     def formatException(self, exc_info):
         """
@@ -51,6 +51,9 @@ class FileHandlerFormatter(logging.Formatter):
         return re.sub(self.IPv4_RE, '***.***.***.***', s)
 
     def formatPlexUrl(self, s):
+        if '.plex.direct' not in s:
+            return s
+
         def sanitize_plex_url(match):
             url = match.group(0)
             # Extract protocol and port for reconstruction

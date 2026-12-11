@@ -33,7 +33,7 @@ from utilities.pretty_date import pretty_date
 from radarr.blacklist import blacklist_log_movie
 from sonarr.blacklist import blacklist_log
 
-_TRACEBACK_RE = re.compile(r'File "(.*?providers[\\/].*?)", line (\d+)')
+_TRACEBACK_RE = re.compile(r'File "([^"\r\n]+)", line (\d+)')
 # The same identifier rule the search-failure path applies to the same field:
 # a plugin supplies the remote class name, and the file formatter does not
 # escape newlines, so a name that is not an identifier would split the one line
@@ -885,7 +885,11 @@ def _get_traceback_info(exc: Exception):
 
     clean_msg = str(exc).replace("\n", " ").strip()
 
-    line_info = _TRACEBACK_RE.findall(traceback_str)
+    line_info = [
+        (file_, line)
+        for file_, line in _TRACEBACK_RE.findall(traceback_str)
+        if "providers/" in file_ or "providers\\" in file_
+    ]
 
     # Value info max chars len is 100
 

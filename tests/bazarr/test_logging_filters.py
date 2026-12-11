@@ -1197,3 +1197,22 @@ def test_a_plugin_class_name_that_is_not_an_identifier_never_reaches_the_line(mo
     assert "forged" not in line
     assert "UnknownError" in line
     assert "Not using it" in line
+
+
+def test_plex_url_sanitizer_stays_linear_on_pathological_50k_inputs():
+    import time
+    from app.logger import FileHandlerFormatter
+
+    formatter = FileHandlerFormatter()
+    for payload in (
+        "0" * 50000 + "x",
+        "0-" * 25000 + ".plex.direct",
+        "0" * 50000 + ".0.plex.direct",
+    ):
+        start = time.perf_counter()
+        assert formatter.formatPlexUrl(payload) is not None
+        assert (time.perf_counter() - start) * 1000 < 50.0
+
+    assert formatter.formatPlexUrl("https://192-0-2-10.0123abcd.plex.direct:32400") == (
+        "https://192-******abcd.plex.direct:32400"
+    )

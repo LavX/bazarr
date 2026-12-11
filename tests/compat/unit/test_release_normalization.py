@@ -107,3 +107,13 @@ def test_response_mapper_applies_normalization():
     entry = subtitle_to_os_entry(sub, file_id=1, media_type="episode",
                                   imdb_id="9198004", season=1, episode=1)
     assert "\n" not in entry["attributes"]["release"]
+
+
+def test_normalize_release_stays_linear_on_pathological_50k_whitespace():
+    import time
+
+    payload = " " * 50000
+    start = time.perf_counter()
+    assert _normalize_release(payload) == ""
+    assert _normalize_release("a" + payload + "b") == "a" + payload + "b"
+    assert (time.perf_counter() - start) * 1000 < 50.0

@@ -363,3 +363,16 @@ def test_the_mirror_installs_the_hero_only_when_its_stamp_is_stale(tmp_path, mon
     assert [task.key for task in stamped] == [
         task.key for task in fresh if task is not install and task is not corepack
     ], "skipping the setup steps has to leave the chain of the other steps intact"
+
+
+def test_local_ci_job_name_stays_linear_on_pathological_50k_whitespace():
+    import time
+
+    local_ci = _load_local_ci()
+    assert local_ci._job_name("backend", {"name": "Backend (Python 3.14)"}, "3.14") == "Backend"
+    assert local_ci._job_name("backend", {"name": "Test (Python a) b)"}, "3.14") == "Test (Python a) b)"
+
+    payload = (" " * 50000) + "x"
+    start = time.perf_counter()
+    assert local_ci._job_name("backend", {"name": payload}, "3.14") == "x"
+    assert (time.perf_counter() - start) * 1000 < 50.0

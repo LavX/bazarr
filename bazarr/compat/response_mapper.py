@@ -56,10 +56,10 @@ def _normalize_release(raw) -> str:
     s = str(raw).strip()
     if not s:
         return ""
-    # Split on newline, CR, slash-with-optional-spaces, pipe-with-optional-spaces.
+    # Split on newline, CR, slash, or pipe and trim whitespace/punctuation.
     # Commas are NOT separators (a release like "x264, AAC" is one release).
-    parts = re.split(r"[\n\r]+|\s*/\s*|\s*\|\s*", s)
-    parts = [p.strip(" \t.,-") for p in parts]
+    parts = re.split(r"[\n\r/|]+", s)
+    parts = [p.strip(" \t\x0b\x0c.,-") for p in parts]
     parts = [p for p in parts if p]
     if not parts:
         return s  # whatever it was, return the stripped original

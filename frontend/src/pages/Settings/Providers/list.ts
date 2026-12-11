@@ -476,10 +476,21 @@ export const ProviderList: Readonly<ProviderInfo[]> = [
         type: "text",
         key: "username",
         validation: {
-          rule: (value: string) =>
-            /^.\S+@\S+$/.test(value)
-              ? "Invalid Username. Do not use your e-mail."
-              : null,
+          rule: (value: string) => {
+            if (
+              typeof value === "string" &&
+              value.length >= 4 &&
+              value[0] !== "\n" &&
+              value[0] !== "\r" &&
+              !/\s/.test(value.slice(1))
+            ) {
+              const lastAt = value.lastIndexOf("@");
+              if (lastAt >= 2 && lastAt < value.length - 1) {
+                return "Invalid Username. Do not use your e-mail.";
+              }
+            }
+            return null;
+          },
         },
       },
       {

@@ -636,3 +636,31 @@ def test_a_partial_translation_publishes_the_source_cues_and_a_partial_footer(qu
     assert any("partially translated" in cue.content for cue in published)
     assert fixture.service.partial_error == (
         "Gemini returned 0 of 1 cues for one batch; the rest keep the source text.")
+
+
+def test_gemini_fenced_json_reply_handles_pathological_50k_whitespace_quickly(mocker):
+    import time
+
+    unclosed = "```json\n" + (" " * 50000) + '[{"index": "0", "content": "ok"}]'
+    closed = unclosed + "\n```"
+
+    start = time.perf_counter()
+    assert gemini_translator._clean_json_string(unclosed) == unclosed
+    assert gemini_translator._clean_json_string(closed) == '[{"index": "0", "content": "ok"}]'
+    assert (time.perf_counter() - start) * 1000 < 50.0
+
+    service = _build_service()
+    service.job_id = "job-redos"
+    service.current_api_key = "key-1"
+
+    response = SimpleNamespace(
+        text=json.dumps({"candidates": [{"content": {"parts": [{"text": closed}]}}]}),
+        raise_for_status=lambda: None,
+    )
+    mocker.patch.object(gemini_translator.requests, "request", return_value=response)
+    mocker.patch.object(gemini_translator.jobs_queue, "update_job_progress")
+
+    batch = [{"index": "0", "content": "one"}]
+    translated = [SimpleNamespace(content="one")]
+    service._process_batch(batch, translated, 1)
+    assert translated[0].content == "ok"

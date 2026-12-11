@@ -1896,3 +1896,16 @@ def test_blank_enabled_commands_are_health_issues(migration_engine, monkeypatch)
         {'object': 'Post-processing command', 'issue': 'Post-processing is on with no command'},
         {'object': 'Post-processing command for Own blank', 'issue': 'Post-processing is on with no command'},
     ]
+
+
+def test_interpreter_family_stays_linear_on_pathological_50k_input():
+    import time
+    from utilities.post_processing import _interpreter_family
+
+    assert _interpreter_family('python3.14') == 'python'
+    assert _interpreter_family('perl5.38.2') == 'perl'
+
+    payload = ('0.' * 25000) + 'a'
+    start = time.perf_counter()
+    assert _interpreter_family(payload) == payload
+    assert (time.perf_counter() - start) * 1000 < 50.0

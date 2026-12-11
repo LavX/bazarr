@@ -98,11 +98,8 @@ _SHELLS = ('sh', 'ash', 'bash', 'rbash', 'dash', 'zsh', 'ksh', 'fish', 'csh', 't
 # same interpreters with the version pinned, so the trailing version is folded
 # off to look up the per-family rules; the typed name itself still runs
 # exactly as given.
-_VERSION_SUFFIX = re.compile(r'[0-9.]+$')
-
-
 def _interpreter_family(name):
-    return _VERSION_SUFFIX.sub('', name)
+    return name.rstrip('0123456789.')
 
 # Commands cmd.exe runs itself. They are not programs an argument list can
 # start, so a template naming one can never run; the ones that copy or move

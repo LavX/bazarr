@@ -1,7 +1,6 @@
 # coding=utf-8
 
 import json
-import re
 import os
 import signal
 import threading
@@ -63,6 +62,12 @@ class SubtitleObject(typing.TypedDict):
     """
     index: str
     content: str
+
+
+def _clean_json_string(json_string):
+    if len(json_string) >= 10 and json_string.startswith("```json") and json_string.endswith("```"):
+        return json_string[7:-3].strip()
+    return json_string.strip()
 
 
 class GeminiTranslatorService:
@@ -457,13 +462,8 @@ class GeminiTranslatorService:
             check_cancelled(self.cancel)
             response.raise_for_status()  # Raise an exception for bad status codes
 
-            def clean_json_string(json_string):
-                pattern = r'^```json\s*(.*?)\s*```$'
-                cleaned_string = re.sub(pattern, r'\1', json_string, flags=re.DOTALL)
-                return cleaned_string.strip()
-
             parts = json.loads(response.text)['candidates'][0]['content']['parts']
-            result = clean_json_string(''.join(part['text'] for part in parts))
+            result = _clean_json_string(''.join(part['text'] for part in parts))
 
             translated_lines = _loads_reply(result)
             if not isinstance(translated_lines, list):

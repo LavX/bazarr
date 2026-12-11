@@ -86,7 +86,11 @@ class Task:
 def _job_name(job_id: str, job: dict, python: str) -> str:
     name = str(job.get("name") or job_id)
     name = name.replace("${{ matrix.python-version }}", python)
-    return re.sub(r"\s*\(Python [^)]*\)$", "", name).strip()
+    if name.endswith(")"):
+        idx = name.rfind("(Python ")
+        if idx != -1 and ")" not in name[idx + len("(Python "): -1]:
+            return name[:idx].strip()
+    return name.strip()
 
 
 def _logical_lines(script: str) -> list:
@@ -172,7 +176,10 @@ def frontend_test_tasks(args, jobs: dict, frontend_dir: Path, work: Path) -> lis
 
     shard_step = _step(tests, _runs_vitest)
     shards = [str(shard) for shard in tests["strategy"]["matrix"]["shard"]]
-    group = re.sub(r"\s*\$\{\{ matrix\.shard \}\}.*$", "", _job_name("frontend-tests", tests, args.python))
+    job_name = _job_name("frontend-tests", tests, args.python)
+    marker = "${{ matrix.shard }}"
+    marker_idx = job_name.find(marker)
+    group = job_name[:marker_idx].rstrip() if marker_idx != -1 else job_name
     uploaded = (f'test -n "$(ls -A {shlex.quote(str(reports))} 2>/dev/null)" || '
                 f'{{ echo "No files were found with the provided path: {reports}"; exit 1; }}')
     # The shards share the workers that one vitest run is given, so the tests

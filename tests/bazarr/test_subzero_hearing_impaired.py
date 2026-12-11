@@ -1001,3 +1001,48 @@ def test_rewrap_refuses_misaligned_origins():
     wrapped = unwrap_entry("<i>a</i>")
     with pytest.raises(ValueError):
         wrapped.rewrap(["a"], [0, 0])
+
+
+def test_subzero_redos_fixes_stay_linear_on_pathological_50k_inputs():
+    import time
+    from subzero.modification import registry
+    from subzero.modification.exc import EmptyEntryError
+
+    hi_procs = {
+        p.name: p
+        for p in (*registry.mods["remove_HI"].processors, *registry.mods["remove_HI"].last_processors)
+    }
+    common_procs = {p.name: p for p in registry.mods["common"].processors}
+    rtl_procs = {p.name: p for p in registry.mods["reverse_rtl"].processors}
+    fix_upper = registry.mods["fix_uppercase"](None)
+
+    adversarial_cases = [
+        ("HI_all_caps", lambda: hi_procs["HI_all_caps"].process("A" * 50000 + "!")),
+        ("HI_music_nl", lambda: hi_procs["HI_music"].process("x", entry="\n" * 50000 + "♪")),
+        ("HI_music_txt", lambda: hi_procs["HI_music"].process("x", entry="a" * 50000 + "♪")),
+        ("HI_music_ws", lambda: hi_procs["HI_music"].process("x", entry=" " * 50000 + "♪")),
+        ("CM_non_word_only", lambda: common_procs["CM_non_word_only"].process("." * 50000 + "a")),
+        ("CM_spaces_in_numbers_1", lambda: common_procs["CM_spaces_in_numbers"].process("1 " * 25000 + "a")),
+        ("CM_spaces_in_numbers_2", lambda: common_procs["CM_spaces_in_numbers"].process("1 " + " " * 50000 + "a")),
+        ("CM_RTL_reverse", lambda: rtl_procs["CM_RTL_reverse"].process("a" + " " * 50000)),
+        ("FixUppercase", lambda: fix_upper.capitalize(" " * 50000)),
+    ]
+
+    for label, fn in adversarial_cases:
+        start = time.perf_counter()
+        try:
+            fn()
+        except EmptyEntryError:
+            pass
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        assert elapsed_ms < 50.0, f"{label} took {elapsed_ms:.2f}ms on 50k input"
+
+    # Semantics spot checks
+    assert hi_procs["HI_all_caps"].process("LAUGHING") == ""
+    assert hi_procs["HI_all_caps"].process("HELLO") == "HELLO"
+    assert common_procs["CM_non_word_only"].process("...") == ""
+    assert common_procs["CM_non_word_only"].process("_a_") == "_a_"
+    assert common_procs["CM_spaces_in_numbers"].process("1 000") == "1000"
+    assert common_procs["CM_spaces_in_numbers"].process("1 2 3") == "1 2 3"
+    assert rtl_procs["CM_RTL_reverse"].process("...hello - ") == "-  hello..."
+    assert fix_upper.capitalize("HELLO. WORLD") == "Hello. World"

@@ -114,8 +114,23 @@ export interface TextSegment {
  * that wraps a URL in prose is punctuation, but one the address itself opened
  * belongs to it, so the two are counted rather than assumed.
  */
+const TRAILING_URL_PUNCTUATION = new Set([
+  ".",
+  ",",
+  ";",
+  ":",
+  "!",
+  "?",
+  "'",
+  '"',
+]);
+
 function trimUrl(raw: string): string {
-  let url = raw.replace(/[.,;:!?'"]+$/, "");
+  let end = raw.length;
+  while (end > 0 && TRAILING_URL_PUNCTUATION.has(raw[end - 1])) {
+    end -= 1;
+  }
+  let url = raw.slice(0, end);
   const closers = () => (url.match(/\)/g) ?? []).length;
   const openers = () => (url.match(/\(/g) ?? []).length;
   while (url.endsWith(")") && closers() > openers()) {
