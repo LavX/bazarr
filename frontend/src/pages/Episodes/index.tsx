@@ -155,7 +155,7 @@ const SeriesEpisodesView: FunctionComponent = () => {
         }
       }
     }
-    return Array.from(seen).sort();
+    return Array.from(seen).sort((a, b) => a.localeCompare(b));
   }, [episodes]);
 
   const languagesBySeason = useMemo(() => {
@@ -172,7 +172,7 @@ const SeriesEpisodesView: FunctionComponent = () => {
       }
     }
     for (const [season, codes] of seen) {
-      bySeason[season] = Array.from(codes).sort();
+      bySeason[season] = Array.from(codes).sort((a, b) => a.localeCompare(b));
     }
     return bySeason;
   }, [episodes]);

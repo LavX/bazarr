@@ -35,6 +35,10 @@ export const URLTestButton: FunctionComponent<{
             setTitle(result.error);
             setVar("danger");
           }
+        })
+        .catch((error: unknown) => {
+          setTitle(error instanceof Error ? error.message : "Test failed");
+          setVar("danger");
         });
     }
   }, [address, port, url, apikey, ssl, category]);
@@ -81,6 +85,10 @@ export const ProviderTestButton: FunctionComponent<{
               setTitle(result.error);
             }
           }
+        })
+        .catch((error: unknown) => {
+          setTitle(error instanceof Error ? error.message : "Test failed");
+          setVar("danger");
         });
     }
   }, [testUrl, category]);

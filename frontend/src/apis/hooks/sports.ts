@@ -454,7 +454,10 @@ export function useSportsWantedPagination(
   // /system/languages/audio lands; the signature changes when the catalogue
   // does, re-fetching the rows through the real map instead of caching
   // unmapped names until the next refetch.
-  const nameToCodeSignature = Array.from(nameToCode.entries()).sort();
+  const nameToCodeSignature = Array.from(nameToCode.entries()).sort(
+    ([aKey, aVal], [bKey, bVal]) =>
+      aKey.localeCompare(bKey) || aVal.localeCompare(bVal),
+  );
   return useSportsActivityPagination<SportsWantedRow>(
     "wanted",
     filters,

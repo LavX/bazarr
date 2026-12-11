@@ -258,7 +258,7 @@ const MovieDetailView: FunctionComponent = () => {
   // the bundle download ships whatever exists, not just original subtitles.
   const downloadableLangs = Array.from(
     new Set((movie?.subtitles ?? []).filter((s) => s.path).map((s) => s.code2)),
-  ).sort();
+  ).sort((a, b) => a.localeCompare(b));
 
   return (
     <Container fluid px={0}>

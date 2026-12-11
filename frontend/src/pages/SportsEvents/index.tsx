@@ -127,7 +127,7 @@ const SportsEventsView: FunctionComponent = () => {
         if (path) seen.add(key.split(":")[0]);
       }
     }
-    return Array.from(seen).sort();
+    return Array.from(seen).sort((a, b) => a.localeCompare(b));
   }, [events]);
 
   const languagesBySeason = useMemo(() => {
@@ -141,7 +141,10 @@ const SportsEventsView: FunctionComponent = () => {
       }
     }
     return Object.fromEntries(
-      Array.from(seen, ([season, codes]) => [season, Array.from(codes).sort()]),
+      Array.from(seen, ([season, codes]) => [
+        season,
+        Array.from(codes).sort((a, b) => a.localeCompare(b)),
+      ]),
     );
   }, [events]);
 

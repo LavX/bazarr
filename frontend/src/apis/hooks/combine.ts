@@ -58,11 +58,12 @@ export function useCombineSubtitles() {
       // A series or league combine is queued as one job: refresh when it
       // finishes rather than now, before anything was built.
       if (data?.status === "queued") {
-        refreshWhenJobFinishes(qc, data.job_id, () =>
+        return refreshWhenJobFinishes(qc, data.job_id, () =>
           invalidateScope(qc, variables.scope),
         );
       } else {
         invalidateScope(qc, variables.scope);
+        return undefined;
       }
     },
   });

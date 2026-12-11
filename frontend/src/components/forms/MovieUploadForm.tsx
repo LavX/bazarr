@@ -180,7 +180,10 @@ export const SubtitleBatchUploadForm: FunctionComponent<BatchProps> = ({
       if (expanded.length > 0) {
         form.setValues((values) => ({
           ...values,
-          files: [...(values.files ?? []), ...expanded.map(buildRow)],
+          files: [
+            ...(values.files ?? []),
+            ...expanded.map((item) => buildRow(item)),
+          ],
         }));
       }
       setProcessing(false);
