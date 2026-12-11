@@ -349,3 +349,130 @@ def test_the_startup_migration_still_fills_the_optional_keys(profile_db):
     assert stored["audio_exclude"] == "False"
     assert stored["audio_only_include"] == "False"
     assert stored["translate_from"] is None
+
+
+# ---------------------------------------------------------------------------
+# Legacy hi='Excluded' profile normalization and indexer matching (LavX/bazarr#884)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("raw_hi, expected_hi", [
+    ("Excluded", "False"),
+    ("excluded", "False"),
+    ("never", "False"),
+    ("also", "False"),
+    ("only", "True"),
+    ("True", "True"),
+    ("False", "False"),
+    ("unexpected", "False"),
+])
+def test_legacy_hi_values_are_normalized_on_migration_read_and_write(profile_db, raw_hi, expected_hi):
+    import app.database as database_module
+    from app.database import TableLanguagesProfiles
+
+    item = {"id": 1, "language": "en", "forced": "False", "hi": raw_hi}
+    normalized = database_module.normalize_profile_items([dict(item)])
+    assert normalized[0]["hi"] == expected_hi
+
+    profile_db.execute(insert(TableLanguagesProfiles).values(
+        profileId=1, name="Legacy", cutoff=None, originalFormat=0,
+        items=json.dumps([dict(item)])))
+    profile_db.commit()
+    database_module.update_profile_id_list.invalidate()
+
+    # Direct read normalizes without requiring startup migration first.
+    loaded = database_module.get_profiles_list(profile_id=1)
+    assert loaded["items"][0]["hi"] == expected_hi
+    assert database_module.update_profile_id_list()[0]["items"][0]["hi"] == expected_hi
+
+    # Startup migration persists canonical "True"/"False".
+    database_module.upgrade_languages_profile_values()
+    stored = json.loads(profile_db.execute(sa_select(TableLanguagesProfiles.items)).scalar())[0]
+    assert stored["hi"] == expected_hi
+
+
+@pytest.mark.parametrize("subtitles_value, use_embedded", [
+    ("[['en', '/movies/100.en.srt', 120]]", False),
+    ("[['en', None, None]]", True),
+])
+def test_legacy_excluded_hi_matches_movie_subtitles_and_cutoff(
+    profile_db, monkeypatch, subtitles_value, use_embedded
+):
+    from app.database import TableMovies
+    from subtitles.indexer import movies as movies_indexer
+
+    legacy_item = {
+        "id": 1, "language": "en", "forced": "False", "hi": "Excluded",
+        "audio_exclude": "False", "audio_only_include": "False", "translate_from": None,
+    }
+    _seed_profile(profile_db)
+    profile_db.execute(
+        sa_update(TableMovies) if False else insert(TableMovies).values(
+            id=100, radarrId=30, arr_instance_id=None, path="/movies/100.mkv",
+            title="Movie", tmdbId="100", imdbId="tt-100", audio_language="[]",
+            sceneName="Scene", missing_subtitles="['en']", failedAttempts="[]",
+            subtitles=subtitles_value, profileId=1)
+    )
+    profile_db.commit()
+    monkeypatch.setattr(movies_indexer.settings.general, "use_embedded_subs", use_embedded)
+    _indexer_stubs(monkeypatch, movies_indexer, profile_db, [dict(legacy_item)],
+                   cutoff=[dict(legacy_item)])
+
+    movies_indexer.list_missing_subtitles_movies(no=30)
+
+    missing = profile_db.execute(sa_select(TableMovies.missing_subtitles)).scalar()
+    assert missing == "[]"
+
+
+@pytest.mark.parametrize("subtitles_value, use_embedded", [
+    ("[['en', '/series/10/100.en.srt', 120]]", False),
+    ("[['en', None, None]]", True),
+])
+def test_legacy_excluded_hi_matches_series_subtitles_and_cutoff(
+    profile_db, monkeypatch, subtitles_value, use_embedded
+):
+    from app.database import TableEpisodes
+    from subtitles.indexer import series as series_indexer
+
+    legacy_item = {
+        "id": 1, "language": "en", "forced": "False", "hi": "Excluded",
+        "audio_exclude": "False", "audio_only_include": "False", "translate_from": None,
+    }
+    _seed_profile(profile_db)
+    _seed_show(profile_db, profile_id=1)
+    profile_db.execute(
+        sa_update(TableEpisodes).where(TableEpisodes.id == 100)
+        .values(subtitles=subtitles_value, missing_subtitles="['en']")
+    )
+    profile_db.commit()
+    monkeypatch.setattr(series_indexer.settings.general, "use_embedded_subs", use_embedded)
+    _indexer_stubs(monkeypatch, series_indexer, profile_db, [dict(legacy_item)],
+                   cutoff=[dict(legacy_item)])
+
+    series_indexer.list_missing_subtitles(epno=20)
+
+    missing = profile_db.execute(sa_select(TableEpisodes.missing_subtitles)).scalar()
+    assert missing == "[]"
+    actual = series_indexer.stored_subtitles_list(subtitles_value, use_embedded)
+    assert series_indexer.profile_cutoff_met(1, "[]", actual) is True
+
+
+@pytest.mark.parametrize("subtitles, use_embedded", [
+    ([["en", "/sports/event.en.srt", 120]], False),
+    ([["en", None, None]], True),
+])
+def test_legacy_excluded_hi_matches_sports_missing_and_cutoff(monkeypatch, subtitles, use_embedded):
+    from subtitles.indexer import sports as sports_indexer
+
+    monkeypatch.setattr(sports_indexer.settings.general, "use_embedded_subs", use_embedded)
+    monkeypatch.setattr(sports_indexer, "get_audio_profile_languages", lambda *a, **kw: [])
+    monkeypatch.setattr(sports_indexer, "is_search_given_up", lambda *a, **kw: False)
+
+    profile = {
+        "profileId": 1,
+        "cutoff": 1,
+        "items": [{
+            "id": 1, "language": "en", "forced": "False", "hi": "Excluded",
+            "audio_exclude": "False", "audio_only_include": "False",
+        }],
+    }
+    assert sports_indexer._missing(1, subtitles, "[]", "[]", profile=profile) == []

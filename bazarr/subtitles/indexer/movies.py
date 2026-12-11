@@ -9,7 +9,7 @@ import time  # noqa: F401
 from subliminal_patch import core, search_external_subtitles
 
 from languages.custom_lang import CustomLanguage
-from app.database import get_profiles_list, get_profile_cutoff, TableMovies, TableHistoryMovie, \
+from app.database import get_profiles_list, get_profile_cutoff, normalize_profile_hi_value, TableMovies, TableHistoryMovie, \
     get_audio_profile_languages, database, update, select
 from languages.get_languages import alpha2_from_alpha3, get_language_set
 from app.config import settings
@@ -387,7 +387,7 @@ def list_missing_subtitles_movies(no=None, arr_instance_id=None, cancel=None):
                             continue
                     desired_subtitles_list.append({'language': language['language'],
                                                    'forced': language['forced'],
-                                                   'hi': language['hi']})
+                                                   'hi': normalize_profile_hi_value(language.get('hi'))})
 
             # get existing subtitles
             actual_subtitles_list = []
@@ -428,7 +428,7 @@ def list_missing_subtitles_movies(no=None, arr_instance_id=None, cancel=None):
                 for cutoff_temp in cutoff_temp_list:
                     cutoff_language = {'language': cutoff_temp['language'],
                                        'forced': cutoff_temp['forced'],
-                                       'hi': cutoff_temp['hi']}
+                                       'hi': normalize_profile_hi_value(cutoff_temp.get('hi'))}
                     # Same items, same missing keys, same default.
                     if cutoff_temp.get('audio_only_include') == 'True' and not matches_audio(cutoff_temp):
                         # We don't want subs in this language unless it matches

@@ -8,7 +8,7 @@ import ast
 from subliminal_patch import core, search_external_subtitles
 
 from languages.custom_lang import CustomLanguage
-from app.database import get_profiles_list, get_profile_cutoff, TableEpisodes, TableShows, TableHistory, \
+from app.database import get_profiles_list, get_profile_cutoff, normalize_profile_hi_value, TableEpisodes, TableShows, TableHistory, \
     get_audio_profile_languages, database, update, select
 from languages.get_languages import alpha2_from_alpha3, get_language_set
 from app.config import settings
@@ -373,7 +373,7 @@ def desired_subtitles_for_profile(profile_id, audio_language):
                     continue
             desired_subtitles_result.append({'language': language['language'],
                                             'forced': language['forced'],
-                                            'hi': language['hi']})
+                                            'hi': normalize_profile_hi_value(language.get('hi'))})
     return desired_subtitles_result
 
 
@@ -424,7 +424,7 @@ def profile_cutoff_met(profile_id, audio_language, actual_subtitles):
         for cutoff_temp in cutoff_temp_list:
             cutoff_language = {'language': cutoff_temp['language'],
                                'forced': cutoff_temp['forced'],
-                               'hi': cutoff_temp['hi']}
+                               'hi': normalize_profile_hi_value(cutoff_temp.get('hi'))}
             # Same items, same missing keys, same default.
             if cutoff_temp.get('audio_only_include') == 'True' and not _audio_matches(cutoff_temp, audio_language):
                 # We don't want subs in this language unless it matches

@@ -13,7 +13,7 @@ from subliminal_patch.score import MAX_SCORES
 from app.config import settings
 from app.jobs_queue import jobs_queue, JobCancelled
 from app.database import (database, get_audio_profile_languages, get_profile_cutoff, get_profiles_list,
-                          TableArrInstances, TableHistorySports, TableSportsEvents)
+                          normalize_profile_hi_value, TableArrInstances, TableHistorySports, TableSportsEvents)
 from languages.custom_lang import CustomLanguage
 from languages.get_languages import alpha2_from_alpha3, get_language_set
 from sportarr.analysis import parse_video_metadata
@@ -217,7 +217,7 @@ def _missing(profile_id, subtitles, audio_language, failed_attempts, *, profile=
             actual.add((base, False, False))
 
     def key(item):
-        return item['language'], item['forced'] == 'True', item['hi'] == 'True'
+        return item['language'], item['forced'] == 'True', normalize_profile_hi_value(item.get('hi')) == 'True'
 
     def audio_allowed(item):
         return item.get('audio_only_include') != 'True' or item['language'] in audio

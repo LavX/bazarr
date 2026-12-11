@@ -1899,7 +1899,7 @@ def update_profile_id_list():
         'profileId': x.profileId,
         'name': x.name,
         'cutoff': x.cutoff,
-        'items': json.loads(x.items),
+        'items': normalize_profile_items(json.loads(x.items)),
         'mustContain': ast.literal_eval(x.mustContain) if x.mustContain else [],
         'mustNotContain': ast.literal_eval(x.mustNotContain) if x.mustNotContain else [],
         'originalFormat': x.originalFormat,
@@ -1921,6 +1921,8 @@ def update_profile_id_list():
 
 def get_profiles_list(profile_id=None):
     profile_id_list = update_profile_id_list()
+    for profile in profile_id_list:
+        normalize_profile_items(profile.get('items'))
 
     if profile_id and profile_id != 'null':
         for profile in profile_id_list:
@@ -2046,6 +2048,19 @@ PROFILE_ITEM_DEFAULTS = {
 }
 
 
+def normalize_profile_hi_value(value):
+    """Normalize legacy/boolean HI values to canonical 'True' or 'False'."""
+    if isinstance(value, bool):
+        return "True" if value else "False"
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "only"}:
+            return "True"
+        if normalized in {"false", "excluded", "never", "also"}:
+            return "False"
+    return "False"
+
+
 def normalize_profile_items(items):
     """Fill in the optional per-language keys, in place, and return the items.
 
@@ -2057,6 +2072,7 @@ def normalize_profile_items(items):
     for language in items or []:
         for key, default in PROFILE_ITEM_DEFAULTS.items():
             language.setdefault(key, default)
+        language['hi'] = normalize_profile_hi_value(language.get('hi'))
     return items
 
 
@@ -2074,12 +2090,6 @@ def upgrade_languages_profile_values():
             ))\
             .all():
         items = json.loads(languages_profile.items)
-        for language in items:
-            if language['hi'] == "only":
-                language['hi'] = "True"
-            elif language['hi'] in ["also", "never"]:
-                language['hi'] = "False"
-
         normalize_profile_items(items)
         database.execute(
             update(TableLanguagesProfiles)
