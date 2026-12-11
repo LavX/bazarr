@@ -25,6 +25,7 @@ leader, all between our ``WNOHANG`` and the signal that follows it. The host ins
 behind ``Popen``'s back; only a reaper outside it, or a thread of an embedding application,
 could.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -181,7 +182,9 @@ class SandboxProbe:
         """Whether a ruleset can be mandatory for a worker that accepts ``minimum_abi`` and above."""
         if minimum_abi >= MIN_ENFORCED_ABI:
             return self.enforced
-        return self.abi >= max(1, minimum_abi) and (self.reads_verified or self.enforced)
+        return self.abi >= max(1, minimum_abi) and (
+            self.reads_verified or self.enforced
+        )
 
     @property
     def network_enforced(self) -> bool:
@@ -245,15 +248,21 @@ def sandbox_limitations(probe: SandboxProbe) -> list[str]:
     if probe.abi < 4 or not probe.network_enforced:
         notes.append("Network connections are not restricted.")
     if probe.abi < 9:
-        notes.append("Connections to pathname UNIX sockets (a Docker socket, for example) are not restricted.")
+        notes.append(
+            "Connections to pathname UNIX sockets (a Docker socket, for example) are not restricted."
+        )
     if probe.abi < 6:
-        notes.append("A worker can signal processes outside its sandbox, its launcher included.")
+        notes.append(
+            "A worker can signal processes outside its sandbox, its launcher included."
+        )
     notes.append(
         "A worker cannot use /dev/shm, so multiprocessing's shared memory (process pools, "
         "cross-process locks and queues, SharedMemory) is unavailable to it: creating one fails "
         "with an error. Hosts where the sandbox is not enforced are unaffected."
     )
-    notes.append("A listening TCP socket that was never bound gets a port without a bind check.")
+    notes.append(
+        "A listening TCP socket that was never bound gets a port without a bind check."
+    )
     notes.append("UDP and DNS are not restricted.")
     notes.append("The number of processes is not limited.")
     notes.append(
@@ -300,7 +309,9 @@ def _note(provider: str, kind: str, cause: str) -> None:
         logging.getLogger(__name__).warning(
             "Subtitle provider %s %s: %s",
             provider,
-            "runs without the worker sandbox" if kind == "unsandboxed" else "was not started, the worker sandbox could not be applied",
+            "runs without the worker sandbox"
+            if kind == "unsandboxed"
+            else "was not started, the worker sandbox could not be applied",
             cause,
         )
 
@@ -326,7 +337,11 @@ def reset_provider_notices() -> None:
 
 
 def provider_profile_gaps(
-    abi: int, *, authentication_off: bool = False, mptcp_blocked: bool = True, capabilities_dropped: bool = True
+    abi: int,
+    *,
+    authentication_off: bool = False,
+    mptcp_blocked: bool = True,
+    capabilities_dropped: bool = True,
 ) -> list[str]:
     """What the provider ruleset does not cover on a kernel with Landlock ``abi``, in plain words."""
     gaps: list[str] = []
@@ -385,14 +400,19 @@ def provider_profile_limitations(abi: int) -> list[str]:
         ),
     ]
     if abi < 9:
-        notes.append("connections to pathname UNIX sockets (a Docker socket, a user session bus) are not restricted")
+        notes.append(
+            "connections to pathname UNIX sockets (a Docker socket, a user session bus) are not restricted"
+        )
     if abi < 6:
         notes.append("a plugin can signal other processes of the Bazarr+ user")
     return notes
 
 
 def provider_profile_status(
-    probe: "SandboxProbe | None", *, enabled: bool | None = None, authentication_off: bool | None = None
+    probe: "SandboxProbe | None",
+    *,
+    enabled: bool | None = None,
+    authentication_off: bool | None = None,
 ) -> dict[str, Any]:
     """What confines subtitle provider workers, for the status page and the Subtitle Hub.
 
@@ -408,7 +428,9 @@ def provider_profile_status(
         enabled = provider_profile_enabled()
     if authentication_off is None:
         try:
-            from provider_hub.provider_roots import authentication_off as read_authentication_off
+            from provider_hub.provider_roots import (
+                authentication_off as read_authentication_off,
+            )
 
             authentication_off = read_authentication_off()
         except Exception:
@@ -420,8 +442,12 @@ def provider_profile_status(
         "enabled": bool(enabled),
         "state": "off",
         "notice": None,
-        "unsandboxed": sorted(name for name, (kind, _cause) in recorded.items() if kind == "unsandboxed"),
-        "blocked": sorted(name for name, (kind, _cause) in recorded.items() if kind == "blocked"),
+        "unsandboxed": sorted(
+            name for name, (kind, _cause) in recorded.items() if kind == "unsandboxed"
+        ),
+        "blocked": sorted(
+            name for name, (kind, _cause) in recorded.items() if kind == "blocked"
+        ),
         "limitations": provider_profile_limitations(abi),
     }
     if not enabled:
@@ -450,19 +476,28 @@ def provider_profile_status(
         return result
     parts: list[str] = []
     if result["blocked"]:
-        causes = "; ".join(sorted({c.rstrip(".") for _n, (k, c) in recorded.items() if k == "blocked"}))
+        causes = "; ".join(
+            sorted({c.rstrip(".") for _n, (k, c) in recorded.items() if k == "blocked"})
+        )
         parts.append(
             "The sandbox could not be applied to %s, so it was not started: %s."
             % (", ".join(result["blocked"]), causes)
         )
     if result["unsandboxed"]:
-        causes = "; ".join(sorted({c.rstrip(".") for _n, (k, c) in recorded.items() if k == "unsandboxed"}))
+        causes = "; ".join(
+            sorted(
+                {c.rstrip(".") for _n, (k, c) in recorded.items() if k == "unsandboxed"}
+            )
+        )
         parts.append(
             "The sandbox could not be applied to %s, which runs without it: %s."
             % (", ".join(result["unsandboxed"]), causes)
         )
     if parts:
-        result.update(state="blocked" if result["blocked"] else "unsandboxed", notice=" ".join(parts))
+        result.update(
+            state="blocked" if result["blocked"] else "unsandboxed",
+            notice=" ".join(parts),
+        )
         return result
     gaps = provider_profile_gaps(
         probe.abi,
@@ -474,7 +509,8 @@ def provider_profile_status(
         result.update(
             state="partial",
             notice="Subtitle provider plugins are sandboxed, and cannot read the configuration or the "
-            "database. This kernel has Landlock ABI %d, which leaves gaps: %s." % (probe.abi, "; ".join(gaps)),
+            "database. This kernel has Landlock ABI %d, which leaves gaps: %s."
+            % (probe.abi, "; ".join(gaps)),
         )
         return result
     result["state"] = "enforced"
@@ -495,14 +531,19 @@ def sandbox_status(probe: SandboxProbe | None = None) -> dict[str, Any]:
     elif WORKERS_SANDBOXED:
         label = "Sandboxed (Landlock ABI %d)" % probe.abi
     else:
-        label = "Sandbox available: Landlock ABI %d. Not active for plugin workers yet." % probe.abi
+        label = (
+            "Sandbox available: Landlock ABI %d. Not active for plugin workers yet."
+            % probe.abi
+        )
     return {
         "abi": probe.abi,
         "enforced": probe.enforced,
         "filesystem": "enforced" if probe.enforced else "declared",
         "network": "enforced" if probe.network_enforced else "declared",
         "signal_scope": "enforced" if probe.signal_scope_enforced else "declared",
-        "capabilities": "dropped" if probe.enforced and probe.capabilities_dropped else "declared",
+        "capabilities": "dropped"
+        if probe.enforced and probe.capabilities_dropped
+        else "declared",
         "workers_sandboxed": bool(probe.enforced and WORKERS_SANDBOXED),
         "label": label,
         "reason": probe.reason,
@@ -667,7 +708,12 @@ def _probe_in_background() -> None:
         # Store an honest "not enforced" answer so the status stops reading pending.
         with _probe_lock:
             if _probe_cache is None:
-                _probe_cache = SandboxProbe(abi=0, verified=False, absent=False, reason="the sandbox probe failed: %s" % exc)
+                _probe_cache = SandboxProbe(
+                    abi=0,
+                    verified=False,
+                    absent=False,
+                    reason="the sandbox probe failed: %s" % exc,
+                )
 
 
 def start_probe_in_background() -> bool:
@@ -678,9 +724,13 @@ def start_probe_in_background() -> bool:
     """
     global _probe_thread
     with _probe_thread_lock:
-        if _probe_cache is not None or (_probe_thread is not None and _probe_thread.is_alive()):
+        if _probe_cache is not None or (
+            _probe_thread is not None and _probe_thread.is_alive()
+        ):
             return False
-        _probe_thread = threading.Thread(target=_probe_in_background, name="sandbox-probe", daemon=True)
+        _probe_thread = threading.Thread(
+            target=_probe_in_background, name="sandbox-probe", daemon=True
+        )
         _probe_thread.start()
         return True
 
@@ -688,7 +738,9 @@ def start_probe_in_background() -> bool:
 def _run_probe(python: str) -> SandboxProbe:
     abi, reason = landlock.probe_abi()
     if abi < 1:
-        return SandboxProbe(abi=0, verified=False, absent="probe failed" not in reason, reason=reason)
+        return SandboxProbe(
+            abi=0, verified=False, absent="probe failed" not in reason, reason=reason
+        )
     # The metadata filter exists for some architectures only. Where it does not, every kind that needs it
     # is not "enforced", but the filesystem canary still runs: the provider profile does not use the filter.
     filter_available = seccomp.supported()
@@ -696,7 +748,11 @@ def _run_probe(python: str) -> SandboxProbe:
     # canary runs with that part best effort, and only the kinds that need the drop are "not enforced".
     capabilities_available = capabilities.supported()
     if getattr(sys, "frozen", False) and python == sys.executable:
-        return SandboxProbe(abi=abi, verified=False, reason="frozen build has no stand-alone interpreter for the launcher")
+        return SandboxProbe(
+            abi=abi,
+            verified=False,
+            reason="frozen build has no stand-alone interpreter for the launcher",
+        )
     base = tempfile.mkdtemp(prefix="bazarr-landlock-")
     listener = None
     try:
@@ -715,6 +771,7 @@ def _run_probe(python: str) -> SandboxProbe:
             read_write=[allowed],
             connect_ports=[1] if abi >= 4 else None,
         )
+
         def attempt(use_filter: bool):
             """Run the canary once. ``(output, None)``, or ``(None, why it did not run)``."""
             spec = RuntimeSpec(
@@ -727,7 +784,15 @@ def _run_probe(python: str) -> SandboxProbe:
                 seccomp=use_filter,
                 require_capabilities=capabilities_available,
             )
-            process = _start(spec, enforce=True, min_abi=1, enforcement="enforced", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            process = _start(
+                spec,
+                enforce=True,
+                min_abi=1,
+                enforcement="enforced",
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
             try:
                 out, err = process.communicate(timeout=20)
             except subprocess.TimeoutExpired:
@@ -737,7 +802,14 @@ def _run_probe(python: str) -> SandboxProbe:
                 process.stop(0.5)
             if process.returncode != 0:
                 failure = process.launcher_failure()
-                detail = failure.message if failure else (err.decode("utf-8", "replace").strip().splitlines()[-1:] or ["no output"])[0]
+                detail = (
+                    failure.message
+                    if failure
+                    else (
+                        err.decode("utf-8", "replace").strip().splitlines()[-1:]
+                        or ["no output"]
+                    )[0]
+                )
                 return None, "canary could not run: %s" % detail
             return out, None
 
@@ -756,7 +828,11 @@ def _run_probe(python: str) -> SandboxProbe:
         )
         if not filter_available or not capabilities_available:
             if not reads_verified:
-                return SandboxProbe(abi=abi, verified=False, reason="canary escaped the sandbox: %s" % result)
+                return SandboxProbe(
+                    abi=abi,
+                    verified=False,
+                    reason="canary escaped the sandbox: %s" % result,
+                )
             return SandboxProbe(
                 abi=abi,
                 verified=False,
@@ -772,18 +848,33 @@ def _run_probe(python: str) -> SandboxProbe:
             # "enforced" for any worker that needs that. The reads and writes it did hold back are
             # what the provider profile relies on.
             if not reads_verified:
-                return SandboxProbe(abi=abi, verified=False, reason="canary escaped the sandbox: %s" % result)
+                return SandboxProbe(
+                    abi=abi,
+                    verified=False,
+                    reason="canary escaped the sandbox: %s" % result,
+                )
             return SandboxProbe(
                 abi=abi,
                 verified=False,
                 reads_verified=True,
-                reason="Landlock ABI %d cannot restrict truncate(2); ABI %d is the minimum" % (abi, MIN_ENFORCED_ABI),
+                reason="Landlock ABI %d cannot restrict truncate(2); ABI %d is the minimum"
+                % (abi, MIN_ENFORCED_ABI),
             )
-        verified = reads_verified and all(result.get(k) == "denied" for k in _CANARY_REQUIRED_DENIED)
-        if verified and Path(base, "trunc.txt").read_text(encoding="utf-8") != "keep me":
+        verified = reads_verified and all(
+            result.get(k) == "denied" for k in _CANARY_REQUIRED_DENIED
+        )
+        if (
+            verified
+            and Path(base, "trunc.txt").read_text(encoding="utf-8") != "keep me"
+        ):
             verified = False
         if not verified:
-            return SandboxProbe(abi=abi, verified=False, reads_verified=reads_verified, reason="canary escaped the sandbox: %s" % result)
+            return SandboxProbe(
+                abi=abi,
+                verified=False,
+                reads_verified=reads_verified,
+                reason="canary escaped the sandbox: %s" % result,
+            )
         return SandboxProbe(
             abi=abi,
             verified=True,
@@ -875,7 +966,11 @@ def _start_anchor() -> "subprocess.Popen | None":
     available or the anchor cannot start (a frozen build has no stand-alone
     interpreter; Python before 3.11 cannot join a group without ``preexec_fn``).
     """
-    if not hasattr(os, "killpg") or sys.version_info < (3, 11) or getattr(sys, "frozen", False):
+    if (
+        not hasattr(os, "killpg")
+        or sys.version_info < (3, 11)
+        or getattr(sys, "frozen", False)
+    ):
         return None
     try:
         # The anchor reads a socket, not a pipe, so a worker cannot reopen the
@@ -916,11 +1011,17 @@ def _start_plain(command: list, **kwargs: Any) -> "WorkerProcess":
             return _start_registered_group(command, anchor, **kwargs)
         if anchor is not None:
             process = activity.start_worker(
-                lambda argv: WorkerProcess(argv, process_group=anchor.pid, **kwargs), command, group=anchor.pid)
+                lambda argv: WorkerProcess(argv, process_group=anchor.pid, **kwargs),
+                command,
+                group=anchor.pid,
+            )
             process._anchor = anchor
             process._anchor_mark = _start_mark(anchor.pid)
         else:
-            process = activity.start_worker(lambda argv: WorkerProcess(argv, start_new_session=True, **kwargs), command)
+            process = activity.start_worker(
+                lambda argv: WorkerProcess(argv, start_new_session=True, **kwargs),
+                command,
+            )
         return process
     except BaseException:
         if anchor is not None:
@@ -934,11 +1035,25 @@ def _start_registered_group(command, anchor, **kwargs):
     group = anchor.pid
     read_fd, write_fd = os.pipe()
     try:
-        launcher = [sys.executable, "-I", "-S", "-B", "-c", _ANCHORED_WORKER_SCRIPT,
-                    str(read_fd), str(os.getpid()), *command]
+        launcher = [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            _ANCHORED_WORKER_SCRIPT,
+            str(read_fd),
+            str(os.getpid()),
+            *command,
+        ]
         pass_fds = (*kwargs.pop("pass_fds", ()), read_fd)
         process = activity.start_worker(
-            lambda argv: WorkerProcess(argv, process_group=group, pass_fds=pass_fds, **kwargs), launcher, group=group)
+            lambda argv: WorkerProcess(
+                argv, process_group=group, pass_fds=pass_fds, **kwargs
+            ),
+            launcher,
+            group=group,
+        )
         process._anchor = anchor
         process._anchor_mark = _start_mark(group)
         os.write(write_fd, b"1")
@@ -979,7 +1094,7 @@ def _waitpid_proof(popen: "subprocess.Popen") -> str:
     ``poll`` cannot collect the same exit.
     """
     lock = getattr(popen, "_waitpid_lock", None)
-    with (lock if lock is not None else contextlib.nullcontext()):
+    with lock if lock is not None else contextlib.nullcontext():
         if popen.returncode is not None:
             return "reaped"
         try:
@@ -1119,7 +1234,9 @@ class WorkerProcess(subprocess.Popen):
             with self._own_lock:
                 if self.returncode is not None:
                     return self.returncode
-                step = 0.05 if end is None else max(0.0, min(0.05, end - time.monotonic()))
+                step = (
+                    0.05 if end is None else max(0.0, min(0.05, end - time.monotonic()))
+                )
                 try:
                     return super().wait(timeout=step)
                 except subprocess.TimeoutExpired:
@@ -1365,7 +1482,9 @@ class WorkerProcess(subprocess.Popen):
         end = time.monotonic() + max(timeout, 0.0)
         while True:
             try:
-                found = os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                found = os.waitid(
+                    os.P_PID, self.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT
+                )
             except ChildProcessError:
                 raise
             except OSError:
@@ -1544,7 +1663,9 @@ class LauncherProcess(WorkerProcess):
     worker tree.
     """
 
-    def __init__(self, *args, lifeline: int | None = None, status: int | None = None, **kwargs):
+    def __init__(
+        self, *args, lifeline: int | None = None, status: int | None = None, **kwargs
+    ):
         super().__init__(*args, **kwargs)
         # Set only after the child started, so a failed start leaves both fds
         # to the caller. The finalizer holds the dict, not self.
@@ -1586,7 +1707,10 @@ class LauncherProcess(WorkerProcess):
                     if not chunk:
                         break
                     left -= len(chunk)
-                    if self._status_untrusted or len(self._status_text) + len(chunk) > STATUS_LIMIT:
+                    if (
+                        self._status_untrusted
+                        or len(self._status_text) + len(chunk) > STATUS_LIMIT
+                    ):
                         # Overflow: keep what came before, drop the rest, and
                         # believe nothing in this stream about the cleanup.
                         self._status_untrusted = True
@@ -1607,7 +1731,9 @@ class LauncherProcess(WorkerProcess):
             for line in self._status_text.decode("utf-8", "replace").splitlines():
                 try:
                     record = json.loads(line)
-                    self._failure = LauncherFailure(str(record["kind"]), str(record.get("message", "")))
+                    self._failure = LauncherFailure(
+                        str(record["kind"]), str(record.get("message", ""))
+                    )
                     break
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
@@ -1741,7 +1867,16 @@ def _start(
         # Plain Popen, no preexec_fn. The launcher gets an empty environment:
         # nothing from the host's reaches it, and so nothing reaches the worker
         # except what the spec lists (the owner marker among it).
-        command = [python, "-I", "-S", "-B", str(LAUNCHER_PATH), str(spec_fd), str(life_r), str(status_w)]
+        command = [
+            python,
+            "-I",
+            "-S",
+            "-B",
+            str(LAUNCHER_PATH),
+            str(spec_fd),
+            str(life_r),
+            str(status_w),
+        ]
         if marker is not None:
             command.append("--owner=" + marker)
         process = LauncherProcess(
@@ -1810,7 +1945,9 @@ def spawn_worker(
     directly with the clean environment and ``enforcement == "declared"``.
     """
     if "preexec_fn" in popen_kwargs:
-        raise TypeError("preexec_fn is not allowed: the host never runs code between fork and exec")
+        raise TypeError(
+            "preexec_fn is not allowed: the host never runs code between fork and exec"
+        )
     if not landlock.is_supported_platform():
         if require_sandbox:
             raise SandboxRefused("this platform cannot sandbox workers")
@@ -1825,7 +1962,9 @@ def spawn_worker(
         )
     if not enforce_sandbox:
         if require_sandbox:
-            raise SandboxRefused("enforce_sandbox=False cannot be combined with require_sandbox=True")
+            raise SandboxRefused(
+                "enforce_sandbox=False cannot be combined with require_sandbox=True"
+            )
         return _start(
             spec,
             enforce=False,
@@ -1846,7 +1985,9 @@ def spawn_worker(
     usable = probe.enforces(minimum_abi)
     sandboxed = usable and effective >= max(1, minimum_abi)
     if not sandboxed and require_sandbox:
-        raise SandboxRefused("this host cannot sandbox workers: %s" % (probe.reason or "no Landlock"))
+        raise SandboxRefused(
+            "this host cannot sandbox workers: %s" % (probe.reason or "no Landlock")
+        )
     return _start(
         spec,
         enforce=usable,

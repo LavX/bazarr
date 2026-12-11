@@ -12,6 +12,7 @@ The middleware tests run against the real application factory wherever the
 answer depends on the wiring: a stub app cannot produce the settings shell or
 the Socket.IO transport, so its body assertions say nothing about them.
 """
+
 import asyncio
 import http.client
 import importlib.util
@@ -36,7 +37,9 @@ from flask import Flask
 
 
 SUPERVISOR_PATH = Path(__file__).resolve().parents[2] / "docker" / "supervisor.py"
-_SUPERVISOR_SPEC = importlib.util.spec_from_file_location("bazarr_docker_supervisor_host", SUPERVISOR_PATH)
+_SUPERVISOR_SPEC = importlib.util.spec_from_file_location(
+    "bazarr_docker_supervisor_host", SUPERVISOR_PATH
+)
 supervisor = importlib.util.module_from_spec(_SUPERVISOR_SPEC)
 _SUPERVISOR_SPEC.loader.exec_module(supervisor)
 
@@ -49,7 +52,9 @@ FOREIGN_HOST_HEADER = "attacker.example.com:6767"
 def _config(auth_type=None, allowed_hosts=None, base_url=""):
     return SimpleNamespace(
         auth=SimpleNamespace(type=auth_type, apikey=API_KEY),
-        general=SimpleNamespace(base_url=base_url, allowed_hosts=list(allowed_hosts or [])),
+        general=SimpleNamespace(
+            base_url=base_url, allowed_hosts=list(allowed_hosts or [])
+        ),
     )
 
 
@@ -97,8 +102,12 @@ def fresh_state(monkeypatch):
     """
     from app import host_allowlist
 
-    monkeypatch.setattr(host_allowlist, "_refusals", host_allowlist.BoundedRefusalRecorder())
-    monkeypatch.setattr(host_allowlist, "_approval_code", host_allowlist._ApprovalCode())
+    monkeypatch.setattr(
+        host_allowlist, "_refusals", host_allowlist.BoundedRefusalRecorder()
+    )
+    monkeypatch.setattr(
+        host_allowlist, "_approval_code", host_allowlist._ApprovalCode()
+    )
     yield host_allowlist
     host_allowlist.stop_summary_flushes()
 
@@ -113,7 +122,9 @@ def _app_with_check(config):
     def probe():  # pragma: no cover - only reached when the gate passes
         return "reached"
 
-    @flask_app.route(config.general.base_url.rstrip("/") + "/host-approval", methods=["POST"])
+    @flask_app.route(
+        config.general.base_url.rstrip("/") + "/host-approval", methods=["POST"]
+    )
     def host_approval():  # pragma: no cover - only reached when the gate passes
         return "approval-route", 200
 
@@ -149,21 +160,33 @@ def _build_real_app(monkeypatch):
 
     socketio = app_module.socketio
     for name in ("server", "sockio_mw", "async_mode"):
-        monkeypatch.setattr(socketio, name, getattr(socketio, name, None), raising=False)
+        monkeypatch.setattr(
+            socketio, name, getattr(socketio, name, None), raising=False
+        )
     monkeypatch.setattr(socketio, "server_options", dict(socketio.server_options))
-    monkeypatch.setattr(host_allowlist, "_refusals", host_allowlist.BoundedRefusalRecorder())
-    monkeypatch.setattr(host_allowlist, "_approval_code", host_allowlist._ApprovalCode())
+    monkeypatch.setattr(
+        host_allowlist, "_refusals", host_allowlist.BoundedRefusalRecorder()
+    )
+    monkeypatch.setattr(
+        host_allowlist, "_approval_code", host_allowlist._ApprovalCode()
+    )
 
     flask_app = app_module.create_app()
-    flask_app.register_blueprint(api_bp, url_prefix=config_module.base_url.rstrip('/') + '/api')
-    flask_app.register_blueprint(ui_module.ui_bp, url_prefix=config_module.base_url.rstrip('/'))
+    flask_app.register_blueprint(
+        api_bp, url_prefix=config_module.base_url.rstrip("/") + "/api"
+    )
+    flask_app.register_blueprint(
+        ui_module.ui_bp, url_prefix=config_module.base_url.rstrip("/")
+    )
 
     # The api package's import leaves a transaction open on this thread's
     # session, and every request's own begin() would refuse it otherwise.
     from app.database import database as shared_database
+
     shared_database.close()
 
     from api.system.account import _login_attempts
+
     _login_attempts.clear()
     return flask_app, _login_attempts.clear, shared_database.close
 
@@ -196,10 +219,12 @@ def shell_template():
         template.parent.mkdir(parents=True, exist_ok=True)
         template.write_text(
             '<!DOCTYPE html>\n<html lang="en">\n  <head>\n    <title>Bazarr+</title>\n  </head>\n'
-            '  <body>\n    <noscript>You need to enable JavaScript to run this app.</noscript>\n'
+            "  <body>\n    <noscript>You need to enable JavaScript to run this app.</noscript>\n"
             '    <div id="root"></div>\n    <script>\n      try {\n'
-            '        window.Bazarr = JSON.parse(`{{BAZARR_SERVER_INJECT | tojson | safe}}`);\n'
-            '      } catch (error) {}\n    </script>\n  </body>\n</html>\n', encoding="utf-8")
+            "        window.Bazarr = JSON.parse(`{{BAZARR_SERVER_INJECT | tojson | safe}}`);\n"
+            "      } catch (error) {}\n    </script>\n  </body>\n</html>\n",
+            encoding="utf-8",
+        )
     yield template
     if not existed:
         template.unlink()
@@ -231,8 +256,10 @@ def test_a_scalar_entry_string_is_read_as_a_list():
     from app.host_policy import normalize_entries
 
     assert normalize_entries("hand.example.com") == ["hand.example.com"]
-    assert normalize_entries("one.example.com, TWO.example.com") == ["one.example.com",
-                                                                     "two.example.com"]
+    assert normalize_entries("one.example.com, TWO.example.com") == [
+        "one.example.com",
+        "two.example.com",
+    ]
     assert normalize_entries(" , , ") == []
 
 
@@ -256,66 +283,77 @@ def test_the_approval_form_accepts_only_names_the_allowlist_can_match():
     assert is_approvable_host("a" * 254) is False
 
 
-@pytest.mark.parametrize("remote, trusted_proxy, expected", [
-    # The setting's default applies when it is absent: loopback may name the
-    # hostname, as in the backend.
-    ("127.0.0.1", None, True),
-    ("192.168.1.5", None, False),
-    # An explicitly empty one trusts nobody.
-    ("127.0.0.1", "", False),
-    # The configured address, and the star.
-    ("172.18.0.5", "172.18.0.5", True),
-    ("172.18.0.9", "172.18.0.5", False),
-    # A mapped IPv6 form is a different peer at the backend, whose
-    # forwarded-header middleware compares the peer against the setting
-    # exactly as written, so it is one here too: one spelling of the setting
-    # works at both layers, or neither layer trusts it.
-    ("::ffff:172.18.0.5", "172.18.0.5", False),
-    ("10.0.0.9", "*", True),
-    ("proxy.local", "proxy.local", True),
-    ("proxy.local", "proxy.other", False),
-    (None, "*", False),
-    ("127.0.0.1", "localhost", False),
-    # Only the forms the backend accepts: a network or a list matches nobody
-    # here, exactly as it does not at the backend, where waitress compares
-    # the peer against the value.
-    ("10.0.0.9", "10.0.0.0/8", False),
-    ("10.0.0.9", "192.168.0.0/16", False),
-    ("10.0.0.9", "10.0.0.8, 10.0.0.9", False),
-    ("10.0.0.9", "10.0.0.8, 10.0.0.7", False),
-])
-def test_a_peer_may_name_the_client_hostname_only_as_configured(remote, trusted_proxy, expected):
+@pytest.mark.parametrize(
+    "remote, trusted_proxy, expected",
+    [
+        # The setting's default applies when it is absent: loopback may name the
+        # hostname, as in the backend.
+        ("127.0.0.1", None, True),
+        ("192.168.1.5", None, False),
+        # An explicitly empty one trusts nobody.
+        ("127.0.0.1", "", False),
+        # The configured address, and the star.
+        ("172.18.0.5", "172.18.0.5", True),
+        ("172.18.0.9", "172.18.0.5", False),
+        # A mapped IPv6 form is a different peer at the backend, whose
+        # forwarded-header middleware compares the peer against the setting
+        # exactly as written, so it is one here too: one spelling of the setting
+        # works at both layers, or neither layer trusts it.
+        ("::ffff:172.18.0.5", "172.18.0.5", False),
+        ("10.0.0.9", "*", True),
+        ("proxy.local", "proxy.local", True),
+        ("proxy.local", "proxy.other", False),
+        (None, "*", False),
+        ("127.0.0.1", "localhost", False),
+        # Only the forms the backend accepts: a network or a list matches nobody
+        # here, exactly as it does not at the backend, where waitress compares
+        # the peer against the value.
+        ("10.0.0.9", "10.0.0.0/8", False),
+        ("10.0.0.9", "192.168.0.0/16", False),
+        ("10.0.0.9", "10.0.0.8, 10.0.0.9", False),
+        ("10.0.0.9", "10.0.0.8, 10.0.0.7", False),
+    ],
+)
+def test_a_peer_may_name_the_client_hostname_only_as_configured(
+    remote, trusted_proxy, expected
+):
     from app.host_policy import peer_is_trusted_proxy
 
     assert peer_is_trusted_proxy(remote, trusted_proxy) is expected
 
 
-@pytest.mark.parametrize("host", [
-    "192.168.1.10",
-    "127.0.0.1",
-    "::1",
-    "fe80::1",
-    "localhost",
-    "bazarr",
-    "nas",
-    "my.nas.local",
-    "x.y.home.arpa",
-    "a.internal",
-    "b.localhost",
-    "media.lan",
-])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "192.168.1.10",
+        "127.0.0.1",
+        "::1",
+        "fe80::1",
+        "localhost",
+        "bazarr",
+        "nas",
+        "my.nas.local",
+        "x.y.home.arpa",
+        "a.internal",
+        "b.localhost",
+        "media.lan",
+    ],
+)
 def test_the_default_set_answers_local_names(host):
     from app.host_policy import effective_host, in_default_set
 
     assert in_default_set(effective_host(host)) is True
 
 
-@pytest.mark.parametrize("host", [
-    "evil.example.com",
-    "bazarr.example.com",
-    "example.com",
-    "host.publicdns.net",
-])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "evil.example.com",
+        "bazarr.example.com",
+        "example.com",
+        "host.publicdns.net",
+    ],
+)
 def test_the_default_set_refuses_names_from_public_dns(host):
     from app.host_policy import effective_host, in_default_set
 
@@ -325,10 +363,14 @@ def test_the_default_set_refuses_names_from_public_dns(host):
 def test_configured_entries_answer_exact_names_and_subdomains():
     from app.host_policy import host_is_allowed
 
-    assert host_is_allowed("bazarr.example.com:6767", ["bazarr.example.com"], {}) is True
+    assert (
+        host_is_allowed("bazarr.example.com:6767", ["bazarr.example.com"], {}) is True
+    )
     assert host_is_allowed("BAZARR.Example.com", ["bazarr.example.com"], {}) is True
     # An entry may carry the port an operator copied from an address bar.
-    assert host_is_allowed("bazarr.example.com", ["bazarr.example.com:6767"], {}) is True
+    assert (
+        host_is_allowed("bazarr.example.com", ["bazarr.example.com:6767"], {}) is True
+    )
     assert host_is_allowed("a.proxy.example", ["*.proxy.example"], {}) is True
     assert host_is_allowed("a.b.proxy.example", ["*.proxy.example"], {}) is True
     # The bare domain is not one of the wildcard's labels.
@@ -400,23 +442,27 @@ def test_the_api_answers_json_with_a_reason_code(fresh_state):
 def test_the_socket_transport_is_refused_too(fresh_state):
     client = _app_with_check(_config()).test_client()
 
-    response = client.get("/api/socket.io/?EIO=4&transport=polling",
-                          headers={"Host": FOREIGN_HOST_HEADER})
+    response = client.get(
+        "/api/socket.io/?EIO=4&transport=polling", headers={"Host": FOREIGN_HOST_HEADER}
+    )
     payload = json.loads(response.get_data(as_text=True))
 
     assert response.status_code == 421
     assert payload["code"] == "host_not_allowed"
 
 
-@pytest.mark.parametrize("host_header", [
-    "192.168.1.10:6767",
-    "127.0.0.1",
-    "[::1]:6767",
-    "localhost",
-    "bazarr:6767",
-    "my.nas.local",
-    "x.home.arpa",
-])
+@pytest.mark.parametrize(
+    "host_header",
+    [
+        "192.168.1.10:6767",
+        "127.0.0.1",
+        "[::1]:6767",
+        "localhost",
+        "bazarr:6767",
+        "my.nas.local",
+        "x.home.arpa",
+    ],
+)
 def test_a_recognized_host_is_admitted(fresh_state, host_header):
     client = _app_with_check(_config()).test_client()
 
@@ -427,9 +473,15 @@ def test_a_recognized_host_is_admitted(fresh_state, host_header):
 
 
 def test_a_listed_host_is_admitted_with_or_without_its_port(fresh_state):
-    client = _app_with_check(_config(allowed_hosts=["bazarr.example.com"])).test_client()
+    client = _app_with_check(
+        _config(allowed_hosts=["bazarr.example.com"])
+    ).test_client()
 
-    for host_header in ("bazarr.example.com", "bazarr.example.com:6767", "BAZARR.example.com:80"):
+    for host_header in (
+        "bazarr.example.com",
+        "bazarr.example.com:6767",
+        "BAZARR.example.com:80",
+    ):
         assert client.get("/probe", headers={"Host": host_header}).status_code == 200
 
 
@@ -439,8 +491,9 @@ def test_the_middleware_parses_no_forwarded_header_itself(fresh_state):
     handed and ignores anything else."""
     client = _app_with_check(_config()).test_client()
 
-    response = client.get("/probe", headers={"Host": FOREIGN_HOST_HEADER,
-                                             "X-Forwarded-Host": "localhost"})
+    response = client.get(
+        "/probe", headers={"Host": FOREIGN_HOST_HEADER, "X-Forwarded-Host": "localhost"}
+    )
 
     assert response.status_code == 421
 
@@ -467,9 +520,14 @@ def test_only_the_approval_submission_is_exempt_from_the_check(fresh_state):
     GET or HEAD for the path is judged by its hostname like everything else."""
     client = _app_with_check(_config()).test_client()
 
-    assert client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER}).status_code == 200
+    assert (
+        client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER}).status_code
+        == 200
+    )
     for method in ("get", "head"):
-        response = getattr(client, method)("/host-approval", headers={"Host": FOREIGN_HOST_HEADER})
+        response = getattr(client, method)(
+            "/host-approval", headers={"Host": FOREIGN_HOST_HEADER}
+        )
         body = response.get_data(as_text=True)
         assert response.status_code == 421
         assert "approval-route" not in body
@@ -480,15 +538,28 @@ def test_base_url_moves_the_exempt_paths(fresh_state):
     config = _config(base_url="/bazarr")
     client = _app_with_check(config).test_client()
 
-    assert client.post("/bazarr/host-approval",
-                      headers={"Host": FOREIGN_HOST_HEADER}).get_data(as_text=True) == "approval-route"
+    assert (
+        client.post(
+            "/bazarr/host-approval", headers={"Host": FOREIGN_HOST_HEADER}
+        ).get_data(as_text=True)
+        == "approval-route"
+    )
     # Every other method and every other spelling is judged like any request.
-    assert client.get("/host-approval",
-                     headers={"Host": FOREIGN_HOST_HEADER}).status_code == 421
-    assert client.get("/bazarr/host-approval",
-                     headers={"Host": FOREIGN_HOST_HEADER}).status_code == 421
-    payload = json.loads(client.get("/bazarr/api/system/status",
-                                    headers={"Host": FOREIGN_HOST_HEADER}).get_data(as_text=True))
+    assert (
+        client.get("/host-approval", headers={"Host": FOREIGN_HOST_HEADER}).status_code
+        == 421
+    )
+    assert (
+        client.get(
+            "/bazarr/host-approval", headers={"Host": FOREIGN_HOST_HEADER}
+        ).status_code
+        == 421
+    )
+    payload = json.loads(
+        client.get(
+            "/bazarr/api/system/status", headers={"Host": FOREIGN_HOST_HEADER}
+        ).get_data(as_text=True)
+    )
     assert payload["code"] == "host_not_allowed"
 
 
@@ -579,8 +650,9 @@ def test_the_summary_counts_the_whole_window(fresh_state):
     assert second_id and second_id != window_id
 
 
-def test_a_due_summary_is_logged_even_when_the_refusals_stop(fresh_state, root_log, caplog,
-                                                             monkeypatch, tmp_path):
+def test_a_due_summary_is_logged_even_when_the_refusals_stop(
+    fresh_state, root_log, caplog, monkeypatch, tmp_path
+):
     """A stream of refusals that stops does not take its summary with it: the
     next refusal delivers it, and so does a visit to the health list, worded
     by the window the count ran in."""
@@ -597,7 +669,9 @@ def test_a_due_summary_is_logged_even_when_the_refusals_stop(fresh_state, root_l
 
     for index in range(25):
         host_allowlist.record_refusal(f"h{index}.example.com", config=config)
-    assert recorder.recent(86400) == [f"h{index}.example.com" for index in reversed(range(25))]
+    assert recorder.recent(86400) == [
+        f"h{index}.example.com" for index in reversed(range(25))
+    ]
 
     # No further refusal: the health list alone delivers the summary. Five
     # of the 25 went past the hour's ceiling of 20 lines.
@@ -606,12 +680,17 @@ def test_a_due_summary_is_logged_even_when_the_refusals_stop(fresh_state, root_l
 
     opened = time.strftime("%H:%M", time.localtime(0))
     closed = time.strftime("%H:%M", time.localtime(3601))
-    summaries = [message for message in root_log.messages if "host-refusal log lines" in message]
-    assert summaries == [f"BAZARR suppressed 5 host-refusal log lines between {opened} and {closed}."]
+    summaries = [
+        message for message in root_log.messages if "host-refusal log lines" in message
+    ]
+    assert summaries == [
+        f"BAZARR suppressed 5 host-refusal log lines between {opened} and {closed}."
+    ]
 
 
 def test_a_due_summary_is_paid_by_the_backends_timer_when_no_request_arrives(
-        fresh_state, root_log, caplog, monkeypatch, tmp_path):
+    fresh_state, root_log, caplog, monkeypatch, tmp_path
+):
     """A stream of refusals that stops does not take its summary with it,
     and neither does the silence that follows: no further refusal, no
     report and no visit to the health list arrives to deliver the count,
@@ -634,7 +713,9 @@ def test_a_due_summary_is_paid_by_the_backends_timer_when_no_request_arrives(
 
     for index in range(25):
         host_allowlist.record_refusal(f"h{index}.example.com", config=config)
-    assert recorder.recent(86400) == [f"h{index}.example.com" for index in reversed(range(25))]
+    assert recorder.recent(86400) == [
+        f"h{index}.example.com" for index in reversed(range(25))
+    ]
 
     # No further refusal and no request of any kind arrives: the handling of
     # the refusals armed the backend's paced timer already, and the boot's
@@ -648,18 +729,23 @@ def test_a_due_summary_is_paid_by_the_backends_timer_when_no_request_arrives(
     opened = time.strftime("%H:%M", time.localtime(0))
     closed = time.strftime("%H:%M", time.localtime(3601))
     for _ in range(300):
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         if summaries:
             break
         time.sleep(0.01)
 
-    assert summaries == [f"BAZARR suppressed 5 host-refusal log lines between "
-                         f"{opened} and {closed}."]
+    assert summaries == [
+        f"BAZARR suppressed 5 host-refusal log lines between {opened} and {closed}."
+    ]
 
 
 def test_refusals_that_begin_once_the_check_is_switched_on_are_paid_in_the_silence(
-        fresh_state, root_log, caplog, monkeypatch, tmp_path):
+    fresh_state, root_log, caplog, monkeypatch, tmp_path
+):
     """The check can be switched on with the process live: a boot under a
     configured login never arms the announcement or the timer, and the
     operator then disabling the login lets refusals through that the pair
@@ -695,8 +781,9 @@ def test_refusals_that_begin_once_the_check_is_switched_on_are_paid_in_the_silen
     for index in range(25):
         clock[0] = 10 + index
         host_allowlist.record_refusal(f"late{index}.example.com", config=config)
-    assert recorder.recent(86400) == [f"late{index}.example.com"
-                                      for index in reversed(range(25))]
+    assert recorder.recent(86400) == [
+        f"late{index}.example.com" for index in reversed(range(25))
+    ]
     held = recorder.hour_suppressed_window()
     assert held is not None
     assert held[0] == 5
@@ -708,14 +795,18 @@ def test_refusals_that_begin_once_the_check_is_switched_on_are_paid_in_the_silen
     opened = time.strftime("%H:%M", time.localtime(30))
     closed = time.strftime("%H:%M", time.localtime(10 + 25 + 3600))
     for _ in range(600):
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         if summaries:
             break
         time.sleep(0.01)
 
-    assert summaries == [f"BAZARR suppressed 5 host-refusal log lines between "
-                         f"{opened} and {closed}."]
+    assert summaries == [
+        f"BAZARR suppressed 5 host-refusal log lines between {opened} and {closed}."
+    ]
 
 
 def test_a_refusal_is_recorded_for_the_health_page(fresh_state):
@@ -751,7 +842,9 @@ def test_health_is_quiet_when_a_login_is_configured(fresh_state):
 # ---------------------------------------------------------------------------
 
 
-def test_the_code_reaches_the_console_and_neither_the_page_nor_the_log(fresh_state, console_log, root_log):
+def test_the_code_reaches_the_console_and_neither_the_page_nor_the_log(
+    fresh_state, console_log, root_log
+):
     client = _app_with_check(_config()).test_client()
 
     response = client.get("/probe", headers={"Host": FOREIGN_HOST_HEADER})
@@ -764,13 +857,17 @@ def test_the_code_reaches_the_console_and_neither_the_page_nor_the_log(fresh_sta
     assert code not in " ".join(root_log.messages)
 
 
-def test_the_code_is_repeated_on_the_console_at_most_once_an_hour(fresh_state, console_log):
+def test_the_code_is_repeated_on_the_console_at_most_once_an_hour(
+    fresh_state, console_log
+):
     client = _app_with_check(_config()).test_client()
 
     client.get("/probe", headers={"Host": FOREIGN_HOST_HEADER})
     client.get("/probe", headers={"Host": "second.example.com"})
 
-    announcements = [message for message in console_log.messages if "approval code" in message]
+    announcements = [
+        message for message in console_log.messages if "approval code" in message
+    ]
     assert len(announcements) == 1
     assert _announced_code(console_log) is not None
 
@@ -795,8 +892,12 @@ def approval_app(monkeypatch):
     monkeypatch.setattr(ui, "base_url", "")
     # A fresh code and record: the code is announced once an hour, so one left
     # over from an earlier test would swallow this test's announcement.
-    monkeypatch.setattr(host_allowlist, "_refusals", host_allowlist.BoundedRefusalRecorder())
-    monkeypatch.setattr(host_allowlist, "_approval_code", host_allowlist._ApprovalCode())
+    monkeypatch.setattr(
+        host_allowlist, "_refusals", host_allowlist.BoundedRefusalRecorder()
+    )
+    monkeypatch.setattr(
+        host_allowlist, "_approval_code", host_allowlist._ApprovalCode()
+    )
 
     flask_app = Flask(__name__)
     flask_app.config["SECRET_KEY"] = "test-secret-key"
@@ -806,7 +907,9 @@ def approval_app(monkeypatch):
         return "reached"
 
     flask_app.register_blueprint(ui.ui_bp)
-    flask_app.wsgi_app = host_allowlist.HostAllowlistMiddleware(flask_app.wsgi_app, config)
+    flask_app.wsgi_app = host_allowlist.HostAllowlistMiddleware(
+        flask_app.wsgi_app, config
+    )
 
     _login_attempts.clear()
     yield flask_app, config, state
@@ -817,40 +920,58 @@ def test_the_console_code_allows_a_refused_host(approval_app, console_log):
     flask_app, config, _ = approval_app
     client = flask_app.test_client()
 
-    assert client.get("/probe", headers={"Host": FOREIGN_HOST_HEADER}).status_code == 421
+    assert (
+        client.get("/probe", headers={"Host": FOREIGN_HOST_HEADER}).status_code == 421
+    )
     code = _announced_code(console_log)
     assert code is not None
 
-    approval = client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER},
-                           data={"host": FOREIGN_HOST_HEADER, "code": code})
+    approval = client.post(
+        "/host-approval",
+        headers={"Host": FOREIGN_HOST_HEADER},
+        data={"host": FOREIGN_HOST_HEADER, "code": code},
+    )
 
     assert approval.status_code == 302
     assert config.general.allowed_hosts == [FOREIGN_HOST]
     # The gate admits the hostname on the next request, with no restart.
-    assert client.get("/probe", headers={"Host": FOREIGN_HOST_HEADER}).status_code == 200
+    assert (
+        client.get("/probe", headers={"Host": FOREIGN_HOST_HEADER}).status_code == 200
+    )
 
 
-def test_a_used_code_is_replaced_and_the_replacement_is_announced(approval_app, console_log):
+def test_a_used_code_is_replaced_and_the_replacement_is_announced(
+    approval_app, console_log
+):
     flask_app, config, _ = approval_app
     client = flask_app.test_client()
 
     client.get("/probe", headers={"Host": FOREIGN_HOST_HEADER})
     code = _announced_code(console_log)
-    first = client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER},
-                        data={"host": FOREIGN_HOST_HEADER, "code": code})
+    first = client.post(
+        "/host-approval",
+        headers={"Host": FOREIGN_HOST_HEADER},
+        data={"host": FOREIGN_HOST_HEADER, "code": code},
+    )
     assert first.status_code == 302
 
     # The code just used is gone, and its replacement is on the console
     # straight away: no restart and no further refusal is needed before the
     # next hostname can be allowed.
-    second = client.post("/host-approval", headers={"Host": "second.example.com"},
-                         data={"host": "second.example.com", "code": code})
+    second = client.post(
+        "/host-approval",
+        headers={"Host": "second.example.com"},
+        data={"host": "second.example.com", "code": code},
+    )
     assert second.status_code == 403
     replacement = _announced_code(console_log)
     assert replacement is not None and replacement != code
 
-    third = client.post("/host-approval", headers={"Host": "second.example.com"},
-                        data={"host": "second.example.com", "code": replacement})
+    third = client.post(
+        "/host-approval",
+        headers={"Host": "second.example.com"},
+        data={"host": "second.example.com", "code": replacement},
+    )
     assert third.status_code == 302
     assert config.general.allowed_hosts == [FOREIGN_HOST, "second.example.com"]
 
@@ -882,8 +1003,11 @@ def test_a_wrong_code_counts_against_the_login_throttle(approval_app, console_lo
     code = _announced_code(console_log)
 
     for _ in range(5):
-        wrong = client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER},
-                            data={"host": FOREIGN_HOST_HEADER, "code": "wrong" * 3})
+        wrong = client.post(
+            "/host-approval",
+            headers={"Host": FOREIGN_HOST_HEADER},
+            data={"host": FOREIGN_HOST_HEADER, "code": "wrong" * 3},
+        )
         body = wrong.get_data(as_text=True)
         assert wrong.status_code == 403
         # The error paragraph names the problem; it is never rendered as a
@@ -892,8 +1016,11 @@ def test_a_wrong_code_counts_against_the_login_throttle(approval_app, console_lo
         assert '<p class="error">' in body
         assert "forwarded hostname" not in body
 
-    throttled = client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER},
-                            data={"host": FOREIGN_HOST_HEADER, "code": code})
+    throttled = client.post(
+        "/host-approval",
+        headers={"Host": FOREIGN_HOST_HEADER},
+        data={"host": FOREIGN_HOST_HEADER, "code": code},
+    )
     body = throttled.get_data(as_text=True)
 
     assert throttled.status_code == 429
@@ -910,9 +1037,17 @@ def test_a_star_cannot_be_allowed_through_the_form(approval_app, console_log):
     client.get("/probe", headers={"Host": FOREIGN_HOST_HEADER})
     code = _announced_code(console_log)
 
-    for host in ("*", "*.example.com", "bad name.example.com", "<script>alert(1)</script>"):
-        response = client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER},
-                               data={"host": host, "code": code})
+    for host in (
+        "*",
+        "*.example.com",
+        "bad name.example.com",
+        "<script>alert(1)</script>",
+    ):
+        response = client.post(
+            "/host-approval",
+            headers={"Host": FOREIGN_HOST_HEADER},
+            data={"host": host, "code": code},
+        )
         body = response.get_data(as_text=True)
         assert response.status_code == 403, host
         assert "That hostname cannot be allowed." in body, host
@@ -920,7 +1055,9 @@ def test_a_star_cannot_be_allowed_through_the_form(approval_app, console_log):
         assert config.general.allowed_hosts == [], host
 
 
-def test_a_failed_save_names_the_problem_on_the_page(approval_app, console_log, monkeypatch):
+def test_a_failed_save_names_the_problem_on_the_page(
+    approval_app, console_log, monkeypatch
+):
     """The recovery surface's fourth refusal: a save that fails tells the
     operator so on the page, in the error paragraph, instead of rendering
     the message as a second, forwarded hostname."""
@@ -935,8 +1072,11 @@ def test_a_failed_save_names_the_problem_on_the_page(approval_app, console_log, 
         raise ValueError("the save is refused")
 
     monkeypatch.setattr(ui, "save_settings", broken_save)
-    response = client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER},
-                           data={"host": FOREIGN_HOST, "code": code})
+    response = client.post(
+        "/host-approval",
+        headers={"Host": FOREIGN_HOST_HEADER},
+        data={"host": FOREIGN_HOST, "code": code},
+    )
     body = response.get_data(as_text=True)
 
     assert response.status_code == 503
@@ -954,7 +1094,9 @@ def test_the_approval_endpoint_answers_404_once_a_login_is_configured(monkeypatc
     flask_app.config["SECRET_KEY"] = "test-secret-key"
     flask_app.register_blueprint(ui.ui_bp)
 
-    response = flask_app.test_client().post("/host-approval", data={"host": "x.example.com"})
+    response = flask_app.test_client().post(
+        "/host-approval", data={"host": "x.example.com"}
+    )
 
     assert response.status_code == 404
 
@@ -995,7 +1137,9 @@ def test_a_one_entry_allowed_hosts_list_round_trips_through_the_settings_save(sa
     array-keys entry, one hostname would collapse into a bare string."""
     original = saveable.settings.general.allowed_hosts
     try:
-        saveable.save_settings([("settings-general-allowed_hosts", ["one.example.com"])])
+        saveable.save_settings(
+            [("settings-general-allowed_hosts", ["one.example.com"])]
+        )
         assert saveable.settings.general.allowed_hosts == ["one.example.com"]
         saveable.settings.validators.validate()
     finally:
@@ -1016,7 +1160,9 @@ def test_a_scalar_allowed_hosts_hand_edit_stays_a_list():
         settings.set("general.allowed_hosts", original)
 
 
-def test_get_health_issues_reports_a_refused_host(schema_session, monkeypatch, fresh_state):
+def test_get_health_issues_reports_a_refused_host(
+    schema_session, monkeypatch, fresh_state
+):
     """The System > Status list carries the hostnames the gate refused."""
     from utilities import health as health_module
 
@@ -1051,13 +1197,17 @@ def _real_apikey():
     return settings.auth.apikey
 
 
-def test_the_real_application_refuses_a_foreign_host_everywhere(real_factory, shell_template):
+def test_the_real_application_refuses_a_foreign_host_everywhere(
+    real_factory, shell_template
+):
     client = real_factory.test_client()
     apikey = _real_apikey()
 
     for path in REAL_FOREIGN_TARGETS:
         for method in ("get", "head"):
-            response = getattr(client, method)(path, headers={"Host": FOREIGN_HOST_HEADER})
+            response = getattr(client, method)(
+                path, headers={"Host": FOREIGN_HOST_HEADER}
+            )
             body = response.get_data(as_text=True)
             assert response.status_code == 421, (path, method)
             assert apikey not in body, (path, method)
@@ -1065,7 +1215,9 @@ def test_the_real_application_refuses_a_foreign_host_everywhere(real_factory, sh
             # The answer names the hostname and the ways in.
             if method == "get":
                 assert FOREIGN_HOST in body, path
-                assert "host_not_allowed" in body or "general.allowed_hosts" in body, path
+                assert "host_not_allowed" in body or "general.allowed_hosts" in body, (
+                    path
+                )
 
 
 def _shell_payload(body):
@@ -1075,8 +1227,9 @@ def _shell_payload(body):
     return json.loads(found.group(1))
 
 
-def test_the_real_application_answers_a_recognized_host_with_the_shell(real_factory,
-                                                                       shell_template):
+def test_the_real_application_answers_a_recognized_host_with_the_shell(
+    real_factory, shell_template
+):
     """The page parses the injected payload with its own script, so the
     settings the shell needs are in the body as content, not as the template
     marker the build renders away."""
@@ -1091,8 +1244,9 @@ def test_the_real_application_answers_a_recognized_host_with_the_shell(real_fact
     assert _shell_payload(body)["apiKey"] == apikey
 
 
-def test_a_login_mode_leaves_the_unauthenticated_shell_without_the_key(real_factory,
-                                                                       shell_template):
+def test_a_login_mode_leaves_the_unauthenticated_shell_without_the_key(
+    real_factory, shell_template
+):
     from app.config import settings
 
     client = real_factory.test_client()
@@ -1109,7 +1263,9 @@ def test_a_login_mode_leaves_the_unauthenticated_shell_without_the_key(real_fact
     assert "apiKey" not in _shell_payload(body)
 
 
-def test_the_forwarded_host_is_believed_only_from_the_trusted_proxy(real_factory, shell_template):
+def test_the_forwarded_host_is_believed_only_from_the_trusted_proxy(
+    real_factory, shell_template
+):
     """Through the real forwarded-header middleware: a trusted peer may name
     the hostname, and then both the name it carried and the name it was given
     have to pass. Any other peer's forwarded headers never arrive."""
@@ -1117,23 +1273,50 @@ def test_the_forwarded_host_is_believed_only_from_the_trusted_proxy(real_factory
 
     # The test client's peer is loopback, which the default trusted_proxy
     # names: the forwarded host is believed, and both are judged.
-    assert client.get("/", headers={"Host": FOREIGN_HOST_HEADER,
-                                    "X-Forwarded-Host": "localhost:6767"}).status_code == 421
-    assert client.get("/", headers={"Host": "localhost:6767",
-                                    "X-Forwarded-Host": FOREIGN_HOST_HEADER}).status_code == 421
-    assert client.get("/", headers={"Host": "localhost:6767",
-                                    "X-Forwarded-Host": "nas.local:6767"}).status_code == 200
+    assert (
+        client.get(
+            "/",
+            headers={"Host": FOREIGN_HOST_HEADER, "X-Forwarded-Host": "localhost:6767"},
+        ).status_code
+        == 421
+    )
+    assert (
+        client.get(
+            "/",
+            headers={"Host": "localhost:6767", "X-Forwarded-Host": FOREIGN_HOST_HEADER},
+        ).status_code
+        == 421
+    )
+    assert (
+        client.get(
+            "/",
+            headers={"Host": "localhost:6767", "X-Forwarded-Host": "nas.local:6767"},
+        ).status_code
+        == 200
+    )
 
     # Any other peer: the forwarded headers are stripped before the gate,
     # and only the hostname it sent decides.
     client.environ_base["REMOTE_ADDR"] = "192.168.1.50"
-    assert client.get("/", headers={"Host": FOREIGN_HOST_HEADER,
-                                    "X-Forwarded-Host": "localhost:6767"}).status_code == 421
-    assert client.get("/", headers={"Host": "localhost:6767",
-                                    "X-Forwarded-Host": FOREIGN_HOST_HEADER}).status_code == 200
+    assert (
+        client.get(
+            "/",
+            headers={"Host": FOREIGN_HOST_HEADER, "X-Forwarded-Host": "localhost:6767"},
+        ).status_code
+        == 421
+    )
+    assert (
+        client.get(
+            "/",
+            headers={"Host": "localhost:6767", "X-Forwarded-Host": FOREIGN_HOST_HEADER},
+        ).status_code
+        == 200
+    )
 
 
-def test_the_approval_path_get_is_refused_under_a_base_url_too(real_factory, shell_template):
+def test_the_approval_path_get_is_refused_under_a_base_url_too(
+    real_factory, shell_template
+):
     """With a base_url configured the exemption moves with it, and still
     covers only the one POST: a GET for the path, at the base or at the root,
     carries no shell."""
@@ -1145,7 +1328,9 @@ def test_the_approval_path_get_is_refused_under_a_base_url_too(real_factory, she
         settings.set("general.base_url", "/bazarr")
         for method in ("get", "head"):
             for path in ("/bazarr/host-approval", "/host-approval"):
-                response = getattr(client, method)(path, headers={"Host": FOREIGN_HOST_HEADER})
+                response = getattr(client, method)(
+                    path, headers={"Host": FOREIGN_HOST_HEADER}
+                )
                 body = response.get_data(as_text=True)
                 assert response.status_code == 421, (method, path)
                 assert _real_apikey() not in body
@@ -1154,7 +1339,9 @@ def test_the_approval_path_get_is_refused_under_a_base_url_too(real_factory, she
         settings.set("general.base_url", original)
 
 
-def test_the_boot_announcement_writes_to_the_console_only(fresh_state, console_log, root_log):
+def test_the_boot_announcement_writes_to_the_console_only(
+    fresh_state, console_log, root_log
+):
     """server.py calls this once at boot; the console is the only place the
     code appears, and the logger that carries it never reaches the root."""
     from app import host_allowlist
@@ -1167,25 +1354,37 @@ def test_the_boot_announcement_writes_to_the_console_only(fresh_state, console_l
     assert logging.getLogger(host_allowlist.CODE_LOGGER_NAME).propagate is False
 
 
-def test_a_thousand_refused_hosts_leave_the_log_bounded(real_factory, console_log, root_log):
+def test_a_thousand_refused_hosts_leave_the_log_bounded(
+    real_factory, console_log, root_log
+):
     """The ceiling the bounds set: at most 21 refusal-path lines in the log
     that bazarr.log is fed from, the hour's 20 per-host lines plus the one
     summary line, and at most one code line on the console."""
     client = real_factory.test_client()
 
     for index in range(1000):
-        assert client.get("/", headers={"Host": f"h{index}.example.com"}).status_code == 421
+        assert (
+            client.get("/", headers={"Host": f"h{index}.example.com"}).status_code
+            == 421
+        )
 
-    refusal_lines = [message for message in root_log.messages
-                     if "refused a request for an unrecognized host" in message
-                     or "suppressed" in message]
-    code_lines = [message for message in console_log.messages if "approval code" in message]
+    refusal_lines = [
+        message
+        for message in root_log.messages
+        if "refused a request for an unrecognized host" in message
+        or "suppressed" in message
+    ]
+    code_lines = [
+        message for message in console_log.messages if "approval code" in message
+    ]
 
     assert len(refusal_lines) <= 21
     assert len(code_lines) == 1
 
 
-def test_the_code_is_absent_from_the_log_endpoints(real_factory, console_log, monkeypatch):
+def test_the_code_is_absent_from_the_log_endpoints(
+    real_factory, console_log, monkeypatch
+):
     """The two ways an operator reads the log over HTTP: neither carries the
     approval code, while both carry the refusal line that belongs there."""
     from app.logger import FileHandlerFormatter
@@ -1193,8 +1392,11 @@ def test_the_code_is_absent_from_the_log_endpoints(real_factory, console_log, mo
 
     client = real_factory.test_client()
     handler = logging.FileHandler(get_log_file_path(), encoding="utf-8")
-    handler.setFormatter(FileHandlerFormatter('%(asctime)s|%(levelname)-8s|%(name)-32s|%(message)s|',
-                                              '%Y-%m-%d %H:%M:%S'))
+    handler.setFormatter(
+        FileHandlerFormatter(
+            "%(asctime)s|%(levelname)-8s|%(name)-32s|%(message)s|", "%Y-%m-%d %H:%M:%S"
+        )
+    )
     root = logging.getLogger()
     root.addHandler(handler)
     try:
@@ -1213,16 +1415,19 @@ def test_the_code_is_absent_from_the_log_endpoints(real_factory, console_log, mo
 
     from app.config import settings
 
-    page = client.get("/api/system/logs?limit=500", headers={"Host": "bazarr:6767",
-                                                             "X-API-KEY": settings.auth.apikey})
+    page = client.get(
+        "/api/system/logs?limit=500",
+        headers={"Host": "bazarr:6767", "X-API-KEY": settings.auth.apikey},
+    )
     assert page.status_code == 200
     body = page.get_data(as_text=True)
     assert FOREIGN_HOST in body
     assert code not in body
 
 
-def test_the_front_listener_report_records_the_host_and_announces(real_factory, console_log,
-                                                                  monkeypatch):
+def test_the_front_listener_report_records_the_host_and_announces(
+    real_factory, console_log, monkeypatch
+):
     """The report the Docker supervisor's refusals arrive through: with the
     supervisor token it records the hostname and announces the code, and
     without the right token it changes nothing."""
@@ -1232,16 +1437,22 @@ def test_the_front_listener_report_records_the_host_and_announces(real_factory, 
     client = real_factory.test_client()
     monkeypatch.setenv("BAZARR_SUPERVISOR_TOKEN", "supervisor-token")
 
-    wrong = client.post("/_supervisor/host_refusal", headers={"Host": "127.0.0.1:6767",
-                                                              "X-Bazarr-Supervisor-Token": "wrong"},
-                        data={"host": "front.example.com"})
+    wrong = client.post(
+        "/_supervisor/host_refusal",
+        headers={"Host": "127.0.0.1:6767", "X-Bazarr-Supervisor-Token": "wrong"},
+        data={"host": "front.example.com"},
+    )
     assert wrong.status_code == 403
     assert host_allowlist.health_issues(settings) == []
 
-    report = client.post("/_supervisor/host_refusal", headers={"Host": "127.0.0.1:6767",
-                                                               "X-Bazarr-Supervisor-Token":
-                                                                   "supervisor-token"},
-                         data={"host": "front.example.com"})
+    report = client.post(
+        "/_supervisor/host_refusal",
+        headers={
+            "Host": "127.0.0.1:6767",
+            "X-Bazarr-Supervisor-Token": "supervisor-token",
+        },
+        data={"host": "front.example.com"},
+    )
     assert report.status_code == 204
 
     issues = host_allowlist.health_issues(settings)
@@ -1250,7 +1461,8 @@ def test_the_front_listener_report_records_the_host_and_announces(real_factory, 
 
 
 def test_a_report_of_a_refusal_the_console_already_named_writes_no_second_line(
-        tmp_path, real_factory, root_log, monkeypatch):
+    tmp_path, real_factory, root_log, monkeypatch
+):
     """The report of a refusal the front listener named on its own console
     while the backend could not be told carries the time of that line: the
     hostname is recorded and the code is announced all the same, but no
@@ -1262,28 +1474,42 @@ def test_a_report_of_a_refusal_the_console_already_named_writes_no_second_line(
     monkeypatch.setenv("BAZARR_SUPERVISOR_TOKEN", "supervisor-token")
     monkeypatch.setenv("BAZARR_CONFIG_DIR", str(tmp_path))
     client = real_factory.test_client()
-    headers = {"Host": "127.0.0.1:6767", "X-Bazarr-Supervisor-Token": "supervisor-token"}
+    headers = {
+        "Host": "127.0.0.1:6767",
+        "X-Bazarr-Supervisor-Token": "supervisor-token",
+    }
 
-    report = client.post("/_supervisor/host_refusal", headers=headers,
-                         data={"host": "front.example.com", "logged": repr(time.time() - 60)})
+    report = client.post(
+        "/_supervisor/host_refusal",
+        headers=headers,
+        data={"host": "front.example.com", "logged": repr(time.time() - 60)},
+    )
     assert report.status_code == 204
 
     issues = host_allowlist.health_issues(settings)
     assert any("front.example.com" in issue["issue"] for issue in issues)
-    refused = [message for message in root_log.messages if "refused a request" in message]
+    refused = [
+        message for message in root_log.messages if "refused a request" in message
+    ]
     assert refused == []
 
     # Past the carried hour, the backend's own line is written.
-    report = client.post("/_supervisor/host_refusal", headers=headers,
-                         data={"host": "late.example.com", "logged": repr(time.time() - 3700)})
+    report = client.post(
+        "/_supervisor/host_refusal",
+        headers=headers,
+        data={"host": "late.example.com", "logged": repr(time.time() - 3700)},
+    )
     assert report.status_code == 204
-    refused = [message for message in root_log.messages if "refused a request" in message]
+    refused = [
+        message for message in root_log.messages if "refused a request" in message
+    ]
     assert len(refused) == 1
     assert "late.example.com" in refused[0]
 
 
 def test_a_refusal_names_the_hostname_that_failed_and_recovers_from_it(
-        real_factory, shell_template, console_log, monkeypatch):
+    real_factory, shell_template, console_log, monkeypatch
+):
     """Raw Host refused while the forwarded host would pass: the page, the
     form's hidden field and the record all name the failing one, so the code
     the operator enters approves a hostname that actually opens the door. The
@@ -1304,8 +1530,13 @@ def test_a_refusal_names_the_hostname_that_failed_and_recovers_from_it(
     try:
         # The test client's peer is loopback, which the default
         # trusted_proxy names, so the forwarded host is believed.
-        response = client.get("/", headers={"Host": FOREIGN_HOST_HEADER,
-                                            "X-Forwarded-Host": "bazarr.local:6767"})
+        response = client.get(
+            "/",
+            headers={
+                "Host": FOREIGN_HOST_HEADER,
+                "X-Forwarded-Host": "bazarr.local:6767",
+            },
+        )
         body = response.get_data(as_text=True)
 
         assert response.status_code == 421
@@ -1315,13 +1546,21 @@ def test_a_refusal_names_the_hostname_that_failed_and_recovers_from_it(
         code = _announced_code(console_log)
         assert code is not None
 
-        approval = client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER},
-                               data={"host": FOREIGN_HOST, "code": code})
+        approval = client.post(
+            "/host-approval",
+            headers={"Host": FOREIGN_HOST_HEADER},
+            data={"host": FOREIGN_HOST, "code": code},
+        )
         assert approval.status_code == 302
 
         # The gate admits the request now, with no restart.
-        admitted = client.get("/", headers={"Host": FOREIGN_HOST_HEADER,
-                                            "X-Forwarded-Host": "bazarr.local:6767"})
+        admitted = client.get(
+            "/",
+            headers={
+                "Host": FOREIGN_HOST_HEADER,
+                "X-Forwarded-Host": "bazarr.local:6767",
+            },
+        )
         assert admitted.status_code == 200
     finally:
         settings.set("general.allowed_hosts", original)
@@ -1332,8 +1571,13 @@ def test_a_request_with_two_refused_hostnames_names_both(real_factory):
 
     client = real_factory.test_client()
 
-    page = client.get("/", headers={"Host": "first.example.com:6767",
-                                    "X-Forwarded-Host": "second.example.com"})
+    page = client.get(
+        "/",
+        headers={
+            "Host": "first.example.com:6767",
+            "X-Forwarded-Host": "second.example.com",
+        },
+    )
     body = page.get_data(as_text=True)
     assert page.status_code == 421
     assert "first.example.com" in body
@@ -1342,10 +1586,15 @@ def test_a_request_with_two_refused_hostnames_names_both(real_factory):
     # The form names the first one, which is the one to allow.
     assert 'value="first.example.com"' in body
 
-    payload = json.loads(client.get("/api/system/status",
-                                    headers={"Host": "first.example.com:6767",
-                                             "X-Forwarded-Host": "second.example.com"}
-                                    ).get_data(as_text=True))
+    payload = json.loads(
+        client.get(
+            "/api/system/status",
+            headers={
+                "Host": "first.example.com:6767",
+                "X-Forwarded-Host": "second.example.com",
+            },
+        ).get_data(as_text=True)
+    )
     assert payload["host"] == "first.example.com"
     assert payload["also_refused"] == "second.example.com"
 
@@ -1356,7 +1605,9 @@ def test_a_request_with_two_refused_hostnames_names_both(real_factory):
     assert "second.example.com" in recorded
 
 
-def test_the_refusal_page_instructs_two_entries_and_a_valid_environment_value(real_factory):
+def test_the_refusal_page_instructs_two_entries_and_a_valid_environment_value(
+    real_factory,
+):
     """A request that carried two refused hostnames is allowed as two
     entries, and the refusal page says so: the composite display string
     names the arrival, never the allowlist, because an entry that reads
@@ -1368,8 +1619,13 @@ def test_the_refusal_page_instructs_two_entries_and_a_valid_environment_value(re
     from app import host_allowlist
 
     client = real_factory.test_client()
-    page = client.get("/", headers={"Host": "first.example.com:6767",
-                                    "X-Forwarded-Host": "second.example.com"})
+    page = client.get(
+        "/",
+        headers={
+            "Host": "first.example.com:6767",
+            "X-Forwarded-Host": "second.example.com",
+        },
+    )
     body = page.get_data(as_text=True)
     assert page.status_code == 421
     assert "first.example.com" in body
@@ -1377,8 +1633,13 @@ def test_the_refusal_page_instructs_two_entries_and_a_valid_environment_value(re
     assert "forwarded hostname" in body
     # The arrival sentence keeps the composite name, and the instructions
     # below it allow the two hostnames as the two entries they are.
-    assert "add <code>first.example.com</code> and <code>second.example.com</code>" in body
-    assert f"{host_allowlist.ALLOWED_HOSTS_ENV}=first.example.com,second.example.com" in body
+    assert (
+        "add <code>first.example.com</code> and <code>second.example.com</code>" in body
+    )
+    assert (
+        f"{host_allowlist.ALLOWED_HOSTS_ENV}=first.example.com,second.example.com"
+        in body
+    )
     assert "one hostname per submission" in body
     # The form names the first one, which is the one to allow.
     assert 'value="first.example.com"' in body
@@ -1393,17 +1654,27 @@ def test_a_request_that_carries_one_name_twice_names_it_once(real_factory):
 
     client = real_factory.test_client()
 
-    page = client.get("/", headers={"Host": "same.example.com:6767",
-                                    "X-Forwarded-Host": "SAME.example.com:443"})
+    page = client.get(
+        "/",
+        headers={
+            "Host": "same.example.com:6767",
+            "X-Forwarded-Host": "SAME.example.com:443",
+        },
+    )
     body = page.get_data(as_text=True)
     assert page.status_code == 421
     assert "same.example.com" in body
     assert "forwarded hostname" not in body
 
-    payload = json.loads(client.get("/api/system/status",
-                                    headers={"Host": "same.example.com:6767",
-                                             "X-Forwarded-Host": "SAME.example.com:443"}
-                                    ).get_data(as_text=True))
+    payload = json.loads(
+        client.get(
+            "/api/system/status",
+            headers={
+                "Host": "same.example.com:6767",
+                "X-Forwarded-Host": "SAME.example.com:443",
+            },
+        ).get_data(as_text=True)
+    )
     assert "also_refused" not in payload
 
     assert host_allowlist._refusals.recent(86400) == ["same.example.com"]
@@ -1422,8 +1693,14 @@ def test_a_request_with_no_host_header_is_refused(real_factory, shell_template):
         environ["REMOTE_ADDR"] = "127.0.0.1"
         environ.pop("HTTP_HOST", None)
         captured = []
-        body = b"".join(real_factory(environ, lambda status, response_headers:
-                                     captured.append((status, dict(response_headers)))))
+        body = b"".join(
+            real_factory(
+                environ,
+                lambda status, response_headers: captured.append(
+                    (status, dict(response_headers))
+                ),
+            )
+        )
         return captured[0][0], body.decode("utf-8", "replace")
 
     status, body = answer()
@@ -1437,7 +1714,9 @@ def test_a_request_with_no_host_header_is_refused(real_factory, shell_template):
     assert "carried no hostname" in body
 
 
-def test_the_approval_submission_is_served_at_the_root_under_a_base_url(monkeypatch, console_log):
+def test_the_approval_submission_is_served_at_the_root_under_a_base_url(
+    monkeypatch, console_log
+):
     """A proxy that strips the install's base_url prefix reaches the approval
     form at the root; create_app serves the same submission there, so the
     recovery works through the stripped path as well, at both layers."""
@@ -1463,8 +1742,11 @@ def test_the_approval_submission_is_served_at_the_root_under_a_base_url(monkeypa
 
         code = _announced_code(console_log)
         assert code is not None
-        at_root = client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER},
-                              data={"host": FOREIGN_HOST, "code": code})
+        at_root = client.post(
+            "/host-approval",
+            headers={"Host": FOREIGN_HOST_HEADER},
+            data={"host": FOREIGN_HOST, "code": code},
+        )
         assert at_root.status_code == 302
         assert saved == [("settings-general-allowed_hosts", [FOREIGN_HOST])]
     finally:
@@ -1476,7 +1758,8 @@ def test_the_approval_submission_is_served_at_the_root_under_a_base_url(monkeypa
 
 @pytest.mark.asyncio
 async def test_an_approval_goes_through_the_real_save_and_reaches_a_fresh_listener(
-        real_factory, console_log, monkeypatch):
+    real_factory, console_log, monkeypatch
+):
     """The approval's save is the real settings save: config.yaml on disk
     carries the hostname, and a front listener started over that same file,
     with no other way of knowing, admits the hostname on the next request."""
@@ -1492,8 +1775,11 @@ async def test_an_approval_goes_through_the_real_save_and_reaches_a_fresh_listen
         code = _announced_code(console_log)
         assert code is not None
 
-        approval = client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER},
-                               data={"host": FOREIGN_HOST, "code": code})
+        approval = client.post(
+            "/host-approval",
+            headers={"Host": FOREIGN_HOST_HEADER},
+            data={"host": FOREIGN_HOST, "code": code},
+        )
         assert approval.status_code == 302
         assert settings.general.allowed_hosts == [FOREIGN_HOST]
 
@@ -1503,7 +1789,9 @@ async def test_an_approval_goes_through_the_real_save_and_reaches_a_fresh_listen
 
         # A front listener over that config file, nothing else told anything.
         monkeypatch.setattr(supervisor, "proxy_handler", _proxy_marker)
-        front = TestClient(TestServer(supervisor.create_app(str(config_dir), _Backend())))
+        front = TestClient(
+            TestServer(supervisor.create_app(str(config_dir), _Backend()))
+        )
         await front.start_server()
         try:
             response = await front.get("/", headers={"Host": FOREIGN_HOST_HEADER})
@@ -1522,7 +1810,8 @@ async def test_an_approval_goes_through_the_real_save_and_reaches_a_fresh_listen
 
 
 def test_the_configured_server_honours_the_trusted_proxy_over_a_real_socket(
-        real_factory, shell_template):
+    real_factory, shell_template
+):
     """The wiring server.py builds, serving requests over a real waitress
     socket. The loopback peer is the configured trusted_proxy, so the
     forwarded host, scheme and address arrive at the app, and both of the
@@ -1550,8 +1839,9 @@ def test_the_configured_server_honours_the_trusted_proxy_over_a_real_socket(
     with socket.socket() as reserve:
         reserve.bind(("127.0.0.1", 0))
         port = reserve.getsockname()[1]
-    server = create_server(real_factory, host="127.0.0.1", port=port,
-                           threads=4, **options)
+    server = create_server(
+        real_factory, host="127.0.0.1", port=port, threads=4, **options
+    )
 
     def serve():
         try:
@@ -1564,6 +1854,7 @@ def test_the_configured_server_honours_the_trusted_proxy_over_a_real_socket(
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
     try:
+
         def get(path, host, **forwarded):
             headers = {"Host": host}
             headers.update(forwarded)
@@ -1575,25 +1866,35 @@ def test_the_configured_server_honours_the_trusted_proxy_over_a_real_socket(
             return response.status, body
 
         # The loopback peer's forwarded host, scheme and address arrive.
-        status, _ = get("/_waitress_probe", "localhost",
-                        **{"X-Forwarded-Host": "bazarr.local",
-                           "X-Forwarded-Proto": "https",
-                           "X-Forwarded-For": "10.1.2.3"})
+        status, _ = get(
+            "/_waitress_probe",
+            "localhost",
+            **{
+                "X-Forwarded-Host": "bazarr.local",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-For": "10.1.2.3",
+            },
+        )
         assert status == 200
         assert seen[-1] == ("bazarr.local", "https", "10.1.2.3")
 
         # Both hostnames are judged, over the real socket as over the test
         # client, and a refusal names the failing one.
-        status, body = get("/", "attacker.example.com", **{"X-Forwarded-Host": "bazarr.local"})
+        status, body = get(
+            "/", "attacker.example.com", **{"X-Forwarded-Host": "bazarr.local"}
+        )
         assert status == 421
         assert "attacker.example.com" in body
-        status, body = get("/", "localhost", **{"X-Forwarded-Host": "attacker.example.com"})
+        status, body = get(
+            "/", "localhost", **{"X-Forwarded-Host": "attacker.example.com"}
+        )
         assert status == 421
         assert "attacker.example.com" in body
         assert "window.Bazarr" not in body
 
-        status, body = get("/_waitress_probe", "localhost",
-                           **{"X-Forwarded-Host": "bazarr.local"})
+        status, body = get(
+            "/_waitress_probe", "localhost", **{"X-Forwarded-Host": "bazarr.local"}
+        )
         assert status == 200
     finally:
         server.close()
@@ -1614,30 +1915,40 @@ def test_the_boot_sequence_announces_the_code_to_the_console_only(tmp_path):
         (tmp_path / subdirectory).mkdir()
 
     env = dict(os.environ)
-    env.update({
-        "PYTHONPATH": os.pathsep.join((str(bazarr_dir), str(repo / "custom_libs"))),
-        "BAZARR_CONFIG_DIR": str(tmp_path),
-        # init.py sets this before app.server is imported in the real boot,
-        # and the log paths under it are read while the module loads.
-        "BAZARR_ROOT": str(tmp_path),
-        "BAZARR_VERSION": "test",
-        "SZ_USER_AGENT": "test",
-        "NO_CLI": "false",
-    })
+    env.update(
+        {
+            "PYTHONPATH": os.pathsep.join((str(bazarr_dir), str(repo / "custom_libs"))),
+            "BAZARR_CONFIG_DIR": str(tmp_path),
+            # init.py sets this before app.server is imported in the real boot,
+            # and the log paths under it are read while the module loads.
+            "BAZARR_ROOT": str(tmp_path),
+            "BAZARR_VERSION": "test",
+            "SZ_USER_AGENT": "test",
+            "NO_CLI": "false",
+        }
+    )
     env.pop("PYTEST_CURRENT_TEST", None)
 
     boot = subprocess.run(
-        [sys.executable, "-c",
-         "from app.logger import configure_logging\n"
-         "configure_logging()\n"
-         "import app.server\n"
-         # The real server's own adjustment, from the options it is built
-         # with: the clearing waitress would do in front of the app's own
-         # forwarded-header parsing has to be off on the object it built.
-         "print('server clear_untrusted_proxy_headers:',\n"
-         "      app.server.webserver.server.adj.clear_untrusted_proxy_headers)\n",
-         "--port", str(port)],
-        cwd=str(repo), env=env, capture_output=True, timeout=300)
+        [
+            sys.executable,
+            "-c",
+            "from app.logger import configure_logging\n"
+            "configure_logging()\n"
+            "import app.server\n"
+            # The real server's own adjustment, from the options it is built
+            # with: the clearing waitress would do in front of the app's own
+            # forwarded-header parsing has to be off on the object it built.
+            "print('server clear_untrusted_proxy_headers:',\n"
+            "      app.server.webserver.server.adj.clear_untrusted_proxy_headers)\n",
+            "--port",
+            str(port),
+        ],
+        cwd=str(repo),
+        env=env,
+        capture_output=True,
+        timeout=300,
+    )
 
     console = (boot.stdout + boot.stderr).decode("utf-8", "replace")
     assert boot.returncode == 0, console[-4000:]
@@ -1645,11 +1956,15 @@ def test_the_boot_sequence_announces_the_code_to_the_console_only(tmp_path):
 
     # The code is announced in a line of its own shape, and that shape is
     # where the code is read from, not the first hex-looking token around.
-    code_lines = [line for line in console.splitlines()
-                  if "approval code for refused hostnames: " in line]
+    code_lines = [
+        line
+        for line in console.splitlines()
+        if "approval code for refused hostnames: " in line
+    ]
     assert code_lines, console[-4000:]
-    code = re.search(r"approval code for refused hostnames: ([0-9a-f]{16})",
-                     code_lines[-1]).group(1)
+    code = re.search(
+        r"approval code for refused hostnames: ([0-9a-f]{16})", code_lines[-1]
+    ).group(1)
 
     log_file = tmp_path / "log" / "bazarr.log"
     assert log_file.exists()
@@ -1666,58 +1981,128 @@ def test_the_supervisor_decision_matrix():
 
     # A direct client is judged by the hostname it sent, and the refusal
     # names that hostname.
-    assert decision(request_host="attacker.example.com:6767", remote="192.168.1.10",
-                    forwarded_host="", auth_type=None, trusted_proxy=None,
-                    allowed_hosts=[]) == (False, ["attacker.example.com"])
-    assert decision(request_host="192.168.1.10:6767", remote="192.168.1.10",
-                    forwarded_host="", auth_type=None, trusted_proxy=None,
-                    allowed_hosts=[]) == (True, [])
+    assert decision(
+        request_host="attacker.example.com:6767",
+        remote="192.168.1.10",
+        forwarded_host="",
+        auth_type=None,
+        trusted_proxy=None,
+        allowed_hosts=[],
+    ) == (False, ["attacker.example.com"])
+    assert decision(
+        request_host="192.168.1.10:6767",
+        remote="192.168.1.10",
+        forwarded_host="",
+        auth_type=None,
+        trusted_proxy=None,
+        allowed_hosts=[],
+    ) == (True, [])
     # The forwarded host is believed only from the configured proxy address.
-    assert decision(request_host="upstream:6767", remote="172.18.0.5",
-                    forwarded_host="attacker.example.com:443", auth_type=None,
-                    trusted_proxy="172.18.0.5", allowed_hosts=[]) == (False, ["attacker.example.com"])
-    assert decision(request_host="upstream:6767", remote="172.18.0.5",
-                    forwarded_host="bazarr.local", auth_type=None,
-                    trusted_proxy="172.18.0.5", allowed_hosts=[]) == (True, [])
+    assert decision(
+        request_host="upstream:6767",
+        remote="172.18.0.5",
+        forwarded_host="attacker.example.com:443",
+        auth_type=None,
+        trusted_proxy="172.18.0.5",
+        allowed_hosts=[],
+    ) == (False, ["attacker.example.com"])
+    assert decision(
+        request_host="upstream:6767",
+        remote="172.18.0.5",
+        forwarded_host="bazarr.local",
+        auth_type=None,
+        trusted_proxy="172.18.0.5",
+        allowed_hosts=[],
+    ) == (True, [])
     # From any other address the forwarded header is not believed.
-    assert decision(request_host="attacker.example.com:6767", remote="10.0.0.9",
-                    forwarded_host="localhost", auth_type=None,
-                    trusted_proxy="172.18.0.5", allowed_hosts=[]) == (False, ["attacker.example.com"])
+    assert decision(
+        request_host="attacker.example.com:6767",
+        remote="10.0.0.9",
+        forwarded_host="localhost",
+        auth_type=None,
+        trusted_proxy="172.18.0.5",
+        allowed_hosts=[],
+    ) == (False, ["attacker.example.com"])
     # A configured login switches the check off, as it does in the backend.
-    assert decision(request_host="attacker.example.com", remote="192.168.1.10",
-                    forwarded_host="", auth_type="form", trusted_proxy=None,
-                    allowed_hosts=[]) == (True, [])
+    assert decision(
+        request_host="attacker.example.com",
+        remote="192.168.1.10",
+        forwarded_host="",
+        auth_type="form",
+        trusted_proxy=None,
+        allowed_hosts=[],
+    ) == (True, [])
     # A listed hostname or the switch answers it.
-    assert decision(request_host="proxy.example.com", remote="192.168.1.10",
-                    forwarded_host="", auth_type=None, trusted_proxy=None,
-                    allowed_hosts=["proxy.example.com"]) == (True, [])
-    assert decision(request_host="anything.example", remote="192.168.1.10",
-                    forwarded_host="", auth_type=None, trusted_proxy=None,
-                    allowed_hosts=["*"]) == (True, [])
+    assert decision(
+        request_host="proxy.example.com",
+        remote="192.168.1.10",
+        forwarded_host="",
+        auth_type=None,
+        trusted_proxy=None,
+        allowed_hosts=["proxy.example.com"],
+    ) == (True, [])
+    assert decision(
+        request_host="anything.example",
+        remote="192.168.1.10",
+        forwarded_host="",
+        auth_type=None,
+        trusted_proxy=None,
+        allowed_hosts=["*"],
+    ) == (True, [])
     # An absent trusted_proxy keeps the backend's loopback default; an
     # explicitly empty one trusts nobody, so the forwarded host that would
     # pass is never believed.
-    assert decision(request_host="upstream:6767", remote="127.0.0.1",
-                    forwarded_host="bazarr.local", auth_type=None, trusted_proxy=None,
-                    allowed_hosts=[]) == (True, [])
-    assert decision(request_host="attacker.example.com:6767", remote="127.0.0.1",
-                    forwarded_host="localhost", auth_type=None, trusted_proxy="",
-                    allowed_hosts=[]) == (False, ["attacker.example.com"])
+    assert decision(
+        request_host="upstream:6767",
+        remote="127.0.0.1",
+        forwarded_host="bazarr.local",
+        auth_type=None,
+        trusted_proxy=None,
+        allowed_hosts=[],
+    ) == (True, [])
+    assert decision(
+        request_host="attacker.example.com:6767",
+        remote="127.0.0.1",
+        forwarded_host="localhost",
+        auth_type=None,
+        trusted_proxy="",
+        allowed_hosts=[],
+    ) == (False, ["attacker.example.com"])
     # When a forwarded host is believed, both hostnames are judged, and a
     # refusal names the one that failed, not the one that passed.
-    assert decision(request_host="localhost:6767", remote="172.18.0.5",
-                    forwarded_host="attacker.example.com", auth_type=None,
-                    trusted_proxy="172.18.0.5", allowed_hosts=[]) == (False, ["attacker.example.com"])
-    assert decision(request_host="attacker.example.com:6767", remote="172.18.0.5",
-                    forwarded_host="second.example.com", auth_type=None, trusted_proxy="172.18.0.5",
-                    allowed_hosts=[]) == (False, ["attacker.example.com", "second.example.com"])
-    assert decision(request_host="localhost:6767", remote="127.0.0.1",
-                    forwarded_host="bazarr.local", auth_type=None, trusted_proxy=None,
-                    allowed_hosts=[]) == (True, [])
+    assert decision(
+        request_host="localhost:6767",
+        remote="172.18.0.5",
+        forwarded_host="attacker.example.com",
+        auth_type=None,
+        trusted_proxy="172.18.0.5",
+        allowed_hosts=[],
+    ) == (False, ["attacker.example.com"])
+    assert decision(
+        request_host="attacker.example.com:6767",
+        remote="172.18.0.5",
+        forwarded_host="second.example.com",
+        auth_type=None,
+        trusted_proxy="172.18.0.5",
+        allowed_hosts=[],
+    ) == (False, ["attacker.example.com", "second.example.com"])
+    assert decision(
+        request_host="localhost:6767",
+        remote="127.0.0.1",
+        forwarded_host="bazarr.local",
+        auth_type=None,
+        trusted_proxy=None,
+        allowed_hosts=[],
+    ) == (True, [])
     # A request that carried no hostname is refused, at this layer too.
-    assert decision(request_host="", remote="192.168.1.10",
-                    forwarded_host="", auth_type=None, trusted_proxy=None,
-                    allowed_hosts=[]) == (False, [""])
+    assert decision(
+        request_host="",
+        remote="192.168.1.10",
+        forwarded_host="",
+        auth_type=None,
+        trusted_proxy=None,
+        allowed_hosts=[],
+    ) == (False, [""])
 
 
 class _Backend:
@@ -1735,7 +2120,8 @@ async def _proxy_marker(request):
 def _write_supervisor_config(tmp_path, text=None):
     (tmp_path / "config").mkdir(exist_ok=True)
     (tmp_path / "config" / "config.yaml").write_text(
-        text if text is not None else "general: {}\nauth: {}\n", encoding="utf-8")
+        text if text is not None else "general: {}\nauth: {}\n", encoding="utf-8"
+    )
 
 
 async def _supervisor_client(tmp_path, monkeypatch, text=None):
@@ -1780,7 +2166,9 @@ async def test_the_supervisor_refuses_a_foreign_host(tmp_path, monkeypatch):
 async def test_the_supervisor_answers_json_under_the_api_prefix(tmp_path, monkeypatch):
     client = await _supervisor_client(tmp_path, monkeypatch)
     try:
-        response = await client.get("/api/system/status", headers={"Host": FOREIGN_HOST_HEADER})
+        response = await client.get(
+            "/api/system/status", headers={"Host": FOREIGN_HOST_HEADER}
+        )
         payload = await response.json()
     finally:
         await client.close()
@@ -1791,19 +2179,24 @@ async def test_the_supervisor_answers_json_under_the_api_prefix(tmp_path, monkey
 
 
 @pytest.mark.asyncio
-async def test_the_root_api_path_answers_json_under_a_base_url_too(tmp_path, monkeypatch,
-                                                                   fresh_state):
+async def test_the_root_api_path_answers_json_under_a_base_url_too(
+    tmp_path, monkeypatch, fresh_state
+):
     """A proxy that strips the install's base_url prefix leaves the API at
     the root, and the refusal a root API request gets is the API's own JSON
     with the reason code, at the front listener and at the backend, exactly
     as under the prefix."""
     client = await _supervisor_client(
-        tmp_path, monkeypatch, "general:\n  base_url: /bazarr\nauth: {}\n")
+        tmp_path, monkeypatch, "general:\n  base_url: /bazarr\nauth: {}\n"
+    )
     try:
-        at_root = await client.get("/api/system/status", headers={"Host": FOREIGN_HOST_HEADER})
+        at_root = await client.get(
+            "/api/system/status", headers={"Host": FOREIGN_HOST_HEADER}
+        )
         root_body = await at_root.text()
-        under_base = await client.get("/bazarr/api/system/status",
-                                      headers={"Host": FOREIGN_HOST_HEADER})
+        under_base = await client.get(
+            "/bazarr/api/system/status", headers={"Host": FOREIGN_HOST_HEADER}
+        )
         base_body = await under_base.text()
     finally:
         await client.close()
@@ -1818,9 +2211,12 @@ async def test_the_root_api_path_answers_json_under_a_base_url_too(tmp_path, mon
     # The backend's own gate refuses the same root path the same way, because
     # the prefix-stripping proxy sits in front of it too.
     backend_client = _app_with_check(_config(base_url="/bazarr")).test_client()
-    root = backend_client.get("/api/system/status", headers={"Host": FOREIGN_HOST_HEADER})
-    prefixed = backend_client.get("/bazarr/api/system/status",
-                                  headers={"Host": FOREIGN_HOST_HEADER})
+    root = backend_client.get(
+        "/api/system/status", headers={"Host": FOREIGN_HOST_HEADER}
+    )
+    prefixed = backend_client.get(
+        "/bazarr/api/system/status", headers={"Host": FOREIGN_HOST_HEADER}
+    )
 
     assert root.status_code == 421
     assert root.content_type == "application/json"
@@ -1844,16 +2240,21 @@ async def test_the_supervisor_proxies_a_recognized_host(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_only_the_approval_submission_is_exempt_at_the_front_listener(tmp_path, monkeypatch):
+async def test_only_the_approval_submission_is_exempt_at_the_front_listener(
+    tmp_path, monkeypatch
+):
     client = await _supervisor_client(tmp_path, monkeypatch)
     try:
-        posted = await client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER})
+        posted = await client.post(
+            "/host-approval", headers={"Host": FOREIGN_HOST_HEADER}
+        )
         assert posted.status == 200
         assert await posted.text() == "proxied"
 
         for method in ("get", "head"):
-            response = await getattr(client, method)("/host-approval",
-                                                      headers={"Host": FOREIGN_HOST_HEADER})
+            response = await getattr(client, method)(
+                "/host-approval", headers={"Host": FOREIGN_HOST_HEADER}
+            )
             body = await response.text()
             assert response.status == 421
             assert "proxied" not in body
@@ -1862,14 +2263,17 @@ async def test_only_the_approval_submission_is_exempt_at_the_front_listener(tmp_
 
 
 @pytest.mark.asyncio
-async def test_the_supervisor_picks_up_an_allowed_host_saved_by_the_backend(tmp_path, monkeypatch):
+async def test_the_supervisor_picks_up_an_allowed_host_saved_by_the_backend(
+    tmp_path, monkeypatch
+):
     client = await _supervisor_client(tmp_path, monkeypatch)
     try:
         refused = await client.get("/", headers={"Host": "proxy.example.com:6767"})
         assert refused.status == 421
 
-        _write_supervisor_config(tmp_path,
-                                 "general:\n  allowed_hosts:\n  - proxy.example.com\nauth: {}\n")
+        _write_supervisor_config(
+            tmp_path, "general:\n  allowed_hosts:\n  - proxy.example.com\nauth: {}\n"
+        )
 
         response = await client.get("/", headers={"Host": "proxy.example.com:6767"})
         body = await response.text()
@@ -1881,11 +2285,16 @@ async def test_the_supervisor_picks_up_an_allowed_host_saved_by_the_backend(tmp_
 
 
 @pytest.mark.asyncio
-async def test_the_supervisor_reads_a_scalar_allowed_host_hand_edit(tmp_path, monkeypatch):
+async def test_the_supervisor_reads_a_scalar_allowed_host_hand_edit(
+    tmp_path, monkeypatch
+):
     """The same hand edit the backend accepts: one hostname without the list
     syntax still answers that hostname."""
     client = await _supervisor_client(
-        tmp_path, monkeypatch, "general:\n  allowed_hosts: proxy.example.com\nauth: {}\n")
+        tmp_path,
+        monkeypatch,
+        "general:\n  allowed_hosts: proxy.example.com\nauth: {}\n",
+    )
     try:
         refused = await client.get("/", headers={"Host": "other.example.com:6767"})
         admitted = await client.get("/", headers={"Host": "proxy.example.com:6767"})
@@ -1899,19 +2308,33 @@ async def test_the_supervisor_reads_a_scalar_allowed_host_hand_edit(tmp_path, mo
 
 
 @pytest.mark.asyncio
-async def test_the_supervisor_judges_both_hostnames_of_a_forwarded_request(tmp_path, monkeypatch):
+async def test_the_supervisor_judges_both_hostnames_of_a_forwarded_request(
+    tmp_path, monkeypatch
+):
     """Under a trusted-proxy peer (host networking, the loopback default), a
     forwarded hostname is believed and both hostnames have to pass."""
     client = await _supervisor_client(tmp_path, monkeypatch)
     try:
         # The test client's peer is loopback, which the absent setting's
         # default names, so the forwarded host is believed.
-        refused = await client.get("/", headers={"Host": "localhost:6767",
-                                                 "X-Forwarded-Host": "attacker.example.com"})
-        refused_other = await client.get("/", headers={"Host": "attacker.example.com:6767",
-                                                       "X-Forwarded-Host": "bazarr.local"})
-        admitted = await client.get("/", headers={"Host": "localhost:6767",
-                                                  "X-Forwarded-Host": "bazarr.local:6767"})
+        refused = await client.get(
+            "/",
+            headers={
+                "Host": "localhost:6767",
+                "X-Forwarded-Host": "attacker.example.com",
+            },
+        )
+        refused_other = await client.get(
+            "/",
+            headers={
+                "Host": "attacker.example.com:6767",
+                "X-Forwarded-Host": "bazarr.local",
+            },
+        )
+        admitted = await client.get(
+            "/",
+            headers={"Host": "localhost:6767", "X-Forwarded-Host": "bazarr.local:6767"},
+        )
         body = await admitted.text()
     finally:
         await client.close()
@@ -1924,7 +2347,8 @@ async def test_the_supervisor_judges_both_hostnames_of_a_forwarded_request(tmp_p
 
 @pytest.mark.asyncio
 async def test_a_configured_trusted_proxy_outside_the_loopback_default_reaches_the_front_listener(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """The middleware the front listener runs reads general.trusted_proxy
     the way the backend's forwarded-header middleware does, and the check
     runs over the peer the request actually came from: an operator who
@@ -1934,15 +2358,20 @@ async def test_a_configured_trusted_proxy_outside_the_loopback_default_reaches_t
     are judged and the forwarded one can refuse it, and from any other peer
     the forwarded header is not believed at all."""
     client = await _supervisor_client(
-        tmp_path, monkeypatch,
-        "general:\n  trusted_proxy: 127.0.0.2\nauth: {}\n")
+        tmp_path, monkeypatch, "general:\n  trusted_proxy: 127.0.0.2\nauth: {}\n"
+    )
     try:
         # The test client's peer is 127.0.0.1, which the configured setting
         # does not name: the forwarded hostname is not believed, and a
         # request whose own hostname passes is answered however its
         # forwarded header reads.
-        admitted = await client.get("/", headers={"Host": "localhost:6767",
-                                                  "X-Forwarded-Host": "attacker.example.com"})
+        admitted = await client.get(
+            "/",
+            headers={
+                "Host": "localhost:6767",
+                "X-Forwarded-Host": "attacker.example.com",
+            },
+        )
         admitted_body = await admitted.text()
 
         # From the configured peer the forwarded hostname is believed: both
@@ -1950,20 +2379,26 @@ async def test_a_configured_trusted_proxy_outside_the_loopback_default_reaches_t
         # refusal, and a request both of them pass is proxied.
         async def sent_from_the_configured_peer(host, forwarded):
             reader, writer = await asyncio.open_connection(
-                "127.0.0.1", client.server.port, local_addr=("127.0.0.2", 0))
-            writer.write(f"GET / HTTP/1.0\r\nHost: {host}\r\n"
-                         f"X-Forwarded-Host: {forwarded}\r\n\r\n".encode())
+                "127.0.0.1", client.server.port, local_addr=("127.0.0.2", 0)
+            )
+            writer.write(
+                f"GET / HTTP/1.0\r\nHost: {host}\r\n"
+                f"X-Forwarded-Host: {forwarded}\r\n\r\n".encode()
+            )
             await writer.drain()
             raw = await reader.read()
             writer.close()
             return raw
 
         refused_forwarded = await sent_from_the_configured_peer(
-            "localhost:6767", "attacker.example.com")
+            "localhost:6767", "attacker.example.com"
+        )
         refused_sent = await sent_from_the_configured_peer(
-            "attacker.example.com:6767", "bazarr.local")
+            "attacker.example.com:6767", "bazarr.local"
+        )
         admitted_forwarded = await sent_from_the_configured_peer(
-            "localhost:6767", "bazarr.local:6767")
+            "localhost:6767", "bazarr.local:6767"
+        )
     finally:
         await client.close()
 
@@ -1978,16 +2413,22 @@ async def test_a_configured_trusted_proxy_outside_the_loopback_default_reaches_t
 
 
 @pytest.mark.asyncio
-async def test_a_base_url_without_a_leading_slash_still_starts_the_front_listener(tmp_path,
-                                                                                  monkeypatch):
+async def test_a_base_url_without_a_leading_slash_still_starts_the_front_listener(
+    tmp_path, monkeypatch
+):
     """The base is normalized the way the route code does it, so a hand-typed
     baseUrl does not take the whole listener down at startup."""
     client = await _supervisor_client(
-        tmp_path, monkeypatch, "general:\n  base_url: bazarr\nauth: {}\n")
+        tmp_path, monkeypatch, "general:\n  base_url: bazarr\nauth: {}\n"
+    )
     try:
         refused = await client.get("/", headers={"Host": FOREIGN_HOST_HEADER})
-        at_base = await client.post("/bazarr/host-approval", headers={"Host": FOREIGN_HOST_HEADER})
-        at_root = await client.post("/host-approval", headers={"Host": FOREIGN_HOST_HEADER})
+        at_base = await client.post(
+            "/bazarr/host-approval", headers={"Host": FOREIGN_HOST_HEADER}
+        )
+        at_root = await client.post(
+            "/host-approval", headers={"Host": FOREIGN_HOST_HEADER}
+        )
     finally:
         await client.close()
 
@@ -1997,7 +2438,9 @@ async def test_a_base_url_without_a_leading_slash_still_starts_the_front_listene
 
 
 @pytest.mark.asyncio
-async def test_the_front_listener_refuses_a_request_with_no_host_header(tmp_path, monkeypatch):
+async def test_the_front_listener_refuses_a_request_with_no_host_header(
+    tmp_path, monkeypatch
+):
     """The Host header itself is what the front listener judges: the web
     library's fallback to the socket address would admit a request that
     carried no hostname, and the rule refuses it at this layer too."""
@@ -2019,17 +2462,21 @@ async def test_the_front_listener_refuses_a_request_with_no_host_header(tmp_path
 
 
 @pytest.mark.asyncio
-async def test_the_supervisor_reports_its_refusals_to_the_backend(tmp_path, monkeypatch):
+async def test_the_supervisor_reports_its_refusals_to_the_backend(
+    tmp_path, monkeypatch
+):
     """A refusal the front listener answers reaches the backend's record and
     its console code: at most one report per hostname per hour, carrying this
     supervisor's token, and only its own acknowledgement counts."""
     reports = []
 
     async def notice(request):
-        reports.append((request.headers.get("X-Bazarr-Supervisor-Token"),
-                         await request.post()))
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token"})
+        reports.append(
+            (request.headers.get("X-Bazarr-Supervisor-Token"), await request.post())
+        )
+        return web.Response(
+            status=204, headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}
+        )
 
     backend_app = web.Application()
     backend_app.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -2081,7 +2528,9 @@ async def test_the_supervisor_bounds_its_refusal_lines(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_every_refused_host_is_reported_even_past_the_line_ceiling(tmp_path, monkeypatch):
+async def test_every_refused_host_is_reported_even_past_the_line_ceiling(
+    tmp_path, monkeypatch
+):
     """The report pace is not the line pace: past the hour's ceiling of 20
     refusal lines, every hostname still reaches the backend, which then owns
     the record, the health page and the console code. This console writes no
@@ -2091,8 +2540,9 @@ async def test_every_refused_host_is_reported_even_past_the_line_ceiling(tmp_pat
 
     async def notice(request):
         reports.append((await request.post())["host"])
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token"})
+        return web.Response(
+            status=204, headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}
+        )
 
     reports = []
     backend_app = web.Application()
@@ -2105,13 +2555,17 @@ async def test_every_refused_host_is_reported_even_past_the_line_ceiling(tmp_pat
         client = await _supervisor_client(tmp_path, monkeypatch)
         try:
             for index in range(30):
-                response = await client.get("/", headers={"Host": f"h{index}.example.com"})
+                response = await client.get(
+                    "/", headers={"Host": f"h{index}.example.com"}
+                )
                 assert response.status == 421
             for _ in range(500):
                 if len(reports) >= 30:
                     break
                 await asyncio.sleep(0.01)
-            assert sorted(reports) == sorted(f"h{index}.example.com" for index in range(30))
+            assert sorted(reports) == sorted(
+                f"h{index}.example.com" for index in range(30)
+            )
             assert lines == []
         finally:
             await client.close()
@@ -2120,7 +2574,9 @@ async def test_every_refused_host_is_reported_even_past_the_line_ceiling(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_the_backends_record_reflects_the_newest_refusals_of_a_burst(tmp_path, monkeypatch):
+async def test_the_backends_record_reflects_the_newest_refusals_of_a_burst(
+    tmp_path, monkeypatch
+):
     """A burst of more distinct hosts than the record's bound, against a live
     backend, spends the hour's reporting bound: the newest names wait out the
     hour while the backend's record holds older ones, and a repeated refusal
@@ -2145,16 +2601,21 @@ async def test_the_backends_record_reflects_the_newest_refusals_of_a_burst(tmp_p
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
         form = dict(await request.post())
         answer = deliver(form)
         headers = answer[2] if len(answer) > 2 else {}
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -2173,7 +2634,9 @@ async def test_the_backends_record_reflects_the_newest_refusals_of_a_burst(tmp_p
             # so the hour's reporting bound is spent in order and the newest
             # names are the ones left waiting.
             for index in range(60):
-                response = await client.get("/", headers={"Host": f"h{index}.example.com"})
+                response = await client.get(
+                    "/", headers={"Host": f"h{index}.example.com"}
+                )
                 assert response.status == 421
                 if index < supervisor.REPORTS_PER_HOUR:
                     for _ in range(2000):
@@ -2211,8 +2674,10 @@ async def test_the_backends_record_reflects_the_newest_refusals_of_a_burst(tmp_p
 
     recorded = recorder.recent(86400)
     assert "h1.example.com" in recorded
-    assert sorted(recorded) == sorted([f"h{index}.example.com" for index in range(12, 60)]
-                                      + ["h1.example.com", "after.example.com"])
+    assert sorted(recorded) == sorted(
+        [f"h{index}.example.com" for index in range(12, 60)]
+        + ["h1.example.com", "after.example.com"]
+    )
     # The repeat's refreshed recency: the record ranks it ahead of a name
     # the burst reported long after its own first report.
     assert recorded.index("h1.example.com") < recorded.index("h49.example.com")
@@ -2220,7 +2685,8 @@ async def test_the_backends_record_reflects_the_newest_refusals_of_a_burst(tmp_p
 
 @pytest.mark.asyncio
 async def test_refusals_while_the_backend_is_down_are_named_here_and_reported_when_it_answers(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """While the backend cannot be told, this console is the only place a
     refused hostname is named; the report waits for the backend to answer and
     arrives then, so the health page and the console code catch up. Nothing
@@ -2233,17 +2699,21 @@ async def test_refusals_while_the_backend_is_down_are_named_here_and_reported_wh
     client = await _supervisor_client(tmp_path, monkeypatch)
     try:
         await client.get("/", headers={"Host": FOREIGN_HOST_HEADER})
-        assert lines == [f"Refused a request for an unrecognized host: {FOREIGN_HOST}. Allow it under "
-                         f"general.allowed_hosts in config.yaml, or set "
-                         f"{supervisor.host_policy.ALLOWED_HOSTS_ENV}."]
+        assert lines == [
+            f"Refused a request for an unrecognized host: {FOREIGN_HOST}. Allow it under "
+            f"general.allowed_hosts in config.yaml, or set "
+            f"{supervisor.host_policy.ALLOWED_HOSTS_ENV}."
+        ]
         reporter = supervisor._active_reporter
         assert reporter.pending_reports() == [FOREIGN_HOST]
 
         async def notice(request):
-            reports.append((request.headers.get("X-Bazarr-Supervisor-Token"),
-                            await request.post()))
-            return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                    "the-supervisor-token"})
+            reports.append(
+                (request.headers.get("X-Bazarr-Supervisor-Token"), await request.post())
+            )
+            return web.Response(
+                status=204, headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}
+            )
 
         reports = []
         backend_app = web.Application()
@@ -2280,7 +2750,9 @@ async def test_refusals_while_the_backend_is_down_are_named_here_and_reported_wh
 
 
 @pytest.mark.asyncio
-async def test_a_report_the_backend_did_not_take_is_held_and_retried(tmp_path, monkeypatch):
+async def test_a_report_the_backend_did_not_take_is_held_and_retried(
+    tmp_path, monkeypatch
+):
     """A backend that answers 500 has not taken the report: it stays pending
     and the worker tries it again on its own timer, with no further request
     and no call from anywhere, instead of waiting an hour for the next
@@ -2296,8 +2768,9 @@ async def test_a_report_the_backend_did_not_take_is_held_and_retried(tmp_path, m
         attempts["count"] += 1
         if attempts["count"] == 1:
             return web.Response(status=500)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token"})
+        return web.Response(
+            status=204, headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}
+        )
 
     backend_app = web.Application()
     backend_app.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -2321,9 +2794,11 @@ async def test_a_report_the_backend_did_not_take_is_held_and_retried(tmp_path, m
                 if lines:
                     break
                 await asyncio.sleep(0.01)
-            assert lines == [f"Refused a request for an unrecognized host: {FOREIGN_HOST}. Allow it "
-                             f"under general.allowed_hosts in config.yaml, or set "
-                             f"{supervisor.host_policy.ALLOWED_HOSTS_ENV}."]
+            assert lines == [
+                f"Refused a request for an unrecognized host: {FOREIGN_HOST}. Allow it "
+                f"under general.allowed_hosts in config.yaml, or set "
+                f"{supervisor.host_policy.ALLOWED_HOSTS_ENV}."
+            ]
 
             # The retry is the worker's own: nothing was asked of the
             # backend in between, and no manual call schedules it.
@@ -2354,7 +2829,9 @@ def test_the_report_cooldown_survives_a_burst_of_other_names():
     within the hour is not told again: the cooldown is kept by time alone,
     never by a count, so no roll of other names makes it due again."""
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     assert reporter.report_due("first.example.com") is True
     reporter.report_sent("first.example.com")
@@ -2376,7 +2853,9 @@ def test_the_report_cooldown_does_not_outlive_the_backend():
     of such a hostname is reported to the new backend, whose status page
     would otherwise name none of them for up to an hour."""
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     assert reporter.report_due("restarted.example.com") is True
     assert reporter.take_due_report() == "restarted.example.com"
@@ -2396,7 +2875,9 @@ def test_a_host_refused_again_while_waiting_is_not_evicted():
     eviction drops the oldest waiting, and a frequently refused hostname is
     not pushed out by names that arrived after its last refusal."""
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     assert reporter.report_due("often.example.com") is True
     for index in range(supervisor.host_policy.REFUSED_HOSTS_LIMIT - 1):
@@ -2423,7 +2904,9 @@ def test_the_report_pace_is_bounded_globally_too():
     a failing backend cannot spend the hour instead of the recovery. The
     rest stay pending and go out as the hour rolls over."""
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     # Ten hostnames are told inside the hour, and fifty more queue behind
     # them for the same hour.
@@ -2448,7 +2931,9 @@ def test_the_report_pace_is_bounded_globally_too():
     assert reporter.take_due_report() is not None
 
 
-def test_a_crash_window_of_refused_connections_does_not_spend_the_delivery_bound(monkeypatch):
+def test_a_crash_window_of_refused_connections_does_not_spend_the_delivery_bound(
+    monkeypatch,
+):
     """A backend that refuses every connection answers on the spot, so an
     hour's bound that counts attempts is spent by the crash window alone and
     the backend that recovers is told none of the fifty for up to an hour.
@@ -2458,7 +2943,9 @@ def test_a_crash_window_of_refused_connections_does_not_spend_the_delivery_bound
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     hosts = [f"h{index}.example.com" for index in range(supervisor.REPORTS_PER_HOUR)]
     for host in hosts:
@@ -2497,7 +2984,9 @@ def test_failing_retries_do_not_count_as_suppressed_lines(monkeypatch):
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     assert reporter.note_line("held.example.com") is True
     assert reporter.report_due("held.example.com") is True
@@ -2528,7 +3017,9 @@ def test_an_eviction_after_recovery_counts_no_refusal_the_outage_named(monkeypat
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     # The backend cannot be told, so the refusal path counts the refusal
     # and queues its notice.
@@ -2560,7 +3051,9 @@ def test_an_eviction_counts_no_refusal_a_failed_delivery_named(monkeypatch):
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
     monkeypatch.setattr(supervisor, "BACKEND_PORT", 6767)
 
     # The backend answers, and the notice's delivery fails: the failure
@@ -2634,8 +3127,9 @@ async def test_only_an_acknowledged_report_counts_as_delivered(tmp_path, monkeyp
 
             # The one answer that counts: the success status carrying this
             # supervisor's token.
-            answers.update(status=204,
-                           headers={supervisor.TOKEN_HEADER: "the-supervisor-token"})
+            answers.update(
+                status=204, headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}
+            )
             for _ in range(200):
                 if not reporter.pending_reports():
                     break
@@ -2649,7 +3143,8 @@ async def test_only_an_acknowledged_report_counts_as_delivered(tmp_path, monkeyp
 
 @pytest.mark.asyncio
 async def test_the_supervisor_refusal_page_instructs_two_entries_and_a_valid_environment_value(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """A request that carried two refused hostnames is allowed as two
     entries, and the supervisor's refusal page says so: the composite
     display string names the arrival, never the allowlist, because an
@@ -2660,8 +3155,13 @@ async def test_the_supervisor_refusal_page_instructs_two_entries_and_a_valid_env
     submission, with the form below carrying the first."""
     client = await _supervisor_client(tmp_path, monkeypatch)
     try:
-        response = await client.get("/", headers={"Host": "first.example.com:6767",
-                                                  "X-Forwarded-Host": "second.example.com"})
+        response = await client.get(
+            "/",
+            headers={
+                "Host": "first.example.com:6767",
+                "X-Forwarded-Host": "second.example.com",
+            },
+        )
         body = await response.text()
     finally:
         await client.close()
@@ -2672,9 +3172,13 @@ async def test_the_supervisor_refusal_page_instructs_two_entries_and_a_valid_env
     assert "forwarded hostname" in body
     # The arrival sentence keeps the composite name, and the instructions
     # below it allow the two hostnames as the two entries they are.
-    assert "add <code>first.example.com</code> and <code>second.example.com</code>" in body
-    assert (f"{supervisor.host_policy.ALLOWED_HOSTS_ENV}"
-            "=first.example.com,second.example.com") in body
+    assert (
+        "add <code>first.example.com</code> and <code>second.example.com</code>" in body
+    )
+    assert (
+        f"{supervisor.host_policy.ALLOWED_HOSTS_ENV}"
+        "=first.example.com,second.example.com"
+    ) in body
     assert "one hostname per submission" in body
     # The form names the first one, which is the one to allow.
     assert 'value="first.example.com"' in body
@@ -2690,8 +3194,9 @@ async def test_a_request_with_two_refused_hostnames_reports_both(tmp_path, monke
 
     async def notice(request):
         reports.append((await request.post())["host"])
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token"})
+        return web.Response(
+            status=204, headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}
+        )
 
     backend_app = web.Application()
     backend_app.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -2704,8 +3209,13 @@ async def test_a_request_with_two_refused_hostnames_reports_both(tmp_path, monke
         try:
             # The test client's peer is loopback, which the absent setting's
             # default names, so the forwarded host is believed.
-            await client.get("/", headers={"Host": "first.example.com:6767",
-                                           "X-Forwarded-Host": "second.example.com"})
+            await client.get(
+                "/",
+                headers={
+                    "Host": "first.example.com:6767",
+                    "X-Forwarded-Host": "second.example.com",
+                },
+            )
             for _ in range(200):
                 if len(reports) >= 2:
                     break
@@ -2719,14 +3229,20 @@ async def test_a_request_with_two_refused_hostnames_reports_both(tmp_path, monke
 
 @pytest.mark.asyncio
 async def test_the_front_listener_names_one_hostname_once_when_host_and_forwarded_match(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """Host and forwarded hostname that are the same name, modulo a port or
     case, are one refusal at this layer too: the page names it once and one
     report is queued."""
     client = await _supervisor_client(tmp_path, monkeypatch)
     try:
-        response = await client.get("/", headers={"Host": "same.example.com:6767",
-                                                  "X-Forwarded-Host": "SAME.example.com:443"})
+        response = await client.get(
+            "/",
+            headers={
+                "Host": "same.example.com:6767",
+                "X-Forwarded-Host": "SAME.example.com:443",
+            },
+        )
         body = await response.text()
     finally:
         await client.close()
@@ -2739,7 +3255,8 @@ async def test_the_front_listener_names_one_hostname_once_when_host_and_forwarde
 
 @pytest.mark.asyncio
 async def test_a_thousand_refusals_while_the_backend_is_down_stay_bounded(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """The pending reports and the delivery are bounded: a long roll of
     distinct hostnames against a backend that cannot be told leaves at most
     the refused-hosts limit of them waiting, the worker sends one report at
@@ -2770,8 +3287,10 @@ async def test_a_thousand_refusals_while_the_backend_is_down_stay_bounded(
             in_flight["peak"] = max(in_flight["peak"], in_flight["now"])
             try:
                 reports.append((await request.post())["host"])
-                return web.Response(status=204,
-                                    headers={supervisor.TOKEN_HEADER: "the-supervisor-token"})
+                return web.Response(
+                    status=204,
+                    headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+                )
             finally:
                 in_flight["now"] -= 1
 
@@ -2802,7 +3321,8 @@ async def test_a_thousand_refusals_while_the_backend_is_down_stay_bounded(
 
 @pytest.mark.asyncio
 async def test_the_console_and_the_backend_share_the_refusal_log_budget(
-        tmp_path, monkeypatch, fresh_state, root_log):
+    tmp_path, monkeypatch, fresh_state, root_log
+):
     """An outage is named on this console under the hour's line cap, and once
     the backend answers, the reports arrive and the backend owns the lines: a
     hostname this console already spent a line on, or held back under its
@@ -2817,17 +3337,21 @@ async def test_the_console_and_the_backend_share_the_refusal_log_budget(
     try:
         # The outage: this console is the only place a refusal is named.
         for index in range(25):
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         assert len(lines) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
 
         async def notice(request):
             form = await request.post()
             logged = form.get("logged")
-            fresh_state.record_refusal(form["host"], config=config,
-                                       line_at=float(logged) if logged else None)
-            return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                     "the-supervisor-token"})
+            fresh_state.record_refusal(
+                form["host"], config=config, line_at=float(logged) if logged else None
+            )
+            return web.Response(
+                status=204, headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}
+            )
 
         backend_app = web.Application()
         backend_app.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -2845,17 +3369,20 @@ async def test_the_console_and_the_backend_share_the_refusal_log_budget(
         finally:
             await backend.close()
 
-        backend_lines = [message for message in root_log.messages
-                         if "refused a request" in message]
+        backend_lines = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
         assert len(lines) + len(backend_lines) <= (
-            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR + 1)
+            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR + 1
+        )
     finally:
         await client.close()
 
 
 @pytest.mark.asyncio
 async def test_fresh_refusals_after_recovery_draw_on_the_merged_hour_budget(
-        tmp_path, monkeypatch, fresh_state, root_log):
+    tmp_path, monkeypatch, fresh_state, root_log
+):
     """The outage spends this console's hour line cap, and the recovery is
     told so: each report carries the times of the refusal lines the console
     spent within the hour, the backend folds the ones its hour still holds
@@ -2871,7 +3398,9 @@ async def test_fresh_refusals_after_recovery_draw_on_the_merged_hour_budget(
     try:
         # The outage: this console is the only place a refusal is named.
         for index in range(25):
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         assert len(lines) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
 
@@ -2881,10 +3410,13 @@ async def test_fresh_refusals_after_recovery_draw_on_the_merged_hour_budget(
             hour_lines = form.get("hour_lines")
             carried = {"line_at": float(logged)} if logged else {}
             if hour_lines:
-                carried["hour_lines"] = [float(stamp) for stamp in hour_lines.split(",")]
+                carried["hour_lines"] = [
+                    float(stamp) for stamp in hour_lines.split(",")
+                ]
             fresh_state.record_refusal(form["host"], config=config, **carried)
-            return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                     "the-supervisor-token"})
+            return web.Response(
+                status=204, headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}
+            )
 
         backend_app = web.Application()
         backend_app.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -2904,7 +3436,9 @@ async def test_fresh_refusals_after_recovery_draw_on_the_merged_hour_budget(
             # answers and within the same hour, name no console line of their
             # own: the backend owns their lines, out of the merged hour.
             for index in range(10):
-                response = await client.get("/", headers={"Host": f"post{index}.example.com"})
+                response = await client.get(
+                    "/", headers={"Host": f"post{index}.example.com"}
+                )
                 assert response.status == 421
             for _ in range(4000):
                 if not reporter.pending_reports():
@@ -2914,16 +3448,19 @@ async def test_fresh_refusals_after_recovery_draw_on_the_merged_hour_budget(
         finally:
             await backend.close()
 
-        backend_lines = [message for message in root_log.messages
-                         if "refused a request" in message]
+        backend_lines = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
         assert len(lines) + len(backend_lines) <= (
-            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR + 1)
+            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR + 1
+        )
     finally:
         await client.close()
 
 
 def test_a_repeated_recovery_rolls_the_merged_budget_at_the_lines_true_times(
-        real_factory, root_log, monkeypatch):
+    real_factory, root_log, monkeypatch
+):
     """The report carries the times of the lines the console spent, not a
     count of them, so the backend's hour budget is the one the console's
     lines actually cover: a later outage replaces the console's lines as its
@@ -2936,10 +3473,16 @@ def test_a_repeated_recovery_rolls_the_merged_budget_at_the_lines_true_times(
 
     monkeypatch.setenv("BAZARR_SUPERVISOR_TOKEN", "supervisor-token")
     clock = [0]
-    monkeypatch.setattr(host_allowlist, "_refusals",
-                        host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0]))
+    monkeypatch.setattr(
+        host_allowlist,
+        "_refusals",
+        host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0]),
+    )
     client = real_factory.test_client()
-    headers = {"Host": "127.0.0.1:6767", "X-Bazarr-Supervisor-Token": "supervisor-token"}
+    headers = {
+        "Host": "127.0.0.1:6767",
+        "X-Bazarr-Supervisor-Token": "supervisor-token",
+    }
 
     def report(host, logged=None, spent_lines=()):
         data = {"host": host}
@@ -2955,8 +3498,12 @@ def test_a_repeated_recovery_rolls_the_merged_budget_at_the_lines_true_times(
     # the first recovery lands inside that hour.
     first_lines = [60.0 + 30.0 * index for index in range(cap)]
     clock[0] = 1000
-    assert report("down0.example.com", logged=first_lines[0],
-                  spent_lines=first_lines).status_code == 204
+    assert (
+        report(
+            "down0.example.com", logged=first_lines[0], spent_lines=first_lines
+        ).status_code
+        == 204
+    )
     assert report("post0.example.com").status_code == 204
 
     # A later outage, past the first hour: the console's lines have rolled
@@ -2964,13 +3511,19 @@ def test_a_repeated_recovery_rolls_the_merged_budget_at_the_lines_true_times(
     # second recovery carries those and not the first hour's count.
     second_lines = [4030.0 + 30.0 * index for index in range(cap)]
     clock[0] = 4600
-    assert report("down20.example.com", logged=second_lines[0],
-                  spent_lines=second_lines).status_code == 204
+    assert (
+        report(
+            "down20.example.com", logged=second_lines[0], spent_lines=second_lines
+        ).status_code
+        == 204
+    )
     assert report("post1.example.com").status_code == 204
 
     # Both recoveries' fresh hostnames name no line: the budget the console
     # spent each hour covers them, wherever they were refused.
-    refused = [message for message in root_log.messages if "refused a request" in message]
+    refused = [
+        message for message in root_log.messages if "refused a request" in message
+    ]
     assert refused == []
     issues = host_allowlist.health_issues(settings)
     assert any("post0.example.com" in issue["issue"] for issue in issues)
@@ -2980,14 +3533,17 @@ def test_a_repeated_recovery_rolls_the_merged_budget_at_the_lines_true_times(
     # and a fresh hostname names its line after all.
     clock[0] = 8201
     assert report("post2.example.com").status_code == 204
-    refused = [message for message in root_log.messages if "refused a request" in message]
+    refused = [
+        message for message in root_log.messages if "refused a request" in message
+    ]
     assert len(refused) == 1
     assert "post2.example.com" in refused[0]
 
 
 @pytest.mark.asyncio
 async def test_the_console_and_the_backend_share_the_one_summary_window(
-        tmp_path, monkeypatch, real_factory, root_log, caplog):
+    tmp_path, monkeypatch, real_factory, root_log, caplog
+):
     """An outage opens this console's suppressed window, and the first report
     the recovered backend acknowledges carries it over: the lines the
     backend holds back after the recovery join the same window, and the one
@@ -3006,16 +3562,24 @@ async def test_the_console_and_the_backend_share_the_one_summary_window(
 
     monkeypatch.setenv("BAZARR_SUPERVISOR_TOKEN", "the-supervisor-token")
     clock = [0]
-    monkeypatch.setattr(host_allowlist, "_refusals",
-                        host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0]))
+    monkeypatch.setattr(
+        host_allowlist,
+        "_refusals",
+        host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0]),
+    )
 
     # The backend answers the reports over a real socket, the way the
     # supervisor sends them, with the real notice route.
     with socket.socket() as reserve:
         reserve.bind(("127.0.0.1", 0))
         port = reserve.getsockname()[1]
-    server = create_server(real_factory, host="127.0.0.1", port=port,
-                           threads=4, **waitress_server_options())
+    server = create_server(
+        real_factory,
+        host="127.0.0.1",
+        port=port,
+        threads=4,
+        **waitress_server_options(),
+    )
 
     def serve():
         try:
@@ -3045,7 +3609,9 @@ async def test_the_console_and_the_backend_share_the_one_summary_window(
         # the rest back, which opens its suppressed window.
         for index in range(30):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in console_lines if line.startswith("Refused")]
         assert len(named) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
@@ -3061,7 +3627,9 @@ async def test_the_console_and_the_backend_share_the_one_summary_window(
         # budget is spent, so the backend holds their lines back into the
         # window it now holds.
         for index in range(5):
-            response = await client.get("/", headers={"Host": f"fresh{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"fresh{index}.example.com"}
+            )
             assert response.status == 421
         await settle()
 
@@ -3081,9 +3649,14 @@ async def test_the_console_and_the_backend_share_the_one_summary_window(
         assert response.status == 421
         await settle()
 
-        console_summaries = [line for line in console_lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        console_summaries = [
+            line for line in console_lines if line.startswith("Suppressed")
+        ]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(console_summaries) + len(backend_summaries) <= 1
         assert console_summaries == []
         assert len(backend_summaries) == 1
@@ -3095,8 +3668,9 @@ async def test_the_console_and_the_backend_share_the_one_summary_window(
 
 
 @pytest.mark.asyncio
-async def test_a_retried_report_counts_its_carried_window_once(tmp_path, monkeypatch, root_log,
-                                                               caplog):
+async def test_a_retried_report_counts_its_carried_window_once(
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A report the backend processes but whose answer is lost stays
     pending and is retried, and the retry carries the console's suppressed
     window again: the backend folds a window it has already counted
@@ -3110,8 +3684,11 @@ async def test_a_retried_report_counts_its_carried_window_once(tmp_path, monkeyp
     from app import host_allowlist
 
     clock = [0]
-    monkeypatch.setattr(host_allowlist, "_refusals",
-                        host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0]))
+    monkeypatch.setattr(
+        host_allowlist,
+        "_refusals",
+        host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0]),
+    )
     config = _config()
     client = await _supervisor_client(tmp_path, monkeypatch)
     reporter = supervisor._active_reporter
@@ -3122,7 +3699,9 @@ async def test_a_retried_report_counts_its_carried_window_once(tmp_path, monkeyp
         # the rest back, which opens its suppressed window.
         for index in range(25):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in lines if line.startswith("Refused")]
         assert len(named) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
@@ -3137,9 +3716,15 @@ async def test_a_retried_report_counts_its_carried_window_once(tmp_path, monkeyp
                 carried["line_at"] = float(logged)
             hour_lines = form.get("hour_lines")
             if hour_lines:
-                carried["hour_lines"] = [float(stamp) for stamp in hour_lines.split(",")]
-            for field, parse in (("suppressed", int), ("suppressed_since", float),
-                                 ("mirrored", int), ("mirrored_since", float)):
+                carried["hour_lines"] = [
+                    float(stamp) for stamp in hour_lines.split(",")
+                ]
+            for field, parse in (
+                ("suppressed", int),
+                ("suppressed_since", float),
+                ("mirrored", int),
+                ("mirrored_since", float),
+            ):
                 if form.get(field):
                     carried[field] = parse(form[field])
             for field in ("suppressed_id", "mirrored_id"):
@@ -3150,8 +3735,9 @@ async def test_a_retried_report_counts_its_carried_window_once(tmp_path, monkeyp
             if answers["lost"]:
                 answers["lost"] = False
                 return web.Response(status=503)
-            return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                     "the-supervisor-token"})
+            return web.Response(
+                status=204, headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}
+            )
 
         backend_app = web.Application()
         backend_app.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -3175,8 +3761,11 @@ async def test_a_retried_report_counts_its_carried_window_once(tmp_path, monkeyp
         clock[0] = 3700
         host_allowlist.health_issues(config)
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert len(backend_summaries) == 1
         assert "suppressed 5 host-refusal log lines" in backend_summaries[0]
@@ -3185,8 +3774,9 @@ async def test_a_retried_report_counts_its_carried_window_once(tmp_path, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_a_lost_acknowledgement_leaves_the_one_summary_with_the_backend(tmp_path, monkeypatch,
-                                                                             root_log, caplog):
+async def test_a_lost_acknowledgement_leaves_the_one_summary_with_the_backend(
+    tmp_path, monkeypatch, root_log, caplog
+):
     """An already-due window travels with a report the backend processes and
     summarizes before its answer is lost. The console keeps its copy in
     flight instead of folding it back into its own recorder, so a refusal
@@ -3214,8 +3804,11 @@ async def test_a_lost_acknowledgement_leaves_the_one_summary_with_the_backend(tm
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -3230,8 +3823,10 @@ async def test_a_lost_acknowledgement_leaves_the_one_summary_with_the_backend(tm
             return web.Response(status=503)
         delivered.append(form)
         _body, _status, headers = notice_route
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -3247,7 +3842,9 @@ async def test_a_lost_acknowledgement_leaves_the_one_summary_with_the_backend(tm
         # which opens the console's suppressed window.
         for index in range(25):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in lines if line.startswith("Refused")]
         assert len(named) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
@@ -3295,8 +3892,11 @@ async def test_a_lost_acknowledgement_leaves_the_one_summary_with_the_backend(tm
         assert "suppressed_id" not in delivered[0]
 
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert len(backend_summaries) == 1
         assert "suppressed 5 host-refusal log lines" in backend_summaries[0]
@@ -3307,7 +3907,8 @@ async def test_a_lost_acknowledgement_leaves_the_one_summary_with_the_backend(tm
 
 @pytest.mark.asyncio
 async def test_a_prolonged_outage_after_a_lost_answer_keeps_the_one_summary_with_the_backend(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """An already-due window travels with a report the backend processes and
     summarizes before its answer is lost, and the backend then stays
     unreachable past the window's hour. The console never emits the copy it
@@ -3340,8 +3941,11 @@ async def test_a_prolonged_outage_after_a_lost_answer_keeps_the_one_summary_with
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -3361,8 +3965,10 @@ async def test_a_prolonged_outage_after_a_lost_answer_keeps_the_one_summary_with
             return web.Response(status=503)
         delivered.append(form)
         _body, _status, headers = notice_route
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -3379,7 +3985,9 @@ async def test_a_prolonged_outage_after_a_lost_answer_keeps_the_one_summary_with
         # which opens the console's suppressed window.
         for index in range(25):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in lines if line.startswith("Refused")]
         assert len(named) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
@@ -3445,8 +4053,11 @@ async def test_a_prolonged_outage_after_a_lost_answer_keeps_the_one_summary_with
         assert "suppressed_id" not in delivered[0]
 
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert len(backend_summaries) == 1
         assert "suppressed 5 host-refusal log lines" in backend_summaries[0]
@@ -3458,7 +4069,8 @@ async def test_a_prolonged_outage_after_a_lost_answer_keeps_the_one_summary_with
 
 @pytest.mark.asyncio
 async def test_a_dropped_exchange_after_the_backend_logged_the_host_names_it_nowhere_else(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A report the backend takes in names its hostname there, in the one
     line the pair owes the refusal, and the exchange can fail after that
     without any answer reaching the console: the receipt the backend
@@ -3486,8 +4098,11 @@ async def test_a_dropped_exchange_after_the_backend_logged_the_host_names_it_now
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -3501,12 +4116,18 @@ async def test_a_dropped_exchange_after_the_backend_logged_the_host_names_it_now
             # acknowledgement this route built never reaches the wire.
             answer["dropped"] = False
             request.transport.close()
-            return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                     "the-supervisor-token",
-                                                     **notice_route[2]})
+            return web.Response(
+                status=204,
+                headers={
+                    supervisor.TOKEN_HEADER: "the-supervisor-token",
+                    **notice_route[2],
+                },
+            )
         _body, _status, headers = notice_route
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -3537,7 +4158,9 @@ async def test_a_dropped_exchange_after_the_backend_logged_the_host_names_it_now
         # holds the one line, and the console's failure path, reading the
         # receipt the backend wrote before it processed the notice, names
         # the hostname nowhere else.
-        logged = [message for message in root_log.messages if "one.example.com" in message]
+        logged = [
+            message for message in root_log.messages if "one.example.com" in message
+        ]
         named = [line for line in lines if "one.example.com" in line]
         assert len(logged) == 1
         assert named == []
@@ -3549,7 +4172,8 @@ async def test_a_dropped_exchange_after_the_backend_logged_the_host_names_it_now
 
 @pytest.mark.asyncio
 async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_within_the_hour(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A delivery whose answer was lost is retried under the notice's own
     identity, and the reports of one notice are one refusal: the backend
     that took the notice in named the hostname in the hour's line, and the
@@ -3579,8 +4203,11 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_within_t
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -3594,8 +4221,10 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_within_t
             # the answer it built is lost on the way back.
             losing[0] = False
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -3622,7 +4251,9 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_within_t
             await asyncio.sleep(0.01)
         assert delivered
         assert reporter._last_failure is not None
-        named = [message for message in root_log.messages if "within.example.com" in message]
+        named = [
+            message for message in root_log.messages if "within.example.com" in message
+        ]
         assert len(named) == 1
         assert [line for line in lines if "within.example.com" in line] == []
 
@@ -3635,7 +4266,9 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_within_t
             if delivered:
                 break
             await asyncio.sleep(0.01)
-        retried = [form for form in delivered if form.get("host") == "within.example.com"]
+        retried = [
+            form for form in delivered if form.get("host") == "within.example.com"
+        ]
         assert retried
         for _ in range(6000):
             if not reporter.pending_reports():
@@ -3643,7 +4276,9 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_within_t
             clock[0] += 0.06
             await asyncio.sleep(0.01)
         assert reporter.pending_reports() == []
-        named = [message for message in root_log.messages if "within.example.com" in message]
+        named = [
+            message for message in root_log.messages if "within.example.com" in message
+        ]
         assert len(named) == 1
         assert [line for line in lines if "within.example.com" in line] == []
         assert recorder.hour_suppressed_window() is None
@@ -3655,7 +4290,8 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_within_t
 
 @pytest.mark.asyncio
 async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_across_the_hour(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A notice whose answer was lost can be retried past the hour of the
     line that named its refusal: the identity holds the retry to the one
     accounting the first delivery completed, so the hour that rolled
@@ -3683,8 +4319,11 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_across_t
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -3698,8 +4337,10 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_across_t
             # the answer it built is lost on the way back.
             losing[0] = False
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -3725,7 +4366,9 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_across_t
             await asyncio.sleep(0.01)
         assert delivered
         assert reporter._last_failure is not None
-        named = [message for message in root_log.messages if "across.example.com" in message]
+        named = [
+            message for message in root_log.messages if "across.example.com" in message
+        ]
         assert len(named) == 1
         assert [line for line in lines if "across.example.com" in line] == []
 
@@ -3739,7 +4382,9 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_across_t
             if delivered:
                 break
             await asyncio.sleep(0.01)
-        retried = [form for form in delivered if form.get("host") == "across.example.com"]
+        retried = [
+            form for form in delivered if form.get("host") == "across.example.com"
+        ]
         assert retried
         for _ in range(6000):
             if not reporter.pending_reports():
@@ -3747,7 +4392,9 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_across_t
             clock[0] += 0.06
             await asyncio.sleep(0.01)
         assert reporter.pending_reports() == []
-        named = [message for message in root_log.messages if "across.example.com" in message]
+        named = [
+            message for message in root_log.messages if "across.example.com" in message
+        ]
         assert len(named) == 1
         assert [line for line in lines if "across.example.com" in line] == []
         assert recorder.hour_suppressed_window() is None
@@ -3758,7 +4405,8 @@ async def test_a_retried_notice_names_its_refusal_nowhere_a_second_time_across_t
 
 @pytest.mark.asyncio
 async def test_a_notice_retried_past_the_accounting_span_names_its_refusal_nowhere_again(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A notice the console never stops retrying is one refusal however
     far the retries run: the backend's accounting of the identity is
     held past the span a lost answer's carry runs on, because a pending
@@ -3790,8 +4438,11 @@ async def test_a_notice_retried_past_the_accounting_span_names_its_refusal_nowhe
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -3827,8 +4478,11 @@ async def test_a_notice_retried_past_the_accounting_span_names_its_refusal_nowhe
             await asyncio.sleep(0.01)
         assert delivered
         assert reporter._last_failure is not None
-        named = [message for message in root_log.messages
-                 if "reconciled.example.com" in message]
+        named = [
+            message
+            for message in root_log.messages
+            if "reconciled.example.com" in message
+        ]
         assert len(named) == 1
         assert [line for line in lines if "reconciled.example.com" in line] == []
 
@@ -3849,8 +4503,11 @@ async def test_a_notice_retried_past_the_accounting_span_names_its_refusal_nowhe
             if reporter.pending_reports() == ["reconciled.example.com"]:
                 break
             await asyncio.sleep(0.01)
-        named = [message for message in root_log.messages
-                 if "reconciled.example.com" in message]
+        named = [
+            message
+            for message in root_log.messages
+            if "reconciled.example.com" in message
+        ]
         assert len(named) == 1
         assert [line for line in lines if "reconciled.example.com" in line] == []
         assert recorder.hour_suppressed_window() is None
@@ -3863,7 +4520,8 @@ async def test_a_notice_retried_past_the_accounting_span_names_its_refusal_nowhe
 
 @pytest.mark.asyncio
 async def test_a_pending_notice_retried_beyond_the_day_keeps_its_one_accounting(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A notice the console never stops retrying is one refusal however far
     the retries run: the accounting of the identity lives on the notice's
     own arrivals, renewed by every one of them, because a pending notice
@@ -3895,8 +4553,11 @@ async def test_a_pending_notice_retried_beyond_the_day_keeps_its_one_accounting(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -3932,8 +4593,9 @@ async def test_a_pending_notice_retried_beyond_the_day_keeps_its_one_accounting(
             await asyncio.sleep(0.01)
         assert delivered
         assert reporter._last_failure is not None
-        named = [message for message in root_log.messages
-                 if "patient.example.com" in message]
+        named = [
+            message for message in root_log.messages if "patient.example.com" in message
+        ]
         assert len(named) == 1
         assert [line for line in lines if "patient.example.com" in line] == []
 
@@ -3954,8 +4616,9 @@ async def test_a_pending_notice_retried_beyond_the_day_keeps_its_one_accounting(
                 break
             await asyncio.sleep(0.01)
         assert reporter.pending_reports() == ["patient.example.com"]
-        named = [message for message in root_log.messages
-                 if "patient.example.com" in message]
+        named = [
+            message for message in root_log.messages if "patient.example.com" in message
+        ]
         assert len(named) == 1
 
         # The next retry runs past the whole day of the first accounting as
@@ -3976,8 +4639,9 @@ async def test_a_pending_notice_retried_beyond_the_day_keeps_its_one_accounting(
             if reporter.pending_reports() == ["patient.example.com"]:
                 break
             await asyncio.sleep(0.01)
-        named = [message for message in root_log.messages
-                 if "patient.example.com" in message]
+        named = [
+            message for message in root_log.messages if "patient.example.com" in message
+        ]
         assert len(named) == 1
         assert [line for line in lines if "patient.example.com" in line] == []
         assert recorder.hour_suppressed_window() is None
@@ -3990,7 +4654,8 @@ async def test_a_pending_notice_retried_beyond_the_day_keeps_its_one_accounting(
 
 @pytest.mark.asyncio
 async def test_a_pending_notice_recovered_past_a_day_of_failed_delivery_keeps_its_one_accounting(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A delivery outage can outlast every span the pair keeps: the notice
     the console holds is retried against a backend no connection reaches,
     so no arrival renews its accounting while the outage runs, and the
@@ -4037,8 +4702,11 @@ async def test_a_pending_notice_recovered_past_a_day_of_failed_delivery_keeps_it
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -4074,8 +4742,9 @@ async def test_a_pending_notice_recovered_past_a_day_of_failed_delivery_keeps_it
             await asyncio.sleep(0.01)
         assert delivered
         assert reporter._last_failure is not None
-        named = [message for message in root_log.messages
-                 if "patient.example.com" in message]
+        named = [
+            message for message in root_log.messages if "patient.example.com" in message
+        ]
         assert len(named) == 1
 
         # The backend becomes unreachable, and the notice is retried
@@ -4131,8 +4800,9 @@ async def test_a_pending_notice_recovered_past_a_day_of_failed_delivery_keeps_it
                 break
             await asyncio.sleep(0.01)
         assert delivered
-        named = [message for message in root_log.messages
-                 if "patient.example.com" in message]
+        named = [
+            message for message in root_log.messages if "patient.example.com" in message
+        ]
         assert len(named) == 1
         assert [line for line in lines if "patient.example.com" in line] == []
         assert recorder.hour_suppressed_window() is None
@@ -4145,7 +4815,8 @@ async def test_a_pending_notice_recovered_past_a_day_of_failed_delivery_keeps_it
 
 @pytest.mark.asyncio
 async def test_a_pending_notices_one_accounting_survives_fifty_intervening_acknowledged_notices(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The notices of fifty other hostnames are delivered and acknowledged
     between one waiting notice's arrivals, and every one of them resolves
     as its answer lands: the accounted-notice marks stay bounded through
@@ -4179,8 +4850,11 @@ async def test_a_pending_notices_one_accounting_survives_fifty_intervening_ackno
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -4194,8 +4868,10 @@ async def test_a_pending_notices_one_accounting_survives_fifty_intervening_ackno
             return web.Response(status=503)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -4228,8 +4904,9 @@ async def test_a_pending_notices_one_accounting_survives_fifty_intervening_ackno
                 break
             await asyncio.sleep(0.01)
         assert reporter._last_failure is not None
-        named = [message for message in root_log.messages
-                 if "waiting.example.com" in message]
+        named = [
+            message for message in root_log.messages if "waiting.example.com" in message
+        ]
         assert len(named) == 1
         assert reporter.pending_reports() == ["waiting.example.com"]
 
@@ -4244,7 +4921,9 @@ async def test_a_pending_notices_one_accounting_survives_fifty_intervening_ackno
         # takes the worker's turn back.
         for index in range(50):
             clock[0] = 200 + index
-            response = await client.get("/", headers={"Host": f"brief{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"brief{index}.example.com"}
+            )
             assert response.status == 421
             reporter._pending.move_to_end("waiting.example.com")
             await settle()
@@ -4272,13 +4951,17 @@ async def test_a_pending_notices_one_accounting_survives_fifty_intervening_ackno
             if reporter.pending_reports() == ["waiting.example.com"]:
                 break
             await asyncio.sleep(0.01)
-        named = [message for message in root_log.messages
-                 if "waiting.example.com" in message]
+        named = [
+            message for message in root_log.messages if "waiting.example.com" in message
+        ]
         assert len(named) == 1
         assert [line for line in lines if "waiting.example.com" in line] == []
         assert reporter.pending_reports() == ["waiting.example.com"]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(backend_summaries) == 1
         assert "suppressed 31 host-refusal log lines" in backend_summaries[0]
     finally:
@@ -4288,7 +4971,8 @@ async def test_a_pending_notices_one_accounting_survives_fifty_intervening_ackno
 
 @pytest.mark.asyncio
 async def test_a_failed_notice_retried_past_the_hours_pace_names_its_refusal_nowhere_again(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A notice whose every delivery fails is named once by this console,
     in the line its first failure spent, and the hour that rolls the
     hostname's pace away grants its later retries nothing: the line was
@@ -4352,8 +5036,9 @@ async def test_a_failed_notice_retried_past_the_hours_pace_names_its_refusal_now
         assert attempts == ["paced.example.com", "paced.example.com"]
         await asyncio.sleep(0.05)
         assert [line for line in lines if "paced.example.com" in line] == named_here
-        assert [message for message in root_log.messages
-                if "paced.example.com" in message] == []
+        assert [
+            message for message in root_log.messages if "paced.example.com" in message
+        ] == []
         assert reporter._lines.hour_suppressed_window() is None
         assert reporter.pending_reports() == ["paced.example.com"]
     finally:
@@ -4362,7 +5047,8 @@ async def test_a_failed_notice_retried_past_the_hours_pace_names_its_refusal_now
 
 @pytest.mark.asyncio
 async def test_a_backend_dying_between_its_receipt_and_its_record_leaves_the_refusal_to_the_console(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The receipt a backend writes for a notice proves the notice reached
     a backend that took it in, and nothing more: the refusal it carried is
     named only once the notice's accounting completes, and a backend that
@@ -4392,8 +5078,11 @@ async def test_a_backend_dying_between_its_receipt_and_its_record_leaves_the_ref
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -4435,8 +5124,9 @@ async def test_a_backend_dying_between_its_receipt_and_its_record_leaves_the_ref
         assert reporter._last_failure is not None
         named_here = [line for line in lines if "crashed.example.com" in line]
         assert len(named_here) == 1
-        assert [message for message in root_log.messages
-                if "crashed.example.com" in message] == []
+        assert [
+            message for message in root_log.messages if "crashed.example.com" in message
+        ] == []
 
         # Three newer refusals overflow the pending queue and evict the
         # notice whose accounting the console took over: the eviction counts
@@ -4444,10 +5134,15 @@ async def test_a_backend_dying_between_its_receipt_and_its_record_leaves_the_ref
         # window opens for any of the names this console named in lines.
         for index in range(3):
             clock[0] = 20 + 10 * index
-            response = await client.get("/", headers={"Host": f"later{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"later{index}.example.com"}
+            )
             assert response.status == 421
-        assert reporter.pending_reports() == ["later0.example.com", "later1.example.com",
-                                              "later2.example.com"]
+        assert reporter.pending_reports() == [
+            "later0.example.com",
+            "later1.example.com",
+            "later2.example.com",
+        ]
         assert reporter._lines.hour_suppressed_window() is None
         assert [line for line in lines if "crashed.example.com" in line] == named_here
     finally:
@@ -4457,7 +5152,8 @@ async def test_a_backend_dying_between_its_receipt_and_its_record_leaves_the_ref
 
 @pytest.mark.asyncio
 async def test_a_backend_dying_after_its_outcome_leaves_the_refusal_unnamed_not_named_twice(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend assigns the naming of a refusal before it delivers the
     line: the outcome is written to the record the two processes share
     first, and the warning that names the host follows it. A backend that
@@ -4499,8 +5195,11 @@ async def test_a_backend_dying_after_its_outcome_leaves_the_refusal_unnamed_not_
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -4537,8 +5236,9 @@ async def test_a_backend_dying_after_its_outcome_leaves_the_refusal_unnamed_not_
             await asyncio.sleep(0.01)
         assert dying[0]
         assert reporter._last_failure is not None
-        assert [message for message in root_log.messages
-                if "claimed.example.com" in message] == []
+        assert [
+            message for message in root_log.messages if "claimed.example.com" in message
+        ] == []
         assert [line for line in lines if "claimed.example.com" in line] == []
         assert reporter.pending_reports() == ["claimed.example.com"]
 
@@ -4548,10 +5248,15 @@ async def test_a_backend_dying_after_its_outcome_leaves_the_refusal_unnamed_not_
         # naming, and no window opens.
         for index in range(3):
             clock[0] = 20 + 10 * index
-            response = await client.get("/", headers={"Host": f"later{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"later{index}.example.com"}
+            )
             assert response.status == 421
-        assert reporter.pending_reports() == ["later0.example.com", "later1.example.com",
-                                              "later2.example.com"]
+        assert reporter.pending_reports() == [
+            "later0.example.com",
+            "later1.example.com",
+            "later2.example.com",
+        ]
         assert reporter._lines.hour_suppressed_window() is None
     finally:
         await client.close()
@@ -4560,7 +5265,8 @@ async def test_a_backend_dying_after_its_outcome_leaves_the_refusal_unnamed_not_
 
 @pytest.mark.asyncio
 async def test_a_replacement_notice_carries_the_hostnames_pace_and_counts_its_held_back_refusal(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The per-host pace a spent line bought belongs to the hostname and
     not to the notice whose failure spent it: a fresh notice of the same
     hostname carries that pace in its report, so the backend holds the
@@ -4593,8 +5299,11 @@ async def test_a_replacement_notice_carries_the_hostnames_pace_and_counts_its_he
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -4607,8 +5316,10 @@ async def test_a_replacement_notice_carries_the_hostnames_pace_and_counts_its_he
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -4651,8 +5362,11 @@ async def test_a_replacement_notice_carries_the_hostnames_pace_and_counts_its_he
         clock[0] = 40
         response = await client.get("/", headers={"Host": "later2.example.com"})
         assert response.status == 421
-        assert reporter.pending_reports() == ["later0.example.com", "later1.example.com",
-                                              "later2.example.com"]
+        assert reporter.pending_reports() == [
+            "later0.example.com",
+            "later1.example.com",
+            "later2.example.com",
+        ]
 
         # The worker is let loose for one take: the neighbour whose notice
         # is now the oldest is refused by the backend as well, and its
@@ -4679,8 +5393,11 @@ async def test_a_replacement_notice_carries_the_hostnames_pace_and_counts_its_he
         clock[0] = 50
         response = await client.get("/", headers={"Host": "replaced.example.com"})
         assert response.status == 421
-        assert reporter.pending_reports() == ["later1.example.com", "later2.example.com",
-                                              "replaced.example.com"]
+        assert reporter.pending_reports() == [
+            "later1.example.com",
+            "later2.example.com",
+            "replaced.example.com",
+        ]
         own = reporter._lines.hour_suppressed_window()
         assert own is not None
         assert own[0] == 1
@@ -4705,22 +5422,50 @@ async def test_a_replacement_notice_carries_the_hostnames_pace_and_counts_its_he
             clock[0] += 0.06
             await asyncio.sleep(0.01)
         assert reporter.pending_reports() == []
-        replaced_forms = [form for form in delivered
-                          if form.get("host") == "replaced.example.com"]
+        replaced_forms = [
+            form for form in delivered if form.get("host") == "replaced.example.com"
+        ]
         assert replaced_forms
         assert all(form.get("logged") is not None for form in replaced_forms)
         assert float(replaced_forms[0]["logged"]) == 10.0
-        backend_named = [message for message in root_log.messages
-                         if "refused a request" in message]
-        assert len([message for message in backend_named
-                    if "replaced.example.com" in message]) == 0
-        assert len([message for message in backend_named
-                    if "later1.example.com" in message]) == 1
-        assert len([message for message in backend_named
-                    if "later2.example.com" in message]) == 1
+        backend_named = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
+        assert (
+            len(
+                [
+                    message
+                    for message in backend_named
+                    if "replaced.example.com" in message
+                ]
+            )
+            == 0
+        )
+        assert (
+            len(
+                [
+                    message
+                    for message in backend_named
+                    if "later1.example.com" in message
+                ]
+            )
+            == 1
+        )
+        assert (
+            len(
+                [
+                    message
+                    for message in backend_named
+                    if "later2.example.com" in message
+                ]
+            )
+            == 1
+        )
         assert [line for line in lines if "replaced.example.com" in line] == named_here
-        assert not any("later1.example.com" in line or "later2.example.com" in line
-                       for line in lines)
+        assert not any(
+            "later1.example.com" in line or "later2.example.com" in line
+            for line in lines
+        )
         window = recorder.hour_suppressed_window()
         assert window is not None
         assert window[0] == 1
@@ -4733,7 +5478,8 @@ async def test_a_replacement_notice_carries_the_hostnames_pace_and_counts_its_he
 
 @pytest.mark.asyncio
 async def test_a_prolonged_outage_after_a_dropped_exchange_keeps_the_one_summary_with_the_backend(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """An already-due window travels with a report the backend processes
     and summarizes before the connection drops without any response byte.
     The delivery counts as possibly delivered, because the exchange had
@@ -4766,8 +5512,11 @@ async def test_a_prolonged_outage_after_a_dropped_exchange_keeps_the_one_summary
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -4787,13 +5536,19 @@ async def test_a_prolonged_outage_after_a_dropped_exchange_keeps_the_one_summary
             # never reaches the wire, so no answer arrives at all.
             answer["dropped"] = False
             request.transport.close()
-            return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                     "the-supervisor-token",
-                                                     **notice_route[2]})
+            return web.Response(
+                status=204,
+                headers={
+                    supervisor.TOKEN_HEADER: "the-supervisor-token",
+                    **notice_route[2],
+                },
+            )
         delivered.append(form)
         _body, _status, headers = notice_route
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -4810,7 +5565,9 @@ async def test_a_prolonged_outage_after_a_dropped_exchange_keeps_the_one_summary
         # which opens the console's suppressed window.
         for index in range(25):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in lines if line.startswith("Refused")]
         assert len(named) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
@@ -4880,8 +5637,11 @@ async def test_a_prolonged_outage_after_a_dropped_exchange_keeps_the_one_summary
         assert "suppressed_id" not in delivered[0]
 
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert len(backend_summaries) == 1
         assert "suppressed 5 host-refusal log lines" in backend_summaries[0]
@@ -4892,8 +5652,9 @@ async def test_a_prolonged_outage_after_a_dropped_exchange_keeps_the_one_summary
 
 
 @pytest.mark.asyncio
-async def test_a_connect_phase_stall_leaves_the_carried_window_unsent(tmp_path, monkeypatch,
-                                                                      root_log, caplog):
+async def test_a_connect_phase_stall_leaves_the_carried_window_unsent(
+    tmp_path, monkeypatch, root_log, caplog
+):
     """An already-due window travels with a report whose connection stalls
     before it ever opens: the session's one pool slot is held by another
     long-lived request, so the report waits for the slot inside its
@@ -4923,16 +5684,21 @@ async def test_a_connect_phase_stall_leaves_the_carried_window_unsent(tmp_path, 
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
         form = dict(await request.post())
         delivered.append(form)
         _body, _status, headers = deliver(form)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     # A request this route holds open occupies the session's one pool slot:
     # the pool wait runs inside a report's connect phase, so a report sent
@@ -4993,7 +5759,9 @@ async def test_a_connect_phase_stall_leaves_the_carried_window_unsent(tmp_path, 
         # which opens the console's suppressed window.
         for index in range(25):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in lines if line.startswith("Refused")]
         assert len(named) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
@@ -5025,8 +5793,10 @@ async def test_a_connect_phase_stall_leaves_the_carried_window_unsent(tmp_path, 
         # for the slot, and the timeout that ends the wait is the connect
         # one, before any connection for the report ever opened.
         async def hold_the_slot():
-            async with made[0].get(f"http://127.0.0.1:{stall_backend.server.port}/hold",
-                                  timeout=ClientTimeout(total=None)) as response:
+            async with made[0].get(
+                f"http://127.0.0.1:{stall_backend.server.port}/hold",
+                timeout=ClientTimeout(total=None),
+            ) as response:
                 await response.read()
 
         hold_task = asyncio.create_task(hold_the_slot())
@@ -5056,7 +5826,9 @@ async def test_a_connect_phase_stall_leaves_the_carried_window_unsent(tmp_path, 
         assert response.status == 421
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 5 host-refusal lines between")
+        assert console_summaries[0].startswith(
+            "Suppressed 5 host-refusal lines between"
+        )
 
         # The emission is the window's one summary: a later refusal in the
         # same outage writes no second line here.
@@ -5068,8 +5840,11 @@ async def test_a_connect_phase_stall_leaves_the_carried_window_unsent(tmp_path, 
         # No report ever reached the backend, so it holds and logs nothing
         # of the window.
         assert delivered == []
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
     finally:
         if hold_task is not None:
@@ -5083,7 +5858,8 @@ async def test_a_connect_phase_stall_leaves_the_carried_window_unsent(tmp_path, 
 
 @pytest.mark.asyncio
 async def test_a_retry_reaching_the_backend_more_than_an_hour_later_folds_the_window_nowhere(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """An already-due window travels with a report the backend processes
     and summarizes before the connection drops without any response byte,
     and the backend then stays unreachable more than an hour past the
@@ -5114,8 +5890,11 @@ async def test_a_retry_reaching_the_backend_more_than_an_hour_later_folds_the_wi
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -5135,13 +5914,19 @@ async def test_a_retry_reaching_the_backend_more_than_an_hour_later_folds_the_wi
             # never reaches the wire, so no answer arrives at all.
             answer["dropped"] = False
             request.transport.close()
-            return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                     "the-supervisor-token",
-                                                     **notice_route[2]})
+            return web.Response(
+                status=204,
+                headers={
+                    supervisor.TOKEN_HEADER: "the-supervisor-token",
+                    **notice_route[2],
+                },
+            )
         delivered.append(form)
         _body, _status, headers = notice_route
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -5158,7 +5943,9 @@ async def test_a_retry_reaching_the_backend_more_than_an_hour_later_folds_the_wi
         # which opens the console's suppressed window.
         for index in range(25):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in lines if line.startswith("Refused")]
         assert len(named) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
@@ -5233,8 +6020,11 @@ async def test_a_retry_reaching_the_backend_more_than_an_hour_later_folds_the_wi
         assert "suppressed_id" not in delivered[0]
 
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert len(backend_summaries) == 1
         assert "suppressed 5 host-refusal log lines" in backend_summaries[0]
@@ -5246,7 +6036,8 @@ async def test_a_retry_reaching_the_backend_more_than_an_hour_later_folds_the_wi
 
 @pytest.mark.asyncio
 async def test_a_carry_past_the_retention_horizon_drops_the_unresolved_sent_copy(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """An already-due window travels with a report the backend processes
     and summarizes before the connection drops without any response byte,
     and the backend then stays unreachable past the whole span the console
@@ -5277,8 +6068,11 @@ async def test_a_carry_past_the_retention_horizon_drops_the_unresolved_sent_copy
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -5298,13 +6092,19 @@ async def test_a_carry_past_the_retention_horizon_drops_the_unresolved_sent_copy
             # never reaches the wire, so no answer arrives at all.
             answer["dropped"] = False
             request.transport.close()
-            return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                     "the-supervisor-token",
-                                                     **notice_route[2]})
+            return web.Response(
+                status=204,
+                headers={
+                    supervisor.TOKEN_HEADER: "the-supervisor-token",
+                    **notice_route[2],
+                },
+            )
         delivered.append(form)
         _body, _status, headers = notice_route
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -5321,7 +6121,9 @@ async def test_a_carry_past_the_retention_horizon_drops_the_unresolved_sent_copy
         # which opens the console's suppressed window.
         for index in range(25):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in lines if line.startswith("Refused")]
         assert len(named) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
@@ -5398,8 +6200,11 @@ async def test_a_carry_past_the_retention_horizon_drops_the_unresolved_sent_copy
         assert "suppressed_id" not in delivered[0]
 
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert len(backend_summaries) == 1
         assert "suppressed 5 host-refusal log lines" in backend_summaries[0]
@@ -5411,7 +6216,8 @@ async def test_a_carry_past_the_retention_horizon_drops_the_unresolved_sent_copy
 
 @pytest.mark.asyncio
 async def test_a_recovery_past_the_retention_horizon_with_no_refusal_drops_the_stale_carry(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """An already-due window travels with a report the backend processes
     and summarizes before the connection drops without any response byte,
     and the backend then stays unreachable past the whole span the console
@@ -5445,8 +6251,11 @@ async def test_a_recovery_past_the_retention_horizon_with_no_refusal_drops_the_s
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -5466,13 +6275,19 @@ async def test_a_recovery_past_the_retention_horizon_with_no_refusal_drops_the_s
             # never reaches the wire, so no answer arrives at all.
             answer["dropped"] = False
             request.transport.close()
-            return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                     "the-supervisor-token",
-                                                     **notice_route[2]})
+            return web.Response(
+                status=204,
+                headers={
+                    supervisor.TOKEN_HEADER: "the-supervisor-token",
+                    **notice_route[2],
+                },
+            )
         delivered.append(form)
         _body, _status, headers = notice_route
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -5489,7 +6304,9 @@ async def test_a_recovery_past_the_retention_horizon_with_no_refusal_drops_the_s
         # which opens the console's suppressed window.
         for index in range(25):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in lines if line.startswith("Refused")]
         assert len(named) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
@@ -5560,8 +6377,11 @@ async def test_a_recovery_past_the_retention_horizon_with_no_refusal_drops_the_s
         assert "suppressed_id" not in delivered[0]
 
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert len(backend_summaries) == 1
         assert "suppressed 5 host-refusal log lines" in backend_summaries[0]
@@ -5573,7 +6393,8 @@ async def test_a_recovery_past_the_retention_horizon_with_no_refusal_drops_the_s
 
 @pytest.mark.asyncio
 async def test_a_merged_window_completes_the_folded_id_and_a_restart_replay_folds_it_nowhere(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend holds a suppressed window of its own, opened before the
     one the console's outage opens, and the recovery's first acknowledged
     report carries the console's window over: the backend folds it into
@@ -5605,8 +6426,11 @@ async def test_a_merged_window_completes_the_folded_id_and_a_restart_replay_fold
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -5615,8 +6439,10 @@ async def test_a_merged_window_completes_the_folded_id_and_a_restart_replay_fold
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -5660,7 +6486,9 @@ async def test_a_merged_window_completes_the_folded_id_and_a_restart_replay_fold
         monkeypatch.setattr(supervisor, "BACKEND_PORT", None)
         for index in range(25):
             clock[0] = 3700 + index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in lines if line.startswith("Refused")]
         assert len(named) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
@@ -5706,8 +6534,11 @@ async def test_a_merged_window_completes_the_folded_id_and_a_restart_replay_fold
         assert reporter.pending_reports() == []
 
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert len(backend_summaries) == 1
         assert "suppressed 6 host-refusal log lines" in backend_summaries[0]
@@ -5718,7 +6549,8 @@ async def test_a_merged_window_completes_the_folded_id_and_a_restart_replay_fold
 
 @pytest.mark.asyncio
 async def test_an_undue_aggregate_owns_its_folded_window_across_a_backend_restart(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend holds a suppressed window of its own, opened before the
     one the console's outage opens, and the recovery's first acknowledged
     report carries the console's window over: the backend folds it into
@@ -5754,8 +6586,11 @@ async def test_an_undue_aggregate_owns_its_folded_window_across_a_backend_restar
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -5764,8 +6599,10 @@ async def test_an_undue_aggregate_owns_its_folded_window_across_a_backend_restar
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -5840,8 +6677,11 @@ async def test_an_undue_aggregate_owns_its_folded_window_across_a_backend_restar
         assert mirrored[0] == 6
         assert mirrored[2] == backend_window
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert backend_summaries == []
 
@@ -5897,8 +6737,11 @@ async def test_an_undue_aggregate_owns_its_folded_window_across_a_backend_restar
         assert reporter.pending_reports() == []
 
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert len(backend_summaries) == 1
         assert "suppressed 6 host-refusal log lines" in backend_summaries[0]
@@ -5909,7 +6752,8 @@ async def test_an_undue_aggregate_owns_its_folded_window_across_a_backend_restar
 
 @pytest.mark.asyncio
 async def test_a_live_window_never_counts_its_own_mirror_twice(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The console mirrors the backend's live unpaid window, and the
     mirror is replayed once the counted record of the window's ID has aged
     out of the backend's retention while the window itself remains held:
@@ -5939,8 +6783,11 @@ async def test_a_live_window_never_counts_its_own_mirror_twice(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -5949,8 +6796,10 @@ async def test_a_live_window_never_counts_its_own_mirror_twice(
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -6014,8 +6863,9 @@ async def test_a_live_window_never_counts_its_own_mirror_twice(
         assert response.status == 421
         await wait_for_delivery("upward.example.com")
         await settle()
-        refreshed = [form for form in delivered
-                     if form.get("host") == "upward.example.com"]
+        refreshed = [
+            form for form in delivered if form.get("host") == "upward.example.com"
+        ]
         assert int(refreshed[0]["mirrored"]) == 2
         assert refreshed[0]["mirrored_id"] == backend_window
         held = recorder.hour_suppressed_window()
@@ -6048,16 +6898,20 @@ async def test_a_live_window_never_counts_its_own_mirror_twice(
         monkeypatch.setattr(supervisor, "BACKEND_PORT", answering_backend.server.port)
         await wait_for_delivery("replay.example.com")
         await settle()
-        replayed = [form for form in delivered
-                    if form.get("host") == "replay.example.com"]
+        replayed = [
+            form for form in delivered if form.get("host") == "replay.example.com"
+        ]
         assert int(replayed[0]["mirrored"]) == 2
         assert replayed[0]["mirrored_id"] == backend_window
         assert recorder.hour_suppressed_window() is None
         assert reporter.mirrored_summary() is None
 
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert len(backend_summaries) == 1
         assert "suppressed 2 host-refusal log lines" in backend_summaries[0]
@@ -6068,7 +6922,8 @@ async def test_a_live_window_never_counts_its_own_mirror_twice(
 
 @pytest.mark.asyncio
 async def test_a_backend_first_outage_keeps_the_pair_within_the_one_line_budget(
-        tmp_path, monkeypatch, real_factory, root_log, caplog):
+    tmp_path, monkeypatch, real_factory, root_log, caplog
+):
     """The backend can be the layer that spends the hour: it answers the
     reports and writes the refusal lines itself, and then becomes
     unreachable. Every acknowledgement carries its spent hour back to the
@@ -6088,16 +6943,24 @@ async def test_a_backend_first_outage_keeps_the_pair_within_the_one_line_budget(
 
     monkeypatch.setenv("BAZARR_SUPERVISOR_TOKEN", "the-supervisor-token")
     clock = [0]
-    monkeypatch.setattr(host_allowlist, "_refusals",
-                        host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0]))
+    monkeypatch.setattr(
+        host_allowlist,
+        "_refusals",
+        host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0]),
+    )
 
     # The backend answers the reports over a real socket, the way the
     # supervisor sends them, with the real notice route.
     with socket.socket() as reserve:
         reserve.bind(("127.0.0.1", 0))
         port = reserve.getsockname()[1]
-    server = create_server(real_factory, host="127.0.0.1", port=port,
-                           threads=4, **waitress_server_options())
+    server = create_server(
+        real_factory,
+        host="127.0.0.1",
+        port=port,
+        threads=4,
+        **waitress_server_options(),
+    )
 
     def serve():
         try:
@@ -6129,7 +6992,9 @@ async def test_a_backend_first_outage_keeps_the_pair_within_the_one_line_budget(
         # it, so every line the backend spends has a time of its own the
         # way a real hour's do.
         for index in range(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR):
-            response = await client.get("/", headers={"Host": f"spent{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"spent{index}.example.com"}
+            )
             assert response.status == 421
             for _ in range(2000):
                 if not reporter.pending_reports():
@@ -6137,8 +7002,9 @@ async def test_a_backend_first_outage_keeps_the_pair_within_the_one_line_budget(
                 clock[0] += 1
                 await asyncio.sleep(0.005)
         await settle()
-        backend_lines = [message for message in root_log.messages
-                         if "refused a request" in message]
+        backend_lines = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
         assert len(backend_lines) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
         assert [line for line in console_lines if line.startswith("Refused")] == []
 
@@ -6148,7 +7014,9 @@ async def test_a_backend_first_outage_keeps_the_pair_within_the_one_line_budget(
         monkeypatch.setattr(supervisor, "BACKEND_PORT", None)
         for index in range(5):
             clock[0] = 3000 + index
-            response = await client.get("/", headers={"Host": f"late{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"late{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in console_lines if line.startswith("Refused")]
         assert named == []
@@ -6158,11 +7026,17 @@ async def test_a_backend_first_outage_keeps_the_pair_within_the_one_line_budget(
         clock[0] = 6700
         response = await client.get("/", headers={"Host": "after.example.com"})
         assert response.status == 421
-        console_summaries = [line for line in console_lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        console_summaries = [
+            line for line in console_lines if line.startswith("Suppressed")
+        ]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(backend_lines) + len(named) == (
-            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR)
+            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
+        )
         assert console_summaries
         assert "Suppressed 5 host-refusal lines" in console_summaries[0]
         assert len(console_summaries) + len(backend_summaries) == 1
@@ -6172,7 +7046,9 @@ async def test_a_backend_first_outage_keeps_the_pair_within_the_one_line_budget(
         thread.join(timeout=10)
 
 
-def test_first_failed_notices_of_distinct_hosts_count_once_past_the_ceiling(monkeypatch):
+def test_first_failed_notices_of_distinct_hosts_count_once_past_the_ceiling(
+    monkeypatch,
+):
     """A report that fails delivery leaves its hostname named nowhere else:
     the first failed notice of each distinct host the hour's cap holds back
     counts toward the summary window, the way the host's own held-back line
@@ -6180,7 +7056,9 @@ def test_first_failed_notices_of_distinct_hosts_count_once_past_the_ceiling(monk
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     # An outage spends the hour's cap on per-host lines.
     for index in range(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR):
@@ -6203,7 +7081,9 @@ def test_first_failed_notices_of_distinct_hosts_count_once_past_the_ceiling(monk
     assert lines == []
 
 
-def test_a_pending_notices_first_failure_lives_as_long_as_the_notice(tmp_path, monkeypatch):
+def test_a_pending_notices_first_failure_lives_as_long_as_the_notice(
+    tmp_path, monkeypatch
+):
     """Both hours' line budgets are spent and one unchanged pending notice
     is retried in each of them: the first failure counts one suppressed
     line in the hour it failed and none in the next, because its
@@ -6217,7 +7097,9 @@ def test_a_pending_notices_first_failure_lives_as_long_as_the_notice(tmp_path, m
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     def spend_the_hours_cap(prefix):
         for index in range(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR):
@@ -6330,7 +7212,9 @@ async def test_the_delivery_worker_does_not_spin_while_the_backend_is_down(monke
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
     assert reporter.report_due("down.example.com") is True
     assert reporter.take_due_report() == "down.example.com"
     reporter.report_failed("down.example.com")
@@ -6341,7 +7225,9 @@ async def test_the_delivery_worker_does_not_spin_while_the_backend_is_down(monke
 
 
 @pytest.mark.asyncio
-async def test_the_delivery_worker_does_not_spin_while_the_hours_bound_is_spent(monkeypatch):
+async def test_the_delivery_worker_does_not_spin_while_the_hours_bound_is_spent(
+    monkeypatch,
+):
     """The other way: the hour's reporting bound is spent and a pending
     report is past its retry pace, so its overdue pace shortened the wait to
     nothing while the bound held every delivery back for up to the rest of
@@ -6354,7 +7240,9 @@ async def test_the_delivery_worker_does_not_spin_while_the_hours_bound_is_spent(
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
     # The bound is spent by acknowledged deliveries, one report each.
     for index in range(supervisor.REPORTS_PER_HOUR):
         assert reporter.report_due(f"h{index}.example.com") is True
@@ -6370,8 +7258,9 @@ async def test_the_delivery_worker_does_not_spin_while_the_hours_bound_is_spent(
     assert 1 <= turns <= 5
 
 
-def test_a_notice_delivered_late_displaces_no_genuinely_newer_refusal(real_factory,
-                                                                      monkeypatch):
+def test_a_notice_delivered_late_displaces_no_genuinely_newer_refusal(
+    real_factory, monkeypatch
+):
     """A refusal whose report arrives late carries the refusal's own time,
     in the line the console spent for it and in the set of the newest
     refused names: the record must hold that time and not the delivery's,
@@ -6387,7 +7276,10 @@ def test_a_notice_delivered_late_displaces_no_genuinely_newer_refusal(real_facto
     recorder = host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0])
     monkeypatch.setattr(host_allowlist, "_refusals", recorder)
     client = real_factory.test_client()
-    headers = {"Host": "127.0.0.1:6767", "X-Bazarr-Supervisor-Token": "supervisor-token"}
+    headers = {
+        "Host": "127.0.0.1:6767",
+        "X-Bazarr-Supervisor-Token": "supervisor-token",
+    }
 
     limit = supervisor.host_policy.REFUSED_HOSTS_LIMIT
     newer = [f"h{index}.example.com" for index in range(limit)]
@@ -6396,9 +7288,15 @@ def test_a_notice_delivered_late_displaces_no_genuinely_newer_refusal(real_facto
     # The report of one of the fifty genuinely newer refusals, refused at
     # 100 through 149 and named in the set the report carries the way every
     # report of the burst carries the newest names.
-    report = client.post("/_supervisor/host_refusal", headers=headers,
-                         data={"host": newer[0], "recent": ",".join(newer),
-                               "recent_at": ",".join(stamps)})
+    report = client.post(
+        "/_supervisor/host_refusal",
+        headers=headers,
+        data={
+            "host": newer[0],
+            "recent": ",".join(newer),
+            "recent_at": ",".join(stamps),
+        },
+    )
     assert report.status_code == 204
     assert sorted(recorder.recent(supervisor.host_policy.DAY_SECONDS)) == sorted(newer)
 
@@ -6406,9 +7304,16 @@ def test_a_notice_delivered_late_displaces_no_genuinely_newer_refusal(real_facto
     # the hour of the line the console spent for it, so it carries the
     # refusal's own time and the newest names, which the fifty newer
     # refusals have evicted it from.
-    report = client.post("/_supervisor/host_refusal", headers=headers,
-                         data={"host": "late.example.com", "logged": "50",
-                               "recent": ",".join(newer), "recent_at": ",".join(stamps)})
+    report = client.post(
+        "/_supervisor/host_refusal",
+        headers=headers,
+        data={
+            "host": "late.example.com",
+            "logged": "50",
+            "recent": ",".join(newer),
+            "recent_at": ",".join(stamps),
+        },
+    )
     assert report.status_code == 204
 
     # The record keeps the fifty genuinely newer refusals and ranks them by
@@ -6422,7 +7327,8 @@ def test_a_notice_delivered_late_displaces_no_genuinely_newer_refusal(real_facto
 
 @pytest.mark.asyncio
 async def test_a_restarted_backend_is_told_the_unpaid_aggregate_after_its_hour(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend holds an aggregate window the answer carried back, which
     the console mirrors, and the aggregate's hour runs while the backend
     cannot be told: the mirror is the only record the six held-back lines
@@ -6453,8 +7359,11 @@ async def test_a_restarted_backend_is_told_the_unpaid_aggregate_after_its_hour(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -6463,8 +7372,10 @@ async def test_a_restarted_backend_is_told_the_unpaid_aggregate_after_its_hour(
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -6591,8 +7502,11 @@ async def test_a_restarted_backend_is_told_the_unpaid_aggregate_after_its_hour(
         assert reporter.pending_reports() == []
 
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert console_summaries == []
         assert len(backend_summaries) == 1
         assert "suppressed 6 host-refusal log lines" in backend_summaries[0]
@@ -6603,7 +7517,8 @@ async def test_a_restarted_backend_is_told_the_unpaid_aggregate_after_its_hour(
 
 @pytest.mark.asyncio
 async def test_a_pending_notice_keeps_its_refusal_time_when_the_newest_names_and_the_line_expire(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """A report no backend acknowledged waits with the time of the refusal
     it reports on, beside its retry bookkeeping and independently of every
     other record of the refusal: the newest-refused set is bounded, and a
@@ -6632,8 +7547,11 @@ async def test_a_pending_notice_keeps_its_refusal_time_when_the_newest_names_and
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -6642,8 +7560,10 @@ async def test_a_pending_notice_keeps_its_refusal_time_when_the_newest_names_and
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -6670,7 +7590,9 @@ async def test_a_pending_notice_keeps_its_refusal_time_when_the_newest_names_and
         monkeypatch.setattr(supervisor, "BACKEND_TOKEN", "the-supervisor-token")
         for index in range(supervisor.host_policy.REFUSED_HOSTS_LIMIT):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"seen{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"seen{index}.example.com"}
+            )
             assert response.status == 421
         await settle()
 
@@ -6690,11 +7612,16 @@ async def test_a_pending_notice_keeps_its_refusal_time_when_the_newest_names_and
         # out of it.
         for index in range(supervisor.host_policy.REFUSED_HOSTS_LIMIT):
             clock[0] = 11 + index
-            response = await client.get("/", headers={"Host": f"seen{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"seen{index}.example.com"}
+            )
             assert response.status == 421
         assert reporter.pending_reports() == ["late.example.com"]
-        assert [name for name, _stamp in reporter.recent_refusals()
-                if name == "late.example.com"] == []
+        assert [
+            name
+            for name, _stamp in reporter.recent_refusals()
+            if name == "late.example.com"
+        ] == []
 
         # The backend answers again past every hour the refusal knew: a new
         # refusal wakes the worker, the waiting notice is delivered first,
@@ -6707,8 +7634,9 @@ async def test_a_pending_notice_keeps_its_refusal_time_when_the_newest_names_and
         assert response.status == 421
         await settle()
 
-        notices = [form for _at, form in delivered
-                   if form.get("host") == "late.example.com"]
+        notices = [
+            form for _at, form in delivered if form.get("host") == "late.example.com"
+        ]
         assert notices
         # The notice carried the refusal's own time, independently of the
         # recent names and the line history.
@@ -6722,7 +7650,8 @@ async def test_a_pending_notice_keeps_its_refusal_time_when_the_newest_names_and
         assert "late.example.com" not in recorded
         assert "witness.example.com" in recorded
         assert len([name for name in recorded if name.startswith("seen")]) == (
-            supervisor.host_policy.REFUSED_HOSTS_LIMIT - 1)
+            supervisor.host_policy.REFUSED_HOSTS_LIMIT - 1
+        )
     finally:
         await client.close()
         await answering_backend.close()
@@ -6730,7 +7659,8 @@ async def test_a_pending_notice_keeps_its_refusal_time_when_the_newest_names_and
 
 @pytest.mark.asyncio
 async def test_a_mirror_whose_completion_acknowledgement_was_lost_produces_no_second_summary(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The console keeps the window an acknowledgement carried back until
     an answer reconciles its payment, past the whole retention span of
     silence since the answer that carried it, and the backend keeps the
@@ -6764,8 +7694,11 @@ async def test_a_mirror_whose_completion_acknowledgement_was_lost_produces_no_se
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             result = host_allowlist.front_refusal_notice(config=config)
         return result
 
@@ -6775,8 +7708,10 @@ async def test_a_mirror_whose_completion_acknowledgement_was_lost_produces_no_se
         _body, _status, headers = deliver(form)
         if _status != 204 or not acknowledged[0]:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -6811,7 +7746,9 @@ async def test_a_mirror_whose_completion_acknowledgement_was_lost_produces_no_se
         # the console holds its mirror of it.
         for index in range(6):
             clock[0] = 20 + index
-            response = await client.get("/", headers={"Host": f"held{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"held{index}.example.com"}
+            )
             assert response.status == 421
         await settle()
         held = recorder.hour_suppressed_window()
@@ -6835,8 +7772,11 @@ async def test_a_mirror_whose_completion_acknowledgement_was_lost_produces_no_se
                 break
             await asyncio.sleep(0.01)
         assert any(form.get("host") == "payer.example.com" for _at, form in delivered)
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         assert "suppressed 6 host-refusal log lines" in summaries[0]
 
@@ -6847,15 +7787,24 @@ async def test_a_mirror_whose_completion_acknowledgement_was_lost_produces_no_se
         # the mirror held for however long the silence runs.
         clock[0] = 7222
         for _ in range(2000):
-            if any(at >= 7222 for at, form in delivered
-                   if form.get("host") == "payer.example.com"):
+            if any(
+                at >= 7222
+                for at, form in delivered
+                if form.get("host") == "payer.example.com"
+            ):
                 break
             clock[0] += 0.06
             await asyncio.sleep(0.01)
-        assert any(at >= 7222 for at, form in delivered
-                   if form.get("host") == "payer.example.com")
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        assert any(
+            at >= 7222
+            for at, form in delivered
+            if form.get("host") == "payer.example.com"
+        )
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
 
         # The last replay lands past the whole retention span both sides
@@ -6873,14 +7822,18 @@ async def test_a_mirror_whose_completion_acknowledgement_was_lost_produces_no_se
         acknowledged[0] = True
         delivered.clear()
         await settle()
-        replayed = [form for _at, form in delivered
-                    if form.get("host") == "payer.example.com"]
+        replayed = [
+            form for _at, form in delivered if form.get("host") == "payer.example.com"
+        ]
         assert replayed
         assert int(replayed[0]["mirrored"]) == 6
         assert replayed[0]["mirrored_id"] == backend_window
         assert reporter.mirrored_summary() is None
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert console_summaries == []
@@ -6890,7 +7843,8 @@ async def test_a_mirror_whose_completion_acknowledgement_was_lost_produces_no_se
 
 
 def test_a_notice_evicted_while_its_delivery_waited_leaves_no_orphan_mark(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """The pending queue can evict a waiting hostname while the delivery of
     its own notice is still awaiting its response, and the failure that
     eventually arrives then belongs to a notice the queue has already
@@ -6905,7 +7859,9 @@ def test_a_notice_evicted_while_its_delivery_waited_leaves_no_orphan_mark(
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     # An outage spends the hour's cap of lines, so the first failure of any
     # notice that follows is held back into the summary window.
@@ -6943,7 +7899,8 @@ def test_a_notice_evicted_while_its_delivery_waited_leaves_no_orphan_mark(
 
 @pytest.mark.asyncio
 async def test_a_mirror_past_the_completion_expiry_never_folds_its_paid_window_in(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend pays the mirrored window's summary during a report whose
     answer is lost, and the pair then falls silent past the whole span the
     backend remembers a paid window's ID: the delivery that paid reached the
@@ -6972,8 +7929,11 @@ async def test_a_mirror_past_the_completion_expiry_never_folds_its_paid_window_i
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -6982,8 +7942,10 @@ async def test_a_mirror_past_the_completion_expiry_never_folds_its_paid_window_i
         _body, _status, headers = deliver(form)
         if _status != 204 or not acknowledged[0]:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -7018,7 +7980,9 @@ async def test_a_mirror_past_the_completion_expiry_never_folds_its_paid_window_i
         # the console holds its mirror of it.
         for index in range(6):
             clock[0] = 20 + index
-            response = await client.get("/", headers={"Host": f"held{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"held{index}.example.com"}
+            )
             assert response.status == 421
         await settle()
         held = recorder.hour_suppressed_window()
@@ -7044,8 +8008,11 @@ async def test_a_mirror_past_the_completion_expiry_never_folds_its_paid_window_i
                 break
             await asyncio.sleep(0.01)
         assert reporter._last_failure is not None
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         assert "suppressed 6 host-refusal log lines" in summaries[0]
 
@@ -7054,8 +8021,12 @@ async def test_a_mirror_past_the_completion_expiry_never_folds_its_paid_window_i
         # never reach it, so the completion record ages out unseen while the
         # console still holds the paid copy.
         monkeypatch.setattr(supervisor, "BACKEND_PORT", None)
-        clock[0] = 3625 + int(supervisor.host_policy.HOUR_SECONDS) \
-            + int(supervisor.host_policy.CARRY_RETENTION_SECONDS) + 60
+        clock[0] = (
+            3625
+            + int(supervisor.host_policy.HOUR_SECONDS)
+            + int(supervisor.host_policy.CARRY_RETENTION_SECONDS)
+            + 60
+        )
 
         # The recovery lands past that whole span, and the replay of the
         # pending notice carries no copy of the paid window: the console
@@ -7075,8 +8046,11 @@ async def test_a_mirror_past_the_completion_expiry_never_folds_its_paid_window_i
         await settle()
         assert reporter.mirrored_summary() is None
 
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert console_summaries == []
@@ -7087,7 +8061,8 @@ async def test_a_mirror_past_the_completion_expiry_never_folds_its_paid_window_i
 
 @pytest.mark.asyncio
 async def test_a_restarted_backend_never_folds_a_mirror_whose_payment_already_reached_it(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend pays the mirrored window's summary during a report whose
     answer is lost, and the backend then restarts before any
     acknowledgement lands: the restarted backend remembers nothing of the
@@ -7118,8 +8093,11 @@ async def test_a_restarted_backend_never_folds_a_mirror_whose_payment_already_re
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -7128,8 +8106,10 @@ async def test_a_restarted_backend_never_folds_a_mirror_whose_payment_already_re
         _body, _status, headers = deliver(form)
         if _status != 204 or not acknowledged[0]:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -7162,7 +8142,9 @@ async def test_a_restarted_backend_never_folds_a_mirror_whose_payment_already_re
         await settle()
         for index in range(6):
             clock[0] = 20 + index
-            response = await client.get("/", headers={"Host": f"held{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"held{index}.example.com"}
+            )
             assert response.status == 421
         await settle()
         held = recorder.hour_suppressed_window()
@@ -7186,8 +8168,11 @@ async def test_a_restarted_backend_never_folds_a_mirror_whose_payment_already_re
                 break
             await asyncio.sleep(0.01)
         assert reporter._last_failure is not None
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         assert "suppressed 6 host-refusal log lines" in summaries[0]
 
@@ -7215,8 +8200,11 @@ async def test_a_restarted_backend_never_folds_a_mirror_whose_payment_already_re
         # The replay folded nothing into the restarted backend, so the six
         # refusals are still summarized once, by the one line the lost
         # backend paid.
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert console_summaries == []
@@ -7227,7 +8215,8 @@ async def test_a_restarted_backend_never_folds_a_mirror_whose_payment_already_re
 
 @pytest.mark.asyncio
 async def test_a_delivery_failing_after_readiness_never_hands_the_fresh_backend_its_mirror(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend holds a window the console mirrors, and a report whose
     answer is still unresolved pays that window's summary and then watches
     the backend it reached get swapped for a fresh one, the way the
@@ -7259,8 +8248,11 @@ async def test_a_delivery_failing_after_readiness_never_hands_the_fresh_backend_
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -7275,8 +8267,10 @@ async def test_a_delivery_failing_after_readiness_never_hands_the_fresh_backend_
             return web.Response(status=503)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -7308,7 +8302,9 @@ async def test_a_delivery_failing_after_readiness_never_hands_the_fresh_backend_
         await settle()
         for index in range(6):
             clock[0] = 20 + index
-            response = await client.get("/", headers={"Host": f"held{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"held{index}.example.com"}
+            )
             assert response.status == 421
         await settle()
         held = recorder.hour_suppressed_window()
@@ -7329,12 +8325,16 @@ async def test_a_delivery_failing_after_readiness_never_hands_the_fresh_backend_
         response = await client.get("/", headers={"Host": "payer.example.com"})
         assert response.status == 421
         for _ in range(2000):
-            if any("suppressed 6 host-refusal log lines" in message
-                   for message in root_log.messages):
+            if any(
+                "suppressed 6 host-refusal log lines" in message
+                for message in root_log.messages
+            ):
                 break
             await asyncio.sleep(0.01)
-        assert any("suppressed 6 host-refusal log lines" in message
-                   for message in root_log.messages)
+        assert any(
+            "suppressed 6 host-refusal log lines" in message
+            for message in root_log.messages
+        )
         restarted = host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0])
         monkeypatch.setattr(host_allowlist, "_refusals", restarted)
         reporter.ready_to_deliver()
@@ -7351,8 +8351,9 @@ async def test_a_delivery_failing_after_readiness_never_hands_the_fresh_backend_
         assert reporter._last_failure is not None
         delivered.clear()
         await settle()
-        replays = [form for _at, form in delivered
-                   if form.get("host") == "payer.example.com"]
+        replays = [
+            form for _at, form in delivered if form.get("host") == "payer.example.com"
+        ]
         assert replays
         assert "mirrored" not in replays[0]
         assert "mirrored_id" not in replays[0]
@@ -7360,8 +8361,11 @@ async def test_a_delivery_failing_after_readiness_never_hands_the_fresh_backend_
 
         # The six held-back refusals are summarized once, by the line the
         # old backend paid, and nowhere again.
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert console_summaries == []
@@ -7372,7 +8376,8 @@ async def test_a_delivery_failing_after_readiness_never_hands_the_fresh_backend_
 
 @pytest.mark.asyncio
 async def test_a_stale_acknowledgement_after_readiness_leaves_the_notice_for_the_fresh_backend(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A backend can answer after readiness has sworn its replacement in: a
     delivery whose acknowledgement arrives then was taken for a backend that
     is gone, and the fresh one was told nothing. The acknowledgement resolves
@@ -7403,8 +8408,11 @@ async def test_a_stale_acknowledgement_after_readiness_leaves_the_notice_for_the
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -7418,8 +8426,10 @@ async def test_a_stale_acknowledgement_after_readiness_leaves_the_notice_for_the
             # while it is swapped for a fresh one.
             holding[0] = False
             await release.wait()
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -7452,7 +8462,9 @@ async def test_a_stale_acknowledgement_after_readiness_leaves_the_notice_for_the
                 break
             await asyncio.sleep(0.01)
         assert delivered
-        assert recorder.recent(supervisor.host_policy.DAY_SECONDS) == ["swapped.example.com"]
+        assert recorder.recent(supervisor.host_policy.DAY_SECONDS) == [
+            "swapped.example.com"
+        ]
 
         # The backend restarts, and the readiness that finds the fresh one
         # swears it in while the acknowledgement is still unresolved.
@@ -7467,10 +8479,13 @@ async def test_a_stale_acknowledgement_after_readiness_leaves_the_notice_for_the
         # hostname and acknowledges it in its own right.
         release.set()
         await settle()
-        replays = [form for _at, form in delivered
-                   if form.get("host") == "swapped.example.com"]
+        replays = [
+            form for _at, form in delivered if form.get("host") == "swapped.example.com"
+        ]
         assert replays
-        assert "swapped.example.com" in restarted.recent(supervisor.host_policy.DAY_SECONDS)
+        assert "swapped.example.com" in restarted.recent(
+            supervisor.host_policy.DAY_SECONDS
+        )
         assert reporter.pending_reports() == []
 
         # The pair's shared line budget names the hostname once for the
@@ -7478,8 +8493,9 @@ async def test_a_stale_acknowledgement_after_readiness_leaves_the_notice_for_the
         # backend's own record names it again with no second line, its
         # held-back line counted into the window of its own record, while
         # the console wrote no line of its own and counted nothing.
-        backend_lines = [message for message in root_log.messages
-                         if "refused a request" in message]
+        backend_lines = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
         assert len(backend_lines) == 1
         held = restarted.hour_suppressed_window()
         assert held is not None
@@ -7497,7 +8513,8 @@ async def test_a_stale_acknowledgement_after_readiness_leaves_the_notice_for_the
 
 @pytest.mark.asyncio
 async def test_a_stale_acknowledgement_after_an_eviction_leaves_the_fresh_notice_pending(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A delivery can wait for its acknowledgement while the pending queue
     evicts its notice and a fresh refusal of the same hostname queues a
     new one: the answer that eventually lands spoke for a notice that is
@@ -7531,8 +8548,11 @@ async def test_a_stale_acknowledgement_after_an_eviction_leaves_the_fresh_notice
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -7546,8 +8566,10 @@ async def test_a_stale_acknowledgement_after_an_eviction_leaves_the_fresh_notice
             # while the pending queue evicts the notice it was taken for.
             holding[0] = False
             await release.wait()
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -7588,13 +8610,18 @@ async def test_a_stale_acknowledgement_after_an_eviction_leaves_the_fresh_notice
         # about.
         for index in range(3):
             clock[0] = 1 + index
-            response = await client.get("/", headers={"Host": f"newer{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"newer{index}.example.com"}
+            )
             assert response.status == 421
         clock[0] = 10
         response = await client.get("/", headers={"Host": "evicted.example.com"})
         assert response.status == 421
-        assert reporter.pending_reports() == ["newer1.example.com", "newer2.example.com",
-                                              "evicted.example.com"]
+        assert reporter.pending_reports() == [
+            "newer1.example.com",
+            "newer2.example.com",
+            "evicted.example.com",
+        ]
 
         # The held acknowledgement lands, for the notice the queue evicted:
         # the delivery it answered is resolved alone, and the fresh notice
@@ -7606,7 +8633,9 @@ async def test_a_stale_acknowledgement_after_an_eviction_leaves_the_fresh_notice
             if any(form.get("host") == "evicted.example.com" for form in delivered):
                 break
             await asyncio.sleep(0.01)
-        retried = [form for form in delivered if form.get("host") == "evicted.example.com"]
+        retried = [
+            form for form in delivered if form.get("host") == "evicted.example.com"
+        ]
         assert retried
         assert float(retried[0]["refused_at"]) == 10
         await settle()
@@ -7628,7 +8657,8 @@ async def test_a_stale_acknowledgement_after_an_eviction_leaves_the_fresh_notice
 
 @pytest.mark.asyncio
 async def test_a_failure_landing_past_the_payment_deadline_marks_no_unpaid_mirror_paid(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The mirror the console holds is owed its summary by whichever
     backend holds the window, and the delivery that could pay it decides
     nothing on its own: the backend pays at the arrival, so a report it
@@ -7658,8 +8688,11 @@ async def test_a_failure_landing_past_the_payment_deadline_marks_no_unpaid_mirro
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -7674,8 +8707,10 @@ async def test_a_failure_landing_past_the_payment_deadline_marks_no_unpaid_mirro
             return web.Response(status=503)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -7707,7 +8742,9 @@ async def test_a_failure_landing_past_the_payment_deadline_marks_no_unpaid_mirro
         await settle()
         for index in range(6):
             clock[0] = 20 + index
-            response = await client.get("/", headers={"Host": f"held{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"held{index}.example.com"}
+            )
             assert response.status == 421
         await settle()
         held = recorder.hour_suppressed_window()
@@ -7744,12 +8781,18 @@ async def test_a_failure_landing_past_the_payment_deadline_marks_no_unpaid_mirro
         # six lines owe, exactly once.
         delivered.clear()
         await settle()
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         assert "suppressed 6 host-refusal log lines" in summaries[0]
-        replays = [form for _at, form in delivered
-                   if form.get("host") == "boundary.example.com"]
+        replays = [
+            form
+            for _at, form in delivered
+            if form.get("host") == "boundary.example.com"
+        ]
         assert replays
         assert int(replays[0]["mirrored"]) == 6
         assert replays[0]["mirrored_id"] == backend_window
@@ -7763,7 +8806,8 @@ async def test_a_failure_landing_past_the_payment_deadline_marks_no_unpaid_mirro
 
 @pytest.mark.asyncio
 async def test_a_failure_landing_before_the_payment_deadline_marks_no_mirror_paid(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A failure that lands before the window's hour has run says nothing
     about a payment: the report it belonged to reached the backend too
     early for the flush to pay the window, and the mirror is owed by
@@ -7791,8 +8835,11 @@ async def test_a_failure_landing_before_the_payment_deadline_marks_no_mirror_pai
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -7807,8 +8854,10 @@ async def test_a_failure_landing_before_the_payment_deadline_marks_no_mirror_pai
             return web.Response(status=503)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -7840,7 +8889,9 @@ async def test_a_failure_landing_before_the_payment_deadline_marks_no_mirror_pai
         await settle()
         for index in range(6):
             clock[0] = 20 + index
-            response = await client.get("/", headers={"Host": f"held{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"held{index}.example.com"}
+            )
             assert response.status == 421
         await settle()
         held = recorder.hour_suppressed_window()
@@ -7871,12 +8922,16 @@ async def test_a_failure_landing_before_the_payment_deadline_marks_no_mirror_pai
         clock[0] = 3700
         delivered.clear()
         await settle()
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         assert "suppressed 6 host-refusal log lines" in summaries[0]
-        replays = [form for _at, form in delivered
-                   if form.get("host") == "early.example.com"]
+        replays = [
+            form for _at, form in delivered if form.get("host") == "early.example.com"
+        ]
         assert replays
         assert int(replays[0]["mirrored"]) == 6
         assert replays[0]["mirrored_id"] == backend_window
@@ -7894,20 +8949,29 @@ def _hour_host_headers(recorder, now):
     backend's own notice route answers from the same record this reads
     here; the regression carries the envelope until that construction
     lands on the backend's side of it."""
-    spent = [(host, stamp) for host, stamp in recorder._last_lines.items()
-             if now - stamp < supervisor.host_policy.HOUR_SECONDS]
+    spent = [
+        (host, stamp)
+        for host, stamp in recorder._last_lines.items()
+        if now - stamp < supervisor.host_policy.HOUR_SECONDS
+    ]
     if not spent:
         return {}
-    hosts_header = getattr(supervisor, "ACCOUNTING_HOUR_HOSTS_HEADER", "X-Bazarr-Hour-Hosts")
-    host_lines_header = getattr(supervisor, "ACCOUNTING_HOUR_HOST_LINES_HEADER",
-                                "X-Bazarr-Hour-Host-Lines")
-    return {hosts_header: ",".join(host for host, _stamp in spent),
-            host_lines_header: ",".join(str(stamp) for _host, stamp in spent)}
+    hosts_header = getattr(
+        supervisor, "ACCOUNTING_HOUR_HOSTS_HEADER", "X-Bazarr-Hour-Hosts"
+    )
+    host_lines_header = getattr(
+        supervisor, "ACCOUNTING_HOUR_HOST_LINES_HEADER", "X-Bazarr-Hour-Host-Lines"
+    )
+    return {
+        hosts_header: ",".join(host for host, _stamp in spent),
+        host_lines_header: ",".join(str(stamp) for _host, stamp in spent),
+    }
 
 
 @pytest.mark.asyncio
 async def test_an_outage_names_no_second_line_for_a_host_the_backend_already_logged(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """While the backend answers, its own record writes the refusal lines,
     and the acknowledgement carries more than the hour's spent times back:
     it carries the hostname each line was logged for, so the pair's
@@ -7935,8 +8999,11 @@ async def test_an_outage_names_no_second_line_for_a_host_the_backend_already_log
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -7945,8 +9012,10 @@ async def test_an_outage_names_no_second_line_for_a_host_the_backend_already_log
         if _status != 204:
             return web.Response(status=503)
         headers.update(_hour_host_headers(recorder, clock[0]))
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -7976,8 +9045,9 @@ async def test_an_outage_names_no_second_line_for_a_host_the_backend_already_log
         response = await client.get("/", headers={"Host": "logged.example.com"})
         assert response.status == 421
         await settle()
-        backend_lines = [message for message in root_log.messages
-                         if "refused a request" in message]
+        backend_lines = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
         assert len(backend_lines) == 1
         assert [line for line in lines if line.startswith("Refused")] == []
 
@@ -8001,8 +9071,11 @@ async def test_an_outage_names_no_second_line_for_a_host_the_backend_already_log
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
         assert console_summaries[0].startswith("Suppressed 1 host-refusal lines")
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
     finally:
         await client.close()
@@ -8011,7 +9084,8 @@ async def test_an_outage_names_no_second_line_for_a_host_the_backend_already_log
 
 @pytest.mark.asyncio
 async def test_repeated_refusals_of_a_told_host_count_into_the_one_summary(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A hostname the backend was told about within the hour is skipped by
     its reports, so the repeats of it reach no recorder at the backend
     while it answers: the console counts every one of them into its own
@@ -8037,8 +9111,11 @@ async def test_repeated_refusals_of_a_told_host_count_into_the_one_summary(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -8047,8 +9124,10 @@ async def test_repeated_refusals_of_a_told_host_count_into_the_one_summary(
         if _status != 204:
             return web.Response(status=503)
         headers.update(_hour_host_headers(recorder, clock[0]))
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -8098,11 +9177,15 @@ async def test_repeated_refusals_of_a_told_host_count_into_the_one_summary(
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
         assert console_summaries[0].startswith("Suppressed 29 host-refusal lines")
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
-        backend_lines = [message for message in root_log.messages
-                         if "refused a request" in message]
+        backend_lines = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
         assert len(backend_lines) == 2
     finally:
         await client.close()
@@ -8111,7 +9194,8 @@ async def test_repeated_refusals_of_a_told_host_count_into_the_one_summary(
 
 @pytest.mark.asyncio
 async def test_a_repeat_past_the_pace_but_within_the_cooldown_gets_its_console_line(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A hostname's report cooldown outlives the pace of the line its
     backend logged: an acknowledgement at 104 holds the repeats back until
     3704, while the line logged at 100 lets the next one through at 3700. A
@@ -8141,8 +9225,11 @@ async def test_a_repeat_past_the_pace_but_within_the_cooldown_gets_its_console_l
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -8158,8 +9245,10 @@ async def test_a_repeat_past_the_pace_but_within_the_cooldown_gets_its_console_l
             # acknowledgement at 104.
             holding[0] = False
             await release.wait()
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -8185,8 +9274,9 @@ async def test_a_repeat_past_the_pace_but_within_the_cooldown_gets_its_console_l
                 break
             await asyncio.sleep(0.01)
         assert delivered
-        backend_lines = [message for message in root_log.messages
-                         if "refused a request" in message]
+        backend_lines = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
         assert len(backend_lines) == 1
         assert [line for line in lines if line.startswith("Refused")] == []
 
@@ -8218,8 +9308,9 @@ async def test_a_repeat_past_the_pace_but_within_the_cooldown_gets_its_console_l
         # The pair named the hostname once in each hour its pace governs,
         # the backend at 100 and the console at 3701, and neither layer
         # wrote a second line for it or counted one it held back.
-        backend_lines = [message for message in root_log.messages
-                         if "refused a request" in message]
+        backend_lines = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
         assert len(backend_lines) == 1
         assert [line for line in lines if line.startswith("Suppressed")] == []
     finally:
@@ -8229,7 +9320,8 @@ async def test_a_repeat_past_the_pace_but_within_the_cooldown_gets_its_console_l
 
 @pytest.mark.asyncio
 async def test_the_backends_acknowledgement_carries_the_pace_of_each_host_it_logged(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A backend that logs a hostname answers the report that told it with
     more than the hour's spent line times: the route's own acknowledgement
     carries each hostname the hour has spent a line for, with the time of
@@ -8255,8 +9347,11 @@ async def test_the_backends_acknowledgement_carries_the_pace_of_each_host_it_log
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     acknowledged = []
@@ -8267,8 +9362,10 @@ async def test_the_backends_acknowledgement_carries_the_pace_of_each_host_it_log
         if _status != 204:
             return web.Response(status=503)
         acknowledged.append(dict(headers))
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -8302,8 +9399,9 @@ async def test_the_backends_acknowledgement_carries_the_pace_of_each_host_it_log
         response = await client.get("/", headers={"Host": "second.example.com"})
         assert response.status == 421
         await settle()
-        backend_lines = [message for message in root_log.messages
-                         if "refused a request" in message]
+        backend_lines = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
         assert len(backend_lines) == 2
         assert [line for line in lines if line.startswith("Refused")] == []
 
@@ -8316,9 +9414,12 @@ async def test_the_backends_acknowledgement_carries_the_pace_of_each_host_it_log
         answer = acknowledged[-1]
         assert supervisor.ACCOUNTING_HOUR_HOSTS_HEADER in answer
         assert answer[supervisor.ACCOUNTING_HOUR_HOSTS_HEADER] == (
-            "first.example.com,second.example.com")
-        assert (answer[supervisor.ACCOUNTING_HOUR_HOST_LINES_HEADER]
-                == answer[host_allowlist.HOUR_LINES_HEADER])
+            "first.example.com,second.example.com"
+        )
+        assert (
+            answer[supervisor.ACCOUNTING_HOUR_HOST_LINES_HEADER]
+            == answer[host_allowlist.HOUR_LINES_HEADER]
+        )
     finally:
         await client.close()
         await answering_backend.close()
@@ -8326,7 +9427,8 @@ async def test_the_backends_acknowledgement_carries_the_pace_of_each_host_it_log
 
 @pytest.mark.asyncio
 async def test_an_outage_names_no_second_line_from_the_pace_the_route_s_answer_carried(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The console consequence of the route's own answer, with no envelope
     the test builds for it: a backend that logs a hostname acknowledges the
     report that told it, and the console folds nothing but the answer. Once
@@ -8353,8 +9455,11 @@ async def test_an_outage_names_no_second_line_from_the_pace_the_route_s_answer_c
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -8362,8 +9467,10 @@ async def test_an_outage_names_no_second_line_from_the_pace_the_route_s_answer_c
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -8393,8 +9500,9 @@ async def test_an_outage_names_no_second_line_from_the_pace_the_route_s_answer_c
         response = await client.get("/", headers={"Host": "logged.example.com"})
         assert response.status == 421
         await settle()
-        backend_lines = [message for message in root_log.messages
-                         if "refused a request" in message]
+        backend_lines = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
         assert len(backend_lines) == 1
         assert [line for line in lines if line.startswith("Refused")] == []
 
@@ -8419,8 +9527,11 @@ async def test_an_outage_names_no_second_line_from_the_pace_the_route_s_answer_c
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
         assert console_summaries[0].startswith("Suppressed 1 host-refusal lines")
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
     finally:
         await client.close()
@@ -8429,7 +9540,8 @@ async def test_an_outage_names_no_second_line_from_the_pace_the_route_s_answer_c
 
 @pytest.mark.asyncio
 async def test_a_carry_restored_after_a_readiness_swap_is_dropped_not_recarried(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The report that first reaches an answering backend carries this
     console's suppressed window, and the backend folds it into its own
     before it builds the answer. A delivery whose answer is still unresolved
@@ -8461,8 +9573,11 @@ async def test_a_carry_restored_after_a_readiness_swap_is_dropped_not_recarried(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -8477,8 +9592,10 @@ async def test_a_carry_restored_after_a_readiness_swap_is_dropped_not_recarried(
             return web.Response(status=503)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -8503,11 +9620,15 @@ async def test_a_carry_restored_after_a_readiness_swap_is_dropped_not_recarried(
         monkeypatch.setattr(supervisor, "BACKEND_PORT", None)
         for index in range(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         for index in range(6):
             clock[0] = 20 + index
-            response = await client.get("/", headers={"Host": f"held{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"held{index}.example.com"}
+            )
             assert response.status == 421
         held = reporter._lines.hour_suppressed_window()
         assert held is not None
@@ -8538,8 +9659,11 @@ async def test_a_carry_restored_after_a_readiness_swap_is_dropped_not_recarried(
         # way any notice arrival or health visit would.
         clock[0] = 3625
         host_allowlist._flush_suppressed_summary()
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
 
         # The backend restarts, and the readiness swears the fresh one in
@@ -8555,15 +9679,21 @@ async def test_a_carry_restored_after_a_readiness_swap_is_dropped_not_recarried(
         # backend never hears of the six lines.
         release.set()
         await settle()
-        replays = [form for _at, form in delivered
-                   if "suppressed" in form or "suppressed_id" in form]
+        replays = [
+            form
+            for _at, form in delivered
+            if "suppressed" in form or "suppressed_id" in form
+        ]
         assert replays == []
 
         # The six refusals are summarized once, by the line the old backend
         # paid, and nowhere again: the fresh backend folds nothing in and
         # this console emits nothing of its own.
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert console_summaries == []
@@ -8574,7 +9704,8 @@ async def test_a_carry_restored_after_a_readiness_swap_is_dropped_not_recarried(
 
 @pytest.mark.asyncio
 async def test_an_unpaid_carry_survives_a_readiness_swap_that_never_processed_it(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The report that first reaches an answering backend carries this
     console's suppressed window, and the answer can fail before the backend
     processed anything: no arrival, no fold, no payment, whatever the
@@ -8607,8 +9738,11 @@ async def test_an_unpaid_carry_survives_a_readiness_swap_that_never_processed_it
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -8624,8 +9758,10 @@ async def test_an_unpaid_carry_survives_a_readiness_swap_that_never_processed_it
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -8675,7 +9811,8 @@ async def test_an_unpaid_carry_survives_a_readiness_swap_that_never_processed_it
         assert delivered
         assert "suppressed" in delivered[0][1]
         assert int(delivered[0][1]["suppressed"]) == (
-            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR)
+            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
+        )
         assert delivered[0][1]["suppressed_id"] == window_id
 
         # The backend restarts, and the readiness swears the fresh one in
@@ -8692,11 +9829,15 @@ async def test_an_unpaid_carry_survives_a_readiness_swap_that_never_processed_it
         # the fresh backend, which folds the held-back lines in.
         release.set()
         await settle()
-        replays = [form for _at, form in delivered
-                   if "suppressed" in form or "suppressed_id" in form]
+        replays = [
+            form
+            for _at, form in delivered
+            if "suppressed" in form or "suppressed_id" in form
+        ]
         assert replays
         assert int(replays[0]["suppressed"]) == (
-            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR)
+            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
+        )
         assert replays[0]["suppressed_id"] == window_id
 
         # The fresh backend folded the unpaid window in, and the flush that
@@ -8705,11 +9846,16 @@ async def test_an_unpaid_carry_survives_a_readiness_swap_that_never_processed_it
         # them a second time.
         clock[0] = 3700
         host_allowlist._flush_suppressed_summary()
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
-        assert (f"suppressed {supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR} "
-                "host-refusal log lines") in summaries[0]
+        assert (
+            f"suppressed {supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR} "
+            "host-refusal log lines"
+        ) in summaries[0]
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert console_summaries == []
     finally:
@@ -8719,7 +9865,8 @@ async def test_an_unpaid_carry_survives_a_readiness_swap_that_never_processed_it
 
 @pytest.mark.asyncio
 async def test_an_unpaid_carry_keeps_its_place_past_the_retention_span(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The report that first reaches an answering backend carries this
     console's suppressed window, and the answer can fail before the
     backend processed anything: no arrival, no fold, no payment. The
@@ -8753,8 +9900,11 @@ async def test_an_unpaid_carry_keeps_its_place_past_the_retention_span(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -8768,8 +9918,10 @@ async def test_an_unpaid_carry_keeps_its_place_past_the_retention_span(
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -8821,7 +9973,8 @@ async def test_an_unpaid_carry_keeps_its_place_past_the_retention_span(
             await asyncio.sleep(0.01)
         assert "suppressed" in delivered[0]
         assert int(delivered[0]["suppressed"]) == (
-            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR)
+            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
+        )
         assert delivered[0]["suppressed_id"] == window_id
 
         # The backend becomes unreachable, and the silence outlasts the whole
@@ -8850,7 +10003,8 @@ async def test_an_unpaid_carry_keeps_its_place_past_the_retention_span(
         replays = [form for form in delivered if "suppressed" in form]
         assert replays
         assert int(replays[0]["suppressed"]) == (
-            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR)
+            supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
+        )
         assert replays[0]["suppressed_id"] == window_id
         await settle()
         assert reporter.pending_reports() == []
@@ -8859,11 +10013,16 @@ async def test_an_unpaid_carry_keeps_its_place_past_the_retention_span(
         # follows any arrival pays the one summary the held-back lines owe:
         # the pair loses no accounting of them to the span, and neither
         # layer counts them a second time.
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
-        assert (f"suppressed {supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR} "
-                "host-refusal log lines") in summaries[0]
+        assert (
+            f"suppressed {supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR} "
+            "host-refusal log lines"
+        ) in summaries[0]
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert console_summaries == []
     finally:
@@ -8873,7 +10032,8 @@ async def test_an_unpaid_carry_keeps_its_place_past_the_retention_span(
 
 @pytest.mark.asyncio
 async def test_a_payment_processed_past_the_deadline_is_proved_by_the_shared_record(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend pays a due window at the arrival, and the moment the
     request went out is not the arrival: a report sent before the window's
     hour had run can be processed after it, and its answer can be lost, so
@@ -8903,8 +10063,11 @@ async def test_a_payment_processed_past_the_deadline_is_proved_by_the_shared_rec
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -8920,8 +10083,10 @@ async def test_a_payment_processed_past_the_deadline_is_proved_by_the_shared_rec
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -8953,7 +10118,9 @@ async def test_a_payment_processed_past_the_deadline_is_proved_by_the_shared_rec
         await settle()
         for index in range(6):
             clock[0] = 20 + index
-            response = await client.get("/", headers={"Host": f"held{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"held{index}.example.com"}
+            )
             assert response.status == 421
         await settle()
         held = recorder.hour_suppressed_window()
@@ -8978,8 +10145,11 @@ async def test_a_payment_processed_past_the_deadline_is_proved_by_the_shared_rec
                 break
             await asyncio.sleep(0.01)
         assert reporter._last_failure is not None
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         assert "suppressed 6 host-refusal log lines" in summaries[0]
 
@@ -8991,8 +10161,11 @@ async def test_a_payment_processed_past_the_deadline_is_proved_by_the_shared_rec
         reporter.ready_to_deliver()
         delivered.clear()
         await settle()
-        replays = [form for _at, form in delivered
-                   if form.get("host") == "boundary.example.com"]
+        replays = [
+            form
+            for _at, form in delivered
+            if form.get("host") == "boundary.example.com"
+        ]
         assert replays
         assert "mirrored" not in replays[0]
         assert "mirrored_id" not in replays[0]
@@ -9000,8 +10173,11 @@ async def test_a_payment_processed_past_the_deadline_is_proved_by_the_shared_rec
 
         # The six refusals are summarized once, by the line the lost backend
         # paid, and nowhere again.
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert console_summaries == []
@@ -9011,7 +10187,8 @@ async def test_a_payment_processed_past_the_deadline_is_proved_by_the_shared_rec
 
 
 def test_payments_the_two_layers_make_together_keep_both_proofs_for_a_restart(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """The record of completed windows is the pair's one shared proof of
     payment, and both processes write it: the backend pays a window at the
     arrival of a report and the console pays its own on the worker's timer,
@@ -9072,7 +10249,9 @@ def test_payments_the_two_layers_make_together_keep_both_proofs_for_a_restart(
     assert host_policy.completed_windows_record_has("second-window", record)
 
 
-def test_a_notices_outcome_survives_the_receipt_written_beside_it(tmp_path, monkeypatch):
+def test_a_notices_outcome_survives_the_receipt_written_beside_it(
+    tmp_path, monkeypatch
+):
     """The record of notices is the pair's reconciliation of one delivery,
     and its two facts can be in flight at once: the backend writes the
     receipt of a retry before it processes it, beside the outcome of the
@@ -9143,7 +10322,8 @@ def test_a_notices_outcome_survives_the_receipt_written_beside_it(tmp_path, monk
 
 @pytest.mark.asyncio
 async def test_a_refusal_failing_before_processing_keeps_the_unpaid_mirror(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A failure that lands before the backend processed the report paid
     nothing, whatever the send time said: the flush that pays a window runs
     at the arrival, and an answer that failed without one arrived nowhere.
@@ -9172,8 +10352,11 @@ async def test_a_refusal_failing_before_processing_keeps_the_unpaid_mirror(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -9187,8 +10370,10 @@ async def test_a_refusal_failing_before_processing_keeps_the_unpaid_mirror(
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -9220,7 +10405,9 @@ async def test_a_refusal_failing_before_processing_keeps_the_unpaid_mirror(
         await settle()
         for index in range(6):
             clock[0] = 20 + index
-            response = await client.get("/", headers={"Host": f"held{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"held{index}.example.com"}
+            )
             assert response.status == 421
         await settle()
         held = recorder.hour_suppressed_window()
@@ -9240,12 +10427,15 @@ async def test_a_refusal_failing_before_processing_keeps_the_unpaid_mirror(
         response = await client.get("/", headers={"Host": "payer.example.com"})
         assert response.status == 421
         for _ in range(2000):
-            if any(line.startswith("Refused") and "payer.example.com" in line
-                   for line in lines):
+            if any(
+                line.startswith("Refused") and "payer.example.com" in line
+                for line in lines
+            ):
                 break
             await asyncio.sleep(0.01)
-        assert any(line.startswith("Refused") and "payer.example.com" in line
-                   for line in lines)
+        assert any(
+            line.startswith("Refused") and "payer.example.com" in line for line in lines
+        )
 
         # The backend restarts, and the readiness that finds the fresh one
         # reads the shared record: no payment is named for the window, so
@@ -9255,8 +10445,9 @@ async def test_a_refusal_failing_before_processing_keeps_the_unpaid_mirror(
         reporter.ready_to_deliver()
         delivered.clear()
         await settle()
-        replays = [form for _at, form in delivered
-                   if form.get("host") == "payer.example.com"]
+        replays = [
+            form for _at, form in delivered if form.get("host") == "payer.example.com"
+        ]
         assert replays
         assert int(replays[0]["mirrored"]) == 6
         assert replays[0]["mirrored_id"] == backend_window
@@ -9265,8 +10456,11 @@ async def test_a_refusal_failing_before_processing_keeps_the_unpaid_mirror(
         # The fresh backend folded the unpaid window in and paid the one
         # summary the six lines owe, exactly once, and this console emitted
         # nothing of its own.
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         assert "suppressed 6 host-refusal log lines" in summaries[0]
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
@@ -9278,7 +10472,8 @@ async def test_a_refusal_failing_before_processing_keeps_the_unpaid_mirror(
 
 @pytest.mark.asyncio
 async def test_acknowledged_repeats_flush_their_summary_when_the_traffic_stops(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A hostname the backend was told about within the hour is skipped by
     its reports, so the console counts every repeat of it into its own
     window, and the pair owes the repeats one summary. The summary falls
@@ -9305,8 +10500,11 @@ async def test_acknowledged_repeats_flush_their_summary_when_the_traffic_stops(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -9314,8 +10512,10 @@ async def test_acknowledged_repeats_flush_their_summary_when_the_traffic_stops(
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -9365,8 +10565,11 @@ async def test_acknowledged_repeats_flush_their_summary_when_the_traffic_stops(
         summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(summaries) == 1
         assert summaries[0].startswith("Suppressed 29 host-refusal lines")
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
     finally:
         await client.close()
@@ -9375,7 +10578,8 @@ async def test_acknowledged_repeats_flush_their_summary_when_the_traffic_stops(
 
 @pytest.mark.asyncio
 async def test_the_consoles_due_window_and_its_overlapping_mirror_pay_the_one_summary(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend holds a window of its own, the one line its hour's cap
     held back, and the acknowledgement carries it back, so the console
     mirrors it. A repeat of a hostname the backend acknowledged is then
@@ -9408,8 +10612,11 @@ async def test_the_consoles_due_window_and_its_overlapping_mirror_pay_the_one_su
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -9418,8 +10625,10 @@ async def test_the_consoles_due_window_and_its_overlapping_mirror_pay_the_one_su
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -9483,7 +10692,9 @@ async def test_the_consoles_due_window_and_its_overlapping_mirror_pay_the_one_su
             await asyncio.sleep(0.01)
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 2 host-refusal lines between ")
+        assert console_summaries[0].startswith(
+            "Suppressed 2 host-refusal lines between "
+        )
         assert reporter.mirrored_summary() is None
 
         # A refusal that follows lands at the backend and pays nothing there:
@@ -9501,10 +10712,15 @@ async def test_the_consoles_due_window_and_its_overlapping_mirror_pay_the_one_su
         assert reporter.pending_reports() == []
 
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 2 host-refusal lines between ")
+        assert console_summaries[0].startswith(
+            "Suppressed 2 host-refusal lines between "
+        )
         assert backend_summaries == []
     finally:
         await client.close()
@@ -9513,7 +10729,8 @@ async def test_the_consoles_due_window_and_its_overlapping_mirror_pay_the_one_su
 
 @pytest.mark.asyncio
 async def test_a_console_window_overlapping_a_mirrored_one_claims_the_one_summary_before_either_pays(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The console can hold two overlapping windows, the one an
     acknowledgement mirrored back and one of its own that a repeat
     counted, and the pair owes their counts one summary, one line, under
@@ -9546,8 +10763,11 @@ async def test_a_console_window_overlapping_a_mirrored_one_claims_the_one_summar
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -9556,8 +10776,10 @@ async def test_a_console_window_overlapping_a_mirrored_one_claims_the_one_summar
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -9631,8 +10853,11 @@ async def test_a_console_window_overlapping_a_mirrored_one_claims_the_one_summar
                 break
             await asyncio.sleep(0.01)
         assert recorder.hour_suppressed_window() is None
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
 
         # The console's own window comes due after it, and a refusal
@@ -9645,13 +10870,18 @@ async def test_a_console_window_overlapping_a_mirrored_one_claims_the_one_summar
         assert response.status == 421
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 2 host-refusal lines between ")
+        assert console_summaries[0].startswith(
+            "Suppressed 2 host-refusal lines between "
+        )
         assert reporter.mirrored_summary() is None
         assert reporter._lines.hour_suppressed_window() is None
         await settle()
         assert reporter.pending_reports() == []
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
         assert supervisor.host_policy.completed_windows_record_has(held[2])
         assert supervisor.host_policy.completed_windows_record_has(own[2])
@@ -9662,7 +10892,8 @@ async def test_a_console_window_overlapping_a_mirrored_one_claims_the_one_summar
 
 @pytest.mark.asyncio
 async def test_the_console_worker_pays_the_one_summary_the_console_claimed_before_the_backends_timer(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The pair can hold two overlapping windows with both timers running,
     the backend's paced flush and the console's delivery worker, and no
     request arriving anywhere: the console took the claim on the mirror's
@@ -9693,8 +10924,11 @@ async def test_the_console_worker_pays_the_one_summary_the_console_claimed_befor
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -9703,8 +10937,10 @@ async def test_the_console_worker_pays_the_one_summary_the_console_claimed_befor
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -9777,8 +11013,11 @@ async def test_the_console_worker_pays_the_one_summary_the_console_claimed_befor
                 break
             await asyncio.sleep(0.01)
         assert recorder.hour_suppressed_window() is None
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
 
         # The console's worker looks on the paced wait that follows and
@@ -9789,11 +11028,16 @@ async def test_the_console_worker_pays_the_one_summary_the_console_claimed_befor
         await asyncio.sleep(0.3)
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 2 host-refusal lines between ")
+        assert console_summaries[0].startswith(
+            "Suppressed 2 host-refusal lines between "
+        )
         assert reporter.mirrored_summary() is None
         assert reporter._lines.hour_suppressed_window() is None
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
     finally:
         await client.close()
@@ -9802,7 +11046,8 @@ async def test_the_console_worker_pays_the_one_summary_the_console_claimed_befor
 
 @pytest.mark.asyncio
 async def test_whichever_timer_reaches_the_mirror_first_the_claim_keeps_the_one_summary_whole(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """Both timers can be one step from paying the same window, the
     backend's paced flush and the console's aggregate holding the mirrored
     copy, and neither has read the other's proof yet. The console took the
@@ -9833,8 +11078,11 @@ async def test_whichever_timer_reaches_the_mirror_first_the_claim_keeps_the_one_
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -9843,8 +11091,10 @@ async def test_whichever_timer_reaches_the_mirror_first_the_claim_keeps_the_one_
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -9926,20 +11176,28 @@ async def test_whichever_timer_reaches_the_mirror_first_the_claim_keeps_the_one_
         response = await client.get("/", headers={"Host": "later.example.com"})
         assert response.status == 421
         assert interleaved[0]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 2 host-refusal lines between ")
+        assert console_summaries[0].startswith(
+            "Suppressed 2 host-refusal lines between "
+        )
         assert reporter._lines.hour_suppressed_window() is None
         assert reporter.mirrored_summary() is None
         assert supervisor.host_policy.completed_windows_record_has(held[2])
         assert supervisor.host_policy.completed_windows_record_has(own[2])
         await settle()
         assert reporter.pending_reports() == []
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
@@ -9950,7 +11208,8 @@ async def test_whichever_timer_reaches_the_mirror_first_the_claim_keeps_the_one_
 
 @pytest.mark.asyncio
 async def test_a_partly_claimed_merged_window_settles_its_unpaid_constituent_counts(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend's merged window can count two windows, its own minted one
     and a console's carried copy folded into it, when the console already
     paid the mirror of the first beside a window of its own: the console's
@@ -9993,8 +11252,11 @@ async def test_a_partly_claimed_merged_window_settles_its_unpaid_constituent_cou
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -10005,8 +11267,10 @@ async def test_a_partly_claimed_merged_window_settles_its_unpaid_constituent_cou
             # The backend has taken the report in and folded the window it
             # carried, and the answer is lost all the same.
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -10050,7 +11314,9 @@ async def test_a_partly_claimed_merged_window_settles_its_unpaid_constituent_cou
         monkeypatch.setattr(supervisor, "BACKEND_PORT", None)
         for index in range(3):
             clock[0] = 25 + index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         folded = reporter._lines.hour_suppressed_window()
         assert folded is not None
@@ -10100,7 +11366,9 @@ async def test_a_partly_claimed_merged_window_settles_its_unpaid_constituent_cou
         assert response.status == 421
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 2 host-refusal lines between ")
+        assert console_summaries[0].startswith(
+            "Suppressed 2 host-refusal lines between "
+        )
 
         # The backend's merged window is due with one of its constituents
         # claimed by the console's summary, and the pair's ceiling holds
@@ -10109,8 +11377,11 @@ async def test_a_partly_claimed_merged_window_settles_its_unpaid_constituent_cou
         # every payment does and keeps every count it holds, the claimed
         # one's and the folded one's alike, until the hour has run.
         host_allowlist._flush_suppressed_summary()
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
         assert recorder.hour_suppressed_window() is not None
 
@@ -10121,8 +11392,11 @@ async def test_a_partly_claimed_merged_window_settles_its_unpaid_constituent_cou
         # of dying with the claim beside them.
         clock[0] = 3640 + supervisor.host_policy.HOUR_SECONDS + 1
         host_allowlist._flush_suppressed_summary()
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(backend_summaries) == 1
         assert "suppressed 3 host-refusal log lines" in backend_summaries[0]
         assert recorder.hour_suppressed_window() is None
@@ -10143,8 +11417,11 @@ async def test_a_partly_claimed_merged_window_settles_its_unpaid_constituent_cou
         assert reporter._lines.hour_suppressed_window() is None
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(backend_summaries) == 1
         assert "suppressed 3 host-refusal log lines" in backend_summaries[0]
     finally:
@@ -10154,7 +11431,8 @@ async def test_a_partly_claimed_merged_window_settles_its_unpaid_constituent_cou
 
 @pytest.mark.asyncio
 async def test_a_merged_mirror_claims_its_folded_constituents_with_it_under_the_one_owner(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend's merged window can count windows of its own beside one
     folded in from the console, and the acknowledgement that carries the
     merged window back names every constituent it counts, with the counts
@@ -10188,8 +11466,11 @@ async def test_a_merged_mirror_claims_its_folded_constituents_with_it_under_the_
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -10198,8 +11479,10 @@ async def test_a_merged_mirror_claims_its_folded_constituents_with_it_under_the_
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -10307,15 +11590,20 @@ async def test_a_merged_mirror_claims_its_folded_constituents_with_it_under_the_
         assert response.status == 421
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 6 host-refusal lines between ")
+        assert console_summaries[0].startswith(
+            "Suppressed 6 host-refusal lines between "
+        )
         await settle()
 
         # The backend's merged window is due with the arrival's flush, and
         # the flush meets the console's claim on every constituent: the
         # copy the backend holds drops whole and nothing is logged beside
         # the console's one line, whichever timer reached the aggregate.
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
         assert recorder.hour_suppressed_window() is None
         assert reporter.mirrored_summary() is None
@@ -10330,7 +11618,8 @@ async def test_a_merged_mirror_claims_its_folded_constituents_with_it_under_the_
 
 @pytest.mark.asyncio
 async def test_a_backend_flush_between_the_claim_and_the_carry_keeps_the_mirrors_counts(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The console takes the claim on a mirrored window the moment it holds
     that window and one of its own, and its own window can leave in a
     report before the console pays: the backend's flush can land between
@@ -10367,8 +11656,11 @@ async def test_a_backend_flush_between_the_claim_and_the_carry_keeps_the_mirrors
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -10377,8 +11669,10 @@ async def test_a_backend_flush_between_the_claim_and_the_carry_keeps_the_mirrors
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -10442,8 +11736,11 @@ async def test_a_backend_flush_between_the_claim_and_the_carry_keeps_the_mirrors
         clock[0] = 3630
         host_allowlist._flush_suppressed_summary()
         assert recorder.hour_suppressed_window() is None
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
         assert reporter.mirrored_summary() is not None
 
@@ -10467,8 +11764,11 @@ async def test_a_backend_flush_between_the_claim_and_the_carry_keeps_the_mirrors
         assert fresh is not None
         assert fresh[0] == 1
         assert fresh[2] == own[2]
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
         assert reporter._lines.hour_suppressed_window() is None
 
@@ -10491,8 +11791,11 @@ async def test_a_backend_flush_between_the_claim_and_the_carry_keeps_the_mirrors
         assert reporter._lines.hour_suppressed_window() is None
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert console_summaries == []
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
 
         # The earliest due time of the two windows runs the hour their
@@ -10507,7 +11810,9 @@ async def test_a_backend_flush_between_the_claim_and_the_carry_keeps_the_mirrors
             await asyncio.sleep(0.01)
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 2 host-refusal lines between ")
+        assert console_summaries[0].startswith(
+            "Suppressed 2 host-refusal lines between "
+        )
         assert supervisor.host_policy.completed_windows_record_has(held[2])
         assert supervisor.host_policy.completed_windows_record_has(own[2])
         assert reporter._orphaned is None
@@ -10520,8 +11825,11 @@ async def test_a_backend_flush_between_the_claim_and_the_carry_keeps_the_mirrors
         # hour holds the one summary the console logged, whichever layer's
         # timer reached the two windows first.
         host_allowlist._flush_suppressed_summary()
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
         assert recorder.hour_suppressed_window() is None
     finally:
@@ -10531,7 +11839,8 @@ async def test_a_backend_flush_between_the_claim_and_the_carry_keeps_the_mirrors
 
 @pytest.mark.asyncio
 async def test_a_queue_rollover_after_lost_acknowledgements_trims_the_evicted_notices_outcomes(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A notice whose delivery a backend took in and accounted, and whose
     answer was lost, keeps its place in the pending queue under the
     identity its report carries, and the record the pair shares keeps the
@@ -10567,8 +11876,11 @@ async def test_a_queue_rollover_after_lost_acknowledgements_trims_the_evicted_no
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -10621,7 +11933,9 @@ async def test_a_queue_rollover_after_lost_acknowledgements_trims_the_evicted_no
             await asyncio.sleep(0.01)
         assert reporter._in_flight is None
         for index in range(3):
-            response = await client.get("/", headers={"Host": f"fill{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"fill{index}.example.com"}
+            )
             assert response.status == 421
         assert "lost.example.com" not in reporter._pending
         assert len(reporter._pending) == 3
@@ -10633,7 +11947,8 @@ async def test_a_queue_rollover_after_lost_acknowledgements_trims_the_evicted_no
 
 @pytest.mark.asyncio
 async def test_a_notice_evicted_mid_delivery_reconciles_its_late_outcome_at_its_failure(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The queue's rollover can catch the notice whose delivery is still
     waiting for its answer, and the backend writes the notice's outcome
     while the delivery holds the queue's oldest place. The eviction leaves
@@ -10665,8 +11980,11 @@ async def test_a_notice_evicted_mid_delivery_reconciles_its_late_outcome_at_its_
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -10711,7 +12029,9 @@ async def test_a_notice_evicted_mid_delivery_reconciles_its_late_outcome_at_its_
             await asyncio.sleep(0.01)
         assert supervisor.host_policy.notice_accounted_has(inflight_id)
         for index in range(3):
-            response = await client.get("/", headers={"Host": f"late{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"late{index}.example.com"}
+            )
             assert response.status == 421
         assert reporter._in_flight_evicted
         assert "inflight.example.com" not in reporter._pending
@@ -10735,7 +12055,8 @@ async def test_a_notice_evicted_mid_delivery_reconciles_its_late_outcome_at_its_
 
 @pytest.mark.asyncio
 async def test_a_suppressed_outage_refusals_first_failed_delivery_names_it_nowhere_again(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A refusal the console holds back while its backend cannot be told
     counts into the console's own window at the refusal itself, and the
     notice it queues carries the refusal under an identity of its own.
@@ -10770,8 +12091,11 @@ async def test_a_suppressed_outage_refusals_first_failed_delivery_names_it_nowhe
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -10785,8 +12109,10 @@ async def test_a_suppressed_outage_refusals_first_failed_delivery_names_it_nowhe
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -10804,7 +12130,9 @@ async def test_a_suppressed_outage_refusals_first_failed_delivery_names_it_nowhe
         monkeypatch.setattr(supervisor, "BACKEND_PORT", None)
         for index in range(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         clock[0] = 25
         response = await client.get("/", headers={"Host": "held.example.com"})
@@ -10830,8 +12158,9 @@ async def test_a_suppressed_outage_refusals_first_failed_delivery_names_it_nowhe
         assert any(form.get("host") == "held.example.com" for form in delivered)
         assert reporter._lines.hour_suppressed_window() is None
         assert "held.example.com" in reporter._pending
-        held_id = [form for form in delivered
-                   if form.get("host") == "held.example.com"][0]["notice"]
+        held_id = [
+            form for form in delivered if form.get("host") == "held.example.com"
+        ][0]["notice"]
         assert not supervisor.host_policy.notice_accounted_has(held_id)
     finally:
         await client.close()
@@ -10840,7 +12169,8 @@ async def test_a_suppressed_outage_refusals_first_failed_delivery_names_it_nowhe
 
 @pytest.mark.asyncio
 async def test_a_notice_recovered_past_its_line_bookkeepings_eviction_counts_nowhere_again(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A refusal the console held back is counted into its own window at
     the refusal itself, and the notice that carries it waits for the
     backend to answer. The line bookkeeping that would tell the backend
@@ -10876,8 +12206,11 @@ async def test_a_notice_recovered_past_its_line_bookkeepings_eviction_counts_now
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -10886,8 +12219,10 @@ async def test_a_notice_recovered_past_its_line_bookkeepings_eviction_counts_now
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                 "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -10931,7 +12266,9 @@ async def test_a_notice_recovered_past_its_line_bookkeepings_eviction_counts_now
         monkeypatch.setattr(supervisor, "BACKEND_PORT", None)
         for index in range(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR):
             clock[0] = 30 + index * 0.1
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         named = [line for line in lines if line.startswith("Refused")]
         assert named == []
@@ -10963,8 +12300,9 @@ async def test_a_notice_recovered_past_its_line_bookkeepings_eviction_counts_now
         window = recorder.hour_suppressed_window()
         assert window is not None
         assert window[0] == 35
-        held_forms = [form for form in delivered
-                      if form.get("host") == "held.example.com"]
+        held_forms = [
+            form for form in delivered if form.get("host") == "held.example.com"
+        ]
         assert len(held_forms) == 1
         assert "logged" not in held_forms[0]
         assert held_forms[0].get("notice_counted") == "1"
@@ -10980,7 +12318,8 @@ async def test_a_notice_recovered_past_its_line_bookkeepings_eviction_counts_now
 
 @pytest.mark.asyncio
 async def test_a_client_timeout_before_the_backend_accounting_writes_no_outcome_for_the_evicted_notice(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A delivery can give up on its answer before the backend ever took
     the report in: the client's own timeout ends the exchange while the
     backend's handler has not written a byte of the notice's facts, and
@@ -11022,8 +12361,11 @@ async def test_a_client_timeout_before_the_backend_accounting_writes_no_outcome_
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -11065,7 +12407,9 @@ async def test_a_client_timeout_before_the_backend_accounting_writes_no_outcome_
         inflight_id = delivered[0]["notice"]
         for index in range(3):
             clock[0] = 1 + index
-            response = await client.get("/", headers={"Host": f"late{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"late{index}.example.com"}
+            )
             assert response.status == 421
         assert reporter._in_flight_evicted
         assert "inflight.example.com" not in reporter._pending
@@ -11097,9 +12441,11 @@ async def test_a_client_timeout_before_the_backend_accounting_writes_no_outcome_
         # backend's late processing, finding the notice's resolution on
         # the record, names it nowhere a second time, so the combined
         # count of the pair's lines for the refusal stays at one.
-        backend_named = [message for message in root_log.messages
-                         if "refused a request" in message
-                         and "inflight.example.com" in message]
+        backend_named = [
+            message
+            for message in root_log.messages
+            if "refused a request" in message and "inflight.example.com" in message
+        ]
         assert backend_named == []
         console_named = [line for line in lines if "inflight.example.com" in line]
         assert len(console_named) + len(backend_named) == 1
@@ -11111,7 +12457,8 @@ async def test_a_client_timeout_before_the_backend_accounting_writes_no_outcome_
 
 @pytest.mark.asyncio
 async def test_a_retry_of_a_counted_notice_evicted_mid_delivery_counts_nowhere_again(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A notice whose first failed delivery counted its refusal into the
     console's own window holds that count for the whole of its life, the
     retry in flight included: the queue's bound can evict the notice
@@ -11153,16 +12500,21 @@ async def test_a_retry_of_a_counted_notice_evicted_mid_delivery_counts_nowhere_a
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def paced_answer(form):
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     async def notice(request):
         form = dict(await request.post())
@@ -11200,7 +12552,9 @@ async def test_a_retry_of_a_counted_notice_evicted_mid_delivery_counts_nowhere_a
         monkeypatch.setattr(supervisor, "BACKEND_PORT", None)
         for index in range(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR):
             clock[0] = index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         monkeypatch.setattr(supervisor, "BACKEND_PORT", answering_backend.server.port)
         monkeypatch.setattr(supervisor, "BACKEND_TOKEN", "the-supervisor-token")
@@ -11221,8 +12575,9 @@ async def test_a_retry_of_a_counted_notice_evicted_mid_delivery_counts_nowhere_a
         window = reporter._lines.hour_suppressed_window()
         assert window is not None
         assert window[0] == 1
-        paced_id = [form for form in delivered
-                    if form.get("host") == "paced.example.com"][0]["notice"]
+        paced_id = [
+            form for form in delivered if form.get("host") == "paced.example.com"
+        ][0]["notice"]
 
         # The retry is taken while the backend holds its answer, and the
         # roll of three fresh refusals evicts the notice mid-delivery: the
@@ -11237,7 +12592,9 @@ async def test_a_retry_of_a_counted_notice_evicted_mid_delivery_counts_nowhere_a
         assert reporter._in_flight == "paced.example.com"
         for index in range(3):
             clock[0] = 31 + index
-            response = await client.get("/", headers={"Host": f"roll{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"roll{index}.example.com"}
+            )
             assert response.status == 421
         assert reporter._in_flight_evicted
         assert "paced.example.com" not in reporter._pending
@@ -11287,7 +12644,8 @@ async def test_a_retry_of_a_counted_notice_evicted_mid_delivery_counts_nowhere_a
 
 @pytest.mark.asyncio
 async def test_a_fresh_refusal_after_a_backend_restart_keeps_its_one_count_through_the_failed_first_delivery(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A hostname the backend named in a line of its own keeps that
     line's pace for the hour, and a fresh refusal of the hostname once
     the backend has restarted queues a notice that carries nothing of
@@ -11325,8 +12683,11 @@ async def test_a_fresh_refusal_after_a_backend_restart_keeps_its_one_count_throu
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -11339,8 +12700,10 @@ async def test_a_fresh_refusal_after_a_backend_restart_keeps_its_one_count_throu
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -11404,8 +12767,9 @@ async def test_a_fresh_refusal_after_a_backend_restart_keeps_its_one_count_throu
         refusing["first"] = False
         delivered.clear()
         await settle()
-        paced_forms = [form for form in delivered
-                       if form.get("host") == "paced.example.com"]
+        paced_forms = [
+            form for form in delivered if form.get("host") == "paced.example.com"
+        ]
         assert len(paced_forms) == 1
         assert "logged" not in paced_forms[0]
         assert paced_forms[0].get("notice_counted") == "1"
@@ -11413,9 +12777,11 @@ async def test_a_fresh_refusal_after_a_backend_restart_keeps_its_one_count_throu
         assert window is not None
         assert window[0] == 1
         assert reporter._lines.hour_suppressed_window() is None
-        backend_named = [message for message in root_log.messages
-                         if "refused a request" in message
-                         and "paced.example.com" in message]
+        backend_named = [
+            message
+            for message in root_log.messages
+            if "refused a request" in message and "paced.example.com" in message
+        ]
         assert len(backend_named) == 1
     finally:
         await client.close()
@@ -11440,7 +12806,9 @@ def test_a_persistently_failing_notice_does_not_hold_a_later_notice_back(monkeyp
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
     monkeypatch.setattr(supervisor, "BACKEND_PORT", 6767)
     monkeypatch.setattr(supervisor.host_policy, "REFUSED_HOSTS_LIMIT", 3)
 
@@ -11477,15 +12845,22 @@ def test_a_persistently_failing_notice_does_not_hold_a_later_notice_back(monkeyp
     # whichever attempt went out last.
     assert reporter.report_due("newer0.example.com") is True
     assert reporter.report_due("newer1.example.com") is True
-    assert reporter.pending_reports() == ["first.example.com", "newer0.example.com",
-                                          "newer1.example.com"]
+    assert reporter.pending_reports() == [
+        "first.example.com",
+        "newer0.example.com",
+        "newer1.example.com",
+    ]
     assert reporter.report_due("newer2.example.com") is True
-    assert reporter.pending_reports() == ["newer0.example.com", "newer1.example.com",
-                                          "newer2.example.com"]
+    assert reporter.pending_reports() == [
+        "newer0.example.com",
+        "newer1.example.com",
+        "newer2.example.com",
+    ]
 
 
 def test_a_burst_of_never_sent_notices_leaves_no_resolutions_and_retired_ones_stay_bounded(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """A queue that runs past its bound evicts notices no delivery has
     ever carried, and a burst of fresh hostnames can roll a thousand of
     them out while a handful wait: a notice the worker never took left no
@@ -11506,7 +12881,9 @@ def test_a_burst_of_never_sent_notices_leaves_no_resolutions_and_retired_ones_st
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     def read_the_notice_record():
         path = Path(supervisor.host_policy.notice_receipts_record_path())
@@ -11522,8 +12899,11 @@ def test_a_burst_of_never_sent_notices_leaves_no_resolutions_and_retired_ones_st
     for index in range(4):
         assert reporter.report_due(f"unsent{index}.example.com") is True
         unsent_ids.append(reporter._pending_ids[f"unsent{index}.example.com"])
-    assert reporter.pending_reports() == ["unsent1.example.com", "unsent2.example.com",
-                                          "unsent3.example.com"]
+    assert reporter.pending_reports() == [
+        "unsent1.example.com",
+        "unsent2.example.com",
+        "unsent3.example.com",
+    ]
     assert read_the_notice_record() == {}
 
     # The waiting notices are acknowledged, clearing the queue for the
@@ -11562,7 +12942,8 @@ def test_a_burst_of_never_sent_notices_leaves_no_resolutions_and_retired_ones_st
 
 
 def test_unmirrored_windows_keep_the_pairs_one_summary_an_hour(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """Two windows whose identities differ and whose acknowledgements
     never travelled between the layers owe the pair one summary an hour
     all the same: an outage that lets no report out and no answer back
@@ -11586,8 +12967,9 @@ def test_unmirrored_windows_keep_the_pairs_one_summary_an_hour(
 
     # The backend's own recorder, with the paced flush stopped so the row
     # drives every payment itself.
-    monkeypatch.setattr(host_allowlist, "start_summary_flushes",
-                        lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        host_allowlist, "start_summary_flushes", lambda *args, **kwargs: False
+    )
     recorder = host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0])
     monkeypatch.setattr(host_allowlist, "_refusals", recorder)
     config = _config()
@@ -11598,8 +12980,9 @@ def test_unmirrored_windows_keep_the_pairs_one_summary_an_hour(
     # the rest of each layer's refusals is held back and counted into a
     # window of its own, one no acknowledgement ever carried between the
     # two.
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal",
-                                           now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
     for index in range(15):
         clock[0] = index
         name = f"down{index}.example.com"
@@ -11631,24 +13014,27 @@ def test_unmirrored_windows_keep_the_pairs_one_summary_an_hour(
     # counts until then.
     clock[0] = backend_opened + supervisor.host_policy.HOUR_SECONDS
     host_allowlist._flush_suppressed_summary()
-    backend_summaries = [message for message in root_log.messages
-                         if "host-refusal log lines" in message]
+    backend_summaries = [
+        message for message in root_log.messages if "host-refusal log lines" in message
+    ]
     assert backend_summaries == []
     assert recorder.hour_suppressed_window() is not None
 
     # Once the hour since the console's emission has run, the ceiling
     # opens and the backend's own timer pays the window's one summary.
-    clock[0] = (console_opened + 2 * supervisor.host_policy.HOUR_SECONDS + 1)
+    clock[0] = console_opened + 2 * supervisor.host_policy.HOUR_SECONDS + 1
     host_allowlist._flush_suppressed_summary()
-    backend_summaries = [message for message in root_log.messages
-                         if "host-refusal log lines" in message]
+    backend_summaries = [
+        message for message in root_log.messages if "host-refusal log lines" in message
+    ]
     assert len(backend_summaries) == 1
     assert recorder.hour_suppressed_window() is None
 
 
 @pytest.mark.asyncio
 async def test_a_backend_dying_between_its_line_and_its_record_write_claims_the_windows_it_folds_in(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The backend folds the window a console's report carried into its
     own earlier one, and the merged window pays the one summary it owes at
     the arrival, claiming the payment before the line is logged. The
@@ -11683,7 +13069,9 @@ async def test_a_backend_dying_between_its_line_and_its_record_write_claims_the_
     def lost_with_the_backend(*_window_ids, **_kwargs):
         return None
 
-    monkeypatch.setattr(host_allowlist, "record_completed_windows", lost_with_the_backend)
+    monkeypatch.setattr(
+        host_allowlist, "record_completed_windows", lost_with_the_backend
+    )
 
     clock = [0]
     recorder = host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0])
@@ -11697,8 +13085,11 @@ async def test_a_backend_dying_between_its_line_and_its_record_write_claims_the_
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -11713,8 +13104,10 @@ async def test_a_backend_dying_between_its_line_and_its_record_write_claims_the_
             return web.Response(status=503)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -11756,7 +13149,9 @@ async def test_a_backend_dying_between_its_line_and_its_record_write_claims_the_
         monkeypatch.setattr(supervisor, "BACKEND_PORT", None)
         for index in range(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR + 5):
             clock[0] = 3700 + index
-            response = await client.get("/", headers={"Host": f"down{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"down{index}.example.com"}
+            )
             assert response.status == 421
         console_lines = [line for line in lines if line.startswith("Refused")]
         assert len(console_lines) == supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
@@ -11784,8 +13179,11 @@ async def test_a_backend_dying_between_its_line_and_its_record_write_claims_the_
         assert delivered
         assert int(delivered[0][1]["suppressed"]) == 5
         assert delivered[0][1]["suppressed_id"] == carried_window
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         assert "suppressed 6 host-refusal log lines" in summaries[0]
 
@@ -11802,8 +13200,11 @@ async def test_a_backend_dying_between_its_line_and_its_record_write_claims_the_
         delivered.clear()
         release.set()
         await settle()
-        replays = [form for _at, form in delivered
-                   if "suppressed" in form or "suppressed_id" in form]
+        replays = [
+            form
+            for _at, form in delivered
+            if "suppressed" in form or "suppressed_id" in form
+        ]
         assert replays == []
 
         # The merged window's lines are summarized once, by the line the
@@ -11812,8 +13213,11 @@ async def test_a_backend_dying_between_its_line_and_its_record_write_claims_the_
         # nothing of its own.
         clock[0] = 7400
         host_allowlist._flush_suppressed_summary()
-        summaries = [message for message in root_log.messages
-                     if "host-refusal log lines" in message]
+        summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(summaries) == 1
         assert "suppressed 6 host-refusal log lines" in summaries[0]
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
@@ -11826,7 +13230,8 @@ async def test_a_backend_dying_between_its_line_and_its_record_write_claims_the_
 
 @pytest.mark.asyncio
 async def test_repeats_of_a_pending_hostname_count_into_the_one_summary(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A hostname whose notice is still waiting is refused again and again:
     every repeat coalesces into the one waiting notice, so no delivery will
     ever tell any recorder about them, and the console that saw them counts
@@ -11855,8 +13260,11 @@ async def test_repeats_of_a_pending_hostname_count_into_the_one_summary(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -11866,8 +13274,10 @@ async def test_repeats_of_a_pending_hostname_count_into_the_one_summary(
         if _status != 204:
             return web.Response(status=503)
         await release.wait()
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -11913,8 +13323,9 @@ async def test_repeats_of_a_pending_hostname_count_into_the_one_summary(
         # once, the one line the pair owes for its first refusal.
         release.set()
         await settle()
-        backend_lines = [message for message in root_log.messages
-                         if "refused a request" in message]
+        backend_lines = [
+            message for message in root_log.messages if "refused a request" in message
+        ]
         assert len(backend_lines) == 1
         assert [line for line in lines if line.startswith("Refused")] == []
 
@@ -11929,8 +13340,11 @@ async def test_repeats_of_a_pending_hostname_count_into_the_one_summary(
         summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(summaries) == 1
         assert summaries[0].startswith("Suppressed 29 host-refusal lines")
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
     finally:
         await client.close()
@@ -11939,7 +13353,8 @@ async def test_repeats_of_a_pending_hostname_count_into_the_one_summary(
 
 @pytest.mark.asyncio
 async def test_a_burst_that_evicts_notices_still_counts_every_refusal(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A roll of hostnames longer than the pending queue's bound evicts the
     oldest notices before any delivery can tell the backend about them, and
     no coalesced repeat of a waiting hostname reaches a recorder through
@@ -11971,8 +13386,11 @@ async def test_a_burst_that_evicts_notices_still_counts_every_refusal(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -11988,8 +13406,10 @@ async def test_a_burst_that_evicts_notices_still_counts_every_refusal(
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -12019,7 +13439,10 @@ async def test_a_burst_that_evicts_notices_still_counts_every_refusal(
             clock[0] = index
             response = await client.get("/", headers={"Host": f"h{index}.example.com"})
             assert response.status == 421
-        assert len(reporter.pending_reports()) == supervisor.host_policy.REFUSED_HOSTS_LIMIT
+        assert (
+            len(reporter.pending_reports())
+            == supervisor.host_policy.REFUSED_HOSTS_LIMIT
+        )
         delivered.clear()
 
         # The held answer fails, and the reports that follow carry the
@@ -12058,16 +13481,28 @@ async def test_a_burst_that_evicts_notices_still_counts_every_refusal(
         # Every refusal of the burst is accounted exactly once: a named
         # line, on either console, or one count of the one summary the
         # pair paid. Nothing is lost to the queue's bound.
-        named = len([message for message in root_log.messages
-                    if "refused a request" in message])
+        named = len(
+            [message for message in root_log.messages if "refused a request" in message]
+        )
         named += len([line for line in lines if line.startswith("Refused")])
-        summarized = sum(int(count) for count in re.findall(
-            r"suppressed (\d+) host-refusal log lines", "\n".join(root_log.messages)))
-        summarized += sum(int(count) for count in re.findall(
-            r"Suppressed (\d+) host-refusal lines", "\n".join(lines)))
+        summarized = sum(
+            int(count)
+            for count in re.findall(
+                r"suppressed (\d+) host-refusal log lines", "\n".join(root_log.messages)
+            )
+        )
+        summarized += sum(
+            int(count)
+            for count in re.findall(
+                r"Suppressed (\d+) host-refusal lines", "\n".join(lines)
+            )
+        )
         assert named + summarized == 1001
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert len(backend_summaries) == 1
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert console_summaries == []
@@ -12106,7 +13541,8 @@ def test_distinct_lines_sharing_one_timestamp_spend_a_slot_each(tmp_path, monkey
 
 
 def test_local_counts_keep_their_own_identity_beside_an_older_folded_window(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """The window an hour holds can count refusals of the layer's own beside
     a window another layer carried in, and the earliest window's identity
     is the one the aggregate travels under, opened first as it was: the
@@ -12164,7 +13600,8 @@ def test_local_counts_keep_their_own_identity_beside_an_older_folded_window(
 
 
 def test_a_notice_attempted_before_a_readiness_still_resolves_at_its_eviction(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """Readiness clears the retry marker of every waiting notice, because
     the fresh backend knows none of them, and the marker the eviction read
     to tell a notice some delivery carried from one nothing ever sent was
@@ -12184,7 +13621,9 @@ def test_a_notice_attempted_before_a_readiness_still_resolves_at_its_eviction(
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
     monkeypatch.setattr(supervisor.host_policy.time, "time", lambda: clock[0])
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal", now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     def read_the_notice_record():
         path = Path(supervisor.host_policy.notice_receipts_record_path())
@@ -12233,7 +13672,8 @@ def test_a_notice_attempted_before_a_readiness_still_resolves_at_its_eviction(
 
 
 def test_two_timers_deciding_in_one_moment_reserve_the_one_emission_slot(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """Both processes can come to the moment their windows are due
     together, the backend's paced flush and the console's own aggregate,
     each holding a window no acknowledgement ever carried between the
@@ -12250,13 +13690,15 @@ def test_two_timers_deciding_in_one_moment_reserve_the_one_emission_slot(
     from app import host_allowlist
 
     monkeypatch.setenv("BAZARR_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(host_allowlist, "start_summary_flushes",
-                        lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        host_allowlist, "start_summary_flushes", lambda *args, **kwargs: False
+    )
     clock = [0.0]
     recorder = host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0])
     monkeypatch.setattr(host_allowlist, "_refusals", recorder)
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal",
-                                           now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     # The pair's hour of lines is one shared budget: the two layers draw
     # from it turn by turn, the console's refusals and the backend's own,
@@ -12281,8 +13723,10 @@ def test_two_timers_deciding_in_one_moment_reserve_the_one_emission_slot(
     # decision follows before the console's line has landed anywhere,
     # meeting the reservation the console's decision took and holding its
     # own line back with every count it keeps.
-    clock[0] = (float(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR)
-                + supervisor.host_policy.HOUR_SECONDS)
+    clock[0] = (
+        float(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR)
+        + supervisor.host_policy.HOUR_SECONDS
+    )
     console_summary = reporter.take_summary()
     assert console_summary is not None
     backend_summary = recorder.take_summary()
@@ -12300,7 +13744,8 @@ def test_two_timers_deciding_in_one_moment_reserve_the_one_emission_slot(
 
 
 def test_a_partial_settlement_waits_for_the_pairs_ceiling_with_it(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A window that settles by identity pays counts the other layer's
     claim left unnamed, and the settlement used to step past the pair's
     ceiling on the way: a line another layer logged within the hour held
@@ -12315,8 +13760,9 @@ def test_a_partial_settlement_waits_for_the_pairs_ceiling_with_it(
 
     caplog.set_level(logging.INFO)
     monkeypatch.setenv("BAZARR_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(host_allowlist, "start_summary_flushes",
-                        lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        host_allowlist, "start_summary_flushes", lambda *args, **kwargs: False
+    )
     clock = [0.0]
 
     # Another layer's window pays the hour's first line, and its moment
@@ -12333,8 +13779,9 @@ def test_a_partial_settlement_waits_for_the_pairs_ceiling_with_it(
     monkeypatch.setattr(host_allowlist, "_refusals", other)
     clock[0] = 320.0 + supervisor.host_policy.HOUR_SECONDS
     host_allowlist._flush_suppressed_summary()
-    first_line = [message for message in root_log.messages
-                  if "host-refusal log lines" in message]
+    first_line = [
+        message for message in root_log.messages if "host-refusal log lines" in message
+    ]
     assert len(first_line) == 1
 
     # The recorder's window counts a folded window another layer's payment
@@ -12362,8 +13809,9 @@ def test_a_partial_settlement_waits_for_the_pairs_ceiling_with_it(
     monkeypatch.setattr(host_allowlist, "_refusals", recorder)
     clock[0] = 4000.0
     host_allowlist._flush_suppressed_summary()
-    summaries = [message for message in root_log.messages
-                 if "host-refusal log lines" in message]
+    summaries = [
+        message for message in root_log.messages if "host-refusal log lines" in message
+    ]
     assert len(summaries) == 1
     assert recorder.hour_suppressed_window() is not None
 
@@ -12372,8 +13820,9 @@ def test_a_partial_settlement_waits_for_the_pairs_ceiling_with_it(
     # counts the folded identity's claim already paid.
     clock[0] = 320.0 + 2 * supervisor.host_policy.HOUR_SECONDS + 1
     host_allowlist._flush_suppressed_summary()
-    summaries = [message for message in root_log.messages
-                 if "host-refusal log lines" in message]
+    summaries = [
+        message for message in root_log.messages if "host-refusal log lines" in message
+    ]
     assert len(summaries) == 2
     assert "suppressed 2 host-refusal log lines" in summaries[1]
     assert recorder.hour_suppressed_window() is None
@@ -12381,7 +13830,8 @@ def test_a_partial_settlement_waits_for_the_pairs_ceiling_with_it(
 
 @pytest.mark.asyncio
 async def test_a_client_timeout_on_a_pending_notice_keeps_the_refusal_named_once(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A delivery can give up on its answer while its notice still waits
     in the queue: the client's own timeout ends the exchange and the
     notice keeps its place, because the backend that took the report in
@@ -12413,8 +13863,11 @@ async def test_a_client_timeout_on_a_pending_notice_keeps_the_refusal_named_once
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -12428,8 +13881,10 @@ async def test_a_client_timeout_on_a_pending_notice_keeps_the_refusal_named_once
         # about the naming.
         await gate["hold"].wait()
         _body, _status, headers = deliver(form)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     gate = {"hold": asyncio.Event()}
     backend = web.Application()
@@ -12480,9 +13935,11 @@ async def test_a_client_timeout_on_a_pending_notice_keeps_the_refusal_named_once
         # claim under the notice that is still on its way.
         pending_form = delivered[0]
         deliver(pending_form)
-        backend_named = [message for message in root_log.messages
-                         if "refused a request" in message
-                         and "pending.example.com" in message]
+        backend_named = [
+            message
+            for message in root_log.messages
+            if "refused a request" in message and "pending.example.com" in message
+        ]
         console_named = [line for line in lines if "pending.example.com" in line]
         assert len(console_named) + len(backend_named) == 1
 
@@ -12498,9 +13955,11 @@ async def test_a_client_timeout_on_a_pending_notice_keeps_the_refusal_named_once
             await asyncio.sleep(0.01)
         assert reporter.pending_reports() == []
         assert supervisor.host_policy.notice_named_elsewhere(pending_id)
-        backend_named = [message for message in root_log.messages
-                         if "refused a request" in message
-                         and "pending.example.com" in message]
+        backend_named = [
+            message
+            for message in root_log.messages
+            if "refused a request" in message and "pending.example.com" in message
+        ]
         console_named = [line for line in lines if "pending.example.com" in line]
         assert len(console_named) + len(backend_named) == 1
     finally:
@@ -12510,7 +13969,8 @@ async def test_a_client_timeout_on_a_pending_notice_keeps_the_refusal_named_once
 
 @pytest.mark.asyncio
 async def test_a_supervisor_restart_recovers_the_mirror_claim_it_left_unpaid(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The console takes the claim on the mirror's identities as soon as
     it holds both windows, before either hour runs, and the claim is a
     promise: the one summary the two windows owe is this console's to
@@ -12532,8 +13992,9 @@ async def test_a_supervisor_restart_recovers_the_mirror_claim_it_left_unpaid(
     monkeypatch.setattr(supervisor, "MIN_RETRY_WAIT_SECONDS", 0.05)
     monkeypatch.setenv("BAZARR_SUPERVISOR_TOKEN", "the-supervisor-token")
     monkeypatch.setenv("BAZARR_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(host_allowlist, "start_summary_flushes",
-                        lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        host_allowlist, "start_summary_flushes", lambda *args, **kwargs: False
+    )
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     caplog.set_level(logging.INFO)
@@ -12548,8 +14009,11 @@ async def test_a_supervisor_restart_recovers_the_mirror_claim_it_left_unpaid(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -12558,8 +14022,10 @@ async def test_a_supervisor_restart_recovers_the_mirror_claim_it_left_unpaid(
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -12627,8 +14093,9 @@ async def test_a_supervisor_restart_recovers_the_mirror_claim_it_left_unpaid(
         # the mirror's facts, the counts it owes and the moment its window
         # opened, beside the decision.
         await reporter.stop_drain()
-        restarted = supervisor._RefusalReporter("/_supervisor/host_refusal",
-                                                now=lambda: clock[0])
+        restarted = supervisor._RefusalReporter(
+            "/_supervisor/host_refusal", now=lambda: clock[0]
+        )
         entry = read_the_windows_record().get(held[2])
         assert isinstance(entry, dict)
         assert entry["count"] == 1
@@ -12642,7 +14109,9 @@ async def test_a_supervisor_restart_recovers_the_mirror_claim_it_left_unpaid(
         supervisor._print_due_refusal_summary(restarted)
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 1 host-refusal lines between ")
+        assert console_summaries[0].startswith(
+            "Suppressed 1 host-refusal lines between "
+        )
         assert restarted._recovered is None
         assert isinstance(read_the_windows_record()[held[2]], (int, float))
 
@@ -12650,8 +14119,11 @@ async def test_a_supervisor_restart_recovers_the_mirror_claim_it_left_unpaid(
         # logged and drops the copy it holds, logging nothing beside the
         # one line the pair owes the mirror's counts.
         host_allowlist._flush_suppressed_summary()
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
         assert recorder.hour_suppressed_window() is None
     finally:
@@ -12660,7 +14132,8 @@ async def test_a_supervisor_restart_recovers_the_mirror_claim_it_left_unpaid(
 
 
 def test_two_timers_capturing_different_moments_hold_the_one_summary_an_hour(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """Both processes can reach the moment their windows are due with the
     two captures taken apart, the backend's flush holding the newer
     moment and the console's aggregate holding one captured before it:
@@ -12676,13 +14149,15 @@ def test_two_timers_capturing_different_moments_hold_the_one_summary_an_hour(
     from app import host_allowlist
 
     monkeypatch.setenv("BAZARR_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(host_allowlist, "start_summary_flushes",
-                        lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        host_allowlist, "start_summary_flushes", lambda *args, **kwargs: False
+    )
     clock = [0.0]
     recorder = host_allowlist.BoundedRefusalRecorder(now=lambda: clock[0])
     monkeypatch.setattr(host_allowlist, "_refusals", recorder)
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal",
-                                           now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
 
     # The pair's hour of lines is one shared budget: the two layers draw
     # from it turn by turn, the console's refusals and the backend's own,
@@ -12705,8 +14180,11 @@ def test_two_timers_capturing_different_moments_hold_the_one_summary_an_hour(
     # The backend's timer captured the newer moment and runs first: its
     # line lands, and the moment joins the record of emission moments the
     # pair shares.
-    newer = (float(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR)
-             + supervisor.host_policy.HOUR_SECONDS + 100.0)
+    newer = (
+        float(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR)
+        + supervisor.host_policy.HOUR_SECONDS
+        + 100.0
+    )
     clock[0] = newer
     backend_summary = recorder.take_summary()
     assert backend_summary is not None
@@ -12717,8 +14195,10 @@ def test_two_timers_capturing_different_moments_hold_the_one_summary_an_hour(
     # very payment, and the reservation holds this line back with every
     # count it keeps rather than let the older capture read the hour as
     # open.
-    older = (float(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR)
-             + supervisor.host_policy.HOUR_SECONDS)
+    older = (
+        float(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR)
+        + supervisor.host_policy.HOUR_SECONDS
+    )
     clock[0] = older
     console_summary = reporter.take_summary()
     assert console_summary is None
@@ -12736,7 +14216,8 @@ def test_two_timers_capturing_different_moments_hold_the_one_summary_an_hour(
 
 @pytest.mark.asyncio
 async def test_a_console_failure_claiming_behind_a_landed_backend_accounting_names_nothing(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A delivery can fail while the backend's own accounting of the very
     report is completing: the two turns overlap, the console's failure
     reads the record the moment before the backend's outcome lands, and
@@ -12769,8 +14250,11 @@ async def test_a_console_failure_claiming_behind_a_landed_backend_accounting_nam
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     def landing_named_elsewhere(notice_id, path=None):
@@ -12781,8 +14265,9 @@ async def test_a_console_failure_claiming_behind_a_landed_backend_accounting_nam
         deliver(delivered[0])
         return False
 
-    monkeypatch.setattr(supervisor.host_policy, "notice_named_elsewhere",
-                        landing_named_elsewhere)
+    monkeypatch.setattr(
+        supervisor.host_policy, "notice_named_elsewhere", landing_named_elsewhere
+    )
 
     async def notice(request):
         form = dict(await request.post())
@@ -12792,8 +14277,9 @@ async def test_a_console_failure_claiming_behind_a_landed_backend_accounting_nam
         if sends[host] >= 2:
             # The retry that follows the failure reaches a backend that
             # answers, and its acknowledgement resolves the notice.
-            return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                    "the-supervisor-token"})
+            return web.Response(
+                status=204, headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}
+            )
         # The first exchange fails, with the backend's processing of the
         # report completing behind it.
         return web.Response(status=503)
@@ -12834,11 +14320,12 @@ async def test_a_console_failure_claiming_behind_a_landed_backend_accounting_nam
                 break
             await asyncio.sleep(0.01)
         assert reporter._in_flight is None
-        backend_named = [message for message in root_log.messages
-                         if "refused a request" in message
-                         and "racing.example.com" in message]
-        console_named = [line for line in lines
-                         if "racing.example.com" in line]
+        backend_named = [
+            message
+            for message in root_log.messages
+            if "refused a request" in message and "racing.example.com" in message
+        ]
+        console_named = [line for line in lines if "racing.example.com" in line]
         assert len(console_named) + len(backend_named) == 1
         assert console_named == []
         assert reporter._lines.hour_suppressed_window() is None
@@ -12854,11 +14341,12 @@ async def test_a_console_failure_claiming_behind_a_landed_backend_accounting_nam
             clock[0] += 0.06
             await asyncio.sleep(0.01)
         assert reporter.pending_reports() == []
-        backend_named = [message for message in root_log.messages
-                         if "refused a request" in message
-                         and "racing.example.com" in message]
-        console_named = [line for line in lines
-                         if "racing.example.com" in line]
+        backend_named = [
+            message
+            for message in root_log.messages
+            if "refused a request" in message and "racing.example.com" in message
+        ]
+        console_named = [line for line in lines if "racing.example.com" in line]
         assert len(console_named) + len(backend_named) == 1
     finally:
         await client.close()
@@ -12867,7 +14355,8 @@ async def test_a_console_failure_claiming_behind_a_landed_backend_accounting_nam
 
 @pytest.mark.asyncio
 async def test_stale_acknowledgements_resolve_the_identities_no_pending_notice_holds(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """An acknowledgement can answer a delivery whose notice the pending
     queue no longer holds: the queue evicted the notice while the answer
     waited, and the two shapes of that answer, the one from the
@@ -12904,15 +14393,17 @@ async def test_stale_acknowledgements_resolve_the_identities_no_pending_notice_h
         delivered.append(form)
         host = form.get("host")
         sends[host] = sends.get(host, 0) + 1
-        hold = (host == "stale.example.com"
-                or (host == "fresh.example.com" and sends[host] >= 2))
+        hold = host == "stale.example.com" or (
+            host == "fresh.example.com" and sends[host] >= 2
+        )
         if hold and gate["hold"] is not None:
             # The answer the console's delivery waits on is held until the
             # row lets it go, so the queue can evict the notice and a
             # readiness can swap the generation while it waits.
             await gate["hold"].wait()
-            return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                    "the-supervisor-token"})
+            return web.Response(
+                status=204, headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}
+            )
         return web.Response(status=503)
 
     backend = web.Application()
@@ -12951,7 +14442,9 @@ async def test_stale_acknowledgements_resolve_the_identities_no_pending_notice_h
         # to the delivery, and nothing will ever deliver the notice again.
         reporter.ready_to_deliver()
         for index in range(3):
-            response = await client.get("/", headers={"Host": f"roll{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"roll{index}.example.com"}
+            )
             assert response.status == 421
         assert reporter._in_flight_evicted
         assert "stale.example.com" not in reporter._pending
@@ -12983,8 +14476,10 @@ async def test_stale_acknowledgements_resolve_the_identities_no_pending_notice_h
         assert response.status == 421
         fresh_id = reporter._pending_ids["fresh.example.com"]
         for _ in range(6000):
-            if (any(form.get("host") == "fresh.example.com" for form in delivered)
-                    and reporter._in_flight is None):
+            if (
+                any(form.get("host") == "fresh.example.com" for form in delivered)
+                and reporter._in_flight is None
+            ):
                 break
             clock[0] += 0.06
             await asyncio.sleep(0.01)
@@ -13002,7 +14497,9 @@ async def test_stale_acknowledgements_resolve_the_identities_no_pending_notice_h
         # name: the live backend's answer for the evicted notice resolves
         # the delivery and the identities it held with it.
         for index in range(3):
-            response = await client.get("/", headers={"Host": f"push{index}.example.com"})
+            response = await client.get(
+                "/", headers={"Host": f"push{index}.example.com"}
+            )
             assert response.status == 421
         assert reporter._in_flight_evicted
         response = await client.get("/", headers={"Host": "fresh.example.com"})
@@ -13025,7 +14522,8 @@ async def test_stale_acknowledgements_resolve_the_identities_no_pending_notice_h
 
 @pytest.mark.asyncio
 async def test_a_quiet_restart_pays_the_debt_it_recovered_with_no_refusal_to_carry_it(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """The console that replaces a lost one reads the unpaid ownership
     the record holds back at its start, and the debt's payment used to
     wait for a refused request to schedule it: the delivery worker is the
@@ -13042,8 +14540,9 @@ async def test_a_quiet_restart_pays_the_debt_it_recovered_with_no_refusal_to_car
     monkeypatch.setattr(supervisor, "MIN_RETRY_WAIT_SECONDS", 0.05)
     monkeypatch.setenv("BAZARR_SUPERVISOR_TOKEN", "the-supervisor-token")
     monkeypatch.setenv("BAZARR_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(host_allowlist, "start_summary_flushes",
-                        lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        host_allowlist, "start_summary_flushes", lambda *args, **kwargs: False
+    )
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     caplog.set_level(logging.INFO)
@@ -13058,8 +14557,11 @@ async def test_a_quiet_restart_pays_the_debt_it_recovered_with_no_refusal_to_car
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -13068,8 +14570,10 @@ async def test_a_quiet_restart_pays_the_debt_it_recovered_with_no_refusal_to_car
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -13130,8 +14634,9 @@ async def test_a_quiet_restart_pays_the_debt_it_recovered_with_no_refusal_to_car
         # printer by hand. The worker the recovery starts pays the debt
         # on its own paced look, once the hour it counts has run.
         await reporter.stop_drain()
-        restarted = supervisor._RefusalReporter("/_supervisor/host_refusal",
-                                                now=lambda: clock[0])
+        restarted = supervisor._RefusalReporter(
+            "/_supervisor/host_refusal", now=lambda: clock[0]
+        )
         assert restarted._recovered is not None
         assert restarted.pending_reports() == []
         clock[0] = 3640
@@ -13141,10 +14646,13 @@ async def test_a_quiet_restart_pays_the_debt_it_recovered_with_no_refusal_to_car
             await asyncio.sleep(0.01)
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 1 host-refusal lines between ")
+        assert console_summaries[0].startswith(
+            "Suppressed 1 host-refusal lines between "
+        )
         assert restarted._recovered is None
-        record = json.loads(Path(
-            supervisor.host_policy.completed_windows_record_path()).read_text())
+        record = json.loads(
+            Path(supervisor.host_policy.completed_windows_record_path()).read_text()
+        )
         assert isinstance(record[held[2]], (int, float))
     finally:
         await client.close()
@@ -13153,7 +14661,8 @@ async def test_a_quiet_restart_pays_the_debt_it_recovered_with_no_refusal_to_car
 
 @pytest.mark.asyncio
 async def test_an_unrelated_payment_leaves_a_waiting_ownership_its_debt_to_pay(
-        tmp_path, monkeypatch, root_log, caplog):
+    tmp_path, monkeypatch, root_log, caplog
+):
     """A claim a console takes on a mirrored window's identities is a
     promise the payment has not completed, and the record used to age the
     promise out on the same span a completed proof keeps: an unrelated
@@ -13171,8 +14680,9 @@ async def test_an_unrelated_payment_leaves_a_waiting_ownership_its_debt_to_pay(
     monkeypatch.setattr(supervisor, "MIN_RETRY_WAIT_SECONDS", 0.05)
     monkeypatch.setenv("BAZARR_SUPERVISOR_TOKEN", "the-supervisor-token")
     monkeypatch.setenv("BAZARR_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(host_allowlist, "start_summary_flushes",
-                        lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        host_allowlist, "start_summary_flushes", lambda *args, **kwargs: False
+    )
     lines = []
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     caplog.set_level(logging.INFO)
@@ -13187,8 +14697,11 @@ async def test_an_unrelated_payment_leaves_a_waiting_ownership_its_debt_to_pay(
     def deliver(form):
         """The backend's own notice route, over the form the report carried."""
         with backend_app.test_request_context(
-                "/_supervisor/host_refusal", method="POST",
-                headers={supervisor.TOKEN_HEADER: "the-supervisor-token"}, data=form):
+            "/_supervisor/host_refusal",
+            method="POST",
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token"},
+            data=form,
+        ):
             return host_allowlist.front_refusal_notice(config=config)
 
     async def notice(request):
@@ -13197,8 +14710,10 @@ async def test_an_unrelated_payment_leaves_a_waiting_ownership_its_debt_to_pay(
         _body, _status, headers = deliver(form)
         if _status != 204:
             return web.Response(status=503)
-        return web.Response(status=204, headers={supervisor.TOKEN_HEADER:
-                                                "the-supervisor-token", **headers})
+        return web.Response(
+            status=204,
+            headers={supervisor.TOKEN_HEADER: "the-supervisor-token", **headers},
+        )
 
     backend = web.Application()
     backend.router.add_route("POST", "/_supervisor/host_refusal", notice)
@@ -13257,9 +14772,10 @@ async def test_an_unrelated_payment_leaves_a_waiting_ownership_its_debt_to_pay(
         # after the claim was taken, past the span the record used to age
         # an unpaid ownership out on: the write renews the file around the
         # standing claim, and the debt it holds keeps its place through it.
-        supervisor.host_policy.record_completed_windows(
-            ["unrelated-window-id"], 7401.0)
-        assert supervisor.host_policy.completed_windows_record_has("unrelated-window-id")
+        supervisor.host_policy.record_completed_windows(["unrelated-window-id"], 7401.0)
+        assert supervisor.host_policy.completed_windows_record_has(
+            "unrelated-window-id"
+        )
         assert supervisor.host_policy.pending_window_ownerships()
 
         # The supervisor restarts before the payment: the fresh console
@@ -13267,25 +14783,32 @@ async def test_an_unrelated_payment_leaves_a_waiting_ownership_its_debt_to_pay(
         # the mirror's counts owe once the hour they count has run,
         # completing the identities the claim holds with the payment.
         await reporter.stop_drain()
-        restarted = supervisor._RefusalReporter("/_supervisor/host_refusal",
-                                               now=lambda: clock[0])
+        restarted = supervisor._RefusalReporter(
+            "/_supervisor/host_refusal", now=lambda: clock[0]
+        )
         assert restarted._recovered is not None
         clock[0] = 7402
         supervisor._print_due_refusal_summary(restarted)
         console_summaries = [line for line in lines if line.startswith("Suppressed")]
         assert len(console_summaries) == 1
-        assert console_summaries[0].startswith("Suppressed 1 host-refusal lines between ")
+        assert console_summaries[0].startswith(
+            "Suppressed 1 host-refusal lines between "
+        )
         assert restarted._recovered is None
-        record = json.loads(Path(
-            supervisor.host_policy.completed_windows_record_path()).read_text())
+        record = json.loads(
+            Path(supervisor.host_policy.completed_windows_record_path()).read_text()
+        )
         assert isinstance(record[held[2]], (int, float))
 
         # The backend's own flush meets the payment the restarted console
         # logged and drops the copy it holds, logging nothing beside the
         # one line the pair owes the mirror's counts.
         host_allowlist._flush_suppressed_summary()
-        backend_summaries = [message for message in root_log.messages
-                             if "host-refusal log lines" in message]
+        backend_summaries = [
+            message
+            for message in root_log.messages
+            if "host-refusal log lines" in message
+        ]
         assert backend_summaries == []
         assert recorder.hour_suppressed_window() is None
     finally:
@@ -13293,7 +14816,9 @@ async def test_an_unrelated_payment_leaves_a_waiting_ownership_its_debt_to_pay(
         await answering_backend.close()
 
 
-def test_a_stalled_capture_resumes_inside_the_newer_reservations_hour(tmp_path, monkeypatch):
+def test_a_stalled_capture_resumes_inside_the_newer_reservations_hour(
+    tmp_path, monkeypatch
+):
     """A payment timer captures its moment before it waits on the
     record's lock, and a pause that holds the lock past an hour lets the
     other process pay a summary in the meantime: the stalled timer's
@@ -13312,8 +14837,7 @@ def test_a_stalled_capture_resumes_inside_the_newer_reservations_hour(tmp_path, 
     # capture it is about to take: the cap is spent and one held-back
     # refusal counts into the window, due at the moment the timer wakes.
     moments = {"now": -3520.0}
-    recorder = supervisor.host_policy.BoundedRefusalRecorder(
-        now=lambda: moments["now"])
+    recorder = supervisor.host_policy.BoundedRefusalRecorder(now=lambda: moments["now"])
     for index in range(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR):
         assert recorder.note(f"early{index}.example.com") is True
     assert recorder.note("held.example.com") is False
@@ -13351,7 +14875,9 @@ def test_a_stalled_capture_resumes_inside_the_newer_reservations_hour(tmp_path, 
     assert recorder.hour_suppressed_window() is None
 
 
-def test_lost_acknowledgements_hold_the_pairs_line_cap_to_one_budget(tmp_path, monkeypatch):
+def test_lost_acknowledgements_hold_the_pairs_line_cap_to_one_budget(
+    tmp_path, monkeypatch
+):
     """The pair's line cap is one budget the two processes share, and the
     layers' own in-memory allowances used to consult it separately: a
     backend that named twenty refusals in lines of its own and lost every
@@ -13369,8 +14895,9 @@ def test_lost_acknowledgements_hold_the_pairs_line_cap_to_one_budget(tmp_path, m
     monkeypatch.setattr(supervisor, "_print_refusal_line", lines.append)
     clock = [0]
     backend = supervisor.host_policy.BoundedRefusalRecorder(now=lambda: clock[0])
-    reporter = supervisor._RefusalReporter("/_supervisor/host_refusal",
-                                           now=lambda: clock[0])
+    reporter = supervisor._RefusalReporter(
+        "/_supervisor/host_refusal", now=lambda: clock[0]
+    )
     cap = supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR
 
     # Twenty backend-accounted notices whose acknowledgements were lost:
@@ -13398,7 +14925,8 @@ def test_lost_acknowledgements_hold_the_pairs_line_cap_to_one_budget(tmp_path, m
 
 
 def test_a_stalled_line_reservation_resumes_inside_the_newer_budgets_hour(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """A line reservation waits for the record's lock on the moment its
     caller captured, and a pause that holds the lock past an hour lets
     the other process spend the pair's whole line budget in the
@@ -13422,7 +14950,8 @@ def test_a_stalled_line_reservation_resumes_inside_the_newer_budgets_hour(
     # other, on the record the pair shares.
     for index in range(supervisor.host_policy.REFUSAL_LOG_LINES_PER_HOUR):
         assert supervisor.host_policy.reserve_refusal_line(
-            f"other{index}.example.com", 3701.0 + index)
+            f"other{index}.example.com", 3701.0 + index
+        )
 
     # The stalled caller arrives with a capture an hour behind the
     # record's lock, and the wait runs past the hour: the reservation
@@ -13448,8 +14977,9 @@ def test_a_stalled_line_reservation_resumes_inside_the_newer_budgets_hour(
     # The pair's one budget holds: a fresh caller inside the same hour
     # meets the twenty lines the other layer spent and is held back the
     # same way, because the stalled caller's refusal overwrote nothing.
-    assert supervisor.host_policy.reserve_refusal_line(
-        "fresh.example.com", 3736.0) is None
+    assert (
+        supervisor.host_policy.reserve_refusal_line("fresh.example.com", 3736.0) is None
+    )
 
     # Once the hour since the pair's newest line has run, a caller
     # stalled behind the lock again is granted on the moment the lock
@@ -13465,7 +14995,8 @@ def test_a_stalled_line_reservation_resumes_inside_the_newer_budgets_hour(
 
 
 def test_a_supervisor_restart_resolves_the_notices_a_lost_one_left_unresolved(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """A console that is lost takes its pending queue with it, and the
     notices it held are owed no acknowledgement and no eviction ever:
     their outcomes stand unresolved on the record the pair shares
@@ -13497,7 +15028,8 @@ def test_a_supervisor_restart_resolves_the_notices_a_lost_one_left_unresolved(
     for index in range(5):
         notice_id = supervisor.host_policy.mint_notice_id()
         assert supervisor.host_policy.record_notice_accounted(
-            notice_id, time.time() - 365 * 86400)
+            notice_id, time.time() - 365 * 86400
+        )
         lost_ids.append(notice_id)
     record = read_the_notice_record()
     assert len(record) == 5
@@ -13510,8 +15042,9 @@ def test_a_supervisor_restart_resolves_the_notices_a_lost_one_left_unresolved(
     restarted = supervisor._RefusalReporter("/_supervisor/host_refusal")
     record = read_the_notice_record()
     assert len(record) <= supervisor.host_policy.REFUSED_HOSTS_LIMIT
-    assert all(isinstance(entry.get("resolved"), (int, float))
-               for entry in record.values())
+    assert all(
+        isinstance(entry.get("resolved"), (int, float)) for entry in record.values()
+    )
 
     # A late write for an abandoned notice meets its tombstone and
     # lands nothing, whichever fact it carries, and the naming the
@@ -13519,8 +15052,7 @@ def test_a_supervisor_restart_resolves_the_notices_a_lost_one_left_unresolved(
     # own trim keeps it.
     late_id = lost_ids[-1]
     assert late_id in record
-    assert supervisor.host_policy.record_notice_accounted(
-        late_id, time.time()) is False
+    assert supervisor.host_policy.record_notice_accounted(late_id, time.time()) is False
     supervisor.host_policy.record_notice_receipt(late_id, time.time())
     entry = read_the_notice_record()[late_id]
     assert isinstance(entry.get("resolved"), (int, float))
@@ -13537,4 +15069,3 @@ def test_a_supervisor_restart_resolves_the_notices_a_lost_one_left_unresolved(
     entry = read_the_notice_record()[live_id]
     assert "resolved" not in entry
     assert isinstance(entry.get("accounted"), (int, float))
-

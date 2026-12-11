@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
 
 from provider_hub.signing import (
     CLOCK_SKEW,
@@ -72,7 +75,10 @@ class Keys:
         root_id = key_id(raw_public(signer))
         document["root_key_id"] = root_id
         statement = key_file_statement(
-            root_id, document["key_file_version"], document["keys"], document.get("revocations", [])
+            root_id,
+            document["key_file_version"],
+            document["keys"],
+            document.get("revocations", []),
         )
         document["signature"] = b64(signer.sign(statement))
         return document
@@ -86,7 +92,9 @@ class Keys:
         return self.sign_key_file(document, signer)
 
 
-def catalog_bytes(channel="main", version=10, not_before=SIGNED_AT, expires=EXPIRES, **extra):
+def catalog_bytes(
+    channel="main", version=10, not_before=SIGNED_AT, expires=EXPIRES, **extra
+):
     document = {
         "channel": channel,
         "signed_version": version,
@@ -185,7 +193,12 @@ def test_key_id_is_sha256_prefix_of_the_public_key(keys):
 @pytest.mark.parametrize("envelope", [None, "", b"", "   "])
 def test_missing_envelope_is_unsigned(keys, envelope):
     result = verify_catalog(
-        catalog_bytes(), envelope, keys.key_file(), roots=keys.roots, channel="main", now=NOW
+        catalog_bytes(),
+        envelope,
+        keys.key_file(),
+        roots=keys.roots,
+        channel="main",
+        now=NOW,
     )
 
     assert result.status is Status.UNSIGNED
@@ -248,7 +261,10 @@ def test_key_file_signed_by_an_untrusted_root_is_rejected(keys):
 
 
 def test_key_file_signed_by_the_ci_key_is_rejected(keys):
-    assert verify(keys, key_file=keys.key_file(signer=keys.ci)).status is Status.BAD_SIGNATURE
+    assert (
+        verify(keys, key_file=keys.key_file(signer=keys.ci)).status
+        is Status.BAD_SIGNATURE
+    )
 
 
 def test_key_file_must_be_signed_at_all(keys):
@@ -274,7 +290,10 @@ def test_key_file_bound_to_a_different_root_id_is_rejected(keys):
     key_file = keys.key_file()
     key_file["root_key_id"] = other.root_id
 
-    assert verify(keys, key_file=key_file, roots={**keys.roots, **other.roots}).status is Status.BAD_SIGNATURE
+    assert (
+        verify(keys, key_file=key_file, roots={**keys.roots, **other.roots}).status
+        is Status.BAD_SIGNATURE
+    )
 
 
 def test_key_file_entry_order_and_whitespace_do_not_matter(keys):
@@ -296,7 +315,10 @@ def test_root_key_signs_only_when_listed(keys):
     refused = verify(keys, data, envelope_for(data, keys.root), listed)
     assert refused.status is Status.MALFORMED
     assert "root key" in refused.detail
-    assert verify(keys, data, envelope_for(data, keys.ci), listed).status is Status.MALFORMED
+    assert (
+        verify(keys, data, envelope_for(data, keys.ci), listed).status
+        is Status.MALFORMED
+    )
 
 
 def test_either_trusted_root_may_sign_the_key_file(keys):
@@ -325,7 +347,10 @@ def test_revoked_key_is_rejected(keys):
     assert result.signed_version is None
 
 
-@pytest.mark.parametrize("offset", [timedelta(seconds=1), timedelta(days=30), timedelta(days=-400), timedelta(0)])
+@pytest.mark.parametrize(
+    "offset",
+    [timedelta(seconds=1), timedelta(days=30), timedelta(days=-400), timedelta(0)],
+)
 def test_revoked_key_is_rejected_whatever_date_the_catalog_claims(keys, offset):
     # The key holder writes not_before, so a backdated catalog must not slip
     # under the revocation date.
@@ -387,7 +412,10 @@ def test_older_key_file_without_the_revocation_is_a_rollback(keys):
     # Without remembered state the old file looks fine, which is why the
     # caller has to pass the highest version it accepted.
     assert verify(keys, key_file=old).ok
-    assert verify(keys, key_file=current, stored_key_file_version=1).status is Status.REVOKED_KEY
+    assert (
+        verify(keys, key_file=current, stored_key_file_version=1).status
+        is Status.REVOKED_KEY
+    )
 
     result = verify(keys, key_file=old, stored_key_file_version=2)
     assert result.status is Status.KEY_FILE_ROLLBACK
@@ -405,9 +433,17 @@ def test_emptied_key_file_is_refused_by_the_stored_version(keys):
     assert result.status is Status.KEY_FILE_ROLLBACK
 
 
-@pytest.mark.parametrize("stored, status", [(None, Status.OK), (1, Status.OK), (3, Status.OK), (4, Status.KEY_FILE_ROLLBACK)])
+@pytest.mark.parametrize(
+    "stored, status",
+    [(None, Status.OK), (1, Status.OK), (3, Status.OK), (4, Status.KEY_FILE_ROLLBACK)],
+)
 def test_key_file_version_boundaries(keys, stored, status):
-    assert verify(keys, key_file=keys.key_file(version=3), stored_key_file_version=stored).status is status
+    assert (
+        verify(
+            keys, key_file=keys.key_file(version=3), stored_key_file_version=stored
+        ).status
+        is status
+    )
 
 
 def test_a_later_key_file_version_is_accepted(keys):
@@ -420,7 +456,10 @@ def test_a_later_key_file_version_is_accepted(keys):
 def test_key_file_rollback_applies_in_baked_mode(keys):
     old = keys.key_file(version=1)
 
-    assert verify(keys, key_file=old, stored_key_file_version=2, baked=True).status is Status.KEY_FILE_ROLLBACK
+    assert (
+        verify(keys, key_file=old, stored_key_file_version=2, baked=True).status
+        is Status.KEY_FILE_ROLLBACK
+    )
     assert verify(keys, key_file=old, baked=True).ok
 
 
@@ -495,7 +534,9 @@ def test_not_before_boundaries(keys):
 
 
 def test_future_not_before_is_not_a_clock_wrong_result(keys):
-    data = catalog_bytes(not_before=NOW + timedelta(days=300), expires=NOW + timedelta(days=360))
+    data = catalog_bytes(
+        not_before=NOW + timedelta(days=300), expires=NOW + timedelta(days=360)
+    )
 
     assert verify(keys, data).status is Status.NOT_YET_VALID
     # Only a host clock earlier than the running build is "clock wrong".
@@ -505,7 +546,9 @@ def test_future_not_before_is_not_a_clock_wrong_result(keys):
 
 
 def test_clock_before_build_time_skips_expiry(keys):
-    data = catalog_bytes(not_before=NOW - timedelta(days=200), expires=NOW - timedelta(days=110))
+    data = catalog_bytes(
+        not_before=NOW - timedelta(days=200), expires=NOW - timedelta(days=110)
+    )
     build_time = NOW + timedelta(days=1)
 
     stale = verify(keys, data, now=NOW)
@@ -519,13 +562,17 @@ def test_clock_before_build_time_skips_expiry(keys):
 
 
 def test_clock_before_build_time_still_applies_the_counter(keys):
-    result = verify(keys, now=NOW, host_build_time=NOW + timedelta(days=1), stored_counter=11)
+    result = verify(
+        keys, now=NOW, host_build_time=NOW + timedelta(days=1), stored_counter=11
+    )
 
     assert result.status is Status.REPLAYED
 
 
 def test_clock_at_or_after_build_time_is_trusted(keys):
-    data = catalog_bytes(not_before=NOW - timedelta(days=200), expires=NOW - timedelta(days=110))
+    data = catalog_bytes(
+        not_before=NOW - timedelta(days=200), expires=NOW - timedelta(days=110)
+    )
 
     result = verify(keys, data, now=NOW, host_build_time=NOW)
 
@@ -534,7 +581,9 @@ def test_clock_at_or_after_build_time_is_trusted(keys):
 
 def test_validity_window_longer_than_366_days_is_rejected(keys):
     ok = catalog_bytes(not_before=SIGNED_AT, expires=SIGNED_AT + timedelta(days=366))
-    too_long = catalog_bytes(not_before=SIGNED_AT, expires=SIGNED_AT + timedelta(days=366, seconds=1))
+    too_long = catalog_bytes(
+        not_before=SIGNED_AT, expires=SIGNED_AT + timedelta(days=366, seconds=1)
+    )
 
     assert verify(keys, ok).ok
     assert verify(keys, too_long).status is Status.MALFORMED
@@ -593,7 +642,10 @@ def test_counter_is_compared_per_channel(keys):
     # The main counter is far below beta's. Comparing against the wrong
     # channel's value would lock the host out, so a channel switch must use
     # that channel's own stored value.
-    assert verify(keys, main, channel="main", stored_counter=stored["beta"]).status is Status.REPLAYED
+    assert (
+        verify(keys, main, channel="main", stored_counter=stored["beta"]).status
+        is Status.REPLAYED
+    )
     assert verify(keys, main, channel="main", stored_counter=stored["main"]).ok
 
 
@@ -611,7 +663,9 @@ def test_catalog_for_another_channel_is_rejected(keys):
 
 
 def test_baked_catalog_ignores_expiry(keys):
-    data = catalog_bytes(not_before=NOW - timedelta(days=500), expires=NOW - timedelta(days=410))
+    data = catalog_bytes(
+        not_before=NOW - timedelta(days=500), expires=NOW - timedelta(days=410)
+    )
 
     assert verify(keys, data).status is Status.EXPIRED
     result = verify(keys, data, baked=True)
@@ -637,11 +691,23 @@ def test_baked_catalog_still_needs_a_valid_signature(keys):
     data = catalog_bytes(note="alpha")
     envelope = envelope_for(data, keys.ci)
 
-    assert verify(keys, data.replace(b"alpha", b"alphb"), envelope, baked=True).status is Status.BAD_SIGNATURE
+    assert (
+        verify(keys, data.replace(b"alpha", b"alphb"), envelope, baked=True).status
+        is Status.BAD_SIGNATURE
+    )
     stranger = Ed25519PrivateKey.generate()
-    assert verify(keys, data, envelope_for(data, stranger), baked=True).status is Status.BAD_SIGNATURE
+    assert (
+        verify(keys, data, envelope_for(data, stranger), baked=True).status
+        is Status.BAD_SIGNATURE
+    )
     unsigned = verify_catalog(
-        data, None, keys.key_file(), roots=keys.roots, channel="main", now=NOW, baked=True
+        data,
+        None,
+        keys.key_file(),
+        roots=keys.roots,
+        channel="main",
+        now=NOW,
+        baked=True,
     )
     assert unsigned.status is Status.UNSIGNED
     assert unsigned.baked is True
@@ -654,7 +720,9 @@ def test_baked_catalog_still_checks_revocation_and_channel(keys):
     assert revoked.status is Status.REVOKED_KEY
 
     beta = catalog_bytes(channel="beta")
-    assert verify(keys, beta, channel="main", baked=True).status is Status.CHANNEL_MISMATCH
+    assert (
+        verify(keys, beta, channel="main", baked=True).status is Status.CHANNEL_MISMATCH
+    )
 
 
 # Malformed input
@@ -722,7 +790,9 @@ def test_two_signatures_for_one_key_id_are_malformed(keys):
 def test_the_failure_detail_stays_short(keys):
     data = catalog_bytes()
     stranger = Ed25519PrivateKey.generate()
-    envelope = envelope_for(data, *[Ed25519PrivateKey.generate() for _ in range(16)], stranger)
+    envelope = envelope_for(
+        data, *[Ed25519PrivateKey.generate() for _ in range(16)], stranger
+    )
     envelope["signatures"] = envelope["signatures"][:16]
 
     result = verify(keys, data, envelope)
@@ -746,11 +816,30 @@ def test_envelope_that_is_not_json_or_not_an_object(keys):
         lambda f: f["keys"][0].pop("algorithm"),
         lambda f: f["keys"][0].update(algorithm=5),
         lambda f: f["keys"].append({"algorithm": "ml-dsa-65", "key_id": "k1"}),
-        lambda f: f["keys"].append({"algorithm": "ml-dsa-65", "key_id": "k1", "public_key": "x" * 300, "added": "d"}),
-        lambda f: f["keys"].extend([
-            {"algorithm": "ml-dsa-65", "key_id": "k1", "public_key": "x", "added": "d"},
-            {"algorithm": "ml-dsa-65", "key_id": "k1", "public_key": "y", "added": "d"},
-        ]),
+        lambda f: f["keys"].append(
+            {
+                "algorithm": "ml-dsa-65",
+                "key_id": "k1",
+                "public_key": "x" * 300,
+                "added": "d",
+            }
+        ),
+        lambda f: f["keys"].extend(
+            [
+                {
+                    "algorithm": "ml-dsa-65",
+                    "key_id": "k1",
+                    "public_key": "x",
+                    "added": "d",
+                },
+                {
+                    "algorithm": "ml-dsa-65",
+                    "key_id": "k1",
+                    "public_key": "y",
+                    "added": "d",
+                },
+            ]
+        ),
         lambda f: f["keys"][0].update(key_id="0" * 16),
         lambda f: f["keys"][0].update(public_key="***"),
         lambda f: f["keys"][0].update(public_key=b64(b"short")),
@@ -763,8 +852,12 @@ def test_envelope_that_is_not_json_or_not_an_object(keys):
         lambda f: f.update(root_key_id="nothex"),
         lambda f: f["keys"][0].update(added=""),
         lambda f: f["keys"].append(copy.deepcopy(f["keys"][0])),
-        lambda f: f.update(revocations=[{"key_id": "a" * 16, "revoked_at": "2026-01-01"}]),
-        lambda f: f.update(revocations=[{"key_id": "nothex", "revoked_at": "2026-01-01T00:00:00Z"}]),
+        lambda f: f.update(
+            revocations=[{"key_id": "a" * 16, "revoked_at": "2026-01-01"}]
+        ),
+        lambda f: f.update(
+            revocations=[{"key_id": "nothex", "revoked_at": "2026-01-01T00:00:00Z"}]
+        ),
     ],
 )
 def test_malformed_key_file(keys, mutate):
@@ -780,13 +873,60 @@ def test_malformed_key_file(keys, mutate):
         b"not json",
         b"[]",
         b"\xff\xfe",
-        json.dumps({"signed_version": 1, "not_before": "2026-10-31T12:00:00Z", "expires": "2027-01-01T00:00:00Z"}).encode(),
-        json.dumps({"channel": "main", "signed_version": True, "not_before": "2026-10-31T12:00:00Z", "expires": "2027-01-01T00:00:00Z"}).encode(),
-        json.dumps({"channel": "main", "signed_version": 0, "not_before": "2026-10-31T12:00:00Z", "expires": "2027-01-01T00:00:00Z"}).encode(),
-        json.dumps({"channel": "main", "signed_version": "7", "not_before": "2026-10-31T12:00:00Z", "expires": "2027-01-01T00:00:00Z"}).encode(),
-        json.dumps({"channel": "main", "signed_version": 1, "not_before": "2026-10-31", "expires": "2027-01-01T00:00:00Z"}).encode(),
-        json.dumps({"channel": "main", "signed_version": 1, "not_before": "2026-10-31T12:00:00Z", "expires": "2027-02-30T00:00:00Z"}).encode(),
-        json.dumps({"channel": "main", "signed_version": 1, "not_before": "2026-10-31T12:00:00Z"}).encode(),
+        json.dumps(
+            {
+                "signed_version": 1,
+                "not_before": "2026-10-31T12:00:00Z",
+                "expires": "2027-01-01T00:00:00Z",
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "channel": "main",
+                "signed_version": True,
+                "not_before": "2026-10-31T12:00:00Z",
+                "expires": "2027-01-01T00:00:00Z",
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "channel": "main",
+                "signed_version": 0,
+                "not_before": "2026-10-31T12:00:00Z",
+                "expires": "2027-01-01T00:00:00Z",
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "channel": "main",
+                "signed_version": "7",
+                "not_before": "2026-10-31T12:00:00Z",
+                "expires": "2027-01-01T00:00:00Z",
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "channel": "main",
+                "signed_version": 1,
+                "not_before": "2026-10-31",
+                "expires": "2027-01-01T00:00:00Z",
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "channel": "main",
+                "signed_version": 1,
+                "not_before": "2026-10-31T12:00:00Z",
+                "expires": "2027-02-30T00:00:00Z",
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "channel": "main",
+                "signed_version": 1,
+                "not_before": "2026-10-31T12:00:00Z",
+            }
+        ).encode(),
     ],
 )
 def test_malformed_signed_metadata(keys, data):
@@ -809,7 +949,9 @@ def test_parse_wire_format_raises_wire_format_error(keys):
     assert [entry.key_id for entry in parsed.key_file.keys] == [keys.ci_id]
 
     with pytest.raises(WireFormatError):
-        parse_wire_format(keys.key_file(), {"schema_version": 1, "signatures": []}, data)
+        parse_wire_format(
+            keys.key_file(), {"schema_version": 1, "signatures": []}, data
+        )
 
 
 def test_naive_datetimes_are_a_programming_error(keys):
@@ -818,10 +960,18 @@ def test_naive_datetimes_are_a_programming_error(keys):
     naive = datetime(2026, 11, 1, 12, 0, 0)
 
     with pytest.raises(ValueError):
-        verify_catalog(data, envelope, keys.key_file(), roots=keys.roots, channel="main", now=naive)
+        verify_catalog(
+            data, envelope, keys.key_file(), roots=keys.roots, channel="main", now=naive
+        )
     with pytest.raises(ValueError):
         verify_catalog(
-            data, envelope, keys.key_file(), roots=keys.roots, channel="main", now=NOW, host_build_time=naive
+            data,
+            envelope,
+            keys.key_file(),
+            roots=keys.roots,
+            channel="main",
+            now=NOW,
+            host_build_time=naive,
         )
 
 
@@ -848,24 +998,39 @@ def test_extra_fields_in_the_key_file_and_envelope_are_ignored(keys):
 
 def test_a_key_entry_with_an_unknown_algorithm_is_skipped_but_stays_signed(keys):
     data = catalog_bytes()
-    future = {"key_id": "ab" * 8, "algorithm": "ml-dsa-65", "public_key": "not-base64-at-all!", "added": "2026-11-01"}
+    future = {
+        "key_id": "ab" * 8,
+        "algorithm": "ml-dsa-65",
+        "public_key": "not-base64-at-all!",
+        "added": "2026-11-01",
+    }
     key_file = keys.key_file(extra=[future])
 
     assert verify(keys, data, key_file=key_file).ok
     # It is covered by the root's signature: dropping it from the file breaks the file.
     stripped = copy.deepcopy(key_file)
-    stripped["keys"] = [entry for entry in stripped["keys"] if entry["algorithm"] == "ed25519"]
+    stripped["keys"] = [
+        entry for entry in stripped["keys"] if entry["algorithm"] == "ed25519"
+    ]
     assert verify(keys, data, key_file=stripped).status is Status.BAD_SIGNATURE
     # And it can never verify a catalog: a signature naming it is not in the usable keys.
     envelope = envelope_for(data, keys.ci)
-    envelope["signatures"] = [{"algorithm": "ed25519", "key_id": future["key_id"], "signature": b64(b"x" * 64)}]
+    envelope["signatures"] = [
+        {
+            "algorithm": "ed25519",
+            "key_id": future["key_id"],
+            "signature": b64(b"x" * 64),
+        }
+    ]
     assert verify(keys, data, envelope, key_file).status is Status.BAD_SIGNATURE
 
 
 def test_unknown_signature_algorithms_are_skipped(keys):
     data = catalog_bytes()
     envelope = envelope_for(data, keys.ci)
-    envelope["signatures"].insert(0, {"algorithm": "ml-dsa-65", "key_id": "x", "signature": 7})
+    envelope["signatures"].insert(
+        0, {"algorithm": "ml-dsa-65", "key_id": "x", "signature": 7}
+    )
     envelope["signatures"].append({"algorithm": "rsa"})
 
     assert verify(keys, data, envelope).ok
@@ -875,14 +1040,19 @@ def test_unknown_algorithm_does_not_rescue_a_bad_ed25519_signature(keys):
     data = catalog_bytes()
     stranger = Ed25519PrivateKey.generate()
     envelope = envelope_for(data, stranger)
-    envelope["signatures"].append({"algorithm": "ml-dsa-65", "key_id": keys.ci_id, "signature": "AAAA"})
+    envelope["signatures"].append(
+        {"algorithm": "ml-dsa-65", "key_id": keys.ci_id, "signature": "AAAA"}
+    )
 
     assert verify(keys, data, envelope).status is Status.BAD_SIGNATURE
 
 
 def test_envelope_with_only_unknown_algorithms_is_malformed_not_unsigned(keys):
     data = catalog_bytes()
-    envelope = {"schema_version": 1, "signatures": [{"algorithm": "ml-dsa-65", "key_id": "x", "signature": "y"}]}
+    envelope = {
+        "schema_version": 1,
+        "signatures": [{"algorithm": "ml-dsa-65", "key_id": "x", "signature": "y"}],
+    }
 
     result = verify(keys, data, envelope)
 
@@ -901,7 +1071,8 @@ def test_signature_entry_without_an_algorithm_is_malformed(keys):
 def test_duplicate_keys_in_the_catalog_are_rejected(keys):
     data = (
         b'{"channel": "beta", "channel": "main", "signed_version": 10, '
-        b'"not_before": "%s", "expires": "%s"}' % (stamp(SIGNED_AT).encode(), stamp(EXPIRES).encode())
+        b'"not_before": "%s", "expires": "%s"}'
+        % (stamp(SIGNED_AT).encode(), stamp(EXPIRES).encode())
     )
 
     assert verify(keys, data).status is Status.MALFORMED
@@ -910,9 +1081,13 @@ def test_duplicate_keys_in_the_catalog_are_rejected(keys):
 def test_duplicate_keys_in_the_envelope_and_key_file_are_rejected(keys):
     data = catalog_bytes()
     envelope = json.dumps(envelope_for(data, keys.ci))
-    duplicated_envelope = envelope.replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1')
+    duplicated_envelope = envelope.replace(
+        '"schema_version": 1', '"schema_version": 1, "schema_version": 1'
+    )
     key_file = json.dumps(keys.key_file())
-    duplicated_key_file = key_file.replace('"revocations"', '"revocations": [], "revocations"')
+    duplicated_key_file = key_file.replace(
+        '"revocations"', '"revocations": [], "revocations"'
+    )
 
     assert duplicated_envelope != envelope and duplicated_key_file != key_file
     assert verify(keys, data, duplicated_envelope).status is Status.MALFORMED
@@ -922,40 +1097,56 @@ def test_duplicate_keys_in_the_envelope_and_key_file_are_rejected(keys):
 def test_catalog_bytes_must_be_utf8(keys):
     document = catalog_bytes().decode("utf-8")
 
-    for encoded in (document.encode("utf-16"), b"\xef\xbb\xbf" + document.encode("utf-8")):
+    for encoded in (
+        document.encode("utf-16"),
+        b"\xef\xbb\xbf" + document.encode("utf-8"),
+    ):
         result = verify(keys, encoded, envelope_for(encoded, keys.ci))
         assert result.status is Status.MALFORMED
 
 
 def test_non_finite_numbers_are_rejected(keys):
-    data = b'{"channel": "main", "signed_version": NaN, "not_before": "%s", "expires": "%s"}' % (
-        stamp(SIGNED_AT).encode(),
-        stamp(EXPIRES).encode(),
+    data = (
+        b'{"channel": "main", "signed_version": NaN, "not_before": "%s", "expires": "%s"}'
+        % (
+            stamp(SIGNED_AT).encode(),
+            stamp(EXPIRES).encode(),
+        )
     )
 
     assert verify(keys, data).status is Status.MALFORMED
 
 
-@pytest.mark.parametrize("constant", [b"NaN", b"Infinity", b"-Infinity", b"1e999", b"-1e999"])
+@pytest.mark.parametrize(
+    "constant", [b"NaN", b"Infinity", b"-Infinity", b"1e999", b"-1e999"]
+)
 def test_non_finite_numbers_in_an_ignored_field_are_rejected(keys, constant):
     """Metadata is valid, so only strict JSON parsing can refuse this catalog."""
-    data = b'{"channel": "main", "signed_version": 10, "not_before": "%s", "expires": "%s", "weight": %s}' % (
-        stamp(SIGNED_AT).encode(),
-        stamp(EXPIRES).encode(),
-        constant,
+    data = (
+        b'{"channel": "main", "signed_version": 10, "not_before": "%s", "expires": "%s", "weight": %s}'
+        % (
+            stamp(SIGNED_AT).encode(),
+            stamp(EXPIRES).encode(),
+            constant,
+        )
     )
 
     assert verify(keys, data).status is Status.MALFORMED
 
 
-FULLWIDTH = str.maketrans("0123456789", "\uff10\uff11\uff12\uff13\uff14\uff15\uff16\uff17\uff18\uff19")
+FULLWIDTH = str.maketrans(
+    "0123456789", "\uff10\uff11\uff12\uff13\uff14\uff15\uff16\uff17\uff18\uff19"
+)
 
 
 def test_fullwidth_digits_in_timestamps_are_malformed_not_a_crash(keys):
     document = json.loads(catalog_bytes())
     document["not_before"] = stamp(SIGNED_AT).translate(FULLWIDTH)
     tampered = json.dumps(document).encode("utf-8")
-    assert verify(keys, tampered, envelope_for(tampered, keys.ci)).status is Status.MALFORMED
+    assert (
+        verify(keys, tampered, envelope_for(tampered, keys.ci)).status
+        is Status.MALFORMED
+    )
 
     revocation = keys.revocation(NOW)
     revocation["revoked_at"] = revocation["revoked_at"].translate(FULLWIDTH)
@@ -967,7 +1158,10 @@ def test_trailing_newline_is_rejected_in_key_ids_and_timestamps(keys):
     document = json.loads(data)
     document["expires"] += "\n"
     tampered = json.dumps(document).encode("utf-8")
-    assert verify(keys, tampered, envelope_for(tampered, keys.ci)).status is Status.MALFORMED
+    assert (
+        verify(keys, tampered, envelope_for(tampered, keys.ci)).status
+        is Status.MALFORMED
+    )
 
     envelope = envelope_for(data, keys.ci)
     envelope["signatures"][0]["key_id"] += "\n"
@@ -984,7 +1178,9 @@ def test_deeply_nested_documents_are_malformed_not_a_crash(keys):
     assert verify(keys, data, key_file=deep).status is Status.MALFORMED
     assert verify(keys, data, key_file=deep_object).status is Status.MALFORMED
     nested = deep.encode("utf-8")
-    assert verify(keys, nested, envelope_for(nested, keys.ci)).status is Status.MALFORMED
+    assert (
+        verify(keys, nested, envelope_for(nested, keys.ci)).status is Status.MALFORMED
+    )
 
 
 def test_extreme_dates_do_not_overflow(keys):
@@ -1010,8 +1206,12 @@ GARBAGE_STATUSES = {Status.UNSIGNED, Status.MALFORMED, Status.BAD_SIGNATURE}
 
 def test_a_baked_catalog_still_needs_a_sane_validity_window(keys):
     inverted = catalog_bytes(not_before=EXPIRES, expires=SIGNED_AT)
-    too_long = catalog_bytes(not_before=SIGNED_AT, expires=SIGNED_AT + timedelta(days=367))
-    longest = catalog_bytes(not_before=SIGNED_AT, expires=SIGNED_AT + timedelta(days=366))
+    too_long = catalog_bytes(
+        not_before=SIGNED_AT, expires=SIGNED_AT + timedelta(days=367)
+    )
+    longest = catalog_bytes(
+        not_before=SIGNED_AT, expires=SIGNED_AT + timedelta(days=366)
+    )
 
     assert verify(keys, inverted, baked=True).status is Status.MALFORMED
     assert verify(keys, too_long, baked=True).status is Status.MALFORMED
@@ -1021,12 +1221,38 @@ def test_a_baked_catalog_still_needs_a_sane_validity_window(keys):
 def test_garbage_never_raises(keys):
     data = catalog_bytes()
     envelope = envelope_for(data, keys.ci)
-    samples = [None, 0, 1.5, [], {}, "", "null", "[]", "{}", b"\x00", b"\xff", "\ud800", {"keys": None}, {"schema_version": None}]
+    samples = [
+        None,
+        0,
+        1.5,
+        [],
+        {},
+        "",
+        "null",
+        "[]",
+        "{}",
+        b"\x00",
+        b"\xff",
+        "\ud800",
+        {"keys": None},
+        {"schema_version": None},
+    ]
     for sample in samples:
         for call in (
-            lambda v: verify_catalog(data, v, keys.key_file(), roots=keys.roots, channel="main", now=NOW),
-            lambda v: verify_catalog(data, envelope, v, roots=keys.roots, channel="main", now=NOW),
-            lambda v: verify_catalog(v if isinstance(v, (bytes, str)) else b"", envelope, keys.key_file(), roots=keys.roots, channel="main", now=NOW),
+            lambda v: verify_catalog(
+                data, v, keys.key_file(), roots=keys.roots, channel="main", now=NOW
+            ),
+            lambda v: verify_catalog(
+                data, envelope, v, roots=keys.roots, channel="main", now=NOW
+            ),
+            lambda v: verify_catalog(
+                v if isinstance(v, (bytes, str)) else b"",
+                envelope,
+                keys.key_file(),
+                roots=keys.roots,
+                channel="main",
+                now=NOW,
+            ),
         ):
             result = call(sample)
             assert not result.usable
@@ -1045,7 +1271,9 @@ def test_out_of_range_counters_are_malformed_not_a_crash(keys, value):
     assert verify(keys, key_file=key_file).status is Status.MALFORMED
 
     literal = b"9" * 6000 if value == 10**5000 else json.dumps(value).encode("ascii")
-    data = catalog_bytes().replace(b'"signed_version": 10', b'"signed_version": ' + literal)
+    data = catalog_bytes().replace(
+        b'"signed_version": 10', b'"signed_version": ' + literal
+    )
     assert verify(keys, data, envelope_for(data, keys.ci)).status is Status.MALFORMED
 
 
@@ -1064,7 +1292,9 @@ def test_largest_counters_are_accepted(keys):
 # --- the root this release ships -------------------------------------------------------------
 
 EMBEDDED_ROOT_ID = "d2edde7047b7b2fe"
-CATALOG_KEY_FILE = Path(__file__).parent / "fixtures" / "provider_hub" / "catalog-signing-keys.json"
+CATALOG_KEY_FILE = (
+    Path(__file__).parent / "fixtures" / "provider_hub" / "catalog-signing-keys.json"
+)
 
 
 def test_the_shipped_root_is_a_raw_ed25519_key_under_its_own_id():
@@ -1090,25 +1320,39 @@ def test_the_key_file_fixture_is_signed_by_the_shipped_root_through_the_real_ver
     forged = Ed25519PrivateKey.generate()
     envelope = {
         "schema_version": 1,
-        "signatures": [{"algorithm": "ed25519", "key_id": signer["key_id"], "signature": b64(forged.sign(data))}],
+        "signatures": [
+            {
+                "algorithm": "ed25519",
+                "key_id": signer["key_id"],
+                "signature": b64(forged.sign(data)),
+            }
+        ],
     }
 
-    result = verify_catalog(data, envelope, key_file, roots=roots, channel="main", now=NOW)
+    result = verify_catalog(
+        data, envelope, key_file, roots=roots, channel="main", now=NOW
+    )
 
     assert result.status is Status.BAD_SIGNATURE
-    assert result.root_key_id == EMBEDDED_ROOT_ID and result.key_file_version == key_file["key_file_version"]
+    assert (
+        result.root_key_id == EMBEDDED_ROOT_ID
+        and result.key_file_version == key_file["key_file_version"]
+    )
     assert "not signed by a trusted root" not in result.detail
 
     # The same file, checked against a root that is not ours, is refused at the root.
     other = Keys()
-    refused = verify_catalog(data, envelope, key_file, roots=other.roots, channel="main", now=NOW)
+    refused = verify_catalog(
+        data, envelope, key_file, roots=other.roots, channel="main", now=NOW
+    )
     assert refused.status is Status.BAD_SIGNATURE and refused.root_key_id is None
     assert "not signed by a trusted root" in refused.detail
 
     # And the signature itself checks out against the shipped key, not just the lookup.
     wire = parse_wire_format(key_file, envelope, data)
     Ed25519PublicKey.from_public_bytes(roots[EMBEDDED_ROOT_ID]).verify(
-        wire.key_file.signature, statement_for(wire.key_file))
+        wire.key_file.signature, statement_for(wire.key_file)
+    )
 
 
 def test_the_key_file_fixture_lists_no_root_as_a_signing_key():
@@ -1117,4 +1361,7 @@ def test_the_key_file_fixture_lists_no_root_as_a_signing_key():
     key_file = json.loads(CATALOG_KEY_FILE.read_text(encoding="utf-8"))
     roots = set(signing_roots.SIGNING_ROOTS)
     assert not roots & {entry["key_id"] for entry in key_file["keys"]}
-    assert all(key_id(base64.b64decode(entry["public_key"])) == entry["key_id"] for entry in key_file["keys"])
+    assert all(
+        key_id(base64.b64decode(entry["public_key"])) == entry["key_id"]
+        for entry in key_file["keys"]
+    )

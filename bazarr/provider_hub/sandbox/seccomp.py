@@ -53,6 +53,7 @@ mode, the x32 ABI) kill the process, since their numbers differ.
 This module is loaded by file path from ``launcher.py`` and also imported by the
 host, so it uses no relative imports.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -249,7 +250,11 @@ DENIED_SYSCALLS = {
 
 def native_audit_arch() -> int | None:
     """The audit arch of this interpreter, or ``None`` when no filter exists for it."""
-    if not sys.platform.startswith("linux") or struct.calcsize("P") != 8 or sys.byteorder != "little":
+    if (
+        not sys.platform.startswith("linux")
+        or struct.calcsize("P") != 8
+        or sys.byteorder != "little"
+    ):
         return None
     machine = platform.machine().lower()
     if machine in ("x86_64", "amd64"):
@@ -333,7 +338,11 @@ IPPROTO_MPTCP = 262
 IPPROTO_SMC = 256
 AF_SMC = 43
 SOCKET = {AUDIT_ARCH_X86_64: 41, AUDIT_ARCH_AARCH64: 198}
-IO_URING = (425, 426, 427)  # io_uring_setup, io_uring_enter, io_uring_register: the same on both
+IO_URING = (
+    425,
+    426,
+    427,
+)  # io_uring_setup, io_uring_enter, io_uring_register: the same on both
 
 
 def build_socket_filter(arch: int | None = None) -> bytes:
@@ -412,7 +421,9 @@ def _install(program: bytes) -> None:
     )
     if result != 0:
         err = ctypes.get_errno()
-        raise OSError(err, "seccomp filter install failed: %s" % errno.errorcode.get(err, err))
+        raise OSError(
+            err, "seccomp filter install failed: %s" % errno.errorcode.get(err, err)
+        )
 
 
 def apply_socket_filter() -> None:
@@ -447,5 +458,7 @@ def apply_filter() -> int:
     )
     if result != 0:
         err = ctypes.get_errno()
-        raise OSError(err, "seccomp filter install failed: %s" % errno.errorcode.get(err, err))
+        raise OSError(
+            err, "seccomp filter install failed: %s" % errno.errorcode.get(err, err)
+        )
     return len(set(DENIED_SYSCALLS[arch].values()))

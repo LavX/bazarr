@@ -13,12 +13,13 @@ history and blacklist tables. Deleting an instance together with its library
 deletes all of them at once and took minutes on a real library, holding the
 write lock throughout. One index per pointing column makes each lookup cheap.
 """
+
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = 'f8c3d1a7b926'
-down_revision = 'b2c9e741a605'
+revision = "f8c3d1a7b926"
+down_revision = "b2c9e741a605"
 branch_labels = None
 depends_on = None
 
@@ -26,14 +27,18 @@ depends_on = None
 # (index, table, column). The ORM declares the same set, so a fresh install
 # and an upgraded one end up with the same indexes.
 INDEXES = (
-    ('ix_table_history_series_id', 'table_history', 'series_id'),
-    ('ix_table_history_episode_id', 'table_history', 'episode_id'),
-    ('ix_table_history_upgraded_from_id', 'table_history', 'upgradedFromId'),
-    ('ix_table_history_movie_movie_id', 'table_history_movie', 'movie_id'),
-    ('ix_table_history_movie_upgraded_from_id', 'table_history_movie', 'upgradedFromId'),
-    ('ix_table_blacklist_series_id', 'table_blacklist', 'series_id'),
-    ('ix_table_blacklist_episode_id', 'table_blacklist', 'episode_id'),
-    ('ix_table_blacklist_movie_movie_id', 'table_blacklist_movie', 'movie_id'),
+    ("ix_table_history_series_id", "table_history", "series_id"),
+    ("ix_table_history_episode_id", "table_history", "episode_id"),
+    ("ix_table_history_upgraded_from_id", "table_history", "upgradedFromId"),
+    ("ix_table_history_movie_movie_id", "table_history_movie", "movie_id"),
+    (
+        "ix_table_history_movie_upgraded_from_id",
+        "table_history_movie",
+        "upgradedFromId",
+    ),
+    ("ix_table_blacklist_series_id", "table_blacklist", "series_id"),
+    ("ix_table_blacklist_episode_id", "table_blacklist", "episode_id"),
+    ("ix_table_blacklist_movie_movie_id", "table_blacklist_movie", "movie_id"),
 )
 
 
@@ -53,9 +58,9 @@ def create_library_link_indexes(bind):
     for name, table, column in INDEXES:
         if table not in tables:
             continue
-        if column not in {c['name'] for c in inspector.get_columns(table)}:
+        if column not in {c["name"] for c in inspector.get_columns(table)}:
             continue
-        if name in {index['name'] for index in inspector.get_indexes(table)}:
+        if name in {index["name"] for index in inspector.get_indexes(table)}:
             continue
         reflected = sa.Table(table, sa.MetaData(), autoload_with=bind)
         sa.Index(name, reflected.c[column]).create(bind)
@@ -69,7 +74,7 @@ def drop_library_link_indexes(bind):
     for name, table, _column in INDEXES:
         if table not in tables:
             continue
-        if name not in {index['name'] for index in inspector.get_indexes(table)}:
+        if name not in {index["name"] for index in inspector.get_indexes(table)}:
             continue
         reflected = sa.Table(table, sa.MetaData(), autoload_with=bind)
         for index in reflected.indexes:

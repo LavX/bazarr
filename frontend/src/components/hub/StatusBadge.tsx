@@ -164,18 +164,3 @@ export const ProviderStatusBadge: FunctionComponent<{
   }
   return <StatusBadge tone={meta.tone} label={meta.label} icon={meta.icon} />;
 };
-
-export const JobStatusBadge: FunctionComponent<{ state: JobState }> = ({
-  state,
-}) => {
-  const meta = getJobStateMeta(state);
-  return (
-    <StatusBadge
-      tone={meta.tone}
-      label={meta.label}
-      icon={meta.icon}
-      variant="icon"
-      spin={state === "running"}
-    />
-  );
-};

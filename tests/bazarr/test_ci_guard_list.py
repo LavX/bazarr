@@ -182,119 +182,9 @@ WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 SELF = pathlib.Path(__file__).resolve().relative_to(REPO_ROOT).as_posix()
 
 # Files deliberately kept out of CI, grouped by cause, each with the reason it
-# cannot run. Every reason below was verified by running the file twice, once
-# normally and once inside a network namespace with no route out: a file whose
-# two runs are identical is not network-dependent, whatever it looks like.
-EXCLUDED = {
-    # Built-in provider tests that really do reach the provider's site, so a
-    # third party being down would turn every pull request in the repo red.
-    # The built-in providers are being retired in favour of catalog plugins,
-    # which are tested in their own repo.
-    "tests/subliminal_patch/test_subclub.py": (
-        "four vcr-marked cases have no recorded cassette, so vcr records live "
-        "against subclub.eu on every run. The site currently answers 500, so "
-        "they fail online as well as offline. The other seven cases are "
-        "offline-safe and could be split out."
-    ),
-    "tests/subliminal_patch/test_subf2m.py": (
-        "23 of its 29 cases hit subf2m.co for real, and each burns ten seconds "
-        "of retry sleep when it is unreachable: 222s offline against 30s "
-        "online. Separately, test_list_and_download_subtitles_complete_series_pack "
-        "fails online too, because Episode.name has no setter."
-    ),
-    "tests/subliminal_patch/test_subtitrarinoi.py": (
-        "two of its eight cases call subtitrari-noi.ro for real. The other six "
-        "are pure get_matches checks, so splitting them out would let this file "
-        "be enumerated. test_provider_download_subtitle fails online as well, "
-        "with a pysubs2 FormatAutodetectionError."
-    ),
-    "tests/subliminal_patch/test_gestdown.py": (
-        "five of its cases call api.gestdown.info for real, so a provider "
-        "outage would turn every pull request in the repo red. The offline "
-        "cases in it are worth keeping; splitting them out would let this file "
-        "be enumerated."
-    ),
-    "tests/subliminal_patch/test_supersubtitles.py": (
-        "six of its seven cases call www.feliratok.eu for real. The file has no "
-        "cassette directory and no requests_mock at all: 7 passed in 18s online "
-        "against 6 failed, 1 passed in 61s offline, the extra minute being "
-        "RetryingSession.retry_method, which is retry_call(tries=3, delay=5) at "
-        "custom_libs/subliminal_patch/http.py:217. The provider writes `from "
-        "requests import Session`, but the patched Provider base rebinds the "
-        "module's Session to RetryingSession at import time "
-        "(custom_libs/subliminal_patch/providers/__init__.py:133), which is why "
-        "the retries happen at all. Only test_subtitle_reprs is offline-safe: "
-        "it builds a SuperSubtitlesSubtitle by hand and asserts on it, and it "
-        "is the one that passes offline. test_list_video_2 is NOT offline-safe, "
-        "whatever its name suggests; it calls provider.list_subtitles. This is "
-        "also NOT the CFSession bug that test_prijevodi.py and test_titlovi.py "
-        "have: RetryingSession is not a CFSession, so fixing cloudscraper does "
-        "not make this file safe to run."
-    ),
-    # Not network-dependent at all, despite what they look like. These seven
-    # were previously all labelled "live network call to the provider", which
-    # was wrong and hid seven different real problems. Each needs a fix, not an
-    # exemption.
-    "tests/subliminal_patch/test_addic7ed.py": (
-        "skipped in full, so it protects nothing: a module-level skipif needs "
-        "ADDIC7ED_USERNAME and ADDIC7ED_PASSWORD plus two ANTICAPTCHA "
-        "variables, and CI sets none of them. Both cases would go live if it did."
-    ),
-    "tests/subliminal_patch/test_karagarga.py": (
-        "skipped in full: a module-level skipif needs KARAGARGA_USER and "
-        "KARAGARGA_PASSWORD, which CI does not set, so all eight cases skip. "
-        "Two of them need no network and could be split out. Note the "
-        "import-time region.configure(), which is a co-collection hazard."
-    ),
-    "tests/subliminal_patch/test_subdl.py": (
-        "errors before it reaches a socket: the session fixture reads "
-        "os.environ['SUBDL_TOKEN'], which CI does not set, so both cases error "
-        "with KeyError at setup. Red in CI, not skipped, and not flaky."
-    ),
-    "tests/subliminal_patch/test_animesubinfo.py": (
-        "replays recorded HTTP and touches no network: 3 failed, 4 passed, "
-        "identical online and inside a network namespace. The three failures "
-        "are CannotOverwriteExistingCassetteException, because the cassettes "
-        "only recorded the pTitle=org query while the provider now issues org, "
-        "en and pl. Two of the four that pass do so vacuously, one asserting "
-        "only isinstance(subs, list) and one looping over a list that is empty."
-    ),
-    "tests/subliminal_patch/test_napiprojekt.py": (
-        "replays recorded HTTP and touches no network, but subliminal 2.6.0 and "
-        "later use https for server_url while the cassettes were recorded against "
-        "http, and vcrpy matches on scheme and port, so every request misses. "
-        "Both cases also burn 30 seconds each of ProviderRetryMixin sleep."
-    ),
-    # Currently failing for reasons that are not network flakiness. Each needs a
-    # fix, not an exemption; the reason names what is wrong so it cannot be
-    # forgotten again.
-    # These are fully requests_mock-ed, so they are deterministic and touch
-    # no network, and they still fail for a real reason: a product bug in
-    # CFSession. Excluded only so the guard-list backfill is not blocked by it.
-    #
-    # WATCH OUT before lifting either: both PASS on a machine with an older
-    # cloudscraper still installed, so "it is green locally" is not evidence.
-    # requirements.txt pins cloudscraper<=1.2.71, which resolves to 1.2.71, and
-    # 1.2.71 no longer has is_Challenge_Request. CFSession._request calls it at
-    # custom_libs/subliminal_patch/http.py:95, outside anything that catches
-    # AttributeError, so every request through CFSession dies there. Verified by
-    # running both files against 1.2.71 (5 failed, 1 failed) and against a
-    # locally installed 1.2.58, which still has the method (5 passed, 1 passed).
-    #
-    # test_supersubtitles.py used to sit in this block, wrongly. Its provider
-    # builds a plain requests.Session, so fixing cloudscraper does not make it
-    # safe to enumerate: lifting these two must not lift that one.
-    "tests/subliminal_patch/test_prijevodi.py": (
-        "CFSession._request calls is_Challenge_Request, which cloudscraper "
-        "1.2.71 removed, so all five cases raise AttributeError even though "
-        "requests_mock means they never reach a socket. Product bug in "
-        "custom_libs/subliminal_patch/http.py, tracked separately."
-    ),
-    "tests/subliminal_patch/test_titlovi.py": (
-        "same missing is_Challenge_Request as test_prijevodi.py: one case, "
-        "fully requests_mock-ed, fails on cloudscraper 1.2.71."
-    ),
-}
+# cannot run. Currently empty: the excluded built-in provider tests were removed
+# with their legacy built-in provider modules.
+EXCLUDED = {}
 
 
 # ---------------------------------------------------------------------------
@@ -313,7 +203,9 @@ _ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 # Whether a script has anything to do with running tests at all. Scripts that do
 # not are left alone: `ruff check .` and `pnpm run build` are not this guard's
 # business, and holding them to a shell grammar would be pointless friction.
-_MENTIONS_TESTS = re.compile(r"(?<![\w./-])pytest\b|(?<![\w./-])tests/")
+_MENTIONS_TESTS = re.compile(
+    r"(?<![\w./-])pytest\b|(?<![\w./-])tests/|(?<![\w.-])\.github/scripts/run_isolation_shard\.py\b"
+)
 # Commands that print and do nothing else. `printf` is here for the same reason
 # `echo` is: the workflow groups its per-file loop output, and which of the two
 # builtins does the printing cannot change what pytest collects.
@@ -354,28 +246,74 @@ _SHELL_COMMANDS = frozenset({"bash", "sh"})
 # one of these positions is an argument to the option, not something pytest
 # collects, so it must never be read as coverage.
 _PYTEST_VALUE_OPTIONS = {
-    "-p", "-k", "-m", "-n", "-W", "-r",
-    "--tb", "--rootdir", "--basetemp", "--color", "--durations", "--maxfail",
-    "--log-level", "--junitxml", "--import-mode",
-    "--ignore", "--deselect",
+    "-p",
+    "-k",
+    "-m",
+    "-n",
+    "--dist",
+    "-W",
+    "-r",
+    "--tb",
+    "--rootdir",
+    "--basetemp",
+    "--color",
+    "--durations",
+    "--maxfail",
+    "--log-level",
+    "--junitxml",
+    "--import-mode",
+    "--ignore",
+    "--deselect",
     # Coverage and timeouts. Neither can drop a test or hide a failure: a
     # coverage run collects and asserts exactly what the same command collects
     # and asserts without it, and --cov-fail-under and --timeout can only turn a
     # green run red. `--cov` takes an optional value, and pytest-cov really does
     # swallow the following token when it is not an option, so consuming one
     # here is what pytest does rather than a guess.
-    "--cov", "--cov-report", "--cov-config", "--cov-fail-under",
-    "--timeout", "--timeout-method",
+    "--cov",
+    "--cov-report",
+    "--cov-config",
+    "--cov-fail-under",
+    "--timeout",
+    "--timeout-method",
 }
 # Options that take no value.
 _PYTEST_FLAGS = {
-    "-v", "-vv", "-vvv", "-q", "-qq", "-s", "-x", "-l", "-ra", "-rA", "-rf",
-    "-rN", "--verbose", "--quiet", "--exitfirst", "--showlocals",
-    "--full-trace", "--no-header", "--no-summary", "--disable-warnings",
-    "--strict-markers", "--strict-config", "--continue-on-collection-errors",
-    "--collect-only", "--co", "--setup-only", "--setup-plan", "--fixtures",
-    "--markers", "--help", "-h",
-    "--cov-branch", "--cov-append", "--no-cov", "--no-cov-on-fail",
+    "-v",
+    "-vv",
+    "-vvv",
+    "-q",
+    "-qq",
+    "-s",
+    "-x",
+    "-l",
+    "-ra",
+    "-rA",
+    "-rf",
+    "-rN",
+    "--verbose",
+    "--quiet",
+    "--exitfirst",
+    "--showlocals",
+    "--full-trace",
+    "--no-header",
+    "--no-summary",
+    "--disable-warnings",
+    "--strict-markers",
+    "--strict-config",
+    "--continue-on-collection-errors",
+    "--collect-only",
+    "--co",
+    "--setup-only",
+    "--setup-plan",
+    "--fixtures",
+    "--markers",
+    "--help",
+    "-h",
+    "--cov-branch",
+    "--cov-append",
+    "--no-cov",
+    "--no-cov-on-fail",
 }
 # The short options that may appear inside a combined cluster such as `-svx`.
 # Only the flags: a cluster carrying a letter that takes a value, or one that is
@@ -389,8 +327,16 @@ _PYTEST_SUBTRACTING = {"--ignore", "--deselect"}
 # Options that stop pytest asserting anything, or narrow it to an arbitrary
 # subset. A command carrying one of these proves nothing about coverage.
 _PYTEST_NEUTERING = {
-    "--collect-only", "--co", "--setup-only", "--setup-plan", "--fixtures",
-    "--markers", "--help", "-h", "-k", "-m",
+    "--collect-only",
+    "--co",
+    "--setup-only",
+    "--setup-plan",
+    "--fixtures",
+    "--markers",
+    "--help",
+    "-h",
+    "-k",
+    "-m",
 }
 # Options refused outright on a test-bearing command, each with the reason.
 # Refused rather than modelled: what each of these does to a run is decided
@@ -457,7 +403,14 @@ _NEUTERING_INI_KEYS = ("addopts", "testpaths")
 # either was friction with no safety behind it, and friction is how a guard gets
 # deleted, which reopens every hole in this file at once.
 _SAFE_WORKFLOW_KEYS = {
-    "name", "run-name", "on", True, "permissions", "env", "jobs", "concurrency",
+    "name",
+    "run-name",
+    "on",
+    True,
+    "permissions",
+    "env",
+    "jobs",
+    "concurrency",
 }
 # `container` is on this list for a reason worth writing down, because it looks
 # like it belongs with PYTHONPATH: an image decides which python and which
@@ -469,8 +422,18 @@ _SAFE_WORKFLOW_KEYS = {
 # Refusing the key would not close that route, it would only refuse an ordinary
 # edit while the route stayed open through pip. See "What this cannot see".
 _SAFE_JOB_KEYS = {
-    "name", "runs-on", "needs", "permissions", "strategy", "services", "steps",
-    "env", "timeout-minutes", "concurrency", "outputs", "container",
+    "name",
+    "runs-on",
+    "needs",
+    "permissions",
+    "strategy",
+    "services",
+    "steps",
+    "env",
+    "timeout-minutes",
+    "concurrency",
+    "outputs",
+    "container",
 }
 _SAFE_STEP_KEYS = {"name", "id", "run", "env", "timeout-minutes"}
 # Keys whose value decides, rather than their presence. `if` and
@@ -480,7 +443,11 @@ _SAFE_STEP_KEYS = {"name", "id", "run", "env", "timeout-minutes"}
 # times it runs, and `services` says whether the suites that need one assert
 # anything.
 _CHECKED_KEYS = {
-    "if", "continue-on-error", "working-directory", "shell", "defaults",
+    "if",
+    "continue-on-error",
+    "working-directory",
+    "shell",
+    "defaults",
 }
 # `if` values that are exactly, unconditionally true, plus success(), which is
 # what a step does by default: it runs unless an earlier step in the same job
@@ -489,8 +456,14 @@ _CHECKED_KEYS = {
 # can and stay refused. An exact literal match on a small set, not an expression
 # evaluator.
 _ALWAYS_RUNS = {
-    True, "true", "always()", "${{ always() }}", "${{always()}}",
-    "success()", "${{ success() }}", "${{success()}}",
+    True,
+    "true",
+    "always()",
+    "${{ always() }}",
+    "${{always()}}",
+    "success()",
+    "${{ success() }}",
+    "${{success()}}",
 }
 # The one conditional job, and the one expression-valued matrix, that still
 # count as coverage: the ones decided by the Plan job. Both are matched exactly,
@@ -512,11 +485,22 @@ _PLAN_STEP_ID = "plan"
 PLAN_SCRIPT = pathlib.Path(".github/scripts/ci_plan.py")
 _PLAN_COMMAND = "python3 .github/scripts/ci_plan.py"
 _PLAN_OUTPUTS = {
-    "code": "${{ steps.plan.outputs.code }}",
+    "docs": "${{ steps.plan.outputs.docs }}",
+    "frontend": "${{ steps.plan.outputs.frontend }}",
+    "backend": "${{ steps.plan.outputs.backend }}",
+    "ui_build": "${{ steps.plan.outputs.ui_build }}",
     "python": "${{ steps.plan.outputs.python }}",
 }
-_PLANNED_CONDITIONS = frozenset({"${{ needs.changes.outputs.code == 'true' }}"})
+_PLANNED_CONDITIONS = frozenset(
+    {
+        "${{ needs.changes.outputs.backend == 'true' }}",
+        "${{ needs.changes.outputs.ui_build == 'true' }}",
+    }
+)
 _PLANNED_MATRIX = "${{ fromJSON(needs.changes.outputs.python) }}"
+_DOCS_JOB_CONDITION = "${{ needs.changes.outputs.docs == 'true' }}"
+_DOCS_BACKEND_SKIP_STEP_CONDITION = "${{ needs.changes.outputs.backend == 'false' }}"
+_ISOLATION_RUNNER = ".github/scripts/run_isolation_shard.py"
 # The checkout Plan may do before it runs the script. Nothing else: any other
 # step, even one that looks harmless, could rewrite the script or its inputs.
 _PLAN_CHECKOUT = "actions/checkout@"
@@ -525,22 +509,38 @@ _PLAN_CHECKOUT_INPUTS = {"fetch-depth", "persist-credentials"}
 # one of them documentation would skip the test that reads it.
 # tests/bazarr/test_container_hardening.py reads the first three, and
 # tests/bazarr/test_installer_backup.py runs commands from the migration guide.
-_DOCUMENTS_TESTS_READ = frozenset({
-    "README.md",
-    "site/install.sh",
-    "site/guides/getting-started.html",
-    "site/guides/migration.html",
-})
-# Files that decide what the suites install and run, whatever they are called.
-_FILES_THAT_DECIDE_A_RUN = frozenset(
+_DOCUMENTS_TESTS_READ = frozenset(
+    {
+        "README.md",
+        "site/install.sh",
+        "site/guides/getting-started.html",
+        "site/guides/migration.html",
+    }
+)
+# Files that decide what backend suites install and run, whatever they are called.
+_BACKEND_FILES_THAT_DECIDE_A_RUN = frozenset(
     {
         "requirements.txt",
         "dev-requirements.txt",
         "postgres-requirements.txt",
         "Dockerfile",
+        ".hadolint.yaml",
+        "pyproject.toml",
+        "pyrightconfig.json",
+        "ruff.toml",
+        ".basedpyright/baseline.json",
         ".github/workflows/ci.yml",
         ".github/scripts/ci_plan.py",
         ".github/scripts/build_test.sh",
+        ".github/scripts/run_isolation_shard.py",
+        ".github/scripts/run_deptry.py",
+        ".github/scripts/readme_cpu_check.py",
+        ".github/zizmor.yml",
+        "frontend/.nvmrc",
+    }
+)
+_FRONTEND_FILES_THAT_DECIDE_A_RUN = frozenset(
+    {
         "frontend/package.json",
         "frontend/pnpm-lock.yaml",
         "frontend/pnpm-workspace.yaml",
@@ -548,8 +548,12 @@ _FILES_THAT_DECIDE_A_RUN = frozenset(
         "frontend/.nvmrc",
     }
 )
+_FILES_THAT_DECIDE_A_RUN = (
+    _BACKEND_FILES_THAT_DECIDE_A_RUN | _FRONTEND_FILES_THAT_DECIDE_A_RUN
+)
 # Trees whose every file is code or test input.
-_CODE_TREES = ("tests", "bazarr", "custom_libs", "migrations", "frontend/src")
+_BACKEND_CODE_TREES = ("tests", "bazarr", "custom_libs", "migrations")
+_CODE_TREES = _BACKEND_CODE_TREES + ("frontend/src",)
 # `working-directory` values that leave every path in the script meaning what it
 # says. Anything else is refused, because the guard resolves paths against the
 # repository root.
@@ -563,9 +567,15 @@ _REPOSITORY_ROOT_DIRECTORIES = {".", "./"}
 # change how the rows are scheduled, never whether they run.
 _SAFE_STRATEGY_KEYS = {"matrix", "fail-fast", "max-parallel"}
 _SAFE_RUNNERS = {
-    "ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04",
-    "windows-latest", "windows-2025", "windows-2022",
-    "macos-latest", "macos-15", "macos-14",
+    "ubuntu-latest",
+    "ubuntu-24.04",
+    "ubuntu-22.04",
+    "windows-latest",
+    "windows-2025",
+    "windows-2022",
+    "macos-latest",
+    "macos-15",
+    "macos-14",
 }
 # Keys under `on.pull_request` that cannot stop an ordinary code change running
 # the workflow. `branches` is here on purpose: which branches are gated is an
@@ -798,7 +808,7 @@ def _glob(pattern: str) -> list:
 
     `recurse_symlinks` arrived in 3.13, and the default changed with it: 3.12
     follows a directory symlink inside a `**` and 3.13 onward does not. CI runs
-    3.12, 3.13 and 3.14, so the argument is passed where it exists, and
+    3.12, 3.13, 3.14 and 3.15, so the argument is passed where it exists, and
     _inside_repo covers the version that has no such argument. Without both, the
     same workflow means different things on different rows of the matrix.
 
@@ -819,7 +829,7 @@ def _glob(pattern: str) -> list:
 
 
 def _path_kind(path: pathlib.Path) -> str:
-    """"dir", "file" or "", refusing rather than raising out of the guard."""
+    """ "dir", "file" or "", refusing rather than raising out of the guard."""
     try:
         if path.is_dir():
             return "dir"
@@ -980,8 +990,7 @@ def _check_option_cluster(token: str, line: str) -> None:
     bad = sorted(
         "-" + letter
         for letter in token[1:]
-        if "-" + letter not in _PYTEST_CLUSTERABLE
-        or "-" + letter in _PYTEST_NEUTERING
+        if "-" + letter not in _PYTEST_CLUSTERABLE or "-" + letter in _PYTEST_NEUTERING
     )
     if bad:
         raise _Unverifiable(
@@ -1021,7 +1030,92 @@ def _command_words(tokens: list) -> list:
     return tokens
 
 
-def _script_coverage(script: str) -> set:
+def _isolation_runner_problem(runner_path: pathlib.Path) -> str:
+    if not runner_path.is_file():
+        return f"{_ISOLATION_RUNNER} does not exist"
+    source = runner_path.read_text(encoding="utf-8")
+    try:
+        tree = ast.parse(source, filename=str(runner_path))
+    except SyntaxError as error:
+        return f"{_ISOLATION_RUNNER} cannot be parsed: {error}"
+    banned_flags = _PYTEST_NEUTERING | set(_PYTEST_REFUSED) | _PYTEST_SUBTRACTING
+    run_shard_fn = next(
+        (
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "run_shard"
+        ),
+        None,
+    )
+    if run_shard_fn is None:
+        return f"{_ISOLATION_RUNNER} defines no run_shard() function"
+    for node in ast.walk(run_shard_fn):
+        if isinstance(node, ast.List):
+            elems = [
+                elt.value
+                for elt in node.elts
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+            ]
+            if "pytest" in elems:
+                after_pytest = elems[elems.index("pytest") + 1 :]
+                for flag in after_pytest:
+                    if flag in banned_flags:
+                        return (
+                            f"{_ISOLATION_RUNNER} passes refused pytest option {flag!r}"
+                        )
+    return ""
+
+
+def _isolation_shard_coverage(tokens: list, line: str, job: dict | None) -> set:
+    _reject_operators(tokens, line)
+    if (
+        len(tokens) != 6
+        or tokens[1] != _ISOLATION_RUNNER
+        or tokens[2] != "--shard"
+        or tokens[3] != "${{ matrix.shard }}"
+        or tokens[4] != "--total"
+        or not tokens[5].isdigit()
+    ):
+        raise _Unverifiable(
+            f"{line!r} does not match `python3 {_ISOLATION_RUNNER} "
+            '--shard "${{ matrix.shard }}" --total <N>`'
+        )
+    _reject_expansions(tokens[:3] + tokens[4:], line)
+    total = int(tokens[5])
+    if total < 1:
+        raise _Unverifiable(f"{line!r} uses invalid shard count {total}")
+    if not isinstance(job, dict):
+        raise _Unverifiable(f"{line!r} has no owning job to verify matrix.shard")
+    matrix = (job.get("strategy") or {}).get("matrix") or {}
+    shards = matrix.get("shard")
+    if shards != list(range(1, total + 1)):
+        raise _Unverifiable(
+            f"strategy.matrix.shard is {shards!r}, expected {list(range(1, total + 1))!r}"
+        )
+    if matrix.get("exclude"):
+        raise _Unverifiable("backend-isolation matrix.exclude is not permitted")
+    runner_path = REPO_ROOT / _ISOLATION_RUNNER
+    problem = _isolation_runner_problem(runner_path)
+    if problem:
+        raise _Unverifiable(problem)
+    spec = importlib.util.spec_from_file_location(
+        "_isolation_runner_under_guard", runner_path
+    )
+    if spec is None or spec.loader is None:
+        raise _Unverifiable(f"{_ISOLATION_RUNNER} cannot be loaded")
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    covered = set()
+    for shard in shards:
+        covered |= set(
+            runner.shard_files(
+                shard, total, repo_root=REPO_ROOT, workflow_path=WORKFLOW
+            )
+        )
+    return covered
+
+
+def _script_coverage(script: str, job: dict | None = None) -> set:
     """Test files this `run:` script really hands to pytest.
 
     Raises _Unverifiable for anything outside the grammar, which is the whole
@@ -1058,6 +1152,9 @@ def _script_coverage(script: str) -> set:
         if head in _NON_PYTEST_COMMANDS:
             _reject_operators(tokens, line)
             _reject_expansions(tokens, line)
+            continue
+        if head in {"python", "python3"} and tokens[1:2] == [_ISOLATION_RUNNER]:
+            covered |= _isolation_shard_coverage(tokens, line, job)
             continue
         if head == "pytest":
             _reject_operators(tokens, line)
@@ -1322,7 +1419,10 @@ def _scope_problem(
             "state this guard exists to prevent"
         )
     directory = scope.get("working-directory")
-    if directory is not None and str(directory).strip() not in _REPOSITORY_ROOT_DIRECTORIES:
+    if (
+        directory is not None
+        and str(directory).strip() not in _REPOSITORY_ROOT_DIRECTORIES
+    ):
         return (
             f"{kind} {name} sets working-directory: {directory!r}, so the guard "
             "cannot tell which files its paths name. Only the repository root "
@@ -1379,17 +1479,17 @@ def _defaults_problem(kind: str, name: str, defaults) -> str:
         )
     run = defaults.get("run") or {}
     if not isinstance(run, dict) or set(run) - {"shell", "working-directory"}:
-        return (
-            f"{kind} {name} carries a `defaults.run` the guard cannot read: "
-            f"{run!r}"
-        )
+        return f"{kind} {name} carries a `defaults.run` the guard cannot read: {run!r}"
     if _unmodelled_shell(run.get("shell")):
         return (
             f"{kind} {name} defaults every run to shell {run['shell']!r}, whose "
             "semantics the guard does not model"
         )
     directory = run.get("working-directory")
-    if directory is not None and str(directory).strip() not in _REPOSITORY_ROOT_DIRECTORIES:
+    if (
+        directory is not None
+        and str(directory).strip() not in _REPOSITORY_ROOT_DIRECTORIES
+    ):
         return (
             f"{kind} {name} defaults every run to working-directory: "
             f"{directory!r}, so the guard cannot tell which files the paths name"
@@ -1406,9 +1506,7 @@ def _runs_on_problem(name: str, job: dict) -> str:
     `development` has no required status checks.
     """
     if "runs-on" not in job:
-        return (
-            f"job {name} names no runs-on, so GitHub has nowhere to schedule it"
-        )
+        return f"job {name} names no runs-on, so GitHub has nowhere to schedule it"
     label = job["runs-on"]
     if isinstance(label, str) and label in _SAFE_RUNNERS:
         return ""
@@ -1655,7 +1753,7 @@ def _dependency_problems(job_name: str, jobs: dict) -> list:
 
 
 def _planned_problem(name: str, job: dict, jobs, what: str) -> str:
-    """"" when this job may rely on a Plan output, or why it may not.
+    """ "" when this job may rely on a Plan output, or why it may not.
 
     The output is only there for a job that needs Plan. Without the `needs:`,
     `needs.changes.outputs.code` is an empty string, the condition is false on
@@ -1760,17 +1858,9 @@ def _load_planner():
     return module
 
 
-def _files_a_test_can_depend_on() -> set:
-    """What a planner must never call documentation.
-
-    Stated here rather than read from the planner, so a planner that widens its
-    idea of documentation is caught by something it does not control: every
-    test file and everything else under the test tree, every Python file,
-    everything under the application's source trees, the documents a test is
-    known to read, and the files that decide what the suites install and run.
-    """
-    found = set(_all_test_files()) | _DOCUMENTS_TESTS_READ | _FILES_THAT_DECIDE_A_RUN
-    for tree in _CODE_TREES:
+def _backend_files_a_test_can_depend_on() -> set:
+    found = set(_all_test_files()) | _BACKEND_FILES_THAT_DECIDE_A_RUN
+    for tree in _BACKEND_CODE_TREES:
         found |= {
             match.relative_to(REPO_ROOT).as_posix()
             for match in _glob(tree + "/**/*")
@@ -1789,6 +1879,25 @@ def _files_a_test_can_depend_on() -> set:
             if entry.endswith(".py")
         }
     return found
+
+
+def _frontend_files_a_test_can_depend_on() -> set:
+    found = set(_FRONTEND_FILES_THAT_DECIDE_A_RUN)
+    found |= {
+        match.relative_to(REPO_ROOT).as_posix()
+        for match in _glob("frontend/src/**/*")
+        if _path_kind(match) == "file"
+    }
+    return found
+
+
+def _files_a_test_can_depend_on() -> set:
+    """What a planner must never call documentation."""
+    return (
+        _backend_files_a_test_can_depend_on()
+        | _frontend_files_a_test_can_depend_on()
+        | _DOCUMENTS_TESTS_READ
+    )
 
 
 _PLANNED_EVENTS = (
@@ -1825,18 +1934,51 @@ def _planner_problem() -> str:
                         f"version list {versions!r}, and an empty matrix runs "
                         "every backend job zero times"
                     )
-                if changed != ["docs/some-page.md"] and decision.get("code") is not True:
+                if changed != ["docs/some-page.md"] and (
+                    decision.get("backend") is not True
+                    or decision.get("frontend") is not True
+                    or decision.get("ui_build") is not True
+                ):
                     return (
                         f"plan({event!r}, {base!r}, {changed!r}) skips the "
                         "suites for a change it could not read, which is the "
                         "direction the planner must never fail in"
                     )
-            for name in sorted(_files_a_test_can_depend_on()):
-                if plan(event, base, [name], image_python="3.14").get("code") is not True:
+            for name in sorted(_backend_files_a_test_can_depend_on()):
+                decision = plan(event, base, [name], image_python="3.15")
+                if (
+                    decision.get("backend") is not True
+                    or decision.get("ui_build") is not True
+                ):
                     return (
-                        f"plan({event!r}, {base!r}, [{name!r}]) calls {name} "
-                        "documentation and skips the suites, but a test can "
-                        "depend on it"
+                        f"plan({event!r}, {base!r}, [{name!r}]) skips the "
+                        "backend suites, but a backend test can depend on it"
+                    )
+            for name in sorted(_DOCUMENTS_TESTS_READ):
+                decision = plan(event, base, [name], image_python="3.15")
+                if event == "pull_request" and base != "master":
+                    if decision.get("docs") is not True:
+                        return (
+                            f"plan({event!r}, {base!r}, [{name!r}]) skips the "
+                            "docs job on a tested document"
+                        )
+                elif (
+                    decision.get("backend") is not True
+                    or decision.get("ui_build") is not True
+                ):
+                    return (
+                        f"plan({event!r}, {base!r}, [{name!r}]) skips the "
+                        "backend suites on a tested document outside routine PRs"
+                    )
+            for name in sorted(_frontend_files_a_test_can_depend_on()):
+                decision = plan(event, base, [name], image_python="3.15")
+                if (
+                    decision.get("frontend") is not True
+                    or decision.get("ui_build") is not True
+                ):
+                    return (
+                        f"plan({event!r}, {base!r}, [{name!r}]) skips the "
+                        "frontend suites, but frontend tests/build depend on it"
                     )
     except Exception as error:  # a planner that raises is untrusted
         return f"{PLAN_SCRIPT} raised {error!r} when asked for a plan"
@@ -1894,7 +2036,9 @@ def _pytest_configuration_problems() -> list:
     return problems
 
 
-def _neutering_settings(directory: str, name: str, section: str, settings: dict) -> list:
+def _neutering_settings(
+    directory: str, name: str, section: str, settings: dict
+) -> list:
     where = name if directory == "." else f"{directory}/{name}"
     return [
         f"{where} sets {section} {key} = {settings[key]!r}. pytest reads that "
@@ -1980,6 +2124,32 @@ def _read_workflow() -> tuple:
         if not bearing:
             continue
 
+        # The docs job runs tested-document checks as a fast secondary guard when
+        # backend is skipped; it must remain verifiable, without granting primary
+        # backend coverage (which must stay under backend == 'true').
+        is_docs_guard_job = (
+            isinstance(job, dict) and job.get("if") == _DOCS_JOB_CONDITION
+        )
+        if is_docs_guard_job:
+            planned = _planned_problem(
+                job_name, job, jobs, f"`if: {_DOCS_JOB_CONDITION}`"
+            )
+            if planned:
+                problems.append(planned)
+                continue
+            for position, step, script in bearing:
+                label = f"{job_name!r} step {step.get('name') or position!r}"
+                if step.get("if") != _DOCS_BACKEND_SKIP_STEP_CONDITION:
+                    problems.append(
+                        f"{label} inside docs job has unexpected if: {step.get('if')!r}"
+                    )
+                    continue
+                try:
+                    _script_coverage(script, job=job)
+                except _Unverifiable as refusal:
+                    problems.append(f"{label}: {refusal}")
+            continue
+
         job_problem = _scope_problem(
             "job", job_name, job, _SAFE_JOB_KEYS, restrict_env=True, jobs=jobs
         )
@@ -2003,7 +2173,7 @@ def _read_workflow() -> tuple:
                 problems.append(step_problem)
                 continue
             try:
-                job_covered |= _script_coverage(script)
+                job_covered |= _script_coverage(script, job=job)
             except _Unverifiable as refusal:
                 problems.append(f"{label}: {refusal}")
 
@@ -2180,7 +2350,9 @@ def test_ci_ok_expects_the_gate_each_job_declares():
     """
     jobs = _workflow()["jobs"]
     steps = jobs["ci-ok"].get("steps") or []
-    run = next((step.get("run") for step in steps if "gates" in str(step.get("run"))), None)
+    run = next(
+        (step.get("run") for step in steps if "gates" in str(step.get("run"))), None
+    )
     assert run, "ci-ok no longer maps each job to the Plan output that gates it"
     match = re.search(r"gates = (\{.*?\})", run, flags=re.DOTALL)
     assert match, "ci-ok no longer maps each job to the Plan output that gates it"
@@ -2195,6 +2367,31 @@ def test_ci_ok_expects_the_gate_each_job_declares():
             f"ci-ok expects {name} on the {output} output, but the job gates "
             f"itself with {jobs[name]['if']!r}"
         )
+
+
+def test_docs_job_runs_document_guards_when_backend_skipped():
+    jobs = _workflow()["jobs"]
+    docs = jobs["docs"]
+    assert docs["if"] == _DOCS_JOB_CONDITION
+    steps = docs.get("steps") or []
+    guarded = [
+        step
+        for step in steps
+        if isinstance(step, dict)
+        and step.get("if") == _DOCS_BACKEND_SKIP_STEP_CONDITION
+    ]
+    covered = set()
+    ran_cpu_check = False
+    for step in guarded:
+        script = str(step.get("run") or "")
+        covered |= _script_coverage(script, job=docs)
+        if ".github/scripts/readme_cpu_check.py" in script:
+            ran_cpu_check = True
+    assert {
+        "tests/bazarr/test_container_hardening.py",
+        "tests/bazarr/test_installer_backup.py",
+    } <= covered
+    assert ran_cpu_check
 
 
 def test_the_dev_frontend_image_runs_the_node_ci_runs():
@@ -2244,8 +2441,7 @@ _SCRIPT_BYPASSES = {
         {_REAL},
     ),
     "loop body runs pytest on an unrelated file": (
-        "set -e\n"
-        f"for f in \\\n  {_OTHER} \\\n  ; do\n  pytest {_REAL} -q\ndone\n",
+        f"set -e\nfor f in \\\n  {_OTHER} \\\n  ; do\n  pytest {_REAL} -q\ndone\n",
         {_REAL},
     ),
     "path is only an --ignore argument": (
@@ -2737,10 +2933,22 @@ def test_path_only_in_a_step_name_is_not_coverage(constructed_workflow):
     [
         ("if", {"if": "false", "run": f"pytest {_OTHER}\n"}),
         ("continue-on-error", {"continue-on-error": True, "run": f"pytest {_OTHER}\n"}),
-        ("working-directory", {"working-directory": "tests", "run": f"pytest {_OTHER}\n"}),
-        ("PYTEST_ADDOPTS", {"env": {"PYTEST_ADDOPTS": "--collect-only"}, "run": f"pytest {_OTHER}\n"}),
-        ("PYTHONPATH", {"env": {"PYTHONPATH": "tests/helpers"}, "run": f"pytest {_OTHER}\n"}),
-        ("PYTHONSTARTUP", {"env": {"PYTHONSTARTUP": "s.py"}, "run": f"pytest {_OTHER}\n"}),
+        (
+            "working-directory",
+            {"working-directory": "tests", "run": f"pytest {_OTHER}\n"},
+        ),
+        (
+            "PYTEST_ADDOPTS",
+            {"env": {"PYTEST_ADDOPTS": "--collect-only"}, "run": f"pytest {_OTHER}\n"},
+        ),
+        (
+            "PYTHONPATH",
+            {"env": {"PYTHONPATH": "tests/helpers"}, "run": f"pytest {_OTHER}\n"},
+        ),
+        (
+            "PYTHONSTARTUP",
+            {"env": {"PYTHONSTARTUP": "s.py"}, "run": f"pytest {_OTHER}\n"},
+        ),
         ("SOME_NEW_VAR", {"env": {"SOME_NEW_VAR": "1"}, "run": f"pytest {_OTHER}\n"}),
     ],
 )
@@ -2824,7 +3032,9 @@ def test_the_one_allowed_test_environment_key_still_counts(constructed_workflow)
     constructed_workflow(
         _one_job(
             {
-                "env": {"BAZARR_PG_TEST_URL": "postgresql+psycopg2://postgres@localhost/x"},
+                "env": {
+                    "BAZARR_PG_TEST_URL": "postgresql+psycopg2://postgres@localhost/x"
+                },
                 "run": f"pytest {_REAL}\n",
             }
         )
@@ -2833,10 +3043,14 @@ def test_the_one_allowed_test_environment_key_still_counts(constructed_workflow)
     assert covered == {_REAL} and not problems
 
 
-def test_the_sandbox_strictness_flag_is_an_allowed_test_environment_key(constructed_workflow):
+def test_the_sandbox_strictness_flag_is_an_allowed_test_environment_key(
+    constructed_workflow,
+):
     """It can only turn skips into failures, so it is allowed on a test step."""
     constructed_workflow(
-        _one_job({"env": {"BAZARR_REQUIRE_SANDBOX_TESTS": "1"}, "run": f"pytest {_REAL}\n"})
+        _one_job(
+            {"env": {"BAZARR_REQUIRE_SANDBOX_TESTS": "1"}, "run": f"pytest {_REAL}\n"}
+        )
     )
     covered, problems = _read_workflow()
     assert covered == {_REAL} and not problems
@@ -2924,7 +3138,10 @@ def test_unknown_job_key_stops_the_guard_vouching(constructed_workflow):
 
 def test_unknown_step_key_stops_the_guard_vouching(constructed_workflow):
     constructed_workflow(
-        _one_job({"run": f"pytest {_REAL}\n", "some-new-key": 1}, {"run": f"pytest {_OTHER}\n"})
+        _one_job(
+            {"run": f"pytest {_REAL}\n", "some-new-key": 1},
+            {"run": f"pytest {_OTHER}\n"},
+        )
     )
     covered, problems = _read_workflow()
     assert covered == {_OTHER}
@@ -3066,8 +3283,14 @@ def test_job_no_runner_picks_up_is_not_coverage(constructed_workflow, case, labe
                 }
             },
         ),
-        ("dimension is an expression", {"matrix": {"python-version": "${{ fromJSON(x) }}"}}),
-        ("unknown strategy key", {"matrix": {"python-version": ["3.13"]}, "some-new-key": 1}),
+        (
+            "dimension is an expression",
+            {"matrix": {"python-version": "${{ fromJSON(x) }}"}},
+        ),
+        (
+            "unknown strategy key",
+            {"matrix": {"python-version": ["3.13"]}, "some-new-key": 1},
+        ),
     ],
 )
 def test_matrix_that_produces_no_row_is_not_coverage(
@@ -3095,7 +3318,7 @@ def test_a_matrix_with_rows_left_is_still_coverage(constructed_workflow):
                 "fail-fast": False,
                 "max-parallel": 2,
                 "matrix": {
-                    "python-version": ["3.12", "3.13", "3.14"],
+                    "python-version": ["3.12", "3.13", "3.14", "3.15"],
                     "exclude": [{"python-version": "3.12"}],
                 },
             },
@@ -3105,14 +3328,14 @@ def test_a_matrix_with_rows_left_is_still_coverage(constructed_workflow):
     assert covered == {_REAL} and not problems
 
 
-_GATE = sorted(_PLANNED_CONDITIONS)[0]
+_GATE = "${{ needs.changes.outputs.backend == 'true' }}"
 
 
 def _plan_job() -> dict:
     return {
         "name": "Plan",
         "runs-on": "ubuntu-latest",
-        "outputs": dict(_PLAN_OUTPUTS, docs="${{ steps.plan.outputs.docs }}"),
+        "outputs": dict(_PLAN_OUTPUTS),
         "steps": [
             {
                 "name": "Checkout repository",
@@ -3171,26 +3394,46 @@ _PLAN_STEP = _plan_job()["steps"][1]
         ("the job does not need the plan", _planned_workflow(needs=[])),
         ("the job needs something else", _planned_workflow(needs="other")),
         ("there is no plan job", _planned_workflow(plan=False)),
-        ("the plan job is conditional", _planned_workflow(plan=_plan_with(**{"if": "false"}))),
-        ("the plan job waits on another", _planned_workflow(plan=_plan_with(needs="backend"))),
+        (
+            "the plan job is conditional",
+            _planned_workflow(plan=_plan_with(**{"if": "false"})),
+        ),
+        (
+            "the plan job waits on another",
+            _planned_workflow(plan=_plan_with(needs="backend")),
+        ),
         (
             "the plan job may fail quietly",
             _planned_workflow(plan=_plan_with(**{"continue-on-error": True})),
         ),
         (
             "the output is rewired",
-            _planned_workflow(plan=_plan_with(outputs={"code": "true", "python": "[]"})),
+            _planned_workflow(
+                plan=_plan_with(
+                    outputs={
+                        "docs": "true",
+                        "frontend": "true",
+                        "backend": "true",
+                        "ui_build": "true",
+                        "python": "[]",
+                    }
+                )
+            ),
         ),
         (
             "the plan step runs something else",
             _planned_workflow(
-                plan=_plan_steps(_CHECKOUT, dict(_PLAN_STEP, run="python3 -c 'print(1)'\n"))
+                plan=_plan_steps(
+                    _CHECKOUT, dict(_PLAN_STEP, run="python3 -c 'print(1)'\n")
+                )
             ),
         ),
         (
             "the plan step is handed an environment",
             _planned_workflow(
-                plan=_plan_steps(_CHECKOUT, dict(_PLAN_STEP, env={"GITHUB_EVENT_NAME": "push"}))
+                plan=_plan_steps(
+                    _CHECKOUT, dict(_PLAN_STEP, env={"GITHUB_EVENT_NAME": "push"})
+                )
             ),
         ),
         (
@@ -3198,7 +3441,9 @@ _PLAN_STEP = _plan_job()["steps"][1]
             _planned_workflow(
                 plan=_plan_steps(
                     _CHECKOUT,
-                    {"run": "echo 'print(\"code=false\")' > .github/scripts/ci_plan.py\n"},
+                    {
+                        "run": "echo 'print(\"code=false\")' > .github/scripts/ci_plan.py\n"
+                    },
                     _PLAN_STEP,
                 )
             ),
@@ -3206,16 +3451,22 @@ _PLAN_STEP = _plan_job()["steps"][1]
         (
             "the checkout fetches another branch's planner",
             _planned_workflow(
-                plan=_plan_steps(dict(_CHECKOUT, **{"with": {"ref": "elsewhere"}}), _PLAN_STEP)
+                plan=_plan_steps(
+                    dict(_CHECKOUT, **{"with": {"ref": "elsewhere"}}), _PLAN_STEP
+                )
             ),
         ),
         (
             "a step after the plan",
-            _planned_workflow(plan=_plan_steps(_CHECKOUT, _PLAN_STEP, {"run": "true\n"})),
+            _planned_workflow(
+                plan=_plan_steps(_CHECKOUT, _PLAN_STEP, {"run": "true\n"})
+            ),
         ),
         (
             "the plan step is not the one the outputs name",
-            _planned_workflow(plan=_plan_steps(_CHECKOUT, dict(_PLAN_STEP, id="other"))),
+            _planned_workflow(
+                plan=_plan_steps(_CHECKOUT, dict(_PLAN_STEP, id="other"))
+            ),
         ),
         (
             "the matrix reads the plan without needing it",
@@ -3223,7 +3474,9 @@ _PLAN_STEP = _plan_job()["steps"][1]
         ),
     ],
 )
-def test_a_plan_that_cannot_be_trusted_is_not_coverage(constructed_workflow, case, workflow):
+def test_a_plan_that_cannot_be_trusted_is_not_coverage(
+    constructed_workflow, case, workflow
+):
     """Each of these leaves the gate or the matrix saying something Plan did not.
 
     Without `needs:` the output is empty and the condition is false forever.
@@ -3246,24 +3499,25 @@ def _planner(tmp_path, monkeypatch, body: str) -> None:
 _PLANNER_BYPASSES = {
     "it skips the suites when it cannot read the change": (
         "def plan(event, base, changed, image_python=None):\n"
-        "    return {'code': changed is not None, 'python': ['3.14']}\n",
+        "    ok = changed is not None\n"
+        "    return {'backend': ok, 'frontend': ok, 'ui_build': ok, 'docs': True, 'python': ['3.15']}\n",
         "could not read",
     ),
     "it calls the test tree documentation": (
         "def plan(event, base, changed, image_python=None):\n"
         "    skip = bool(changed) and all(p.startswith(('docs/', 'tests/')) for p in changed)\n"
-        "    return {'code': not skip, 'python': ['3.14']}\n",
+        "    return {'backend': not skip, 'frontend': True, 'ui_build': True, 'docs': True, 'python': ['3.15']}\n",
         "tests/",
     ),
     "it calls a document a test reads documentation": (
         "def plan(event, base, changed, image_python=None):\n"
         "    skip = bool(changed) and all(p.endswith(('.md', '.html')) for p in changed)\n"
-        "    return {'code': not skip, 'python': ['3.14']}\n",
+        "    return {'backend': not skip, 'frontend': True, 'ui_build': True, 'docs': not skip, 'python': ['3.15']}\n",
         "README.md",
     ),
     "it hands back no versions": (
         "def plan(event, base, changed, image_python=None):\n"
-        "    return {'code': True, 'python': [] if event == 'schedule' else ['3.14']}\n",
+        "    return {'backend': True, 'frontend': True, 'ui_build': True, 'docs': True, 'python': [] if event == 'schedule' else ['3.15']}\n",
         "empty matrix",
     ),
     "it raises": (
@@ -3309,9 +3563,7 @@ def test_the_committed_planner_is_trusted():
 
 _PG_FILE = "tests/bazarr/test_arr_pg_cutover_migration.py"
 _PG_URL = "postgresql+psycopg2://postgres:postgres@localhost:5432/bazarr_test"
-_PG_SERVICE = {
-    "postgres": {"image": "postgres:16-alpine", "ports": ["5432:5432"]}
-}
+_PG_SERVICE = {"postgres": {"image": "postgres:16-alpine", "ports": ["5432:5432"]}}
 
 
 @pytest.mark.parametrize(
@@ -3320,7 +3572,11 @@ _PG_SERVICE = {
         ("no service at all", {}),
         (
             "a service on another port",
-            {"services": {"postgres": {"image": "postgres:16-alpine", "ports": ["55432:5432"]}}},
+            {
+                "services": {
+                    "postgres": {"image": "postgres:16-alpine", "ports": ["55432:5432"]}
+                }
+            },
         ),
         (
             "a service that is not postgres",
@@ -3339,7 +3595,10 @@ def test_a_suite_that_skips_without_its_service_is_not_coverage(
     enumerated, and `services` sat on the job safe list with its value unread.
     """
     constructed_workflow(
-        _one_job({"env": {"BAZARR_PG_TEST_URL": _PG_URL}, "run": f"pytest {_PG_FILE}\n"}, **job)
+        _one_job(
+            {"env": {"BAZARR_PG_TEST_URL": _PG_URL}, "run": f"pytest {_PG_FILE}\n"},
+            **job,
+        )
     )
     covered, problems = _read_workflow()
     assert _PG_FILE not in covered, f"with {case}, a suite that skips was credited"
@@ -3363,7 +3622,9 @@ def test_the_url_must_point_at_this_job_s_service(constructed_workflow):
     constructed_workflow(
         _one_job(
             {
-                "env": {"BAZARR_PG_TEST_URL": _PG_URL.replace("localhost", "db.example.com")},
+                "env": {
+                    "BAZARR_PG_TEST_URL": _PG_URL.replace("localhost", "db.example.com")
+                },
                 "run": f"pytest {_PG_FILE}\n",
             },
             services=_PG_SERVICE,
@@ -3409,7 +3670,9 @@ _POSTGRES_DRIVERS = {
 }
 _INSTALLS_THE_IMAGE_DRIVER = f"pip install -r {POSTGRES_REQUIREMENTS}"
 # A hand-written install of psycopg 3, in any spelling pip accepts.
-_INSTALLS_PSYCOPG_3 = re.compile(r"\binstall\b[^\n]*\bpsycopg(?![\w-]*2)", re.IGNORECASE)
+_INSTALLS_PSYCOPG_3 = re.compile(
+    r"\binstall\b[^\n]*\bpsycopg(?![\w-]*2)", re.IGNORECASE
+)
 
 
 def _image_driver() -> str:
@@ -3434,7 +3697,11 @@ def _postgres_lane_problems(workflow: dict, driver: str) -> tuple:
     for name, job in (workflow.get("jobs") or {}).items():
         steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
         scopes = [job.get("env") or {}] + [step.get("env") or {} for step in steps]
-        urls = [str(scope["BAZARR_PG_TEST_URL"]) for scope in scopes if "BAZARR_PG_TEST_URL" in scope]
+        urls = [
+            str(scope["BAZARR_PG_TEST_URL"])
+            for scope in scopes
+            if "BAZARR_PG_TEST_URL" in scope
+        ]
         if not urls:
             continue
         lanes.append(name)
@@ -3456,13 +3723,17 @@ def _postgres_lane_problems(workflow: dict, driver: str) -> tuple:
                 f"`{_INSTALLS_THE_IMAGE_DRIVER}`, so its driver is not the image's"
             )
         if any(_INSTALLS_PSYCOPG_3.search(script) for script in scripts):
-            problems.append(f"job {name!r} installs psycopg 3, which the image does not ship")
+            problems.append(
+                f"job {name!r} installs psycopg 3, which the image does not ship"
+            )
     return lanes, problems
 
 
 def test_the_postgres_lanes_run_the_driver_the_image_ships():
     lanes, problems = _postgres_lane_problems(_workflow(), _image_driver())
-    assert lanes, "no job sets BAZARR_PG_TEST_URL, so no PostgreSQL suite asserts anything"
+    assert lanes, (
+        "no job sets BAZARR_PG_TEST_URL, so no PostgreSQL suite asserts anything"
+    )
     assert not problems, "\n".join(problems)
 
 
@@ -3481,24 +3752,47 @@ _INSTALL = {"run": f"{_INSTALLS_THE_IMAGE_DRIVER}\n"}
     [
         (
             "the psycopg 3 URL the lanes used to have",
-            [_INSTALL, {"env": {"BAZARR_PG_TEST_URL": _PG_URL.replace("+psycopg2", "+psycopg")},
-                        "run": f"pytest {_PG_FILE}\n"}],
+            [
+                _INSTALL,
+                {
+                    "env": {
+                        "BAZARR_PG_TEST_URL": _PG_URL.replace("+psycopg2", "+psycopg")
+                    },
+                    "run": f"pytest {_PG_FILE}\n",
+                },
+            ],
             "connects with postgresql+psycopg://",
         ),
         (
             "a bare URL, whose driver SQLAlchemy picks",
-            [_INSTALL, {"env": {"BAZARR_PG_TEST_URL": _PG_URL.replace("+psycopg2", "")},
-                        "run": f"pytest {_PG_FILE}\n"}],
+            [
+                _INSTALL,
+                {
+                    "env": {"BAZARR_PG_TEST_URL": _PG_URL.replace("+psycopg2", "")},
+                    "run": f"pytest {_PG_FILE}\n",
+                },
+            ],
             "connects with postgresql://",
         ),
         (
             "the hand-written psycopg 3 install the lanes used to have",
-            [{"env": _LANE, "run": f'set -e\npip install "psycopg[binary]"\npytest {_PG_FILE}\n'}],
+            [
+                {
+                    "env": _LANE,
+                    "run": f'set -e\npip install "psycopg[binary]"\npytest {_PG_FILE}\n',
+                }
+            ],
             "never runs",
         ),
         (
             "psycopg 3 installed next to the image driver",
-            [_INSTALL, {"env": _LANE, "run": f"pip install psycopg-binary\npytest {_PG_FILE}\n"}],
+            [
+                _INSTALL,
+                {
+                    "env": _LANE,
+                    "run": f"pip install psycopg-binary\npytest {_PG_FILE}\n",
+                },
+            ],
             "installs psycopg 3",
         ),
     ],
@@ -3512,7 +3806,10 @@ def test_a_lane_on_another_driver_is_reported(case, steps, expected):
 
 def test_a_lane_on_the_image_driver_is_not_reported():
     workflow = _one_job(
-        {"run": f"set -e\n{_INSTALLS_THE_IMAGE_DRIVER}\npytest {_PG_FILE}\n", "env": _LANE},
+        {
+            "run": f"set -e\n{_INSTALLS_THE_IMAGE_DRIVER}\npytest {_PG_FILE}\n",
+            "env": _LANE,
+        },
         services=_PG_SERVICE,
     )
     assert _postgres_lane_problems(workflow, "psycopg2") == (["backend"], [])
@@ -3527,11 +3824,19 @@ def test_the_local_mirror_installs_the_image_driver_and_nothing_else():
     keeps running on the cached virtualenv of the old one.
     """
     script = (REPO_ROOT / LOCAL_MIRROR).read_text()
-    code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
-    installs = [line for line in code.splitlines() if re.search(r"\bpip\b.*\binstall\b", line)]
-    assert any(POSTGRES_REQUIREMENTS in line and " -r " in line for line in installs), installs
+    code = "\n".join(
+        line for line in script.splitlines() if not line.lstrip().startswith("#")
+    )
+    installs = [
+        line for line in code.splitlines() if re.search(r"\bpip\b.*\binstall\b", line)
+    ]
+    assert any(POSTGRES_REQUIREMENTS in line and " -r " in line for line in installs), (
+        installs
+    )
     assert not _INSTALLS_PSYCOPG_3.search(code), "the local mirror installs psycopg 3"
-    stamp = next(line for line in code.splitlines() if line.lstrip().startswith("VENV_STAMP="))
+    stamp = next(
+        line for line in code.splitlines() if line.lstrip().startswith("VENV_STAMP=")
+    )
     assert POSTGRES_REQUIREMENTS in stamp
 
 
@@ -3551,8 +3856,12 @@ def test_the_local_mirror_connects_with_the_step_s_own_driver():
     """
     local_ci = _load_local_orchestrator()
     url = local_ci._local_database_url(_PG_URL, 40123, "bazarr_test_3")
-    assert url == "postgresql+psycopg2://postgres:postgres@127.0.0.1:40123/bazarr_test_3"
-    other = local_ci._local_database_url("postgresql+example://someone@db.invalid:5432/x", 1, "y")
+    assert (
+        url == "postgresql+psycopg2://postgres:postgres@127.0.0.1:40123/bazarr_test_3"
+    )
+    other = local_ci._local_database_url(
+        "postgresql+example://someone@db.invalid:5432/x", 1, "y"
+    )
     assert other == "postgresql+example://someone@127.0.0.1:1/y"
     source = (REPO_ROOT / LOCAL_ORCHESTRATOR).read_text()
     assert "postgresql+" not in source, "local_ci.py names a driver of its own"
@@ -3561,7 +3870,9 @@ def test_the_local_mirror_connects_with_the_step_s_own_driver():
 def test_neither_ci_nor_the_local_mirror_installs_psycopg_3():
     for path in (WORKFLOW, REPO_ROOT / LOCAL_MIRROR, REPO_ROOT / LOCAL_ORCHESTRATOR):
         code = "\n".join(
-            line for line in path.read_text().splitlines() if not line.lstrip().startswith("#")
+            line
+            for line in path.read_text().splitlines()
+            if not line.lstrip().startswith("#")
         )
         assert not _INSTALLS_PSYCOPG_3.search(code), f"{path.name} installs psycopg 3"
 
@@ -3578,10 +3889,16 @@ def test_a_suite_promised_postgres_fails_rather_than_skips(path):
     import subprocess
 
     env = dict(os.environ)
-    env["BAZARR_PG_TEST_URL"] = "postgresql+psycopg2://postgres@127.0.0.1:1/nothing_listens"
+    env["BAZARR_PG_TEST_URL"] = (
+        "postgresql+psycopg2://postgres@127.0.0.1:1/nothing_listens"
+    )
     result = subprocess.run(
         [sys.executable, "-m", "pytest", path, "-p", "no:cacheprovider", "-q", "-rs"],
-        cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=600,
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
     )
     summary = (result.stdout.strip().splitlines() or [""])[-1]
     assert result.returncode == 1, (result.returncode, summary)
@@ -3616,7 +3933,9 @@ def test_defaults_that_change_what_a_run_means_is_not_coverage(
     assert any("defaults" in problem for problem in problems)
 
 
-@pytest.mark.parametrize("shell", ["pwsh", "python", "bash {0}", "sh {0}", "bash -n {0}"])
+@pytest.mark.parametrize(
+    "shell", ["pwsh", "python", "bash {0}", "sh {0}", "bash -n {0}"]
+)
 def test_step_shell_the_grammar_does_not_describe_is_not_coverage(
     constructed_workflow, shell
 ):
@@ -3632,7 +3951,8 @@ def test_step_shell_the_grammar_does_not_describe_is_not_coverage(
 
 
 @pytest.mark.parametrize(
-    "shell", ["bash", "sh", "bash -e {0}", "bash -eo pipefail {0}", "bash -euo pipefail {0}"]
+    "shell",
+    ["bash", "sh", "bash -e {0}", "bash -eo pipefail {0}", "bash -euo pipefail {0}"],
 )
 def test_a_stricter_shell_than_the_default_is_still_coverage(
     constructed_workflow, shell
@@ -3647,7 +3967,9 @@ def test_a_stricter_shell_than_the_default_is_still_coverage(
     assert covered == {_REAL} and not problems
 
 
-@pytest.mark.parametrize("condition", ["failure()", "cancelled()", "${{ cancelled() }}"])
+@pytest.mark.parametrize(
+    "condition", ["failure()", "cancelled()", "${{ cancelled() }}"]
+)
 def test_a_condition_that_needs_something_to_go_wrong_is_not_coverage(
     constructed_workflow, condition
 ):
@@ -3697,8 +4019,10 @@ def test_ignore_inside_the_directory_it_runs_really_subtracts():
 
 
 def _test_bearing_job(workflow: dict) -> dict:
-    """The job whose steps run tests, found rather than named."""
+    """The primary test job whose steps run tests, found rather than named."""
     for job in (workflow.get("jobs") or {}).values():
+        if isinstance(job, dict) and job.get("if") == _DOCS_JOB_CONDITION:
+            continue
         for step in job.get("steps") or []:
             script = step.get("run") if isinstance(step, dict) else None
             if isinstance(script, str) and _MENTIONS_TESTS.search(script):
@@ -3758,7 +4082,9 @@ def _add_container(workflow: dict) -> dict:
 
 
 def _add_job_outputs(workflow: dict) -> dict:
-    _test_bearing_job(workflow)["outputs"] = {"result": "${{ steps.one.outputs.result }}"}
+    _test_bearing_job(workflow)["outputs"] = {
+        "result": "${{ steps.one.outputs.result }}"
+    }
     return workflow
 
 
@@ -3786,9 +4112,11 @@ def _add_python_version(workflow: dict) -> dict:
     matrix = _test_bearing_job(workflow)["strategy"]["matrix"]
     versions = matrix["python-version"]
     if versions == _PLANNED_MATRIX:
-        versions = ["3.12", "3.13", "3.14"]
-    assert isinstance(versions, list), f"the matrix is {versions!r}, re-anchor this case"
-    matrix["python-version"] = list(versions) + ["3.15"]
+        versions = ["3.13", "3.14", "3.15"]
+    assert isinstance(versions, list), (
+        f"the matrix is {versions!r}, re-anchor this case"
+    )
+    matrix["python-version"] = list(versions) + ["3.16"]
     return workflow
 
 
@@ -3839,9 +4167,7 @@ def _separated_set_modes(workflow: dict) -> dict:
 
 
 def _printf_instead_of_echo(workflow: dict) -> dict:
-    return _rewrite_runs(
-        workflow, 'echo "::group::$f"', 'printf "::group::%s\\n" "$f"'
-    )
+    return _rewrite_runs(workflow, "set -e\n", 'set -e\nprintf "running\\n"\n')
 
 
 def _leading_cd(workflow: dict) -> dict:
@@ -3874,10 +4200,8 @@ _ORDINARY_EDITS = {
     "the matrix gains max-parallel": _add_max_parallel,
     "a new python version is added to the matrix": _add_python_version,
     "the runner label is pinned to a version": _newer_runner,
-    "a step is marked to run only after the earlier ones passed":
-        _add_step_success_condition,
-    "a step states the repository root as its working directory":
-        _add_root_working_directory,
+    "a step is marked to run only after the earlier ones passed": _add_step_success_condition,
+    "a step states the repository root as its working directory": _add_root_working_directory,
     "a step asks for pipefail explicitly": _add_pipefail_shell,
     "coverage is measured": _add_coverage,
     "a per-test timeout is added": _add_timeout_option,

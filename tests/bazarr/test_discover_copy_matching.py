@@ -5,6 +5,7 @@ real database on both supported engines. A copy is only ever adopted because a
 reader chose it: nothing in these tests lets a title, an IMDb id or a single
 library row select a file on its own.
 """
+
 import json
 import os
 import uuid
@@ -19,11 +20,23 @@ authenticated_client = search_fixtures.authenticated_client
 providers = search_fixtures.providers
 post = search_fixtures.post
 
-MOVIE = {"media_type": "movie", "imdb_id": "tt0133093", "title": "The Matrix",
-         "year": 1999, "language": "eng"}
-EPISODE = {"media_type": "episode", "imdb_id": "tt0903747", "title": "Breaking Bad",
-           "year": 2008, "season": 2, "episode": 1, "language": "eng",
-           "manual_confirmed": True}
+MOVIE = {
+    "media_type": "movie",
+    "imdb_id": "tt0133093",
+    "title": "The Matrix",
+    "year": 1999,
+    "language": "eng",
+}
+EPISODE = {
+    "media_type": "episode",
+    "imdb_id": "tt0903747",
+    "title": "Breaking Bad",
+    "year": 2008,
+    "season": 2,
+    "episode": 1,
+    "language": "eng",
+    "manual_confirmed": True,
+}
 SRT = b"1\n00:00:01,000 --> 00:00:02,000\nChosen copy dialogue\n\n"
 
 
@@ -42,11 +55,15 @@ def copy_database(request, monkeypatch):
     if request.param == "postgresql":
         url = os.environ.get("BAZARR_PG_TEST_URL")
         if not url:
-            pytest.fail("BAZARR_PG_TEST_URL is required for the PostgreSQL acceptance lane")
+            pytest.fail(
+                "BAZARR_PG_TEST_URL is required for the PostgreSQL acceptance lane"
+            )
         cleanup = sa.create_engine(url)
         with cleanup.begin() as connection:
             connection.execute(sa.schema.CreateSchema(schema))
-        engine = sa.create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
+        engine = sa.create_engine(
+            url, connect_args={"options": f"-csearch_path={schema}"}
+        )
     else:
         engine = sa.create_engine("sqlite://", poolclass=sa.pool.StaticPool)
     try:
@@ -66,10 +83,12 @@ def copy_database(request, monkeypatch):
 @pytest.fixture
 def hashing(monkeypatch):
     from app.config import settings
+
     monkeypatch.setattr(settings.general, "skip_hashing", False)
     monkeypatch.setattr(settings.general, "path_mappings", [])
     monkeypatch.setattr(settings.general, "path_mappings_movie", [])
     from utilities.path_mappings import path_mappings
+
     path_mappings.update()
     return settings
 
@@ -97,72 +116,163 @@ def replace_content(path, marker):
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     after = os.stat(path)
     assert after.st_size == before.st_size, "the replacement must not change size"
-    assert after.st_mtime_ns == before.st_mtime_ns, "the replacement must not change mtime"
+    assert after.st_mtime_ns == before.st_mtime_ns, (
+        "the replacement must not change mtime"
+    )
     return before
 
 
 def opensubtitles_hash(path):
     """The upstream digest without subliminal's per-path process memo."""
     from subliminal_patch.hashes import hash_opensubtitles
+
     return getattr(hash_opensubtitles, "__wrapped__", hash_opensubtitles)(path)
 
 
 def add_instance(session, instance_id, name, kind="radarr", mappings=None):
     from app.database import TableArrInstances
-    session.add(TableArrInstances(id=instance_id, kind=kind, stable_key=f"key-{instance_id}",
-                                  name=name, enabled=1, is_default=1 if instance_id == 1 else 0,
-                                  ip="127.0.0.1", port=7878 + instance_id, base_url="/",
-                                  api_key="unused", path_mappings=mappings))
+
+    session.add(
+        TableArrInstances(
+            id=instance_id,
+            kind=kind,
+            stable_key=f"key-{instance_id}",
+            name=name,
+            enabled=1,
+            is_default=1 if instance_id == 1 else 0,
+            ip="127.0.0.1",
+            port=7878 + instance_id,
+            base_url="/",
+            api_key="unused",
+            path_mappings=mappings,
+        )
+    )
 
 
-def add_movie(session, local_id, owner, path, *, imdb="tt0133093", scene=None, title="The Matrix",
-              file_id=None, fmt="Web", resolution="1080p", video_codec="H.264", size=None):
+def add_movie(
+    session,
+    local_id,
+    owner,
+    path,
+    *,
+    imdb="tt0133093",
+    scene=None,
+    title="The Matrix",
+    file_id=None,
+    fmt="Web",
+    resolution="1080p",
+    video_codec="H.264",
+    size=None,
+):
     from app.database import TableMovies
-    session.add(TableMovies(id=local_id, arr_instance_id=owner, radarrId=local_id, imdbId=imdb,
-                            tmdbId=str(600 + local_id), title=title, year="1999", path=str(path),
-                            sceneName=scene, format=fmt, resolution=resolution,
-                            video_codec=video_codec, audio_codec="DTS",
-                            movie_file_id=file_id if file_id is not None else local_id,
-                            file_size=size))
+
+    session.add(
+        TableMovies(
+            id=local_id,
+            arr_instance_id=owner,
+            radarrId=local_id,
+            imdbId=imdb,
+            tmdbId=str(600 + local_id),
+            title=title,
+            year="1999",
+            path=str(path),
+            sceneName=scene,
+            format=fmt,
+            resolution=resolution,
+            video_codec=video_codec,
+            audio_codec="DTS",
+            movie_file_id=file_id if file_id is not None else local_id,
+            file_size=size,
+        )
+    )
 
 
-def add_episode(session, local_id, owner, series_local_id, path, *, season=2, episode=1,
-                imdb="tt0903747", scene=None, series_title="Breaking Bad"):
+def add_episode(
+    session,
+    local_id,
+    owner,
+    series_local_id,
+    path,
+    *,
+    season=2,
+    episode=1,
+    imdb="tt0903747",
+    scene=None,
+    series_title="Breaking Bad",
+):
     from app.database import TableEpisodes, TableShows
+
     if session.get(TableShows, series_local_id) is None:
-        session.add(TableShows(id=series_local_id, arr_instance_id=owner, sonarrSeriesId=series_local_id,
-                               imdbId=imdb, tvdbId=81189, title=series_title,
-                               path=str(os.path.dirname(str(path)))))
+        session.add(
+            TableShows(
+                id=series_local_id,
+                arr_instance_id=owner,
+                sonarrSeriesId=series_local_id,
+                imdbId=imdb,
+                tvdbId=81189,
+                title=series_title,
+                path=str(os.path.dirname(str(path))),
+            )
+        )
         session.flush()
-    session.add(TableEpisodes(id=local_id, series_id=series_local_id, arr_instance_id=owner,
-                              sonarrEpisodeId=local_id, sonarrSeriesId=series_local_id,
-                              season=season, episode=episode, title="Seven Thirty-Seven",
-                              path=str(path), sceneName=scene, format="Bluray",
-                              resolution="720p", video_codec="H.264", audio_codec="AC3",
-                              episode_file_id=local_id))
+    session.add(
+        TableEpisodes(
+            id=local_id,
+            series_id=series_local_id,
+            arr_instance_id=owner,
+            sonarrEpisodeId=local_id,
+            sonarrSeriesId=series_local_id,
+            season=season,
+            episode=episode,
+            title="Seven Thirty-Seven",
+            path=str(path),
+            sceneName=scene,
+            format="Bluray",
+            resolution="720p",
+            video_codec="H.264",
+            audio_codec="AC3",
+            episode_file_id=local_id,
+        )
+    )
 
 
 def copies(client, **params):
-    return client.get("/api/discover/copies", query_string=params,
-                      headers={"X-API-KEY": "discover-test-key"})
+    return client.get(
+        "/api/discover/copies",
+        query_string=params,
+        headers={"X-API-KEY": "discover-test-key"},
+    )
 
 
 def catalog(name, results):
     from provider_hub.protocol import candidate_from_worker
-    return [candidate_from_worker(name, {
-        "id": key, "language": {"alpha3": "eng"}, "release_info": release,
-        "provider_payload": {},
-    }) for key, release in results]
+
+    return [
+        candidate_from_worker(
+            name,
+            {
+                "id": key,
+                "language": {"alpha3": "eng"},
+                "release_info": release,
+                "provider_payload": {},
+            },
+        )
+        for key, release in results
+    ]
 
 
 @pytest.fixture
 def catalog_provider(providers, monkeypatch):
     from subliminal_patch.extensions import provider_registry
+
     fetched = []
-    candidates = catalog("discover_copy", [
-        ("web", "The.Matrix.1999.1080p.WEB.H264-GRP"),
-        ("bluray", "The.Matrix.1999.2160p.BluRay.x265-OTHER"),
-    ])
+    candidates = catalog(
+        "discover_copy",
+        [
+            ("web", "The.Matrix.1999.1080p.WEB.H264-GRP"),
+            ("bluray", "The.Matrix.1999.2160p.BluRay.x265-OTHER"),
+        ],
+    )
     name = providers.add("discover_copy", candidates)
 
     def download(self, subtitle):
@@ -181,15 +291,29 @@ def searched(providers):
 
 
 def test_offers_exact_movie_copies_with_owner_identity_and_release(
-    authenticated_client, copy_database, hashing, tmp_path,
+    authenticated_client,
+    copy_database,
+    hashing,
+    tmp_path,
 ):
     engine, session = copy_database
     add_instance(session, 1, "Radarr HD")
     add_instance(session, 2, "Radarr 4K")
-    add_movie(session, 5, 1, media_file(tmp_path / "hd", "matrix.hd.mkv", b"HD"),
-              scene="The.Matrix.1999.1080p.WEB.H264-GRP")
-    add_movie(session, 8, 2, media_file(tmp_path / "uhd", "matrix.uhd.mkv", b"UHD"),
-              scene="The.Matrix.1999.2160p.BluRay.x265-OTHER", resolution="2160p")
+    add_movie(
+        session,
+        5,
+        1,
+        media_file(tmp_path / "hd", "matrix.hd.mkv", b"HD"),
+        scene="The.Matrix.1999.1080p.WEB.H264-GRP",
+    )
+    add_movie(
+        session,
+        8,
+        2,
+        media_file(tmp_path / "uhd", "matrix.uhd.mkv", b"UHD"),
+        scene="The.Matrix.1999.2160p.BluRay.x265-OTHER",
+        resolution="2160p",
+    )
     session.commit()
     statements = []
 
@@ -207,42 +331,71 @@ def test_offers_exact_movie_copies_with_owner_identity_and_release(
     assert [item["arr_instance_id"] for item in items] == [1, 2]
     assert [item["instance_name"] for item in items] == ["Radarr HD", "Radarr 4K"]
     assert [item["release"] for item in items] == [
-        "The.Matrix.1999.1080p.WEB.H264-GRP", "The.Matrix.1999.2160p.BluRay.x265-OTHER"]
+        "The.Matrix.1999.1080p.WEB.H264-GRP",
+        "The.Matrix.1999.2160p.BluRay.x265-OTHER",
+    ]
     assert [item["resolution"] for item in items] == ["1080p", "2160p"]
     assert len({item["copy_id"] for item in items}) == 2
     assert all(item["selectable"] for item in items)
     assert response.json["truncated"] is False
-    assert all(statement.lstrip().upper().startswith("SELECT") for statement in statements)
+    assert all(
+        statement.lstrip().upper().startswith("SELECT") for statement in statements
+    )
 
 
 def test_show_ownership_never_supplies_an_absent_episode(
-    authenticated_client, copy_database, hashing, tmp_path,
+    authenticated_client,
+    copy_database,
+    hashing,
+    tmp_path,
 ):
     _, session = copy_database
     add_instance(session, 1, "Sonarr", kind="sonarr")
     add_episode(session, 3, 1, 30, media_file(tmp_path / "bb", "s02e01.mkv", b"E1"))
     session.commit()
-    present = copies(authenticated_client, media_type="episode", imdb_id="tt0903747",
-                     season="2", episode="1")
+    present = copies(
+        authenticated_client,
+        media_type="episode",
+        imdb_id="tt0903747",
+        season="2",
+        episode="1",
+    )
     assert [item["local_id"] for item in present.json["items"]] == [3]
     assert present.json["items"][0]["series_local_id"] == 30
-    linked_title = copies(authenticated_client, media_type="episode", imdb_id="tt0903747",
-                          tmdb_id=84, season="2", episode="1")
+    linked_title = copies(
+        authenticated_client,
+        media_type="episode",
+        imdb_id="tt0903747",
+        tmdb_id=84,
+        season="2",
+        episode="1",
+    )
     assert linked_title.status_code == 200 and linked_title.data == present.data
-    absent = copies(authenticated_client, media_type="episode", imdb_id="tt0903747",
-                    season="9", episode="4")
+    absent = copies(
+        authenticated_client,
+        media_type="episode",
+        imdb_id="tt0903747",
+        season="9",
+        episode="4",
+    )
     assert absent.status_code == 200
     assert absent.json["items"] == []
     # The show is owned; the episode is not. That difference has to be visible.
     assert absent.json["owning_titles"] == 1
 
 
-def test_copies_require_authorization_and_an_exact_target(authenticated_client, copy_database, hashing):
+def test_copies_require_authorization_and_an_exact_target(
+    authenticated_client, copy_database, hashing
+):
     assert authenticated_client.get("/api/discover/copies").status_code == 401
-    for params in [{}, {"media_type": "movie"}, {"media_type": "movie", "imdb_id": "matrix"},
-                   {"media_type": "episode", "imdb_id": "tt0903747"},
-                   {"media_type": "episode", "imdb_id": "tt0903747", "season": "2"},
-                   {"media_type": "release", "imdb_id": "tt0903747"}]:
+    for params in [
+        {},
+        {"media_type": "movie"},
+        {"media_type": "movie", "imdb_id": "matrix"},
+        {"media_type": "episode", "imdb_id": "tt0903747"},
+        {"media_type": "episode", "imdb_id": "tt0903747", "season": "2"},
+        {"media_type": "release", "imdb_id": "tt0903747"},
+    ]:
         assert copies(authenticated_client, **params).status_code == 400
 
 
@@ -250,14 +403,25 @@ def test_copies_require_authorization_and_an_exact_target(authenticated_client, 
 
 
 def test_a_single_existing_copy_is_never_adopted_automatically(
-    authenticated_client, providers, copy_database, hashing, tmp_path,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    tmp_path,
 ):
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
-    add_movie(session, 5, 1, media_file(tmp_path / "hd", "matrix.hd.mkv", b"HD"),
-              scene="The.Matrix.1999.1080p.WEB.H264-GRP")
+    add_movie(
+        session,
+        5,
+        1,
+        media_file(tmp_path / "hd", "matrix.hd.mkv", b"HD"),
+        scene="The.Matrix.1999.1080p.WEB.H264-GRP",
+    )
     session.commit()
-    providers.add("discover_copy", catalog("discover_copy", [("web", "The.Matrix.1999.1080p")]))
+    providers.add(
+        "discover_copy", catalog("discover_copy", [("web", "The.Matrix.1999.1080p")])
+    )
     response = post(authenticated_client, MOVIE)
     assert response.status_code == 200
     assert "copy_id" not in response.json["context"]
@@ -274,18 +438,36 @@ def test_a_single_existing_copy_is_never_adopted_automatically(
 
 
 def test_each_chosen_copy_supplies_only_its_own_file_facts(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
 ):
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
     add_instance(session, 2, "Radarr 4K")
-    file_a = media_file(tmp_path / "hd", "The.Matrix.1999.1080p.WEB.H264-GRP.mkv", b"HD")
-    file_b = media_file(tmp_path / "uhd", "The.Matrix.1999.2160p.BluRay.x265-OTHER.mkv", b"UHD")
+    file_a = media_file(
+        tmp_path / "hd", "The.Matrix.1999.1080p.WEB.H264-GRP.mkv", b"HD"
+    )
+    file_b = media_file(
+        tmp_path / "uhd", "The.Matrix.1999.2160p.BluRay.x265-OTHER.mkv", b"UHD"
+    )
     add_movie(session, 5, 1, file_a, scene="The.Matrix.1999.1080p.WEB.H264-GRP")
-    add_movie(session, 8, 2, file_b, scene="The.Matrix.1999.2160p.BluRay.x265-OTHER",
-              resolution="2160p", fmt="Bluray")
+    add_movie(
+        session,
+        8,
+        2,
+        file_b,
+        scene="The.Matrix.1999.2160p.BluRay.x265-OTHER",
+        resolution="2160p",
+        fmt="Bluray",
+    )
     session.commit()
-    offered = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"]
+    offered = copies(
+        authenticated_client, media_type="movie", imdb_id="tt0133093"
+    ).json["items"]
     copy_a, copy_b = offered[0]["copy_id"], offered[1]["copy_id"]
 
     first = post(authenticated_client, {**MOVIE, "copy_id": copy_a}).json
@@ -307,14 +489,26 @@ def test_each_chosen_copy_supplies_only_its_own_file_facts(
 
 
 def test_results_separate_known_matches_conflicts_and_unknown(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
 ):
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
-    add_movie(session, 5, 1, media_file(tmp_path / "hd", "The.Matrix.1999.1080p.WEB.H264-GRP.mkv", b"HD"),
-              scene="The.Matrix.1999.1080p.WEB.H264-GRP")
+    add_movie(
+        session,
+        5,
+        1,
+        media_file(tmp_path / "hd", "The.Matrix.1999.1080p.WEB.H264-GRP.mkv", b"HD"),
+        scene="The.Matrix.1999.1080p.WEB.H264-GRP",
+    )
     session.commit()
-    copy_id = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"][0]["copy_id"]
+    copy_id = copies(
+        authenticated_client, media_type="movie", imdb_id="tt0133093"
+    ).json["items"][0]["copy_id"]
     snapshot = post(authenticated_client, {**MOVIE, "copy_id": copy_id}).json
     rows = {row["release"]: row["copy_compatibility"] for row in snapshot["results"]}
     same = rows["The.Matrix.1999.1080p.WEB.H264-GRP"]
@@ -325,16 +519,30 @@ def test_results_separate_known_matches_conflicts_and_unknown(
 
 
 def test_download_names_its_own_release_provider_and_scope(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path, monkeypatch,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
+    monkeypatch,
 ):
     import test_discover_download as download_fixtures
+
     monkeypatch.setattr("app.jobs_queue.event_stream", lambda **kwargs: None)
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
-    add_movie(session, 5, 1, media_file(tmp_path / "hd", "matrix.mkv", b"HD"),
-              scene="The.Matrix.1999.1080p.WEB.H264-GRP")
+    add_movie(
+        session,
+        5,
+        1,
+        media_file(tmp_path / "hd", "matrix.mkv", b"HD"),
+        scene="The.Matrix.1999.1080p.WEB.H264-GRP",
+    )
     session.commit()
-    copy_id = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"][0]["copy_id"]
+    copy_id = copies(
+        authenticated_client, media_type="movie", imdb_id="tt0133093"
+    ).json["items"][0]["copy_id"]
     snapshot = post(authenticated_client, {**MOVIE, "copy_id": copy_id}).json
     chosen = snapshot["results"][1]
     response = download_fixtures.get(authenticated_client, chosen)
@@ -343,7 +551,7 @@ def test_download_names_its_own_release_provider_and_scope(
     disposition = response.headers["Content-Disposition"]
     assert "The.Matrix.1999.2160p.BluRay.x265-OTHER" in disposition
     assert "discover_copy" in disposition
-    assert disposition.endswith('.en.srt')
+    assert disposition.endswith(".en.srt")
     assert catalog_provider[1] == ["bluray"]
 
 
@@ -351,7 +559,12 @@ def test_download_names_its_own_release_provider_and_scope(
 
 
 def test_upstream_id_collisions_never_switch_to_another_instance_file(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
 ):
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
@@ -361,10 +574,15 @@ def test_upstream_id_collisions_never_switch_to_another_instance_file(
     # Same upstream Radarr id and same IMDb id in both instances.
     add_movie(session, 5, 1, file_a, file_id=99)
     add_movie(session, 8, 2, file_b, file_id=99)
-    session.execute(sa.update(sa.table("table_movies", sa.column("id"), sa.column("radarrId")))
-                    .where(sa.column("id") == 8).values(radarrId=5))
+    session.execute(
+        sa.update(sa.table("table_movies", sa.column("id"), sa.column("radarrId")))
+        .where(sa.column("id") == 8)
+        .values(radarrId=5)
+    )
     session.commit()
-    offered = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"]
+    offered = copies(
+        authenticated_client, media_type="movie", imdb_id="tt0133093"
+    ).json["items"]
     chosen = next(item for item in offered if item["arr_instance_id"] == 2)
     post(authenticated_client, {**MOVIE, "copy_id": chosen["copy_id"]})
     assert searched(providers) == [str(file_b)]
@@ -377,20 +595,34 @@ def test_upstream_id_collisions_never_switch_to_another_instance_file(
 
 
 def test_reused_local_id_for_a_different_title_requires_recovery(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
 ):
     from app.database import TableMovies
+
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
     add_movie(session, 5, 1, media_file(tmp_path / "hd", "matrix.mkv", b"HD"))
     session.commit()
-    copy_id = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"][0]["copy_id"]
+    copy_id = copies(
+        authenticated_client, media_type="movie", imdb_id="tt0133093"
+    ).json["items"][0]["copy_id"]
     assert post(authenticated_client, {**MOVIE, "copy_id": copy_id}).status_code == 200
     # SQLite reuses a deleted local id. The same number is now another film.
     session.query(TableMovies).filter_by(id=5).delete()
     session.commit()
-    add_movie(session, 5, 1, media_file(tmp_path / "other", "other.mkv", b"OT"),
-              imdb="tt1375666", title="Inception")
+    add_movie(
+        session,
+        5,
+        1,
+        media_file(tmp_path / "other", "other.mkv", b"OT"),
+        imdb="tt1375666",
+        title="Inception",
+    )
     session.commit()
     stale = post(authenticated_client, {**MOVIE, "copy_id": copy_id})
     assert stale.status_code == 409
@@ -399,7 +631,12 @@ def test_reused_local_id_for_a_different_title_requires_recovery(
 
 
 def test_deleted_or_moved_copy_recovers_instead_of_substituting(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
 ):
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
@@ -409,7 +646,9 @@ def test_deleted_or_moved_copy_recovers_instead_of_substituting(
     add_movie(session, 5, 1, file_a)
     add_movie(session, 8, 2, tmp_path / "uhd" / "matrix.uhd.mkv")
     session.commit()
-    copy_id = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"][0]["copy_id"]
+    copy_id = copies(
+        authenticated_client, media_type="movie", imdb_id="tt0133093"
+    ).json["items"][0]["copy_id"]
     os.remove(file_a)
     response = post(authenticated_client, {**MOVIE, "copy_id": copy_id})
     assert response.status_code == 409
@@ -420,24 +659,39 @@ def test_deleted_or_moved_copy_recovers_instead_of_substituting(
 
 
 def test_changed_instance_path_mapping_invalidates_the_selection(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path, monkeypatch,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
+    monkeypatch,
 ):
     from app.database import TableArrInstances
+
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
     remote = "/remote/movies/matrix.mkv"
     local = media_file(tmp_path / "hd", "matrix.mkv", b"HD")
     add_movie(session, 5, 1, remote)
     session.commit()
-    session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1)
-                    .values(path_mappings=json.dumps([["/remote/movies", str(tmp_path / "hd")]])))
+    session.execute(
+        sa.update(TableArrInstances)
+        .where(TableArrInstances.id == 1)
+        .values(path_mappings=json.dumps([["/remote/movies", str(tmp_path / "hd")]]))
+    )
     session.commit()
-    copy_id = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"][0]["copy_id"]
+    copy_id = copies(
+        authenticated_client, media_type="movie", imdb_id="tt0133093"
+    ).json["items"][0]["copy_id"]
     first = post(authenticated_client, {**MOVIE, "copy_id": copy_id}).json
     assert searched(providers) == [str(local)]
     moved = media_file(tmp_path / "moved", "matrix.mkv", b"MV")
-    session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1)
-                    .values(path_mappings=json.dumps([["/remote/movies", str(tmp_path / "moved")]])))
+    session.execute(
+        sa.update(TableArrInstances)
+        .where(TableArrInstances.id == 1)
+        .values(path_mappings=json.dumps([["/remote/movies", str(tmp_path / "moved")]]))
+    )
     session.commit()
     second = post(authenticated_client, {**MOVIE, "copy_id": copy_id}).json
     assert second["context"]["file_revision"] != first["context"]["file_revision"]
@@ -445,36 +699,62 @@ def test_changed_instance_path_mapping_invalidates_the_selection(
 
 
 def test_different_editions_of_one_title_stay_separate_copies(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
 ):
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
-    theatrical = media_file(tmp_path / "a", "The.Matrix.1999.Theatrical.Cut.1080p.mkv", b"TH")
-    extended = media_file(tmp_path / "b", "The.Matrix.1999.Extended.Cut.1080p.mkv", b"EX")
-    add_movie(session, 5, 1, theatrical, scene="The.Matrix.1999.Theatrical.Cut.1080p.WEB-GRP")
-    add_movie(session, 6, 1, extended, scene="The.Matrix.1999.Extended.Cut.1080p.WEB-GRP")
+    theatrical = media_file(
+        tmp_path / "a", "The.Matrix.1999.Theatrical.Cut.1080p.mkv", b"TH"
+    )
+    extended = media_file(
+        tmp_path / "b", "The.Matrix.1999.Extended.Cut.1080p.mkv", b"EX"
+    )
+    add_movie(
+        session, 5, 1, theatrical, scene="The.Matrix.1999.Theatrical.Cut.1080p.WEB-GRP"
+    )
+    add_movie(
+        session, 6, 1, extended, scene="The.Matrix.1999.Extended.Cut.1080p.WEB-GRP"
+    )
     session.commit()
-    offered = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"]
+    offered = copies(
+        authenticated_client, media_type="movie", imdb_id="tt0133093"
+    ).json["items"]
     assert len(offered) == 2
     assert offered[0]["copy_id"] != offered[1]["copy_id"]
     first = post(authenticated_client, {**MOVIE, "copy_id": offered[0]["copy_id"]}).json
-    second = post(authenticated_client, {**MOVIE, "copy_id": offered[1]["copy_id"]}).json
+    second = post(
+        authenticated_client, {**MOVIE, "copy_id": offered[1]["copy_id"]}
+    ).json
     assert first["context"]["file_revision"] != second["context"]["file_revision"]
     assert providers.videos[0][1].edition != providers.videos[1][1].edition
 
 
 def test_a_changed_file_retires_the_earlier_result_handles(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path, monkeypatch,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
+    monkeypatch,
 ):
     """Size and timestamps are held constant, so only the content hash can see this."""
     import test_discover_download as download_fixtures
+
     monkeypatch.setattr("app.jobs_queue.event_stream", lambda **kwargs: None)
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
     path = media_file(tmp_path / "hd", "matrix.mkv", b"HD")
     add_movie(session, 5, 1, path)
     session.commit()
-    copy_id = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"][0]["copy_id"]
+    copy_id = copies(
+        authenticated_client, media_type="movie", imdb_id="tt0133093"
+    ).json["items"][0]["copy_id"]
     first = post(authenticated_client, {**MOVIE, "copy_id": copy_id}).json
     row = first["results"][0]
 
@@ -498,7 +778,13 @@ def test_a_changed_file_retires_the_earlier_result_handles(
 
 
 def test_metadata_alone_cannot_see_a_preserving_replacement(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path, monkeypatch,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
+    monkeypatch,
 ):
     """Isolate what the hash contributes, by removing it.
 
@@ -507,17 +793,22 @@ def test_metadata_alone_cannot_see_a_preserving_replacement(
     content hash rather than by an incidental timestamp change.
     """
     from app.config import settings
+
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
     path = media_file(tmp_path / "hd", "matrix.mkv", b"HD")
     add_movie(session, 5, 1, path)
     session.commit()
     monkeypatch.setattr(settings.general, "skip_hashing", True)
-    copy_id = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"][0]["copy_id"]
+    copy_id = copies(
+        authenticated_client, media_type="movie", imdb_id="tt0133093"
+    ).json["items"][0]["copy_id"]
     before = post(authenticated_client, {**MOVIE, "copy_id": copy_id}).json
     assert not providers.videos[0][1].hashes
     replace_content(path, b"REPLACED")
-    after = post(authenticated_client, {**MOVIE, "copy_id": copy_id, "refresh": True}).json
+    after = post(
+        authenticated_client, {**MOVIE, "copy_id": copy_id, "refresh": True}
+    ).json
     assert after["context"]["file_revision"] == before["context"]["file_revision"]
     # Turn hashing back on, take a fresh baseline with it, and replace again.
     # Now the only thing that can move the revision is the content hash.
@@ -529,7 +820,12 @@ def test_metadata_alone_cannot_see_a_preserving_replacement(
 
 
 def test_the_content_hash_is_not_a_per_path_process_constant(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
 ):
     """subliminal memoizes its hash on the path alone for the life of the process.
 
@@ -537,6 +833,7 @@ def test_the_content_hash_is_not_a_per_path_process_constant(
     pins the observation to the file rather than to the path.
     """
     from discover.library import _copy_hash
+
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
     path = media_file(tmp_path / "hd", "matrix.mkv", b"HD")
@@ -550,11 +847,17 @@ def test_the_content_hash_is_not_a_per_path_process_constant(
     assert second == opensubtitles_hash(path)
     # The shared memo is left as it was for every other caller.
     from subliminal_patch.hashes import hash_opensubtitles
+
     assert hasattr(hash_opensubtitles, "cache_clear")
 
 
 def test_episode_copies_resolve_within_their_own_owner(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
 ):
     _, session = copy_database
     add_instance(session, 1, "Sonarr HD", kind="sonarr")
@@ -564,11 +867,20 @@ def test_episode_copies_resolve_within_their_own_owner(
     add_episode(session, 3, 1, 30, file_a, scene="Breaking.Bad.S02E01.720p.BluRay-GRP")
     add_episode(session, 4, 2, 40, file_b, scene="Breaking.Bad.S02E01.2160p.WEB-OTHER")
     session.commit()
-    offered = copies(authenticated_client, media_type="episode", imdb_id="tt0903747",
-                     season="2", episode="1").json["items"]
-    assert [(item["local_id"], item["arr_instance_id"], item["series_local_id"])
-            for item in offered] == [(3, 1, 30), (4, 2, 40)]
-    snapshot = post(authenticated_client, {**EPISODE, "copy_id": offered[1]["copy_id"]}).json
+    offered = copies(
+        authenticated_client,
+        media_type="episode",
+        imdb_id="tt0903747",
+        season="2",
+        episode="1",
+    ).json["items"]
+    assert [
+        (item["local_id"], item["arr_instance_id"], item["series_local_id"])
+        for item in offered
+    ] == [(3, 1, 30), (4, 2, 40)]
+    snapshot = post(
+        authenticated_client, {**EPISODE, "copy_id": offered[1]["copy_id"]}
+    ).json
     assert searched(providers) == [str(file_b)]
     video = providers.videos[0][1]
     assert (video.season, video.episode) == (2, 1)
@@ -577,18 +889,27 @@ def test_episode_copies_resolve_within_their_own_owner(
 
 
 def test_copy_matching_never_writes_rows_or_settings(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path, monkeypatch,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
+    monkeypatch,
 ):
     import test_discover_download as download_fixtures
     from app import database as db
     from app.config import settings
+
     engine, session = copy_database
     add_instance(session, 1, "Radarr HD")
     path = media_file(tmp_path / "hd", "matrix.mkv", b"HD")
     add_movie(session, 5, 1, path)
     session.commit()
-    before = {table.name: session.execute(sa.select(table)).all()
-              for table in db.Base.metadata.sorted_tables}
+    before = {
+        table.name: session.execute(sa.select(table)).all()
+        for table in db.Base.metadata.sorted_tables
+    }
     settings_before = json.dumps(settings.as_dict(), sort_keys=True, default=str)
     statements = []
 
@@ -597,25 +918,42 @@ def test_copy_matching_never_writes_rows_or_settings(
 
     sa.event.listen(engine, "before_cursor_execute", record)
     try:
-        copy_id = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"][0]["copy_id"]
-        row = post(authenticated_client, {**MOVIE, "copy_id": copy_id}).json["results"][0]
+        copy_id = copies(
+            authenticated_client, media_type="movie", imdb_id="tt0133093"
+        ).json["items"][0]["copy_id"]
+        row = post(authenticated_client, {**MOVIE, "copy_id": copy_id}).json["results"][
+            0
+        ]
         monkeypatch.setattr("app.jobs_queue.event_stream", lambda **kwargs: None)
         assert download_fixtures.get(authenticated_client, row).status_code == 200
     finally:
         sa.event.remove(engine, "before_cursor_execute", record)
     assert statements, "the copy path must actually reach the database"
-    assert all(statement.lstrip().upper().startswith("SELECT") for statement in statements)
+    assert all(
+        statement.lstrip().upper().startswith("SELECT") for statement in statements
+    )
     # Bounded: one offer, plus copy resolution per search and per delivery.
     assert len(statements) <= 24
-    assert {table.name: session.execute(sa.select(table)).all()
-            for table in db.Base.metadata.sorted_tables} == before
-    assert json.dumps(settings.as_dict(), sort_keys=True, default=str) == settings_before
+    assert {
+        table.name: session.execute(sa.select(table)).all()
+        for table in db.Base.metadata.sorted_tables
+    } == before
+    assert (
+        json.dumps(settings.as_dict(), sort_keys=True, default=str) == settings_before
+    )
     assert os.path.getsize(path) == 11 * 1024 * 1024
 
 
 @pytest.mark.parametrize("retired", ["integration_off", "instance_disabled"])
 def test_a_retired_integration_neither_offers_nor_resolves_its_copies(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path, monkeypatch, retired,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
+    monkeypatch,
+    retired,
 ):
     """Rows outlive Radarr being switched off and their instance being disabled.
 
@@ -625,6 +963,7 @@ def test_a_retired_integration_neither_offers_nor_resolves_its_copies(
     file.
     """
     from app.database import TableArrInstances
+
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
     add_instance(session, 2, "Radarr 4K")
@@ -638,24 +977,36 @@ def test_a_retired_integration_neither_offers_nor_resolves_its_copies(
         monkeypatch.setattr(hashing.general, "use_radarr", False)
         remaining = []
     else:
-        session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 2).values(enabled=0))
+        session.execute(
+            sa.update(TableArrInstances)
+            .where(TableArrInstances.id == 2)
+            .values(enabled=0)
+        )
         session.commit()
         remaining = [5]
     now = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json
     assert [item["local_id"] for item in now["items"]] == remaining
     assert now["owning_titles"] == len(remaining)
-    rejected = post(authenticated_client, {**MOVIE, "copy_id": offered["items"][1]["copy_id"]})
+    rejected = post(
+        authenticated_client, {**MOVIE, "copy_id": offered["items"][1]["copy_id"]}
+    )
     assert rejected.status_code == 409
     assert providers.videos == []
 
 
 def test_unowned_rows_are_disclosed_but_never_selectable(
-    authenticated_client, providers, copy_database, hashing, tmp_path,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    tmp_path,
 ):
     _, session = copy_database
     add_movie(session, 5, None, media_file(tmp_path / "legacy", "matrix.mkv", b"LG"))
     session.commit()
-    item = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"][0]
+    item = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json[
+        "items"
+    ][0]
     assert item["arr_instance_id"] is None
     assert item["selectable"] is False
     assert item["unavailable_reason"] == "owner_unknown"
@@ -665,16 +1016,25 @@ def test_unowned_rows_are_disclosed_but_never_selectable(
 
 
 def test_skipped_hashing_still_yields_a_physical_revision(
-    authenticated_client, providers, copy_database, hashing, catalog_provider, tmp_path, monkeypatch,
+    authenticated_client,
+    providers,
+    copy_database,
+    hashing,
+    catalog_provider,
+    tmp_path,
+    monkeypatch,
 ):
     from app.config import settings
+
     _, session = copy_database
     add_instance(session, 1, "Radarr HD")
     path = media_file(tmp_path / "hd", "matrix.mkv", b"HD")
     add_movie(session, 5, 1, path)
     session.commit()
     monkeypatch.setattr(settings.general, "skip_hashing", True)
-    copy_id = copies(authenticated_client, media_type="movie", imdb_id="tt0133093").json["items"][0]["copy_id"]
+    copy_id = copies(
+        authenticated_client, media_type="movie", imdb_id="tt0133093"
+    ).json["items"][0]["copy_id"]
     first = post(authenticated_client, {**MOVIE, "copy_id": copy_id}).json
     assert not getattr(providers.videos[0][1], "hashes", {})
     with open(path, "r+b") as handle:

@@ -8,6 +8,7 @@ master toggle changes, the arr-instance service and the settings save queue a re
 the path stage is checked once more; and the source wanted job re-validates every shadow against the row that set
 it.
 """
+
 import logging
 
 import sqlalchemy as sa
@@ -29,9 +30,12 @@ def _queue_library_scan(item):
     the shadow is kept and the item's library is scanned, so the item is found again or deleted by the rules."""
     try:
         from .scanner import scan_media_source
+
         scan_media_source(item.source_id, item.library_id)
     except Exception:
-        logging.exception('BAZARR could not queue a scan of the library of source item %s', item.id)
+        logging.exception(
+            "BAZARR could not queue a scan of the library of source item %s", item.id
+        )
 
 
 def revalidate_shadows(item_ids=None, *, owners=None, target=None):
@@ -39,27 +43,38 @@ def revalidate_shadows(item_ids=None, *, owners=None, target=None):
     shadows kept, cleared and refreshed."""
     session = _session(target)
     owners = owners or identity.ArrOwners.load(target)
-    query = sa.select(repository.Items.c.id, repository.Items.c.path, repository.Items.c.source_id,
-                      repository.Items.c.library_id, *(repository.Items.c[name] for name in identity.SHADOW_COLUMNS)
-                      ).where(repository.Items.c.arr_shadow == 1)
+    query = sa.select(
+        repository.Items.c.id,
+        repository.Items.c.path,
+        repository.Items.c.source_id,
+        repository.Items.c.library_id,
+        *(repository.Items.c[name] for name in identity.SHADOW_COLUMNS),
+    ).where(repository.Items.c.arr_shadow == 1)
     if item_ids is not None:
         query = query.where(repository.Items.c.id.in_(list(item_ids)))
-    counts = {'kept': 0, 'cleared': 0, 'refreshed': 0}
+    counts = {"kept": 0, "cleared": 0, "refreshed": 0}
     shadowed = session.execute(query.order_by(repository.Items.c.id)).all()
     # The arr rows are read in one query per table, not one per item.
-    fetched = owners.fetch_many({(item.shadow_arr_table, item.shadow_arr_row_id) for item in shadowed
-                                 if item.shadow_arr_table in identity.KIND_OF_TABLE
-                                 and item.shadow_arr_row_id is not None})
+    fetched = owners.fetch_many(
+        {
+            (item.shadow_arr_table, item.shadow_arr_row_id)
+            for item in shadowed
+            if item.shadow_arr_table in identity.KIND_OF_TABLE
+            and item.shadow_arr_row_id is not None
+        }
+    )
     for item in shadowed:
-        action, match = identity.revalidate_shadow(item, owners, queue_scan=_queue_library_scan, fetched=fetched)
-        if action == 'clear':
+        action, match = identity.revalidate_shadow(
+            item, owners, queue_scan=_queue_library_scan, fetched=fetched
+        )
+        if action == "clear":
             repository.update_item(item.id, session, **identity.CLEARED_SHADOW)
-            counts['cleared'] += 1
-        elif action == 'refresh':
+            counts["cleared"] += 1
+        elif action == "refresh":
             repository.update_item(item.id, session, **identity.shadow_values(match))
-            counts['refreshed'] += 1
+            counts["refreshed"] += 1
         else:
-            counts['kept'] += 1
+            counts["kept"] += 1
     return counts
 
 
@@ -74,47 +89,64 @@ def run_refresh(kind=None, *, target=None):
     owners = identity.ArrOwners.load(target)
     counts = revalidate_shadows(owners=owners, target=target)
     index = owners.index({kind} if kind else None)
-    counts['shadowed'] = 0
+    counts["shadowed"] = 0
     if not index:
         return counts
     items = repository.Items
     last_id = 0
     while True:
         page = session.execute(
-            sa.select(items.c.id, items.c.path, items.c.file_dev, items.c.file_ino, items.c.file_size,
-                      items.c.file_mtime_ns)
-            .where(items.c.arr_shadow == 0, items.c.id > last_id).order_by(items.c.id).limit(_PAGE)).all()
+            sa.select(
+                items.c.id,
+                items.c.path,
+                items.c.file_dev,
+                items.c.file_ino,
+                items.c.file_size,
+                items.c.file_mtime_ns,
+            )
+            .where(items.c.arr_shadow == 0, items.c.id > last_id)
+            .order_by(items.c.id)
+            .limit(_PAGE)
+        ).all()
         if not page:
             break
         last_id = page[-1].id
         for item in page:
             stat = None
             if item.file_size is not None and item.file_mtime_ns is not None:
-                stat = identity.FileStat(item.file_dev, item.file_ino, item.file_size, item.file_mtime_ns)
+                stat = identity.FileStat(
+                    item.file_dev, item.file_ino, item.file_size, item.file_mtime_ns
+                )
             match = index.match(item.path, stat)
             if match is not None:
-                repository.update_item(item.id, session, **identity.shadow_values(match))
-                counts['shadowed'] += 1
+                repository.update_item(
+                    item.id, session, **identity.shadow_values(match)
+                )
+                counts["shadowed"] += 1
     return counts
 
 
 def refresh_shadows(kind=None, job_id=None):
     """The refresh as a job. Called without a job id it queues itself, so it shows in the Jobs drawer."""
     if not job_id:
-        return jobs_queue.add_job_from_function(f"Refreshing media source shadows ({kind or 'all kinds'})",
-                                                is_progress=False)
+        return jobs_queue.add_job_from_function(
+            f"Refreshing media source shadows ({kind or 'all kinds'})",
+            is_progress=False,
+        )
     counts = run_refresh(kind)
-    logging.info('BAZARR media source shadows refreshed: %s', counts)
+    logging.info("BAZARR media source shadows refreshed: %s", counts)
     return None
 
 
 def _has_items():
     session = handle()
-    if not hasattr(session, 'get_bind'):
+    if not hasattr(session, "get_bind"):
         # Not a database session (a stand-in during a settings save in a test): there is nothing to read, and the
         # probe must not add a statement to what that save is measured by.
         return False
-    return session.execute(sa.select(repository.Items.c.id).limit(1)).first() is not None
+    return (
+        session.execute(sa.select(repository.Items.c.id).limit(1)).first() is not None
+    )
 
 
 def queue_shadow_refresh(kind=None):
@@ -126,7 +158,7 @@ def queue_shadow_refresh(kind=None):
             return None
         return refresh_shadows(kind)
     except Exception:
-        logging.exception('BAZARR could not queue a media source shadow refresh')
+        logging.exception("BAZARR could not queue a media source shadow refresh")
         return None
 
 
@@ -134,8 +166,13 @@ def path_stage_shadow(item_id, *, target=None):
     """Right before an automatic search: the path stage only, against the rows of enabled owners, one indexed
     lookup per owner and no stat. A match sets the shadow and returns True: the search is skipped."""
     session = _session(target)
-    item = session.execute(sa.select(repository.Items.c.id, repository.Items.c.path, repository.Items.c.arr_shadow)
-                           .where(repository.Items.c.id == item_id)).first()
+    item = session.execute(
+        sa.select(
+            repository.Items.c.id,
+            repository.Items.c.path,
+            repository.Items.c.arr_shadow,
+        ).where(repository.Items.c.id == item_id)
+    ).first()
     if item is None:
         return False
     if item.arr_shadow:

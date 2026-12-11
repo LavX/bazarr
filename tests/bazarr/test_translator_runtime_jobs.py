@@ -1,4 +1,5 @@
 """The translation job type: join, supersede, refuse, checkpoints, their deletion paths and the deadlines."""
+
 import os
 from datetime import datetime, timedelta
 from uuid import uuid4
@@ -7,12 +8,32 @@ import pytest
 
 from subtitles.tools.translate.runtime import jobs as jobs_module
 from subtitles.tools.translate.runtime.jobs import (
-    ACTIVE_STATES, AWAITING_RETRY, CANCELLED, COMPLETED, DEADLINE_EXCEEDED, FAILED, INACTIVITY_TIMEOUT,
-    INTERRUPTED, QUEUED, RUNNING, SUPERSEDED, CheckpointKey, DeadlineAction, DeadlineWatch, Outcome,
-    TranslationJobError, TranslationJobs, line_digest, normalize_source_path, target_key)
+    ACTIVE_STATES,
+    AWAITING_RETRY,
+    CANCELLED,
+    COMPLETED,
+    DEADLINE_EXCEEDED,
+    FAILED,
+    INACTIVITY_TIMEOUT,
+    INTERRUPTED,
+    QUEUED,
+    RUNNING,
+    SUPERSEDED,
+    CheckpointKey,
+    DeadlineAction,
+    DeadlineWatch,
+    Outcome,
+    TranslationJobError,
+    TranslationJobs,
+    line_digest,
+    normalize_source_path,
+    target_key,
+)
 
 SOURCE = "/media/film/film.en.srt"
-STEP = dict(source_digest="d1", engine_instance_id=1, settings_revision=1, release_digest="r1")
+STEP = dict(
+    source_digest="d1", engine_instance_id=1, settings_revision=1, release_digest="r1"
+)
 
 
 class FakeClock:
@@ -53,7 +74,9 @@ def test_queue_status_observes_a_job_during_scheduler_handoff(monkeypatch):
 
     monkeypatch.setattr(app_queue.JobsQueue, "_flush_progress_loop", lambda self: None)
     queue = app_queue.JobsQueue()
-    job = app_queue.Job(41, "Translate", "subtitles.tools.translate.main", "translate_subtitles_file")
+    job = app_queue.Job(
+        41, "Translate", "subtitles.tools.translate.main", "translate_subtitles_file"
+    )
     queue.jobs_pending_queue.append(job)
     monkeypatch.setattr(app_queue, "jobs_queue", queue)
     monkeypatch.setattr(queue, "_has_capacity_for", lambda _job: True)
@@ -109,13 +132,17 @@ def _production_sqlite_engine(path, busy_timeout=60000):
     from sqlalchemy import create_engine, event
     from sqlalchemy.pool import NullPool
 
-    engine = create_engine(f"sqlite:///{path}", poolclass=NullPool, isolation_level="AUTOCOMMIT")
+    engine = create_engine(
+        f"sqlite:///{path}", poolclass=NullPool, isolation_level="AUTOCOMMIT"
+    )
 
     @event.listens_for(engine, "connect")
     def _pragmas(dbapi_connection, _record):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA synchronous=OFF")  # production uses FULL; durability is not under test
+        cursor.execute(
+            "PRAGMA synchronous=OFF"
+        )  # production uses FULL; durability is not under test
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute(f"PRAGMA busy_timeout={busy_timeout}")
         cursor.close()
@@ -128,16 +155,24 @@ def _make_session(kind, tmp_path):
     from sqlalchemy.orm import scoped_session, sessionmaker
 
     from app.database import Base, TableTranslatorCheckpoint, TableTranslatorJob
+
     tables = [TableTranslatorJob.__table__, TableTranslatorCheckpoint.__table__]
     if kind == "sqlite":
         engine = _production_sqlite_engine(tmp_path / "jobs.db")
         Base.metadata.create_all(engine, tables=tables)
-        return engine, scoped_session(sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)), None
+        return (
+            engine,
+            scoped_session(
+                sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+            ),
+            None,
+        )
     url = os.environ.get("BAZARR_PG_TEST_URL")
     if not url:
         pytest.skip("BAZARR_PG_TEST_URL is required for the PostgreSQL lane")
     import sqlalchemy as sa
     from sqlalchemy import event
+
     schema = "translator_jobs_" + uuid4().hex
     admin = create_engine(url)
     with admin.begin() as connection:
@@ -158,6 +193,7 @@ def _make_session(kind, tmp_path):
 @pytest.fixture(params=["sqlite", "postgres"])
 def session(request, tmp_path):
     import sqlalchemy as sa
+
     engine, scoped, pg = _make_session(request.param, tmp_path)
     try:
         yield scoped
@@ -194,17 +230,21 @@ def _running(jobs, **overrides):
 
 def _checkpoints(session):
     from app.database import TableTranslatorCheckpoint
+
     return session.query(TableTranslatorCheckpoint).count()
 
 
 # ----------------------------------------------------------------------- keys
+
 
 def test_the_digest_ignores_line_endings_trailing_spaces_and_a_bom_but_not_edits():
     base = line_digest(["Hello", "World\nsecond line"])
     assert line_digest(["﻿Hello  ", "World\r\nsecond line "]) == base
     assert line_digest(["Hello", "World\rsecond line"]) == base
     assert line_digest(["Hello", "World\nsecond lines"]) != base
-    assert line_digest(["Hello", "World", "second line"]) != base  # one line split in two
+    assert (
+        line_digest(["Hello", "World", "second line"]) != base
+    )  # one line split in two
     assert line_digest(["HelloWorld", "\nsecond line"]) != base  # boundaries count
 
 
@@ -227,26 +267,38 @@ def test_source_paths_are_normalized_and_must_exist_as_text():
 
 # ------------------------------------------------------------ join, supersede, refuse
 
+
 def test_a_request_creates_one_queued_job(jobs):
     result = jobs.request(SOURCE, "fr")
     assert result.outcome is Outcome.CREATED
     job = jobs.get(result.job_id)
-    assert (job.state, job.source_path, job.target, job.manual) == (QUEUED, SOURCE, "fr", 0)
+    assert (job.state, job.source_path, job.target, job.manual) == (
+        QUEUED,
+        SOURCE,
+        "fr",
+        0,
+    )
 
 
 def test_a_second_request_joins_the_job_in_every_active_state(jobs, queue):
     first = jobs.request(SOURCE, "fr").job_id
-    for state_setup in (lambda: None,
-                        lambda: jobs.start(first, **STEP),
-                        lambda: jobs.await_retry(first, "rate_limited")):
+    for state_setup in (
+        lambda: None,
+        lambda: jobs.start(first, **STEP),
+        lambda: jobs.await_retry(first, "rate_limited"),
+    ):
         state_setup()
         joined = jobs.request("/media/film/../film/film.en.srt", "fr")
         assert (joined.outcome, joined.job_id) == (Outcome.JOINED, first)
 
 
 def test_other_targets_and_sources_get_their_own_jobs(jobs):
-    ids = {jobs.request(SOURCE, "fr").job_id, jobs.request(SOURCE, "de").job_id,
-           jobs.request(SOURCE, "fr:forced").job_id, jobs.request("/media/other.srt", "fr").job_id}
+    ids = {
+        jobs.request(SOURCE, "fr").job_id,
+        jobs.request(SOURCE, "de").job_id,
+        jobs.request(SOURCE, "fr:forced").job_id,
+        jobs.request("/media/other.srt", "fr").job_id,
+    }
     assert len(ids) == 4
 
 
@@ -257,7 +309,9 @@ def test_an_ended_job_does_not_capture_the_next_request(jobs):
     assert second.outcome is Outcome.CREATED and second.job_id != first
 
 
-def test_a_manual_pick_replaces_a_queued_job_and_pulls_it_off_the_queue(jobs, queue, session):
+def test_a_manual_pick_replaces_a_queued_job_and_pulls_it_off_the_queue(
+    jobs, queue, session
+):
     first = jobs.request(SOURCE, "fr").job_id
     jobs.attach_queue_job(first, 41)
     queue.pending.add(41)
@@ -268,14 +322,18 @@ def test_a_manual_pick_replaces_a_queued_job_and_pulls_it_off_the_queue(jobs, qu
 
     assert (result.outcome, result.replaced_job_id) == (Outcome.REPLACED, first)
     assert queue.removed == [41]
-    assert jobs.get(first).state == SUPERSEDED and jobs.get(first).finished_at is not None
+    assert (
+        jobs.get(first).state == SUPERSEDED and jobs.get(first).finished_at is not None
+    )
     new = jobs.get(result.job_id)
     assert (new.state, new.manual, new.pinned_connection_id) == (QUEUED, 1, 7)
     assert _checkpoints(session) == 0
     assert jobs.active_for(SOURCE, "fr").id == result.job_id
 
 
-def test_a_manual_pick_replaces_a_job_awaiting_a_retry_and_drops_its_checkpoints(jobs, session):
+def test_a_manual_pick_replaces_a_job_awaiting_a_retry_and_drops_its_checkpoints(
+    jobs, session
+):
     first = _running(jobs)
     jobs.save_batch(first, 0, ["a", "b"])
     jobs.await_retry(first, "quota_exhausted", "out of credit")
@@ -336,9 +394,12 @@ def test_two_requests_racing_for_a_new_job_end_up_on_one(jobs, session, monkeypa
         return None if len(calls) == 1 else real(path, target)
 
     monkeypatch.setattr(jobs, "active_for", stale_once)
-    result = jobs.request(SOURCE, "fr")  # the first read said "no job", the insert hit the index
+    result = jobs.request(
+        SOURCE, "fr"
+    )  # the first read said "no job", the insert hit the index
     assert (result.outcome, result.job_id) == (Outcome.JOINED, first)
     from app.database import TableTranslatorJob
+
     assert session.query(TableTranslatorJob).count() == 1
 
 
@@ -361,10 +422,13 @@ def test_a_manual_pick_that_loses_a_race_with_a_start_is_refused(jobs, monkeypat
 
 # ------------------------------------------------------------------ life cycle
 
+
 def test_a_job_that_was_replaced_cannot_start(jobs):
     first = jobs.request(SOURCE, "fr").job_id
     jobs.request(SOURCE, "fr", manual=True)
-    assert jobs.start(first, **STEP) is False  # the dispatcher must not translate for it
+    assert (
+        jobs.start(first, **STEP) is False
+    )  # the dispatcher must not translate for it
     assert jobs.get(first).state == SUPERSEDED
 
 
@@ -373,8 +437,13 @@ def test_start_records_the_engine_and_the_time(jobs, clock):
     clock.advance(minutes=3)
     assert jobs.start(job_id, **STEP)
     job = jobs.get(job_id)
-    assert (job.state, job.engine_instance_id, job.settings_revision, job.release_digest, job.source_digest) == (
-        RUNNING, 1, 1, "r1", "d1")
+    assert (
+        job.state,
+        job.engine_instance_id,
+        job.settings_revision,
+        job.release_digest,
+        job.source_digest,
+    ) == (RUNNING, 1, 1, "r1", "d1")
     assert job.started_at == clock.now
     assert jobs.start(job_id, **STEP) is False  # already running
 
@@ -382,22 +451,33 @@ def test_start_records_the_engine_and_the_time(jobs, clock):
 def test_an_ended_job_cannot_be_ended_again_or_revived(jobs):
     job_id = _running(jobs)
     assert jobs.complete(job_id)
-    assert not jobs.cancel(job_id) and not jobs.fail(job_id, "x") and not jobs.await_retry(job_id, "x")
+    assert (
+        not jobs.cancel(job_id)
+        and not jobs.fail(job_id, "x")
+        and not jobs.await_retry(job_id, "x")
+    )
     assert jobs.get(job_id).state == COMPLETED
 
 
 def test_recorded_error_messages_are_bounded_and_scrubbed(jobs, monkeypatch):
     import secret_store.scrub as scrub
-    monkeypatch.setattr(scrub, "scrub_text", lambda text: text.replace("sk-secret", "***"))
+
+    monkeypatch.setattr(
+        scrub, "scrub_text", lambda text: text.replace("sk-secret", "***")
+    )
     job_id = _running(jobs)
     jobs.fail(job_id, "auth_required", "bad key sk-secret " + "x" * 2000)
     job = jobs.get(job_id)
-    assert "sk-secret" not in job.error_message and len(job.error_message) == jobs_module.MAX_ERROR_LENGTH
+    assert (
+        "sk-secret" not in job.error_message
+        and len(job.error_message) == jobs_module.MAX_ERROR_LENGTH
+    )
     assert job.error_class == "auth_required"
 
 
 def test_an_error_message_equal_to_a_short_secret_is_masked_whole(jobs):
     import secret_store.scrub as scrub
+
     scrub.register_secret_values(["ab12"])
     try:
         job_id = _running(jobs)
@@ -408,6 +488,7 @@ def test_an_error_message_equal_to_a_short_secret_is_masked_whole(jobs):
 
 
 # ----------------------------------------------------------------- checkpoints
+
 
 def test_a_batch_is_kept_and_read_back_in_order(jobs):
     job_id = _running(jobs)
@@ -423,13 +504,21 @@ def test_nothing_is_kept_for_a_job_that_is_not_running(jobs, session):
     assert _checkpoints(session) == 0
     jobs.start(job_id, **STEP)
     jobs.cancel(job_id)
-    assert jobs.save_batch(job_id, 0, ["late"]) is False  # stopped while a batch was still in flight
+    assert (
+        jobs.save_batch(job_id, 0, ["late"]) is False
+    )  # stopped while a batch was still in flight
     assert _checkpoints(session) == 0
 
 
 def test_the_key_has_no_connection_in_it():
     assert [name for name in CheckpointKey.__dataclass_fields__] == [
-        "source_path", "source_digest", "target", "engine_instance_id", "settings_revision", "release_digest"]
+        "source_path",
+        "source_digest",
+        "target",
+        "engine_instance_id",
+        "settings_revision",
+        "release_digest",
+    ]
 
 
 def test_a_failover_between_connections_resumes_on_the_same_checkpoint(jobs):
@@ -452,7 +541,9 @@ def test_an_edited_source_starts_afresh_and_drops_the_old_checkpoints(jobs, sess
     assert jobs.finished_batches(first) == {}
 
 
-def test_a_changed_revision_or_release_of_the_same_engine_drops_its_checkpoints(jobs, session):
+def test_a_changed_revision_or_release_of_the_same_engine_drops_its_checkpoints(
+    jobs, session
+):
     for change in ({"settings_revision": 2}, {"release_digest": "r2"}):
         first = _running(jobs)
         jobs.save_batch(first, 0, ["old"])
@@ -487,12 +578,18 @@ def test_the_same_key_resumes_after_a_retry(jobs):
 
 # --------------------------------------------------------------- deletion paths
 
-@pytest.mark.parametrize("ending,state", [
-    (lambda jobs, job_id: jobs.complete(job_id), COMPLETED),
-    (lambda jobs, job_id: jobs.cancel(job_id), CANCELLED),
-    (lambda jobs, job_id: jobs.fail(job_id, "bad_output", "nope"), FAILED),
-])
-def test_completion_cancel_and_a_failure_without_retry_delete_the_checkpoints(jobs, session, ending, state):
+
+@pytest.mark.parametrize(
+    "ending,state",
+    [
+        (lambda jobs, job_id: jobs.complete(job_id), COMPLETED),
+        (lambda jobs, job_id: jobs.cancel(job_id), CANCELLED),
+        (lambda jobs, job_id: jobs.fail(job_id, "bad_output", "nope"), FAILED),
+    ],
+)
+def test_completion_cancel_and_a_failure_without_retry_delete_the_checkpoints(
+    jobs, session, ending, state
+):
     job_id = _running(jobs)
     jobs.save_batch(job_id, 0, ["a"])
     assert _checkpoints(session) == 1
@@ -501,19 +598,28 @@ def test_completion_cancel_and_a_failure_without_retry_delete_the_checkpoints(jo
     assert _checkpoints(session) == 0
 
 
-@pytest.mark.parametrize("act", [
-    lambda jobs, job_id: jobs.complete(job_id),
-    lambda jobs, job_id: jobs.await_retry(job_id, "rate_limited"),
-])
-def test_the_job_and_its_checkpoints_change_in_one_transaction(jobs, session, monkeypatch, act):
+@pytest.mark.parametrize(
+    "act",
+    [
+        lambda jobs, job_id: jobs.complete(job_id),
+        lambda jobs, job_id: jobs.await_retry(job_id, "rate_limited"),
+    ],
+)
+def test_the_job_and_its_checkpoints_change_in_one_transaction(
+    jobs, session, monkeypatch, act
+):
     """A failure while the checkpoints are being changed leaves the job exactly as it was."""
     import sqlalchemy as sa
 
     job_id = _running(jobs)
     jobs.save_batch(job_id, 0, ["a"])
     broken = sa.text("UPDATE no_such_translator_table SET x = 1")
-    monkeypatch.setattr(jobs.checkpoints, "_delete_source_stmt", staticmethod(lambda *args: broken))
-    monkeypatch.setattr(jobs.checkpoints, "_expiry_stmt", staticmethod(lambda *args: broken))
+    monkeypatch.setattr(
+        jobs.checkpoints, "_delete_source_stmt", staticmethod(lambda *args: broken)
+    )
+    monkeypatch.setattr(
+        jobs.checkpoints, "_expiry_stmt", staticmethod(lambda *args: broken)
+    )
 
     with pytest.raises(sa.exc.DBAPIError):
         act(jobs, job_id)
@@ -532,16 +638,23 @@ def test_a_cancelled_queued_job_and_a_cancelled_waiting_job_end_too(jobs):
     assert jobs.cancel(waiting) and jobs.get(waiting).state == CANCELLED
 
 
-def test_a_failure_awaiting_a_retry_keeps_its_checkpoints_for_seven_days(jobs, session, clock):
+def test_a_failure_awaiting_a_retry_keeps_its_checkpoints_for_seven_days(
+    jobs, session, clock
+):
     job_id = _running(jobs)
     jobs.save_batch(job_id, 0, ["a"])
     retry_at = clock.now + timedelta(hours=1)
     assert jobs.await_retry(job_id, "rate_limited", "slow down", retry_at=retry_at)
 
     job = jobs.get(job_id)
-    assert (job.state, job.retry_at, job.error_class, job.queue_job_id) == (AWAITING_RETRY, retry_at,
-                                                                           "rate_limited", None)
+    assert (job.state, job.retry_at, job.error_class, job.queue_job_id) == (
+        AWAITING_RETRY,
+        retry_at,
+        "rate_limited",
+        None,
+    )
     from app.database import TableTranslatorCheckpoint
+
     row = session.query(TableTranslatorCheckpoint).one()
     assert row.expires_at == clock.now + timedelta(days=7)
 
@@ -549,7 +662,9 @@ def test_a_failure_awaiting_a_retry_keeps_its_checkpoints_for_seven_days(jobs, s
     assert jobs.sweep() == 0 and _checkpoints(session) == 1
     clock.advance(hours=1)
     assert jobs.sweep() == 1 and _checkpoints(session) == 0
-    assert jobs.get(job_id).state == AWAITING_RETRY  # the job waits on, and now starts from scratch
+    assert (
+        jobs.get(job_id).state == AWAITING_RETRY
+    )  # the job waits on, and now starts from scratch
 
 
 def test_a_retry_stops_the_countdown(jobs, session, clock):
@@ -563,8 +678,12 @@ def test_a_retry_stops_the_countdown(jobs, session, clock):
     assert _checkpoints(session) == 1
 
 
-def test_the_sweep_drops_checkpoints_nobody_owns_after_the_retention(jobs, session, clock):
-    jobs.checkpoints.save_batch(CheckpointKey("/media/lost.srt", "d", "fr", 1, 1, ""), 0, ["a"])
+def test_the_sweep_drops_checkpoints_nobody_owns_after_the_retention(
+    jobs, session, clock
+):
+    jobs.checkpoints.save_batch(
+        CheckpointKey("/media/lost.srt", "d", "fr", 1, 1, ""), 0, ["a"]
+    )
     clock.advance(days=6)
     assert jobs.sweep() == 0
     clock.advance(days=2)
@@ -586,7 +705,9 @@ def test_due_retries_wait_for_their_time(jobs, clock):
     assert jobs.due_retries() == [soon]
 
 
-def test_a_restart_turns_what_was_in_flight_into_retries_that_resume(jobs, session, clock):
+def test_a_restart_turns_what_was_in_flight_into_retries_that_resume(
+    jobs, session, clock
+):
     running = _running(jobs)
     jobs.save_batch(running, 0, ["a"])
     queued = jobs.request("/media/other.srt", "fr").job_id
@@ -599,8 +720,12 @@ def test_a_restart_turns_what_was_in_flight_into_retries_that_resume(jobs, sessi
 
     for job_id in (running, queued):
         job = jobs.get(job_id)
-        assert (job.state, job.error_class, job.queue_job_id, job.retry_at) == (AWAITING_RETRY, INTERRUPTED,
-                                                                               None, clock.now)
+        assert (job.state, job.error_class, job.queue_job_id, job.retry_at) == (
+            AWAITING_RETRY,
+            INTERRUPTED,
+            None,
+            clock.now,
+        )
     assert jobs.get(done).state == COMPLETED
     assert sorted(jobs.due_retries()) == [running, queued]
     # The retry resumes from the last finished batch.
@@ -611,6 +736,7 @@ def test_a_restart_turns_what_was_in_flight_into_retries_that_resume(jobs, sessi
 
 # -------------------------------------------------------------------- deadlines
 
+
 class Ticker:
     def __init__(self):
         self.now = 1000.0
@@ -620,21 +746,29 @@ class Ticker:
 
 
 def test_the_defaults_are_twelve_hours_ten_minutes_and_sixty_seconds():
-    assert (jobs_module.OVERALL_DEADLINE_SECONDS, jobs_module.INACTIVITY_DEADLINE_SECONDS,
-            jobs_module.CANCEL_GRACE_SECONDS) == (43200, 600, 60)
+    assert (
+        jobs_module.OVERALL_DEADLINE_SECONDS,
+        jobs_module.INACTIVITY_DEADLINE_SECONDS,
+        jobs_module.CANCEL_GRACE_SECONDS,
+    ) == (43200, 600, 60)
 
 
 def test_a_job_that_keeps_reporting_is_cancelled_at_the_overall_deadline_then_killed_after_the_grace():
     ticker = Ticker()
     watch = DeadlineWatch(clock=ticker)
-    while ticker.now - 1000.0 + 599 < 12 * 3600:  # a frame just inside the inactivity limit, for twelve hours
+    while (
+        ticker.now - 1000.0 + 599 < 12 * 3600
+    ):  # a frame just inside the inactivity limit, for twelve hours
         ticker.now += 599
         watch.activity()
         assert watch.check().action is DeadlineAction.NONE
     ticker.now = 1000.0 + 12 * 3600
     watch.activity()
     verdict = watch.check()
-    assert (verdict.action, verdict.reason) == (DeadlineAction.CANCEL, DEADLINE_EXCEEDED)
+    assert (verdict.action, verdict.reason) == (
+        DeadlineAction.CANCEL,
+        DEADLINE_EXCEEDED,
+    )
     assert watch.cancelling
     ticker.now += 59
     assert watch.check().action is DeadlineAction.NONE  # inside the grace period
@@ -652,7 +786,10 @@ def test_silence_for_ten_minutes_cancels_and_a_frame_resets_the_count():
     assert watch.check().action is DeadlineAction.NONE
     ticker.now += 1
     verdict = watch.check()
-    assert (verdict.action, verdict.reason) == (DeadlineAction.CANCEL, INACTIVITY_TIMEOUT)
+    assert (verdict.action, verdict.reason) == (
+        DeadlineAction.CANCEL,
+        INACTIVITY_TIMEOUT,
+    )
 
 
 def test_a_cancel_is_asked_for_once_and_a_frame_does_not_cancel_the_kill():
@@ -681,8 +818,9 @@ def test_active_states_are_the_three_that_hold_a_slot():
     assert set(ACTIVE_STATES) == {QUEUED, RUNNING, AWAITING_RETRY}
 
 
-def test_a_cancel_that_lands_between_the_check_and_the_write_leaves_no_checkpoints(jobs, session, clock, queue,
-                                                                                     monkeypatch):
+def test_a_cancel_that_lands_between_the_check_and_the_write_leaves_no_checkpoints(
+    jobs, session, clock, queue, monkeypatch
+):
     """The state check and the checkpoint write are one transaction. A cancel in between either waits for
     the write (and then deletes it) or comes first (and the write is refused); it never loses to the write."""
     import threading
@@ -693,7 +831,9 @@ def test_a_cancel_that_lands_between_the_check_and_the_write_leaves_no_checkpoin
 
     def cancel_elsewhere():
         try:
-            outcome["cancelled"] = TranslationJobs(session, clock=clock, queue=queue).cancel(job_id)
+            outcome["cancelled"] = TranslationJobs(
+                session, clock=clock, queue=queue
+            ).cancel(job_id)
         finally:
             session.remove()  # this thread's own session
 
@@ -712,12 +852,16 @@ def test_a_cancel_that_lands_between_the_check_and_the_write_leaves_no_checkpoin
     assert _checkpoints(session) == 0
 
 
-def test_a_write_step_inside_a_ledger_transaction_leaves_the_commit_to_the_ledger(session, jobs):
+def test_a_write_step_inside_a_ledger_transaction_leaves_the_commit_to_the_ledger(
+    session, jobs
+):
     from subtitles.tools.translate.runtime.transaction import ledger_transaction
 
     with pytest.raises(RuntimeError):
         with ledger_transaction(session):
-            assert jobs.request(SOURCE, "fr").job_id  # a step that opens its own write transaction
+            assert jobs.request(
+                SOURCE, "fr"
+            ).job_id  # a step that opens its own write transaction
             session.expire_all()
             assert jobs.active_for(SOURCE, "fr") is not None
             raise RuntimeError("the outer step fails after the inner one")
@@ -728,21 +872,27 @@ def test_a_write_step_inside_a_ledger_transaction_leaves_the_commit_to_the_ledge
     assert jobs.active_for(SOURCE, "fr") is not None
 
 
-def test_a_ledger_step_inside_a_write_transaction_leaves_the_commit_to_the_write(session, jobs):
+def test_a_ledger_step_inside_a_write_transaction_leaves_the_commit_to_the_write(
+    session, jobs
+):
     from subtitles.tools.translate.runtime.jobs import _write
     from subtitles.tools.translate.runtime.transaction import ledger_transaction
 
     with pytest.raises(RuntimeError):
         with _write(session):
             assert jobs.request(SOURCE, "fr").job_id
-            with ledger_transaction(session):  # a step that takes the ledger lock inside
+            with ledger_transaction(
+                session
+            ):  # a step that takes the ledger lock inside
                 pass
             raise RuntimeError("the outer step fails after the inner one")
     assert jobs.active_for(SOURCE, "fr") is None
     assert _checkpoints(session) == 0
 
 
-def test_a_failing_inner_step_rolls_back_to_its_savepoint_and_the_outer_one_decides(session, jobs):
+def test_a_failing_inner_step_rolls_back_to_its_savepoint_and_the_outer_one_decides(
+    session, jobs
+):
     from subtitles.tools.translate.runtime.jobs import _write
 
     with _write(session):
@@ -758,20 +908,27 @@ def test_a_failing_inner_step_rolls_back_to_its_savepoint_and_the_outer_one_deci
 
 # ------------------------------------------------------------ rows another session changed
 
+
 def _second_session(session):
     from sqlalchemy.orm import sessionmaker
 
-    return sessionmaker(bind=session.get_bind(), autoflush=False, expire_on_commit=False)()
+    return sessionmaker(
+        bind=session.get_bind(), autoflush=False, expire_on_commit=False
+    )()
 
 
-def test_a_session_that_saw_a_job_running_sees_what_another_session_did_to_it(session, jobs, clock, queue):
+def test_a_session_that_saw_a_job_running_sees_what_another_session_did_to_it(
+    session, jobs, clock, queue
+):
     job_id = _running(jobs)
     # Hold what this session loaded, as a long-running worker does, so the session keeps it in its identity map.
     held = (jobs.get(job_id), jobs.active_for(SOURCE, "fr"))
     assert [row.state for row in held] == [RUNNING, RUNNING]
     other = _second_session(session)
     try:
-        assert TranslationJobs(other, clock=clock, queue=queue).await_retry(job_id, "rate_limited")
+        assert TranslationJobs(other, clock=clock, queue=queue).await_retry(
+            job_id, "rate_limited"
+        )
     finally:
         other.close()
     # This session still holds the object it loaded earlier; every read goes back to the database.
@@ -780,28 +937,43 @@ def test_a_session_that_saw_a_job_running_sees_what_another_session_did_to_it(se
     assert jobs.key_of(job_id) is None  # no longer running, so no checkpoint key
 
 
-def test_a_session_reads_the_checkpoints_another_session_saved(session, jobs, clock, queue):
+def test_a_session_reads_the_checkpoints_another_session_saved(
+    session, jobs, clock, queue
+):
     job_id = _running(jobs)
     held = jobs.checkpoints._row(jobs.key_of(job_id))  # nothing saved yet
     assert held is None and jobs.finished_batches(job_id) == {}
     assert jobs.save_batch(job_id, 5, ["first, from here"])
-    held = jobs.checkpoints._row(jobs.key_of(job_id))  # the session now holds the checkpoint row
+    held = jobs.checkpoints._row(
+        jobs.key_of(job_id)
+    )  # the session now holds the checkpoint row
     other = _second_session(session)
     try:
-        assert TranslationJobs(other, clock=clock, queue=queue).save_batch(job_id, 0, ["from the other session"])
+        assert TranslationJobs(other, clock=clock, queue=queue).save_batch(
+            job_id, 0, ["from the other session"]
+        )
     finally:
         other.close()
-    assert jobs.finished_batches(job_id) == {0: ["from the other session"], 5: ["first, from here"]}
+    assert jobs.finished_batches(job_id) == {
+        0: ["from the other session"],
+        5: ["first, from here"],
+    }
     # And a batch saved here adds to theirs instead of replacing the whole record from an older copy.
     assert jobs.save_batch(job_id, 1, ["here"])
-    assert jobs.finished_batches(job_id) == {0: ["from the other session"], 1: ["here"], 5: ["first, from here"]}
+    assert jobs.finished_batches(job_id) == {
+        0: ["from the other session"],
+        1: ["here"],
+        5: ["first, from here"],
+    }
     assert held is not None
 
 
 # ------------------------------------------------------------ SQLite write locking
 
-def test_a_read_then_write_transaction_is_not_broken_by_another_connections_commit(tmp_path, clock, queue,
-                                                                                    monkeypatch):
+
+def test_a_read_then_write_transaction_is_not_broken_by_another_connections_commit(
+    tmp_path, clock, queue, monkeypatch
+):
     """save_batch reads its row and then writes it. A plain BEGIN would hold only a read snapshot, and
     another connection committing in between makes the write fail at once with "database is locked".
     The transaction takes the write lock first, so the other writer waits (here: is refused, with no
@@ -814,8 +986,13 @@ def test_a_read_then_write_transaction_is_not_broken_by_another_connections_comm
 
     path = tmp_path / "locking.db"
     engine = _production_sqlite_engine(path)
-    Base.metadata.create_all(engine, tables=[TableTranslatorJob.__table__, TableTranslatorCheckpoint.__table__])
-    session = scoped_session(sessionmaker(bind=engine, autoflush=False, expire_on_commit=False))
+    Base.metadata.create_all(
+        engine,
+        tables=[TableTranslatorJob.__table__, TableTranslatorCheckpoint.__table__],
+    )
+    session = scoped_session(
+        sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    )
     other = sqlite3.connect(path, timeout=0, isolation_level=None)
     other.execute("PRAGMA busy_timeout=0")
     refused = []
@@ -827,8 +1004,10 @@ def test_a_read_then_write_transaction_is_not_broken_by_another_connections_comm
         def row_then_a_commit_from_elsewhere(key):
             found = real_row(key)
             try:  # the other connection tries to commit right after our read
-                other.execute("INSERT INTO translator_jobs (source_path, target, state, created_at, updated_at) "
-                              "VALUES ('/media/other.srt', 'fr', 'queued', '2026-11-07', '2026-11-07')")
+                other.execute(
+                    "INSERT INTO translator_jobs (source_path, target, state, created_at, updated_at) "
+                    "VALUES ('/media/other.srt', 'fr', 'queued', '2026-11-07', '2026-11-07')"
+                )
             except sqlite3.OperationalError as error:
                 refused.append(str(error))
             return found
@@ -840,15 +1019,19 @@ def test_a_read_then_write_transaction_is_not_broken_by_another_connections_comm
         monkeypatch.undo()
         assert jobs.finished_batches(job_id) == {0: ["a"], 1: ["b"]}
         # Once ours has committed the other connection is let in.
-        other.execute("INSERT INTO translator_jobs (source_path, target, state, created_at, updated_at) "
-                      "VALUES ('/media/other.srt', 'fr', 'queued', '2026-11-07', '2026-11-07')")
+        other.execute(
+            "INSERT INTO translator_jobs (source_path, target, state, created_at, updated_at) "
+            "VALUES ('/media/other.srt', 'fr', 'queued', '2026-11-07', '2026-11-07')"
+        )
     finally:
         other.close()
         session.remove()
         engine.dispose()
 
 
-def test_a_write_transaction_that_fails_is_rolled_back_and_releases_the_lock(tmp_path, clock, queue):
+def test_a_write_transaction_that_fails_is_rolled_back_and_releases_the_lock(
+    tmp_path, clock, queue
+):
     import sqlite3
 
     import sqlalchemy as sa
@@ -859,19 +1042,30 @@ def test_a_write_transaction_that_fails_is_rolled_back_and_releases_the_lock(tmp
 
     path = tmp_path / "rollback.db"
     engine = _production_sqlite_engine(path)
-    Base.metadata.create_all(engine, tables=[TableTranslatorJob.__table__, TableTranslatorCheckpoint.__table__])
-    session = scoped_session(sessionmaker(bind=engine, autoflush=False, expire_on_commit=False))
+    Base.metadata.create_all(
+        engine,
+        tables=[TableTranslatorJob.__table__, TableTranslatorCheckpoint.__table__],
+    )
+    session = scoped_session(
+        sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    )
     other = sqlite3.connect(path, timeout=0, isolation_level=None)
     try:
         with pytest.raises(RuntimeError):
             with _write(session):
-                session.execute(sa.text("INSERT INTO translator_jobs (source_path, target, state, created_at, "
-                                        "updated_at) VALUES ('/m/a.srt', 'fr', 'queued', '2026-11-07', "
-                                        "'2026-11-07')"))
+                session.execute(
+                    sa.text(
+                        "INSERT INTO translator_jobs (source_path, target, state, created_at, "
+                        "updated_at) VALUES ('/m/a.srt', 'fr', 'queued', '2026-11-07', "
+                        "'2026-11-07')"
+                    )
+                )
                 raise RuntimeError("boom")
         assert other.execute("SELECT count(*) FROM translator_jobs").fetchone() == (0,)
-        other.execute("INSERT INTO translator_jobs (source_path, target, state, created_at, updated_at) "
-                      "VALUES ('/m/b.srt', 'fr', 'queued', '2026-11-07', '2026-11-07')")  # the lock is free
+        other.execute(
+            "INSERT INTO translator_jobs (source_path, target, state, created_at, updated_at) "
+            "VALUES ('/m/b.srt', 'fr', 'queued', '2026-11-07', '2026-11-07')"
+        )  # the lock is free
     finally:
         other.close()
         session.remove()

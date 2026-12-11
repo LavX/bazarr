@@ -7,6 +7,7 @@ Downloads are streamed directly to a temporary staging directory with:
 - safe path-traversal, symlink, special-file, member-count, and uncompressed-byte limits,
 - a tamper-evident file tree stamp verified before every daemon start.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -69,8 +70,15 @@ class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
         if next_req is None:
             return None
         parsed = urlsplit(next_req.full_url)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
-            raise ArchiveStoreError("archive download redirected to a non-HTTPS or unsafe URL")
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ArchiveStoreError(
+                "archive download redirected to a non-HTTPS or unsafe URL"
+            )
         return next_req
 
 
@@ -139,20 +147,35 @@ def _ensure_parent_dirs_real(base: Path, target: Path) -> None:
     for part in rel.parts[:-1]:
         cursor = cursor / part
         if cursor.is_symlink():
-            raise ArchiveStoreError(f"archive contains symlinked parent directory: {part}")
+            raise ArchiveStoreError(
+                f"archive contains symlinked parent directory: {part}"
+            )
         cursor.mkdir(exist_ok=True)
 
 
 def _check_symlink_target(dest_root: Path, link_path: Path, link_target: str) -> None:
-    if not link_target or "\x00" in link_target or "\\" in link_target or link_target.startswith("/"):
-        raise ArchiveStoreError(f"archive symlink target escapes destination: {link_target!r}")
+    if (
+        not link_target
+        or "\x00" in link_target
+        or "\\" in link_target
+        or link_target.startswith("/")
+    ):
+        raise ArchiveStoreError(
+            f"archive symlink target escapes destination: {link_target!r}"
+        )
     rel_parent = link_path.parent.relative_to(dest_root).as_posix()
-    joined = posixpath.normpath(link_target if rel_parent == "." else posixpath.join(rel_parent, link_target))
+    joined = posixpath.normpath(
+        link_target if rel_parent == "." else posixpath.join(rel_parent, link_target)
+    )
     if joined == ".." or joined.startswith("../") or joined.startswith("/"):
-        raise ArchiveStoreError(f"archive symlink target escapes destination: {link_target!r}")
+        raise ArchiveStoreError(
+            f"archive symlink target escapes destination: {link_target!r}"
+        )
     candidate = (link_path.parent / link_target).resolve()
     if candidate != dest_root and dest_root not in candidate.parents:
-        raise ArchiveStoreError(f"archive symlink target escapes destination: {link_target!r}")
+        raise ArchiveStoreError(
+            f"archive symlink target escapes destination: {link_target!r}"
+        )
 
 
 def _extract_tar_gz(archive_path: Path, dest_root: Path) -> None:
@@ -165,7 +188,9 @@ def _extract_tar_gz(archive_path: Path, dest_root: Path) -> None:
             for info in tar:
                 members += 1
                 if members > MAX_MEMBERS:
-                    raise ArchiveStoreError(f"archive exceeds maximum member count ({MAX_MEMBERS})")
+                    raise ArchiveStoreError(
+                        f"archive exceeds maximum member count ({MAX_MEMBERS})"
+                    )
                 parts = _safe_member_parts(info.name)
                 if not parts:
                     continue
@@ -173,26 +198,44 @@ def _extract_tar_gz(archive_path: Path, dest_root: Path) -> None:
                 _assert_within_dest(dest_root_resolved, target, info.name)
                 if info.issym():
                     if info.name.endswith("/"):
-                        raise ArchiveStoreError("invalid symlink directory entry in archive")
+                        raise ArchiveStoreError(
+                            "invalid symlink directory entry in archive"
+                        )
                     _ensure_parent_dirs_real(dest_root, target)
                     symlinks.append((target, info.linkname))
                     continue
-                if info.islnk() or info.ischr() or info.isblk() or info.isfifo() or info.isdev():
-                    raise ArchiveStoreError(f"archive contains unsupported special entry: {info.name}")
+                if (
+                    info.islnk()
+                    or info.ischr()
+                    or info.isblk()
+                    or info.isfifo()
+                    or info.isdev()
+                ):
+                    raise ArchiveStoreError(
+                        f"archive contains unsupported special entry: {info.name}"
+                    )
                 if info.isdir():
                     _ensure_parent_dirs_real(dest_root, target)
                     if target.is_symlink():
-                        raise ArchiveStoreError(f"archive directory collides with symlink: {info.name}")
+                        raise ArchiveStoreError(
+                            f"archive directory collides with symlink: {info.name}"
+                        )
                     target.mkdir(exist_ok=True)
                     continue
                 if not info.isreg():
-                    raise ArchiveStoreError(f"archive contains unsupported entry type: {info.name}")
+                    raise ArchiveStoreError(
+                        f"archive contains unsupported entry type: {info.name}"
+                    )
                 _ensure_parent_dirs_real(dest_root, target)
                 if target.is_symlink():
-                    raise ArchiveStoreError(f"archive file collides with symlink: {info.name}")
+                    raise ArchiveStoreError(
+                        f"archive file collides with symlink: {info.name}"
+                    )
                 src = tar.extractfile(info)
                 if src is None:
-                    raise ArchiveStoreError(f"could not read archive member: {info.name}")
+                    raise ArchiveStoreError(
+                        f"could not read archive member: {info.name}"
+                    )
                 with src, open(target, "wb") as dst:
                     while True:
                         chunk = src.read(DOWNLOAD_CHUNK_BYTES)
@@ -225,10 +268,14 @@ def _extract_zip(archive_path: Path, dest_root: Path) -> None:
             for info in zf.infolist():
                 members += 1
                 if members > MAX_MEMBERS:
-                    raise ArchiveStoreError(f"archive exceeds maximum member count ({MAX_MEMBERS})")
+                    raise ArchiveStoreError(
+                        f"archive exceeds maximum member count ({MAX_MEMBERS})"
+                    )
                 mode_bits = (info.external_attr >> 16) & 0o170000
                 if mode_bits == 0o120000:
-                    raise ArchiveStoreError(f"zip archive contains disallowed symlink: {info.filename}")
+                    raise ArchiveStoreError(
+                        f"zip archive contains disallowed symlink: {info.filename}"
+                    )
                 parts = _safe_member_parts(info.filename)
                 if not parts:
                     continue
@@ -276,7 +323,9 @@ def _hash_file(path: Path) -> tuple[int, str]:
 def _snapshot_tree(extracted_root: Path) -> dict[str, list[Any]]:
     files: dict[str, list[Any]] = {}
     for current_root, dirnames, filenames in os.walk(extracted_root, followlinks=False):
-        dirnames[:] = sorted(name for name in dirnames if not (Path(current_root) / name).is_symlink())
+        dirnames[:] = sorted(
+            name for name in dirnames if not (Path(current_root) / name).is_symlink()
+        )
         cur = Path(current_root)
         for name in sorted(filenames):
             if cur == extracted_root and name == STAMP_FILENAME:
@@ -286,7 +335,9 @@ def _snapshot_tree(extracted_root: Path) -> dict[str, list[Any]]:
                 _check_symlink_target(extracted_root, path, os.readlink(path))
                 continue
             if not path.is_file():
-                raise ArchiveStoreError(f"unexpected non-regular file in archive tree: {name}")
+                raise ArchiveStoreError(
+                    f"unexpected non-regular file in archive tree: {name}"
+                )
             rel = path.relative_to(extracted_root).as_posix()
             size, sha = _hash_file(path)
             files[rel] = [size, sha]
@@ -296,14 +347,20 @@ def _snapshot_tree(extracted_root: Path) -> dict[str, list[Any]]:
 def _write_stamp(extracted_root: Path, plat: str, asset: ArchiveAsset) -> None:
     entry = extracted_root / PurePosixPath(asset.entrypoint)
     if entry.is_symlink() or not entry.is_file():
-        raise ArchiveStoreError(f"archive entrypoint is missing or invalid: {asset.entrypoint}")
+        raise ArchiveStoreError(
+            f"archive entrypoint is missing or invalid: {asset.entrypoint}"
+        )
     if extracted_root not in entry.resolve().parents:
-        raise ArchiveStoreError(f"archive entrypoint escapes archive directory: {asset.entrypoint}")
+        raise ArchiveStoreError(
+            f"archive entrypoint escapes archive directory: {asset.entrypoint}"
+        )
     if os.name != "nt":
         os.chmod(entry, 0o755)
     files = _snapshot_tree(extracted_root)
     if asset.entrypoint not in files:
-        raise ArchiveStoreError(f"archive entrypoint is not recorded as a regular file: {asset.entrypoint}")
+        raise ArchiveStoreError(
+            f"archive entrypoint is not recorded as a regular file: {asset.entrypoint}"
+        )
     stamp = {
         "schema_version": 1,
         "archive_sha256": asset.sha256,
@@ -319,16 +376,30 @@ def _write_stamp(extracted_root: Path, plat: str, asset: ArchiveAsset) -> None:
     )
 
 
-def _download_verified(asset: ArchiveAsset, dest_file: Path, *, opener, timeout: float) -> None:
+def _download_verified(
+    asset: ArchiveAsset, dest_file: Path, *, opener, timeout: float
+) -> None:
     parsed = urlsplit(asset.url)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
-        raise ArchiveStoreError("archive URL must be HTTPS without embedded credentials")
-    request = urllib.request.Request(asset.url, headers={"User-Agent": "Bazarr-Provider-Hub/2"})
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ArchiveStoreError(
+            "archive URL must be HTTPS without embedded credentials"
+        )
+    request = urllib.request.Request(
+        asset.url, headers={"User-Agent": "Bazarr-Provider-Hub/2"}
+    )
     resolved_opener = opener or _default_opener()
     hasher = hashlib.sha256()
     received = 0
     try:
-        with resolved_opener.open(request, timeout=timeout) as response, open(dest_file, "wb") as out:
+        with (
+            resolved_opener.open(request, timeout=timeout) as response,
+            open(dest_file, "wb") as out,
+        ):
             while True:
                 chunk = response.read(DOWNLOAD_CHUNK_BYTES)
                 if not chunk:
@@ -340,12 +411,19 @@ def _download_verified(asset: ArchiveAsset, dest_file: Path, *, opener, timeout:
                     )
                 hasher.update(chunk)
                 out.write(chunk)
-    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as error:
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        OSError,
+        TimeoutError,
+    ) as error:
         if isinstance(error, ArchiveStoreError):
             raise
         raise ArchiveStoreError(f"archive download failed: {error}") from error
     if received != asset.size:
-        raise ArchiveStoreError(f"downloaded archive size mismatch: expected {asset.size}, got {received}")
+        raise ArchiveStoreError(
+            f"downloaded archive size mismatch: expected {asset.size}, got {received}"
+        )
     digest = hasher.hexdigest()
     if digest != asset.sha256:
         raise ArchiveStoreError("downloaded archive SHA-256 verification failed")
@@ -380,7 +458,9 @@ def download_and_extract(
             f"insufficient disk space for archive install ({free_bytes} bytes free, need {required_free})"
         )
 
-    stage_root = Path(tempfile.mkdtemp(prefix=f".stage-{plugin_id}-", dir=str(archives_root)))
+    stage_root = Path(
+        tempfile.mkdtemp(prefix=f".stage-{plugin_id}-", dir=str(archives_root))
+    )
     try:
         ext = ".tar.gz" if asset.format == "tar.gz" else ".zip"
         archive_file = stage_root / f"download{ext}"
@@ -403,7 +483,9 @@ def download_and_extract(
         shutil.rmtree(stage_root, ignore_errors=True)
 
 
-def verify_extracted(root: Path, plugin_id: str, version: str, plat: str, asset: ArchiveAsset) -> Path:
+def verify_extracted(
+    root: Path, plugin_id: str, version: str, plat: str, asset: ArchiveAsset
+) -> Path:
     """Verify extracted archive integrity before starting the native daemon. Returns entrypoint path."""
     target = archive_dir(root, plugin_id, version, plat)
     if not target.is_dir():

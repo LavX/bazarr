@@ -115,7 +115,10 @@ def language_to_payload(language) -> dict[str, Any]:
         "script": str(getattr(language, "script", "") or "") or None,
         "basename": getattr(language, "basename", None),
         "ietf": getattr(language, "ietf", None),
-        "hi": bool(getattr(language, "hi", False) or getattr(language, "hearing_impaired", False)),
+        "hi": bool(
+            getattr(language, "hi", False)
+            or getattr(language, "hearing_impaired", False)
+        ),
         "forced": bool(getattr(language, "forced", False)),
     }
 
@@ -143,7 +146,11 @@ def video_to_payload(video) -> dict[str, Any]:
     is_episode = isinstance(video, Episode)
     is_movie = isinstance(video, Movie)
     return {
-        "kind": "episode" if is_episode else "movie" if is_movie else video.__class__.__name__.lower(),
+        "kind": "episode"
+        if is_episode
+        else "movie"
+        if is_movie
+        else video.__class__.__name__.lower(),
         "name": getattr(video, "name", None),
         "original_path": getattr(video, "original_path", None),
         "original_name": getattr(video, "original_name", None),
@@ -175,7 +182,9 @@ def video_to_payload(video) -> dict[str, Any]:
         "series_anidb_series_id": getattr(video, "series_anidb_series_id", None),
         "series_anidb_episode_id": getattr(video, "series_anidb_episode_id", None),
         "series_anidb_episode_no": getattr(video, "series_anidb_episode_no", None),
-        "series_anidb_season_episode_offset": getattr(video, "series_anidb_season_episode_offset", None),
+        "series_anidb_season_episode_offset": getattr(
+            video, "series_anidb_season_episode_offset", None
+        ),
         "info_url": getattr(video, "info_url", None),
         "edition": getattr(video, "edition", None),
         "other": list(getattr(video, "other", []) or []),
@@ -201,44 +210,48 @@ def video_to_payload(video) -> dict[str, Any]:
 # matches is a set, scores are numbers, and worker_id/provider_payload are the
 # candidate's identity. id/numeric_id are read-only properties, so an unguarded
 # setattr raises and discards the provider's entire result set.
-_RESERVED_DISPLAY_ATTRS = frozenset({
-    "language",
-    # Host scoring policy, not something a worker gets to set: sending False
-    # would put the release-scoring bug back for that plugin alone, silently.
-    "matches_need_video",
-    "language_type",
-    "id",
-    "numeric_id",
-    "provider_name",
-    "source_provider",
-    "worker_id",
-    "provider_payload",
-    "matches",
-    # The scorer's input, not a label. With matches_need_video on, get_matches
-    # recomputes source, resolution and release group from this on every
-    # priority-disabled listing, so a tidier display string here would discard
-    # exactly the matches that separate one candidate from another. Plugins put
-    # their cosmetic label in display["release"].
-    "release_info",
-    "content",
-    "pack_data",
-    "storage_path",
-    "subtitle_path",
-    "score",
-    "score_without_hash",
-    "score_out_of",
-    "hearing_impaired",
-    "foreign_only",
-    "hash_verifiable",
-    "hearing_impaired_verifiable",
-    "ai_translated",
-    # Class marker the forced hearing-impaired gate reads. A worker display of
-    # {"hub_proxy": false} would shadow it on the instance and skip the gate.
-    "hub_proxy",
-})
+_RESERVED_DISPLAY_ATTRS = frozenset(
+    {
+        "language",
+        # Host scoring policy, not something a worker gets to set: sending False
+        # would put the release-scoring bug back for that plugin alone, silently.
+        "matches_need_video",
+        "language_type",
+        "id",
+        "numeric_id",
+        "provider_name",
+        "source_provider",
+        "worker_id",
+        "provider_payload",
+        "matches",
+        # The scorer's input, not a label. With matches_need_video on, get_matches
+        # recomputes source, resolution and release group from this on every
+        # priority-disabled listing, so a tidier display string here would discard
+        # exactly the matches that separate one candidate from another. Plugins put
+        # their cosmetic label in display["release"].
+        "release_info",
+        "content",
+        "pack_data",
+        "storage_path",
+        "subtitle_path",
+        "score",
+        "score_without_hash",
+        "score_out_of",
+        "hearing_impaired",
+        "foreign_only",
+        "hash_verifiable",
+        "hearing_impaired_verifiable",
+        "ai_translated",
+        # Class marker the forced hearing-impaired gate reads. A worker display of
+        # {"hub_proxy": false} would shadow it on the instance and skip the gate.
+        "hub_proxy",
+    }
+)
 
 
-def candidate_from_worker(provider_name: str, payload: dict[str, Any]) -> HubWorkerSubtitle:
+def candidate_from_worker(
+    provider_name: str, payload: dict[str, Any]
+) -> HubWorkerSubtitle:
     if not isinstance(payload, dict):
         raise WorkerProtocolError("candidate payload must be an object")
 
@@ -247,7 +260,9 @@ def candidate_from_worker(provider_name: str, payload: dict[str, Any]) -> HubWor
     if not isinstance(provider_payload, dict):
         raise WorkerProtocolError("candidate.provider_payload is required")
 
-    source_provider = str(payload.get("provider") or provider_payload.get("provider") or provider_name)
+    source_provider = str(
+        payload.get("provider") or provider_payload.get("provider") or provider_name
+    )
     worker_id = str(payload.get("id") or "")
     if not worker_id:
         raise WorkerProtocolError("candidate.id is required")
@@ -258,7 +273,8 @@ def candidate_from_worker(provider_name: str, payload: dict[str, Any]) -> HubWor
         worker_id=worker_id,
         language=language,
         provider_payload=provider_payload,
-        hearing_impaired=payload.get("hearing_impaired", getattr(language, "hi", False)) is True,
+        hearing_impaired=payload.get("hearing_impaired", getattr(language, "hi", False))
+        is True,
         page_link=payload.get("page_link"),
     )
     subtitle.release_info = payload.get("release_info")
@@ -269,7 +285,9 @@ def candidate_from_worker(provider_name: str, payload: dict[str, Any]) -> HubWor
     subtitle.score_without_hash = payload.get("score_without_hash")
     subtitle.score_out_of = payload.get("score_out_of")
     subtitle.hash_verifiable = bool(payload.get("hash_verifiable", False))
-    subtitle.hearing_impaired_verifiable = payload.get("hearing_impaired_verifiable") is True
+    subtitle.hearing_impaired_verifiable = (
+        payload.get("hearing_impaired_verifiable") is True
+    )
     subtitle.ai_translated = payload.get("ai_translated") is True
 
     # Preserve reported facts separately from the legacy flags, whose defaults
@@ -364,7 +382,9 @@ def worker_download_to_content(
 
     content_b64 = payload.get("content_b64")
     if not isinstance(content_b64, str):
-        raise WorkerProtocolError("download.content_b64 or download.archive_b64 is required")
+        raise WorkerProtocolError(
+            "download.content_b64 or download.archive_b64 is required"
+        )
 
     content = base64.b64decode(content_b64.encode("ascii"), validate=True)
     expected_hash = payload.get("content_sha256")
@@ -409,28 +429,41 @@ def _guard_archive_members(archive) -> None:
         if is_link or stat.S_ISLNK(getattr(info, "external_attr", 0) >> 16):
             raise WorkerProtocolError("download.archive_b64 contains a symbolic link")
         # zip/rar expose file_size; py7zr exposes uncompressed.
-        size = int(getattr(info, "file_size", 0) or getattr(info, "uncompressed", 0) or 0)
+        size = int(
+            getattr(info, "file_size", 0) or getattr(info, "uncompressed", 0) or 0
+        )
         if size > _MAX_MEMBER_BYTES:
-            raise WorkerProtocolError("download.archive_b64 member exceeds the size limit")
+            raise WorkerProtocolError(
+                "download.archive_b64 member exceeds the size limit"
+            )
         total += size
         if total > _MAX_ARCHIVE_TOTAL_BYTES:
-            raise WorkerProtocolError("download.archive_b64 decompresses past the size limit")
+            raise WorkerProtocolError(
+                "download.archive_b64 decompresses past the size limit"
+            )
     for name in archive.namelist():
-        _validate_archive_member_name(name, disk_extracted=isinstance(archive, _SevenZipArchive))
+        _validate_archive_member_name(
+            name, disk_extracted=isinstance(archive, _SevenZipArchive)
+        )
 
 
 def _validate_archive_member_name(name, disk_extracted=False):
     if not isinstance(name, str) or not name:
         raise WorkerProtocolError("archive member must be a non-empty string")
     normalized = name.replace("\\", "/")
-    if (normalized.startswith("/") or ".." in normalized.split("/")
-            or re.match(r"^[A-Za-z]:", normalized) or "\0" in normalized
-            or (disk_extracted and ":" in normalized)):
+    if (
+        normalized.startswith("/")
+        or ".." in normalized.split("/")
+        or re.match(r"^[A-Za-z]:", normalized)
+        or "\0" in normalized
+        or (disk_extracted and ":" in normalized)
+    ):
         raise WorkerProtocolError("archive member has an unsafe path")
 
 
 def _archive_rejection(subtitle, archive, reason):
     """Describe ordinary mismatch without retaining paths, URLs or archive bytes."""
+
     def safe_label(value, limit):
         return re.sub(r"[^a-zA-Z0-9_. ()-]", "_", str(value or ""))[:limit]
 
@@ -473,18 +506,23 @@ def _is_safe_extracted_file(full_path: str, safe_root: str) -> bool:
     next to the video would be the host's own config.
     """
     if os.path.islink(full_path):
-        logger.warning("provider_hub: skipping symlink member in archive: %s", full_path)
+        logger.warning(
+            "provider_hub: skipping symlink member in archive: %s", full_path
+        )
         return False
 
     real_path = os.path.realpath(full_path)
     if real_path != safe_root and not real_path.startswith(safe_root + os.sep):
         logger.warning(
-            "provider_hub: skipping archive member escaping the temp directory: %s", full_path
+            "provider_hub: skipping archive member escaping the temp directory: %s",
+            full_path,
         )
         return False
 
     if not os.path.isfile(real_path):
-        logger.warning("provider_hub: skipping non-regular archive member: %s", full_path)
+        logger.warning(
+            "provider_hub: skipping non-regular archive member: %s", full_path
+        )
         return False
 
     return True
@@ -542,7 +580,9 @@ class _SevenZipArchive:
                         pass
                     with open(path, "rb") as handle:
                         return handle.read()
-        raise WorkerProtocolError(f"download.archive_b64 7z member could not be read: {name}")
+        raise WorkerProtocolError(
+            f"download.archive_b64 7z member could not be read: {name}"
+        )
 
 
 def _seven_zip_archive(raw: bytes):
@@ -567,13 +607,18 @@ def _numbered_episode_members(archive, season, episode, *, forced):
         if not forced and os.path.splitext(name.lower())[0].endswith("forced"):
             continue
         guessed = guessit(name, options={"type": "episode"})
-        if guessed.get("season") == season and _contains_number(guessed.get("episode"), episode):
+        if guessed.get("season") == season and _contains_number(
+            guessed.get("episode"), episode
+        ):
             matching.append(name)
     return matching
 
 
 def _worker_archive_to_content(
-    subtitle: HubWorkerSubtitle, payload: dict[str, Any], archive_b64: str, select_member_cb=None
+    subtitle: HubWorkerSubtitle,
+    payload: dict[str, Any],
+    archive_b64: str,
+    select_member_cb=None,
 ) -> bool:
     """Extract a subtitle from an archive the worker handed back.
 
@@ -589,10 +634,14 @@ def _worker_archive_to_content(
     )
 
     if len(archive_b64) > _MAX_ARCHIVE_BYTES * 4 // 3 + 16:
-        raise WorkerProtocolError("download.archive_b64 exceeds the maximum archive size")
+        raise WorkerProtocolError(
+            "download.archive_b64 exceeds the maximum archive size"
+        )
     raw = base64.b64decode(archive_b64.encode("ascii"), validate=True)
     if len(raw) > _MAX_ARCHIVE_BYTES:
-        raise WorkerProtocolError("download.archive_b64 exceeds the maximum archive size")
+        raise WorkerProtocolError(
+            "download.archive_b64 exceeds the maximum archive size"
+        )
     expected_hash = payload.get("archive_sha256")
     if expected_hash:
         if hashlib.sha256(raw).hexdigest() != str(expected_hash).lower():
@@ -602,36 +651,52 @@ def _worker_archive_to_content(
     if archive is None:
         archive = _seven_zip_archive(raw)
     if archive is None:
-        raise WorkerProtocolError("download.archive_b64 is not a zip, rar, or 7z archive")
+        raise WorkerProtocolError(
+            "download.archive_b64 is not a zip, rar, or 7z archive"
+        )
     _guard_archive_members(archive)
     for flag in ("select_member", "first_subtitle"):
         if flag in payload and not isinstance(payload[flag], bool):
             raise WorkerProtocolError(f"download.{flag} must be a boolean")
     episode = payload.get("episode")
     episodes = episode if isinstance(episode, (list, tuple)) else [episode]
-    if any(value is not None and (type(value) is not int or value < 0) for value in episodes):
+    if any(
+        value is not None and (type(value) is not int or value < 0)
+        for value in episodes
+    ):
         raise WorkerProtocolError("download.episode must contain non-negative integers")
     season = payload.get("season")
     if season is not None and (type(season) is not int or season < 0):
         raise WorkerProtocolError("download.season must be a non-negative integer")
     member = payload.get("member")
     if member is not None:
-        _validate_archive_member_name(member, disk_extracted=isinstance(archive, _SevenZipArchive))
+        _validate_archive_member_name(
+            member, disk_extracted=isinstance(archive, _SevenZipArchive)
+        )
     context = getattr(subtitle, "_requested_archive_context", None)
     forced = bool(getattr(getattr(subtitle, "language", None), "forced", False))
     strict_members = None
     if context and context.get("strict_numbering"):
-        strict_members = _numbered_episode_members(archive, context.get("season"), context.get("episode"),
-                                                   forced=forced)
+        strict_members = _numbered_episode_members(
+            archive, context.get("season"), context.get("episode"), forced=forced
+        )
 
     def _require_unambiguous(member):
         if strict_members is not None and strict_members.count(member) != 1:
-            raise _archive_rejection(subtitle, archive, "No unambiguous member for the selected episode numbering")
+            raise _archive_rejection(
+                subtitle,
+                archive,
+                "No unambiguous member for the selected episode numbering",
+            )
 
     def _episode_pick():
         if strict_members is not None:
             if len(strict_members) != 1:
-                raise _archive_rejection(subtitle, archive, "No unambiguous member for the selected episode numbering")
+                raise _archive_rejection(
+                    subtitle,
+                    archive,
+                    "No unambiguous member for the selected episode numbering",
+                )
             chosen = strict_members[0]
             return fix_line_ending(archive.read(chosen)), chosen
         if context is None:
@@ -644,8 +709,18 @@ def _worker_archive_to_content(
         else:
             # An absent requested number is intentional, including movie searches.
             context_season = context.get("season")
-            requested_episodes = (context.get("episode"), context.get("absolute_episode"))
-            episode = tuple(value for value in requested_episodes if type(value) is int and value >= 0) or None
+            requested_episodes = (
+                context.get("episode"),
+                context.get("absolute_episode"),
+            )
+            episode = (
+                tuple(
+                    value
+                    for value in requested_episodes
+                    if type(value) is int and value >= 0
+                )
+                or None
+            )
         picked = get_subtitle_from_archive(
             archive,
             forced=forced,
@@ -663,7 +738,9 @@ def _worker_archive_to_content(
 
     if member is not None:
         if member not in set(archive.namelist()):
-            raise _archive_rejection(subtitle, archive, "Pinned subtitle member is absent")
+            raise _archive_rejection(
+                subtitle, archive, "Pinned subtitle member is absent"
+            )
         _require_unambiguous(member)
         content = fix_line_ending(archive.read(member))
         chosen = member
@@ -674,27 +751,41 @@ def _worker_archive_to_content(
         if select_member_cb is None:
             raise WorkerProtocolError("download.select_member requires a selector")
         if strict_members == []:
-            raise _archive_rejection(subtitle, archive, "No unambiguous member for the selected episode numbering")
-        offered_members = tuple(_list_archive_members(archive) if strict_members is None else strict_members)
+            raise _archive_rejection(
+                subtitle,
+                archive,
+                "No unambiguous member for the selected episode numbering",
+            )
+        offered_members = tuple(
+            _list_archive_members(archive) if strict_members is None else strict_members
+        )
         result = select_member_cb(list(offered_members))
         if not isinstance(result, dict):
             raise WorkerProtocolError("select_archive_member must return an object")
         decision = result.get("decision")
         if decision in ("defer", "reject") and result.get("member") is not None:
-            raise WorkerProtocolError("select_archive_member may only name a member when pinning")
+            raise WorkerProtocolError(
+                "select_archive_member may only name a member when pinning"
+            )
         if decision == "pin":
             chosen = result.get("member")
-            _validate_archive_member_name(chosen, disk_extracted=isinstance(archive, _SevenZipArchive))
+            _validate_archive_member_name(
+                chosen, disk_extracted=isinstance(archive, _SevenZipArchive)
+            )
             _require_unambiguous(chosen)
             if chosen not in offered_members:
-                raise WorkerProtocolError("select_archive_member pinned a member outside the offered subtitles")
+                raise WorkerProtocolError(
+                    "select_archive_member pinned a member outside the offered subtitles"
+                )
             content = fix_line_ending(archive.read(chosen))
         elif decision == "defer":
             content, chosen = _episode_pick()
         elif decision == "reject":
             raise _archive_rejection(subtitle, archive, "No matching subtitle language")
         else:
-            raise WorkerProtocolError("select_archive_member returned an invalid decision")
+            raise WorkerProtocolError(
+                "select_archive_member returned an invalid decision"
+            )
     else:
         content, chosen = _episode_pick()
 

@@ -1,5 +1,6 @@
 # coding=utf-8
 """Tests for verified ``(archive, daemon)`` binary storage, bounds, and tamper checks."""
+
 from __future__ import annotations
 
 import hashlib
@@ -19,7 +20,9 @@ from provider_hub.runtime import archive_store
 from provider_hub.runtime.archive_store import ArchiveStoreError
 
 
-def _make_tar_gz(dest: Path, entries: dict[str, bytes], *, exec_names=("app/app",)) -> bytes:
+def _make_tar_gz(
+    dest: Path, entries: dict[str, bytes], *, exec_names=("app/app",)
+) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for rel, data in entries.items():
@@ -32,7 +35,9 @@ def _make_tar_gz(dest: Path, entries: dict[str, bytes], *, exec_names=("app/app"
     return payload
 
 
-def _make_zip(dest: Path, entries: dict[str, bytes], *, exec_names=("app/app.exe",)) -> bytes:
+def _make_zip(
+    dest: Path, entries: dict[str, bytes], *, exec_names=("app/app.exe",)
+) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for rel, data in entries.items():
@@ -46,7 +51,9 @@ def _make_zip(dest: Path, entries: dict[str, bytes], *, exec_names=("app/app.exe
 
 
 class _FakeOpener:
-    def __init__(self, payload: bytes, *, chunk_size: int = 17, error: Exception | None = None):
+    def __init__(
+        self, payload: bytes, *, chunk_size: int = 17, error: Exception | None = None
+    ):
         self.payload = payload
         self.chunk_size = chunk_size
         self.error = error
@@ -74,7 +81,9 @@ class _FakeResponse:
         return None
 
 
-def _asset(payload: bytes, *, fmt: str = "tar.gz", entrypoint: str = "app/app", **overrides) -> ArchiveAsset:
+def _asset(
+    payload: bytes, *, fmt: str = "tar.gz", entrypoint: str = "app/app", **overrides
+) -> ArchiveAsset:
     values = {
         "url": "https://downloads.example.org/release/app.bin",
         "sha256": hashlib.sha256(payload).hexdigest(),
@@ -86,25 +95,35 @@ def _asset(payload: bytes, *, fmt: str = "tar.gz", entrypoint: str = "app/app", 
     return ArchiveAsset(**values)
 
 
-def test_download_extract_and_verify_tar_gz_is_idempotent_and_detects_tampering(tmp_path):
+def test_download_extract_and_verify_tar_gz_is_idempotent_and_detects_tampering(
+    tmp_path,
+):
     hub = tmp_path / "hub"
     hub.mkdir()
     src = tmp_path / "app.tar.gz"
-    payload = _make_tar_gz(src, {"app/app": b"#!/bin/sh\necho hi\n", "app/data.txt": b"v1"})
+    payload = _make_tar_gz(
+        src, {"app/app": b"#!/bin/sh\necho hi\n", "app/data.txt": b"v1"}
+    )
     asset = _asset(payload)
     opener = _FakeOpener(payload)
 
-    dest = archive_store.download_and_extract(hub, "demo_svc", "1.0.0", "linux-x86_64", asset, opener=opener)
+    dest = archive_store.download_and_extract(
+        hub, "demo_svc", "1.0.0", "linux-x86_64", asset, opener=opener
+    )
     assert opener.calls == 1
     assert dest == archive_store.archive_dir(hub, "demo_svc", "1.0.0", "linux-x86_64")
 
-    entry = archive_store.verify_extracted(hub, "demo_svc", "1.0.0", "linux-x86_64", asset)
+    entry = archive_store.verify_extracted(
+        hub, "demo_svc", "1.0.0", "linux-x86_64", asset
+    )
     assert entry == (dest / "app" / "app").resolve()
     if os.name != "nt":
         assert os.access(entry, os.X_OK)
 
     # Re-calling with verified tree on disk skips download.
-    archive_store.download_and_extract(hub, "demo_svc", "1.0.0", "linux-x86_64", asset, opener=opener)
+    archive_store.download_and_extract(
+        hub, "demo_svc", "1.0.0", "linux-x86_64", asset, opener=opener
+    )
     assert opener.calls == 1
 
     # Tampering with an extracted file refuses verification.
@@ -125,12 +144,18 @@ def test_download_extract_and_verify_tar_gz_is_idempotent_and_detects_tampering(
 def test_download_extract_and_verify_zip(tmp_path):
     hub = tmp_path / "hub"
     hub.mkdir()
-    payload = _make_zip(tmp_path / "app.zip", {"app/app.exe": b"MZ", "app/sub/cfg.json": b"{}"})
+    payload = _make_zip(
+        tmp_path / "app.zip", {"app/app.exe": b"MZ", "app/sub/cfg.json": b"{}"}
+    )
     asset = _asset(payload, fmt="zip", entrypoint="app/app.exe")
     opener = _FakeOpener(payload)
 
-    dest = archive_store.download_and_extract(hub, "demo_svc", "1.0.0", "windows-x86_64", asset, opener=opener)
-    entry = archive_store.verify_extracted(hub, "demo_svc", "1.0.0", "windows-x86_64", asset)
+    dest = archive_store.download_and_extract(
+        hub, "demo_svc", "1.0.0", "windows-x86_64", asset, opener=opener
+    )
+    entry = archive_store.verify_extracted(
+        hub, "demo_svc", "1.0.0", "windows-x86_64", asset
+    )
     assert entry == dest / "app" / "app.exe"
     assert (dest / "app" / "sub" / "cfg.json").read_bytes() == b"{}"
 
@@ -144,24 +169,41 @@ def test_size_and_hash_mismatches_fail_before_extraction(tmp_path, monkeypatch):
     small_asset = _asset(payload, size=len(payload) - 2)
     with pytest.raises(ArchiveStoreError, match="exceeded declared size"):
         archive_store.download_and_extract(
-            hub, "demo_svc", "1.0.0", "linux-x86_64", small_asset, opener=_FakeOpener(payload)
+            hub,
+            "demo_svc",
+            "1.0.0",
+            "linux-x86_64",
+            small_asset,
+            opener=_FakeOpener(payload),
         )
 
     # Truncated stream fails.
     large_asset = _asset(payload, size=len(payload) + 10)
     with pytest.raises(ArchiveStoreError, match="size mismatch"):
         archive_store.download_and_extract(
-            hub, "demo_svc", "1.0.0", "linux-x86_64", large_asset, opener=_FakeOpener(payload)
+            hub,
+            "demo_svc",
+            "1.0.0",
+            "linux-x86_64",
+            large_asset,
+            opener=_FakeOpener(payload),
         )
 
     # Wrong SHA-256 fails.
     bad_hash = _asset(payload, sha256="0" * 64)
     with pytest.raises(ArchiveStoreError, match="SHA-256 verification failed"):
         archive_store.download_and_extract(
-            hub, "demo_svc", "1.0.0", "linux-x86_64", bad_hash, opener=_FakeOpener(payload)
+            hub,
+            "demo_svc",
+            "1.0.0",
+            "linux-x86_64",
+            bad_hash,
+            opener=_FakeOpener(payload),
         )
 
-    assert not archive_store.archive_dir(hub, "demo_svc", "1.0.0", "linux-x86_64").exists()
+    assert not archive_store.archive_dir(
+        hub, "demo_svc", "1.0.0", "linux-x86_64"
+    ).exists()
 
 
 def test_https_redirect_handler_rejects_downgrade_or_credentials():
@@ -172,11 +214,25 @@ def test_https_redirect_handler_rejects_downgrade_or_credentials():
     headers = {}
 
     with pytest.raises(ArchiveStoreError, match="non-HTTPS"):
-        handler.redirect_request(req, None, 302, "Found", headers, "http://mirror.example.org/file.tar.gz")
+        handler.redirect_request(
+            req, None, 302, "Found", headers, "http://mirror.example.org/file.tar.gz"
+        )
     with pytest.raises(ArchiveStoreError, match="non-HTTPS"):
-        handler.redirect_request(req, None, 302, "Found", headers, "https://user:pass@mirror.example.org/file.tar.gz")
-    allowed = handler.redirect_request(req, None, 302, "Found", headers, "https://cdn.example.org/file.tar.gz")
-    assert allowed is not None and allowed.full_url == "https://cdn.example.org/file.tar.gz"
+        handler.redirect_request(
+            req,
+            None,
+            302,
+            "Found",
+            headers,
+            "https://user:pass@mirror.example.org/file.tar.gz",
+        )
+    allowed = handler.redirect_request(
+        req, None, 302, "Found", headers, "https://cdn.example.org/file.tar.gz"
+    )
+    assert (
+        allowed is not None
+        and allowed.full_url == "https://cdn.example.org/file.tar.gz"
+    )
 
 
 def test_tar_traversal_symlink_escape_and_limits_are_refused(tmp_path, monkeypatch):
@@ -192,7 +248,12 @@ def test_tar_traversal_symlink_escape_and_limits_are_refused(tmp_path, monkeypat
     payload = buf.getvalue()
     with pytest.raises(ArchiveStoreError, match="escapes destination"):
         archive_store.download_and_extract(
-            hub, "demo_svc", "1.0.0", "linux-x86_64", _asset(payload), opener=_FakeOpener(payload)
+            hub,
+            "demo_svc",
+            "1.0.0",
+            "linux-x86_64",
+            _asset(payload),
+            opener=_FakeOpener(payload),
         )
 
     # Symlink escaping destination
@@ -208,7 +269,12 @@ def test_tar_traversal_symlink_escape_and_limits_are_refused(tmp_path, monkeypat
     payload = buf.getvalue()
     with pytest.raises(ArchiveStoreError, match="symlink target escapes"):
         archive_store.download_and_extract(
-            hub, "demo_svc", "1.0.0", "linux-x86_64", _asset(payload), opener=_FakeOpener(payload)
+            hub,
+            "demo_svc",
+            "1.0.0",
+            "linux-x86_64",
+            _asset(payload),
+            opener=_FakeOpener(payload),
         )
 
     # Zip symlink refused
@@ -220,23 +286,39 @@ def test_tar_traversal_symlink_escape_and_limits_are_refused(tmp_path, monkeypat
     zpayload = zbuf.getvalue()
     with pytest.raises(ArchiveStoreError, match="symlink"):
         archive_store.download_and_extract(
-            hub, "demo_svc", "1.0.0", "linux-x86_64",
-            _asset(zpayload, fmt="zip", entrypoint="app/sym"), opener=_FakeOpener(zpayload),
+            hub,
+            "demo_svc",
+            "1.0.0",
+            "linux-x86_64",
+            _asset(zpayload, fmt="zip", entrypoint="app/sym"),
+            opener=_FakeOpener(zpayload),
         )
 
     # Member count limit & uncompressed size cap
-    payload = _make_tar_gz(tmp_path / "many.tar.gz", {"app/app": b"12345", "app/extra": b"67890"})
+    payload = _make_tar_gz(
+        tmp_path / "many.tar.gz", {"app/app": b"12345", "app/extra": b"67890"}
+    )
     monkeypatch.setattr(archive_store, "MAX_MEMBERS", 1)
     with pytest.raises(ArchiveStoreError, match="maximum member count"):
         archive_store.download_and_extract(
-            hub, "demo_svc", "1.0.0", "linux-x86_64", _asset(payload), opener=_FakeOpener(payload)
+            hub,
+            "demo_svc",
+            "1.0.0",
+            "linux-x86_64",
+            _asset(payload),
+            opener=_FakeOpener(payload),
         )
 
     monkeypatch.setattr(archive_store, "MAX_MEMBERS", 100)
     monkeypatch.setattr(archive_store, "MAX_UNCOMPRESSED_BYTES", 6)
     with pytest.raises(ArchiveStoreError, match="uncompressed limit"):
         archive_store.download_and_extract(
-            hub, "demo_svc", "1.0.0", "linux-x86_64", _asset(payload), opener=_FakeOpener(payload)
+            hub,
+            "demo_svc",
+            "1.0.0",
+            "linux-x86_64",
+            _asset(payload),
+            opener=_FakeOpener(payload),
         )
 
 
@@ -244,11 +326,18 @@ def test_disk_space_guard_refuses_install(tmp_path, monkeypatch):
     hub = tmp_path / "hub"
     hub.mkdir()
     Usage = namedtuple("Usage", "total used free")
-    monkeypatch.setattr(archive_store.shutil, "disk_usage", lambda _p: Usage(1000, 900, 100))
+    monkeypatch.setattr(
+        archive_store.shutil, "disk_usage", lambda _p: Usage(1000, 900, 100)
+    )
     payload = b"dummy"
     with pytest.raises(ArchiveStoreError, match="insufficient disk space"):
         archive_store.download_and_extract(
-            hub, "demo_svc", "1.0.0", "linux-x86_64", _asset(payload), opener=_FakeOpener(payload)
+            hub,
+            "demo_svc",
+            "1.0.0",
+            "linux-x86_64",
+            _asset(payload),
+            opener=_FakeOpener(payload),
         )
 
 

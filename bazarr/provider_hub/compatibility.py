@@ -13,6 +13,7 @@ call this module. An entry it refuses is listed as blocked, cannot be installed
 and is not chosen as an update. An entry that needs a runtime outside
 AVAILABLE_RUNTIMES is refused on every host.
 """
+
 from __future__ import annotations
 
 import glob
@@ -25,7 +26,15 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
 from .manifest import ManifestValidationError
-from .plugin_manifest import ANY_PLATFORM, ARCHIVE, OCI, PYTHON_BUNDLE, STDIO_WORKER, PluginManifest, parse_plugin_manifest
+from .plugin_manifest import (
+    ANY_PLATFORM,
+    ARCHIVE,
+    OCI,
+    PYTHON_BUNDLE,
+    STDIO_WORKER,
+    PluginManifest,
+    parse_plugin_manifest,
+)
 from .versions import host_version_key, version_key
 
 logger = logging.getLogger(__name__)
@@ -101,7 +110,9 @@ def running_in_container() -> bool:
             cgroups = handle.read()
     except OSError:
         return False
-    return any(marker in cgroups for marker in ("docker", "containerd", "kubepods", "libpod"))
+    return any(
+        marker in cgroups for marker in ("docker", "containerd", "kubepods", "libpod")
+    )
 
 
 def current_host() -> HostFacts:
@@ -116,7 +127,10 @@ def current_host() -> HostFacts:
             runtimes = runtimes | offered_runtimes(in_container=True)
         except Exception as error:
             # A probe that fails must never make the host unreadable: the runtime is simply not offered.
-            logger.debug("the managed container runtime could not be checked (%s)", type(error).__name__)
+            logger.debug(
+                "the managed container runtime could not be checked (%s)",
+                type(error).__name__,
+            )
     else:
         # Bare-metal hosts offer the native archive daemon runtime for the platforms a manifest declares.
         runtimes = runtimes | frozenset({(ARCHIVE, "daemon")})
@@ -141,7 +155,9 @@ def host_meets(host_version: str | None, min_host_version: str | None) -> bool:
         # and refusing every entry would make such a checkout useless.
         if not _REPORTED_UNVERSIONED_HOST:
             _REPORTED_UNVERSIONED_HOST = True
-            logger.info("Bazarr+ has no version, so plugin minimum versions are not checked")
+            logger.info(
+                "Bazarr+ has no version, so plugin minimum versions are not checked"
+            )
         return True
     min_key = version_key(min_host_version)
     if min_key is None:
@@ -160,17 +176,28 @@ def evaluate(plugin: PluginManifest, host: HostFacts) -> tuple[bool, str | None]
     return evaluate_runtime(plugin, host)
 
 
-def evaluate_runtime(plugin: PluginManifest, host: HostFacts) -> tuple[bool, str | None]:
+def evaluate_runtime(
+    plugin: PluginManifest, host: HostFacts
+) -> tuple[bool, str | None]:
     """Check runtime requirements after the caller has validated the plugin kind."""
     if not host_meets(host.version, plugin.min_host_version):
         return False, f"needs Bazarr+ {plugin.min_host_version} or later"
     if ANY_PLATFORM not in plugin.platforms and host.platform not in plugin.platforms:
         return False, f"not available for {host.platform}"
-    if plugin.python_tags and "py3" not in plugin.python_tags and host.python_tag not in plugin.python_tags:
+    if (
+        plugin.python_tags
+        and "py3" not in plugin.python_tags
+        and host.python_tag not in plugin.python_tags
+    ):
         return False, f"not available for Python {host.python_tag}"
     if (plugin.artifact, plugin.process) not in host.runtimes:
-        return False, f"needs the {plugin.artifact} {plugin.process} runtime, which this Bazarr+ does not provide"
-    if (plugin.artifact, plugin.process) == (ARCHIVE, "daemon") and plugin.archive_for(host.platform) is None:
+        return (
+            False,
+            f"needs the {plugin.artifact} {plugin.process} runtime, which this Bazarr+ does not provide",
+        )
+    if (plugin.artifact, plugin.process) == (ARCHIVE, "daemon") and plugin.archive_for(
+        host.platform
+    ) is None:
         return False, f"not available for {host.platform}"
     # Reached only for an oci runtime that the host offers.
     if plugin.artifact == OCI and not host.in_container:
@@ -178,7 +205,9 @@ def evaluate_runtime(plugin: PluginManifest, host: HostFacts) -> tuple[bool, str
     return True, None
 
 
-def entry_compatibility(entry: dict[str, Any], host: HostFacts) -> tuple[bool, str | None]:
+def entry_compatibility(
+    entry: dict[str, Any], host: HostFacts
+) -> tuple[bool, str | None]:
     """Compatibility of a stored catalog entry, re-evaluated for this host.
 
     The stored manifest is evaluated against this host on every call, so a host
@@ -225,7 +254,9 @@ def select_entry(
             continue
         if source_id is not None and entry.get("source") != source_id:
             continue
-        key = version_key((entry.get("manifest") or {}).get("version") or entry.get("version"))
+        key = version_key(
+            (entry.get("manifest") or {}).get("version") or entry.get("version")
+        )
         if key is None:
             continue
         if catalog_list is not None and _entry_list(entry) == catalog_list:
@@ -235,8 +266,11 @@ def select_entry(
     for key, entry in candidates:
         if floor is not None and key <= floor:
             continue
-        if catalog_list is not None and _entry_list(entry) != catalog_list \
-                and (entry.get("source"), key) in own_versions:
+        if (
+            catalog_list is not None
+            and _entry_list(entry) != catalog_list
+            and (entry.get("source"), key) in own_versions
+        ):
             continue
         if not usable(entry):
             continue

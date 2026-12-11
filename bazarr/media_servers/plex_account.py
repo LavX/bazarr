@@ -20,7 +20,7 @@ from threading import RLock
 
 from .repository import MediaServerInstanceRepository
 
-ACCOUNT_NAME = 'Plex'
+ACCOUNT_NAME = "Plex"
 
 # Every write to the account's own settings, from a sign-in, a sign-out, an
 # API key saved by hand or a server picked, runs under this lock, and so does
@@ -31,21 +31,21 @@ ACCOUNT_LOCK = RLock()
 # What the Plex section ships with when nobody has configured it. Composing a
 # URL out of these says nothing about where a server is, so it must never
 # replace an address a destination already has.
-_DEFAULT_ADDRESS = ('127.0.0.1', 32400, False)
+_DEFAULT_ADDRESS = ("127.0.0.1", 32400, False)
 
 
 def account_url(section):
     """Whichever endpoint the configured authentication method points at."""
-    if getattr(section, 'auth_method', 'apikey') == 'oauth':
-        url = getattr(section, 'server_url', '')
-        return url if isinstance(url, str) else ''
-    ip = getattr(section, 'ip', '')
+    if getattr(section, "auth_method", "apikey") == "oauth":
+        url = getattr(section, "server_url", "")
+        return url if isinstance(url, str) else ""
+    ip = getattr(section, "ip", "")
     if not isinstance(ip, str) or not ip:
-        return ''
+        return ""
     try:
-        port = int(getattr(section, 'port', 32400))
+        port = int(getattr(section, "port", 32400))
     except (TypeError, ValueError):
-        return ''
+        return ""
     return f"{'https' if getattr(section, 'ssl', False) else 'http'}://{ip}:{port}"
 
 
@@ -56,11 +56,14 @@ def has_real_address(section):
     otherwise compose http://127.0.0.1:32400 and write localhost over the
     address the destination actually had.
     """
-    if getattr(section, 'auth_method', 'apikey') == 'oauth':
-        return bool(getattr(section, 'server_url', ''))
+    if getattr(section, "auth_method", "apikey") == "oauth":
+        return bool(getattr(section, "server_url", ""))
     try:
-        address = (getattr(section, 'ip', ''), int(getattr(section, 'port', 32400)),
-                   bool(getattr(section, 'ssl', False)))
+        address = (
+            getattr(section, "ip", ""),
+            int(getattr(section, "port", 32400)),
+            bool(getattr(section, "ssl", False)),
+        )
     except (TypeError, ValueError):
         return False
     return bool(address[0]) and address != _DEFAULT_ADDRESS
@@ -68,9 +71,9 @@ def has_real_address(section):
 
 def account_credential(section):
     """The token or the API key, whichever the account is authenticating with."""
-    oauth = getattr(section, 'auth_method', 'apikey') == 'oauth'
-    value = getattr(section, 'token' if oauth else 'apikey', '')
-    return value if isinstance(value, str) else ''
+    oauth = getattr(section, "auth_method", "apikey") == "oauth"
+    value = getattr(section, "token" if oauth else "apikey", "")
+    return value if isinstance(value, str) else ""
 
 
 def owns_row(settings, instance_id):
@@ -81,9 +84,13 @@ def owns_row(settings, instance_id):
     Disconnecting from Plex clears the credential, and after that it deletes
     like any other row.
     """
-    saved = getattr(settings.plex, 'instance_id', '') or ''
-    return (bool(saved) and saved == instance_id
-            and bool(account_credential(settings.plex)) and bool(account_url(settings.plex)))
+    saved = getattr(settings.plex, "instance_id", "") or ""
+    return (
+        bool(saved)
+        and saved == instance_id
+        and bool(account_credential(settings.plex))
+        and bool(account_url(settings.plex))
+    )
 
 
 def account_owned_row(section, row, credential=None):
@@ -99,14 +106,20 @@ def account_owned_row(section, row, credential=None):
     carried onto the row yet; it is written by the account itself and a
     settings save cannot type it in.
     """
-    if getattr(row, 'kind', None) != 'plex':
+    if getattr(row, "kind", None) != "plex":
         return False
-    token = getattr(section, 'token', '') or ''
-    if isinstance(credential, str) and credential and isinstance(token, str) and token \
-            and credential == token:
+    token = getattr(section, "token", "") or ""
+    if (
+        isinstance(credential, str)
+        and credential
+        and isinstance(token, str)
+        and token
+        and credential == token
+    ):
         return True
-    return ((getattr(section, 'instance_id', '') or '') == row.id
-            and getattr(section, 'auth_method', 'apikey') == 'oauth')
+    return (getattr(section, "instance_id", "") or "") == row.id and getattr(
+        section, "auth_method", "apikey"
+    ) == "oauth"
 
 
 # --- The plex.tv answer a stored address is trusted with -----------------------
@@ -116,12 +129,12 @@ def account_owned_row(section, row, credential=None):
 # memory only: no settings save can write it. It belongs to the credential and
 # the server it was asked about, so any change to the Plex token, the Plex API
 # key or `plex.auth_method` drops it and the next use asks again.
-PLEX_TV_RESOURCES_URL = 'https://plex.tv/pms/resources'
+PLEX_TV_RESOURCES_URL = "https://plex.tv/pms/resources"
 
 # A plex.tv answer of 401 or 403: the account has to sign in again. Kept apart
 # from an unreachable plex.tv, which is asked again on the next use, so a
 # refused account neither wipes its stored selection nor gets a retry.
-SIGN_IN_AGAIN = 'sign-in-again'
+SIGN_IN_AGAIN = "sign-in-again"
 
 # How long an unreachable plex.tv is remembered, so reading the account row
 # does not block on a network call on every use while plex.tv is down.
@@ -141,7 +154,7 @@ def forget_plex_tv_answer():
 
 def credential_key(method, credential, machine_id):
     """What a plex.tv answer belongs to: the credential and the server."""
-    return (str(method), str(credential or ''), str(machine_id or ''))
+    return (str(method), str(credential or ""), str(machine_id or ""))
 
 
 def plex_tv_server_origins(token, machine_id):
@@ -159,13 +172,17 @@ def plex_tv_server_origins(token, machine_id):
     try:
         response = requests.get(
             PLEX_TV_RESOURCES_URL,
-            headers={'X-Plex-Token': token, 'Accept': 'application/json'},
-            params={'includeHttps': '1', 'includeRelay': '1'},
-            allow_redirects=False, timeout=10)
+            headers={"X-Plex-Token": token, "Accept": "application/json"},
+            params={"includeHttps": "1", "includeRelay": "1"},
+            allow_redirects=False,
+            timeout=10,
+        )
     except Exception:
-        logging.debug('BAZARR could not reach plex.tv to list the account servers', exc_info=True)
+        logging.debug(
+            "BAZARR could not reach plex.tv to list the account servers", exc_info=True
+        )
         return None
-    status = getattr(response, 'status_code', None)
+    status = getattr(response, "status_code", None)
     if status in (401, 403):
         return SIGN_IN_AGAIN
     if status != 200:
@@ -186,41 +203,53 @@ def _server_origins_from_answer(response, machine_id):
 
     devices = []
     try:
-        content_type = (getattr(response, 'headers', None) or {}).get('content-type', '')
-        if 'application/json' in content_type:
+        content_type = (getattr(response, "headers", None) or {}).get(
+            "content-type", ""
+        )
+        if "application/json" in content_type:
             data = response.json()
             if not isinstance(data, list):
                 # A JSON answer that is not a list of resources (a captive
                 # portal, a proxy error page) is plex.tv not answering.
                 return None
             devices = data
-        elif 'xml' in content_type:
+        elif "xml" in content_type:
             root = ET.fromstring(response.text)
-            if root.tag != 'MediaContainer':
+            if root.tag != "MediaContainer":
                 # A parseable document that is not a resource listing (a
                 # captive portal, a proxy error page) is plex.tv not
                 # answering, not plex.tv listing nothing.
                 return None
-            devices = [{'clientIdentifier': device.get('clientIdentifier'),
-                        'provides': device.get('provides'),
-                        'owned': device.get('owned') == '1',
-                        'connections': [{'uri': connection.get('uri')}
-                                        for connection in device.findall('Connection')]}
-                       for device in root.findall('Device')]
+            devices = [
+                {
+                    "clientIdentifier": device.get("clientIdentifier"),
+                    "provides": device.get("provides"),
+                    "owned": device.get("owned") == "1",
+                    "connections": [
+                        {"uri": connection.get("uri")}
+                        for connection in device.findall("Connection")
+                    ],
+                }
+                for device in root.findall("Device")
+            ]
         else:
             # An answer in no format this reader knows is plex.tv not
             # answering, not plex.tv listing nothing.
             return None
     except Exception:
-        logging.debug('BAZARR could not read the plex.tv server listing', exc_info=True)
+        logging.debug("BAZARR could not read the plex.tv server listing", exc_info=True)
         return None
     origins, uris = set(), {}
     for device in devices:
-        if (isinstance(device, dict) and device.get('clientIdentifier') == machine_id
-                and device.get('provides') == 'server' and device.get('owned')):
-            for connection in device.get('connections', []):
-                uri = connection.get('uri') if isinstance(connection, dict) else None
-                origin = normalized_origin(uri or '')
+        if (
+            isinstance(device, dict)
+            and device.get("clientIdentifier") == machine_id
+            and device.get("provides") == "server"
+            and device.get("owned")
+        ):
+            for connection in device.get("connections", []):
+                uri = connection.get("uri") if isinstance(connection, dict) else None
+                origin = normalized_origin(uri or "")
                 if origin and origin not in uris:
                     origins.add(origin)
                     uris[origin] = uri
@@ -245,8 +274,11 @@ def remembered_listed(method, credential, machine_id):
     result = plex_tv_server_origins(credential, machine_id)
     if result is SIGN_IN_AGAIN:
         return SIGN_IN_AGAIN
-    _plex_tv_answer = ((key, result, None) if result is not None
-                       else (key, None, time.monotonic() + UNREACHABLE_CACHE_SECONDS))
+    _plex_tv_answer = (
+        (key, result, None)
+        if result is not None
+        else (key, None, time.monotonic() + UNREACHABLE_CACHE_SECONDS)
+    )
     return result
 
 
@@ -258,9 +290,9 @@ def remember_listed_origins(method, credential, machine_id, result):
 
 def stored_server_addresses(section):
     """The stored selection's addresses, the selected URL first."""
-    primary = getattr(section, 'server_url', '') or ''
+    primary = getattr(section, "server_url", "") or ""
     addresses = [primary] if primary else []
-    connections = getattr(section, 'server_connections', None) or []
+    connections = getattr(section, "server_connections", None) or []
     for url in connections:
         if isinstance(url, str) and url and url not in addresses:
             addresses.append(url)
@@ -273,15 +305,17 @@ def _persist_selection(section, persist):
         try:
             persist()
         except Exception:
-            logging.warning('BAZARR could not write the changed Plex server selection',
-                            exc_info=True)
+            logging.warning(
+                "BAZARR could not write the changed Plex server selection",
+                exc_info=True,
+            )
 
 
 def _clear_server_selection(section, persist):
     """Drop the stored selection: the card asks the user to choose again."""
-    section.server_machine_id = ''
-    section.server_name = ''
-    section.server_url = ''
+    section.server_machine_id = ""
+    section.server_name = ""
+    section.server_url = ""
     section.server_local = False
     section.server_connections = []
     _persist_selection(section, persist)
@@ -295,16 +329,20 @@ def _sync_row_address(settings):
     the row with it. Best effort only: a database that cannot be reached logs
     and lets the next account change or startup try again.
     """
-    if not (getattr(settings.plex, 'instance_id', '') or ''):
+    if not (getattr(settings.plex, "instance_id", "") or ""):
         # No row was recorded yet, so the startup import builds it from the
         # rewritten selection rather than this.
         return None
     try:
         from app.database import database
+
         return sync_plex_instance(database, settings)
     except Exception:
-        logging.debug('BAZARR could not carry the rewritten Plex server address onto '
-                      'its destination row', exc_info=True)
+        logging.debug(
+            "BAZARR could not carry the rewritten Plex server address onto "
+            "its destination row",
+            exc_info=True,
+        )
         return None
 
 
@@ -349,20 +387,22 @@ def verified_server_addresses(settings, *, persist=None):
         stored = stored_server_addresses(section)
         credential = account_credential(section)
         if not stored or not credential:
-            return [], 'ok', ''
-        method = getattr(section, 'auth_method', 'apikey')
-        machine_id = getattr(section, 'server_machine_id', '') or ''
+            return [], "ok", ""
+        method = getattr(section, "auth_method", "apikey")
+        machine_id = getattr(section, "server_machine_id", "") or ""
         listed = remembered_listed(method, credential, machine_id)
         if listed is SIGN_IN_AGAIN:
-            return [], 'sign-in', credential
+            return [], "sign-in", credential
         if listed is None:
-            return [], 'unreachable', credential
+            return [], "unreachable", credential
         origins, uris = listed
         with ACCOUNT_LOCK:
             # Synchronized with every account transition, so nothing between
             # the check and the writes can be a sign-in landing instead.
-            if (account_credential(section) != credential
-                    or (getattr(section, 'server_machine_id', '') or '') != machine_id):
+            if (
+                account_credential(section) != credential
+                or (getattr(section, "server_machine_id", "") or "") != machine_id
+            ):
                 continue
             if stored_server_addresses(section) != stored:
                 # An address-only save changes neither the credential nor the
@@ -370,14 +410,20 @@ def verified_server_addresses(settings, *, persist=None):
                 # still out: the selection is read again rather than rewritten
                 # from the addresses the answer was asked about.
                 continue
-            kept = [uris[normalized_origin(url)] for url in stored if normalized_origin(url) in uris]
-            primary = getattr(section, 'server_url', '') or ''
+            kept = [
+                uris[normalized_origin(url)]
+                for url in stored
+                if normalized_origin(url) in uris
+            ]
+            primary = getattr(section, "server_url", "") or ""
             primary_origin = normalized_origin(primary)
             if primary and (primary_origin is None or primary_origin not in origins):
                 _clear_server_selection(section, persist)
-                logging.warning('BAZARR dropped the stored Plex server address plex.tv does not list; '
-                                'choose the server again on the Plex card')
-                return [], 'ok', ''
+                logging.warning(
+                    "BAZARR dropped the stored Plex server address plex.tv does not list; "
+                    "choose the server again on the Plex card"
+                )
+                return [], "ok", ""
             # The URI plex.tv listed is the one string the credential is ever
             # sent to, so a stored spelling of the same origin gives way to it:
             # the settings and the row that reads them keep pointing where
@@ -388,13 +434,17 @@ def verified_server_addresses(settings, *, persist=None):
                 _sync_row_address(settings)
             # A fallback plex.tv does not list is removed with the same write,
             # so it cannot come back as the address a refresh falls over to.
-            if kept and kept != list(getattr(section, 'server_connections', None) or []):
+            if kept and kept != list(
+                getattr(section, "server_connections", None) or []
+            ):
                 section.server_connections = list(kept)
                 _persist_selection(section, persist)
-            return kept, 'ok', credential
-    logging.warning('BAZARR could not read one Plex account\'s server listing; the account kept '
-                    'changing under the asks, so nothing was sent and nothing was wiped')
-    return [], 'unreachable', account_credential(section)
+            return kept, "ok", credential
+    logging.warning(
+        "BAZARR could not read one Plex account's server listing; the account kept "
+        "changing under the asks, so nothing was sent and nothing was wiped"
+    )
+    return [], "unreachable", account_credential(section)
 
 
 def account_row_uri(settings, url, credential=None):
@@ -414,7 +464,7 @@ def account_row_uri(settings, url, credential=None):
 
     section = settings.plex
     origin = normalized_origin(url)
-    if getattr(section, 'auth_method', 'apikey') != 'oauth':
+    if getattr(section, "auth_method", "apikey") != "oauth":
         return None
     if origin is None:
         # An address no parser reads plainly is not one the credential goes to.
@@ -423,8 +473,8 @@ def account_row_uri(settings, url, credential=None):
         credential = account_credential(section)
     if not credential:
         return None
-    machine_id = getattr(section, 'server_machine_id', '') or ''
-    listed = remembered_listed('oauth', credential, machine_id)
+    machine_id = getattr(section, "server_machine_id", "") or ""
+    listed = remembered_listed("oauth", credential, machine_id)
     if isinstance(listed, tuple) and origin in listed[1]:
         return listed[1][origin]
     return None
@@ -444,11 +494,14 @@ def account_row_sendable(settings, url, credential=None):
 def _seed(settings):
     """The refresh scoping the account panel held, for a row being created."""
     from .backfill import _legacy_values
+
     try:
-        values = _legacy_values(settings, 'plex')
+        values = _legacy_values(settings, "plex")
     except Exception:
         return {}
-    return {key: values[key] for key in ('refresh_movies', 'refresh_episodes', 'options')}
+    return {
+        key: values[key] for key in ("refresh_movies", "refresh_episodes", "options")
+    }
 
 
 def _account_row(repo, settings):
@@ -462,13 +515,15 @@ def _account_row(repo, settings):
     account a sibling somebody added by hand, and the next sign-in wrote its own
     URL and token over that server's.
     """
-    saved = getattr(settings.plex, 'instance_id', '') or ''
+    saved = getattr(settings.plex, "instance_id", "") or ""
     if not saved:
         return None
-    return next((row for row in repo.list('plex') if row.id == saved), None)
+    return next((row for row in repo.list("plex") if row.id == saved), None)
 
 
-def sync_plex_instance(session, settings, *, signed_in=False, signed_out=False, persist=None):
+def sync_plex_instance(
+    session, settings, *, signed_in=False, signed_out=False, persist=None
+):
     """Carry the account's URL and credential onto its destination row.
 
     Idempotent: startup and every account transition call it, and it creates the
@@ -496,17 +551,26 @@ def sync_plex_instance(session, settings, *, signed_in=False, signed_out=False, 
     calls :func:`apply_plex_account`.
     """
     try:
-        return apply_plex_account(session, settings, signed_in=signed_in,
-                                  signed_out=signed_out, persist=persist)[0]
+        return apply_plex_account(
+            session,
+            settings,
+            signed_in=signed_in,
+            signed_out=signed_out,
+            persist=persist,
+        )[0]
     except Exception:
         session.rollback()
-        logging.warning('BAZARR could not carry the Plex account onto its destination; '
-                        'retrying on the next account change or restart')
-        logging.debug('Plex destination sync failed', exc_info=True)
+        logging.warning(
+            "BAZARR could not carry the Plex account onto its destination; "
+            "retrying on the next account change or restart"
+        )
+        logging.debug("Plex destination sync failed", exc_info=True)
         return None
 
 
-def apply_plex_account(session, settings, *, signed_in=False, signed_out=False, persist=None):
+def apply_plex_account(
+    session, settings, *, signed_in=False, signed_out=False, persist=None
+):
     """The same work, raising, as ``(row, created)``.
 
     The startup import owns its own failure handling and has to tell a database
@@ -528,10 +592,15 @@ def apply_plex_account(session, settings, *, signed_in=False, signed_out=False, 
         # scalars this once, because the account panel is where they were
         # configured. After that the instance form owns them, so a later
         # account change carries the connection and leaves them alone.
-        row = repo.create(kind='plex', name=ACCOUNT_NAME, url=url, api_key=credential,
-                          verify_ssl=bool(getattr(settings.plex, 'verify_ssl', False)),
-                          enabled=getattr(settings.general, 'use_plex', False) is True,
-                          **_seed(settings))
+        row = repo.create(
+            kind="plex",
+            name=ACCOUNT_NAME,
+            url=url,
+            api_key=credential,
+            verify_ssl=bool(getattr(settings.plex, "verify_ssl", False)),
+            enabled=getattr(settings.general, "use_plex", False) is True,
+            **_seed(settings),
+        )
         created = True
     elif signed_out:
         repo.update(row.id, enabled=False, clear_api_key=True)
@@ -542,29 +611,29 @@ def apply_plex_account(session, settings, *, signed_in=False, signed_out=False, 
         # picker supplies a new one, and the shipped ip and port are not an
         # address at all.
         if url and has_real_address(settings.plex):
-            fields['url'] = url
+            fields["url"] = url
         # An unchanged credential is not resent, so a server switch cannot blank
         # the token by carrying an empty field along with the URL.
         if credential:
-            fields['api_key'] = credential
-        elif row.api_key and not (getattr(settings.plex, 'token', '') or ''):
+            fields["api_key"] = credential
+        elif row.api_key and not (getattr(settings.plex, "token", "") or ""):
             # The sign-in the row's credential came from is gone, so the
             # credential is cleared off the row with it rather than left
             # sitting on the destination: a stored token nobody can type again
             # must not wait there for a later change to wave it through. The
             # destination is switched off with it, exactly as a sign-out does.
-            fields['enabled'] = False
-            fields['clear_api_key'] = True
+            fields["enabled"] = False
+            fields["clear_api_key"] = True
         # Completing a sign-in is the user saying to use Plex, so it switches
         # the destination on outright rather than mirroring a scalar that the
         # handler may not have set.
-        if signed_in and (fields.get('url') or row.url):
-            fields['enabled'] = True
+        if signed_in and (fields.get("url") or row.url):
+            fields["enabled"] = True
         if fields:
             repo.update(row.id, **fields)
     # Recorded even when nothing else changed, so the row the account just made
     # is the row it finds next time rather than one it has to guess at.
-    previous = getattr(settings.plex, 'instance_id', '')
+    previous = getattr(settings.plex, "instance_id", "")
     recorded = previous != row.id
     settings.plex.instance_id = row.id
     session.commit()
@@ -573,6 +642,7 @@ def apply_plex_account(session, settings, *, signed_in=False, signed_out=False, 
         # committed. Only the leaf publish lock is taken, so this is safe under
         # the account lock the callers hold.
         from secret_store.scrub import add_database_secret_values
+
         add_database_secret_values([credential])
     if recorded and persist is not None and not _persisted(persist):
         # Ownership is never inferred, so after a restart a row whose id never
@@ -582,7 +652,7 @@ def apply_plex_account(session, settings, *, signed_in=False, signed_out=False, 
         if created:
             repo.delete(row.id)
             session.commit()
-        raise RuntimeError('the Plex destination owner could not be saved')
+        raise RuntimeError("the Plex destination owner could not be saved")
     _publish(session, settings, row.id)
     return row, created
 
@@ -593,7 +663,7 @@ def _persisted(persist):
     try:
         return persist() is not False
     except Exception:
-        logging.debug('Recording the Plex destination owner failed', exc_info=True)
+        logging.debug("Recording the Plex destination owner failed", exc_info=True)
         return False
 
 
@@ -614,16 +684,22 @@ def _publish(session, settings, instance_id):
     """
     try:
         from . import dispatcher
+
         if dispatcher._configuration is None:
             return
         configuration = dispatcher.get_native_configuration()
-        snapshot = MediaServerInstanceRepository(session).snapshot(instance_id, settings)
+        snapshot = MediaServerInstanceRepository(session).snapshot(
+            instance_id, settings
+        )
         if snapshot is not None:
             with configuration.lock:
                 configuration.publish(snapshot)
     except Exception:
-        logging.debug('BAZARR could not publish the Plex account destination to the '
-                      'running workers', exc_info=True)
+        logging.debug(
+            "BAZARR could not publish the Plex account destination to the "
+            "running workers",
+            exc_info=True,
+        )
 
 
 def sync_plex_account(*, signed_in=False, signed_out=False):
@@ -634,5 +710,11 @@ def sync_plex_account(*, signed_in=False, signed_out=False):
     """
     from app.config import settings, write_config
     from app.database import database
-    return sync_plex_instance(database, settings, signed_in=signed_in,
-                              signed_out=signed_out, persist=write_config)
+
+    return sync_plex_instance(
+        database,
+        settings,
+        signed_in=signed_in,
+        signed_out=signed_out,
+        persist=write_config,
+    )

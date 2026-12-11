@@ -37,13 +37,15 @@ GLOBAL_SOURCES = {
 
 _LIST_KEYS = frozenset({"excluded_tags", "excluded_sports"})
 
-_BOOL_KEYS = frozenset({
-    "only_monitored",
-    "sync_only_monitored_leagues",
-    "sync_only_monitored_events",
-    "search_on_sync",
-    "use_ffprobe_cache",
-})
+_BOOL_KEYS = frozenset(
+    {
+        "only_monitored",
+        "sync_only_monitored_leagues",
+        "sync_only_monitored_events",
+        "search_on_sync",
+        "use_ffprobe_cache",
+    }
+)
 
 # key -> (inclusive low, inclusive high or None). Mirrors the validator bounds.
 _BOUNDS = {
@@ -81,7 +83,7 @@ def validate_sports_settings(blob):
 
 def _options(raw):
     try:
-        result = json.loads(raw or '{}')
+        result = json.loads(raw or "{}")
         return result if isinstance(result, dict) else {}
     except (ValueError, TypeError):
         return {}
@@ -108,15 +110,17 @@ def read_sports_overrides(instance):
     The API serves this rather than the resolved values, because the settings
     UI reads a present key as "overridden" and an absent one as "inherited".
     """
-    if instance.kind != 'sportarr':
-        raise ValueError('Sports settings require a Sportarr instance')
-    return validate_sports_settings(_options(instance.options).get('sports_settings'))
+    if instance.kind != "sportarr":
+        raise ValueError("Sports settings require a Sportarr instance")
+    return validate_sports_settings(_options(instance.options).get("sports_settings"))
 
 
 def get_sports_settings(instance):
-    if instance.kind != 'sportarr':
-        raise ValueError('Sports settings require a Sportarr instance')
-    override = validate_sports_settings(_options(instance.options).get('sports_settings'))
+    if instance.kind != "sportarr":
+        raise ValueError("Sports settings require a Sportarr instance")
+    override = validate_sports_settings(
+        _options(instance.options).get("sports_settings")
+    )
     return global_sports_settings() | override
 
 
@@ -134,7 +138,7 @@ def merge_sports_settings(options_json, blob):
     options = _options(options_json)
     validated = validate_sports_settings(blob)
     if validated:
-        options['sports_settings'] = validated
+        options["sports_settings"] = validated
     else:
-        options.pop('sports_settings', None)
+        options.pop("sports_settings", None)
     return json.dumps(options)

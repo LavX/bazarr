@@ -22,6 +22,7 @@ setting types, and optional attributes the renderer and this check both read:
 Nothing is coerced. A value of the wrong JSON type is refused with a message for that field, whatever the
 field is called: a ``key_list`` given a string is an error, never a one-item list.
 """
+
 from __future__ import annotations
 
 import math
@@ -40,7 +41,10 @@ def is_secret_field(definition: Mapping[str, Any]) -> bool:
 
 
 def choice_values(definition: Mapping[str, Any], key: str = "choices") -> list[Any]:
-    return [item.get("value") if isinstance(item, Mapping) else item for item in definition.get(key) or []]
+    return [
+        item.get("value") if isinstance(item, Mapping) else item
+        for item in definition.get(key) or []
+    ]
 
 
 def field_visible(definition: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
@@ -71,7 +75,7 @@ def is_finite_number(value: Any) -> bool:
     if isinstance(value, bool):
         return False
     if isinstance(value, int):
-        return abs(value) <= 2 ** 53
+        return abs(value) <= 2**53
     return isinstance(value, float) and math.isfinite(value)
 
 
@@ -129,8 +133,16 @@ def _check_value(definition: Mapping[str, Any], value: Any) -> str | None:
     if kind in LIST_TYPES:
         problem = _check_list(definition, value)
         if problem is None and definition.get("destination") is True:
-            return next((found for item in value if item.strip() for found in [_address_problem(item)] if found),
-                        None)
+            return next(
+                (
+                    found
+                    for item in value
+                    if item.strip()
+                    for found in [_address_problem(item)]
+                    if found
+                ),
+                None,
+            )
         return problem
     if kind == "toggle":
         return None if isinstance(value, bool) else "must be on or off"
@@ -149,7 +161,11 @@ def _check_value(definition: Mapping[str, Any], value: Any) -> str | None:
     if kind == "choice":
         if not isinstance(value, str):
             return "must be one of the offered choices"
-        return None if value in choice_values(definition) else "must be one of the offered choices"
+        return (
+            None
+            if value in choice_values(definition)
+            else "must be one of the offered choices"
+        )
     return "has an unsupported type"
 
 
@@ -157,11 +173,15 @@ def _is_empty(value: Any) -> bool:
     return value is None or value == "" or value == []
 
 
-def validate_values(fields: Sequence[Mapping[str, Any]], values: Mapping[str, Any], *,
-                    stored_secrets: frozenset[str] = frozenset(),
-                    extra_keys: frozenset[str] = frozenset(),
-                    context: Mapping[str, Any] | None = None,
-                    stored_secret_values: Mapping[str, Any] | None = None) -> ValidatedValues:
+def validate_values(
+    fields: Sequence[Mapping[str, Any]],
+    values: Mapping[str, Any],
+    *,
+    stored_secrets: frozenset[str] = frozenset(),
+    extra_keys: frozenset[str] = frozenset(),
+    context: Mapping[str, Any] | None = None,
+    stored_secret_values: Mapping[str, Any] | None = None,
+) -> ValidatedValues:
     """Check ``values`` against ``fields``.
 
     ``stored_secrets`` names the secret fields that already hold a value, so a required secret left
@@ -180,19 +200,31 @@ def validate_values(fields: Sequence[Mapping[str, Any]], values: Mapping[str, An
     # Conditions read what will be stored, and an empty value is not stored (its default applies again), so a
     # condition sees the default for a field that was sent empty. A toggle keeps off as a value.
     merged = {key: definition.get("default") for key, definition in declared.items()}
-    merged.update({key: value for key, value in (context or {}).items() if key not in declared})
-    merged.update({key: value for key, value in values.items()
-                   if key in declared and (declared[key].get("type") == "toggle" or not _is_empty(value))})
+    merged.update(
+        {key: value for key, value in (context or {}).items() if key not in declared}
+    )
+    merged.update(
+        {
+            key: value
+            for key, value in values.items()
+            if key in declared
+            and (declared[key].get("type") == "toggle" or not _is_empty(value))
+        }
+    )
     for key, definition in declared.items():
         secret = is_secret_field(definition)
         value = values.get(key)
         if secret and definition.get("type") == "secret" and isinstance(value, str):
             value = value.strip()
-        elif secret and definition.get("type") in LIST_TYPES and isinstance(value, list):
+        elif (
+            secret and definition.get("type") in LIST_TYPES and isinstance(value, list)
+        ):
             value = [item.strip() if isinstance(item, str) else item for item in value]
         # An empty secret keeps what is stored; Clear is a separate request.
         # An empty value of any other field is dropped, so its default applies again.
-        provided = key in values and not (_is_empty(value) and definition.get("type") != "toggle")
+        provided = key in values and not (
+            _is_empty(value) and definition.get("type") != "toggle"
+        )
         if provided:
             problem = _check_value(definition, value)
             if problem:
@@ -202,7 +234,12 @@ def validate_values(fields: Sequence[Mapping[str, Any]], values: Mapping[str, An
                 result.secrets[key] = value
             else:
                 result.settings[key] = value
-        elif secret and stored_secret_values and key in stored_secret_values and field_visible(definition, merged):
+        elif (
+            secret
+            and stored_secret_values
+            and key in stored_secret_values
+            and field_visible(definition, merged)
+        ):
             problem = _check_value(definition, stored_secret_values[key])
             if problem:
                 result.errors[key] = problem
@@ -217,7 +254,9 @@ def validate_values(fields: Sequence[Mapping[str, Any]], values: Mapping[str, An
     return result
 
 
-def connection_constraint_errors(fields: Sequence[Mapping[str, Any]], settings: Mapping[str, Any]) -> dict[str, str]:
+def connection_constraint_errors(
+    fields: Sequence[Mapping[str, Any]], settings: Mapping[str, Any]
+) -> dict[str, str]:
     """Check declared ``forbidden_if`` rules before saving or enabling a connection.
 
     A public list must be empty when the named choice has the specified value. The caller supplies
@@ -229,12 +268,20 @@ def connection_constraint_errors(fields: Sequence[Mapping[str, Any]], settings: 
     for field in fields:
         key = field["key"]
         condition = field.get("forbidden_if")
-        if condition and not _is_empty(values[key]) and values[condition["key"]] == condition["equals"]:
-            errors[key] = f"must be empty when {condition['key']} is {condition['equals']}"
+        if (
+            condition
+            and not _is_empty(values[key])
+            and values[condition["key"]] == condition["equals"]
+        ):
+            errors[key] = (
+                f"must be empty when {condition['key']} is {condition['equals']}"
+            )
     return errors
 
 
-def validate_draft(fields: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> dict[str, str]:
+def validate_draft(
+    fields: Sequence[Mapping[str, Any]], values: Mapping[str, Any]
+) -> dict[str, str]:
     """The errors in a draft that is not being saved (a model list is asked for while the form is half filled):
     every value it carries must be of its field's type and within its limits, but nothing is required yet."""
     relaxed = [{**item, "required": False} for item in fields if item["key"] in values]

@@ -1,6 +1,7 @@
 """
 Test for Bazarr UI functionality including authentication decorators.
 """
+
 import logging
 import os
 import socket
@@ -22,6 +23,7 @@ def test_check_login_decorator_preserves_function_signature():
     """
     Test that check_login decorator preserves the original function's signature and metadata.
     """
+
     def original_function(arg1, arg2, kwarg1=None):
         """Test function docstring."""
         return f"{arg1}:{arg2}:{kwarg1}"
@@ -37,6 +39,7 @@ def test_check_login_decorator_can_be_applied():
     """
     Test that check_login decorator can be successfully applied to functions.
     """
+
     def test_function():
         return "test_result"
 
@@ -49,6 +52,7 @@ def test_check_login_decorator_is_wrapper():
     """
     Test that check_login returns a wrapper function that can be called.
     """
+
     def original_function(value):
         return value * 2
 
@@ -84,7 +88,9 @@ def test_instance_image_url_rejects_wrong_instance_kind(monkeypatch):
     )
 
     app = Flask(__name__)
-    with app.test_request_context("/images/movies/MediaCover/1/poster.jpg?arr_instance_id=9"):
+    with app.test_request_context(
+        "/images/movies/MediaCover/1/poster.jpg?arr_instance_id=9"
+    ):
         assert _instance_image_url("radarr", "MediaCover/1/poster.jpg") == (None, None)
 
 
@@ -108,7 +114,9 @@ def test_instance_image_url_routes_matching_instance_kind(monkeypatch):
     )
 
     app = Flask(__name__)
-    with app.test_request_context("/images/movies/radarr/MediaCover/1/poster.jpg?arr_instance_id=9"):
+    with app.test_request_context(
+        "/images/movies/radarr/MediaCover/1/poster.jpg?arr_instance_id=9"
+    ):
         assert _instance_image_url("radarr", "radarr/MediaCover/1/poster.jpg") == (
             "https://radarr.example:7878/radarr/api/v3/MediaCover/1/poster.jpg?apikey=key",
             True,
@@ -128,7 +136,9 @@ def test_movie_image_route_returns_404_for_wrong_instance_kind(monkeypatch):
         def base_url(self):
             return "http://sonarr.example:8989"
 
-    monkeypatch.setattr(ui, "settings", SimpleNamespace(auth=SimpleNamespace(type=None)))
+    monkeypatch.setattr(
+        ui, "settings", SimpleNamespace(auth=SimpleNamespace(type=None))
+    )
     monkeypatch.setattr(
         resolution,
         "client_for_instance",
@@ -162,8 +172,11 @@ def test_movie_image_route_fetches_matching_instance(monkeypatch):
 
     class UpstreamResponse:
         status_code = 200
-        headers = {"content-type": "image/jpeg", "ETag": '"abc"',
-                   "Last-Modified": "Mon, 01 Sep 2026 00:00:00 GMT"}
+        headers = {
+            "content-type": "image/jpeg",
+            "ETag": '"abc"',
+            "Last-Modified": "Mon, 01 Sep 2026 00:00:00 GMT",
+        }
 
         def iter_content(self, chunk_size):
             captured["chunk_size"] = chunk_size
@@ -173,16 +186,20 @@ def test_movie_image_route_fetches_matching_instance(monkeypatch):
             captured["closed"] = True
 
     def fake_get(url, stream, timeout, verify, headers):
-        captured.update({
-            "url": url,
-            "stream": stream,
-            "timeout": timeout,
-            "verify": verify,
-            "headers": headers,
-        })
+        captured.update(
+            {
+                "url": url,
+                "stream": stream,
+                "timeout": timeout,
+                "verify": verify,
+                "headers": headers,
+            }
+        )
         return UpstreamResponse()
 
-    monkeypatch.setattr(ui, "settings", SimpleNamespace(auth=SimpleNamespace(type=None)))
+    monkeypatch.setattr(
+        ui, "settings", SimpleNamespace(auth=SimpleNamespace(type=None))
+    )
     monkeypatch.setattr(ui.requests, "get", fake_get)
     monkeypatch.setattr(
         resolution,
@@ -247,7 +264,9 @@ def test_cover_route_relays_the_readers_validators_and_a_not_modified(monkeypatc
         captured["headers"] = headers
         return NotModified()
 
-    monkeypatch.setattr(ui, "settings", SimpleNamespace(auth=SimpleNamespace(type=None)))
+    monkeypatch.setattr(
+        ui, "settings", SimpleNamespace(auth=SimpleNamespace(type=None))
+    )
     monkeypatch.setattr(ui.requests, "get", fake_get)
     monkeypatch.setattr(
         resolution,
@@ -294,9 +313,12 @@ def test_cover_route_does_not_dress_an_upstream_failure_as_an_image(monkeypatch)
         def close(self):
             pass
 
-    monkeypatch.setattr(ui, "settings", SimpleNamespace(auth=SimpleNamespace(type=None)))
-    monkeypatch.setattr(ui.requests, "get",
-                        lambda url, stream, timeout, verify, headers: Missing())
+    monkeypatch.setattr(
+        ui, "settings", SimpleNamespace(auth=SimpleNamespace(type=None))
+    )
+    monkeypatch.setattr(
+        ui.requests, "get", lambda url, stream, timeout, verify, headers: Missing()
+    )
     monkeypatch.setattr(
         resolution,
         "client_for_instance",
@@ -307,7 +329,8 @@ def test_cover_route_does_not_dress_an_upstream_failure_as_an_image(monkeypatch)
     app.register_blueprint(ui.ui_bp)
 
     response = app.test_client().get(
-        "/images/movies/radarr/MediaCover/1/poster.jpg?arr_instance_id=9")
+        "/images/movies/radarr/MediaCover/1/poster.jpg?arr_instance_id=9"
+    )
 
     assert response.status_code == 404
     assert "Cache-Control" not in response.headers
@@ -334,7 +357,9 @@ class _BreakingUpstream:
         import requests
 
         yield b"x" * 100
-        raise requests.exceptions.ChunkedEncodingError("Connection broken: IncompleteRead(100 bytes read)")
+        raise requests.exceptions.ChunkedEncodingError(
+            "Connection broken: IncompleteRead(100 bytes read)"
+        )
 
     def close(self):
         self.closed = True
@@ -353,16 +378,24 @@ def _cover_app(monkeypatch, upstream):
         def base_url(self):
             return "https://radarr.example:7878/radarr"
 
-    monkeypatch.setattr(ui, "settings", SimpleNamespace(auth=SimpleNamespace(type=None)))
-    monkeypatch.setattr(ui.requests, "get", lambda url, stream, timeout, verify, headers: upstream)
-    monkeypatch.setattr(resolution, "client_for_instance", lambda session, instance_id: RadarrClient())
+    monkeypatch.setattr(
+        ui, "settings", SimpleNamespace(auth=SimpleNamespace(type=None))
+    )
+    monkeypatch.setattr(
+        ui.requests, "get", lambda url, stream, timeout, verify, headers: upstream
+    )
+    monkeypatch.setattr(
+        resolution, "client_for_instance", lambda session, instance_id: RadarrClient()
+    )
 
     app = Flask(__name__)
     app.register_blueprint(ui.ui_bp)
     return app
 
 
-def test_a_cover_that_breaks_off_aborts_the_response_and_releases_the_upstream(monkeypatch, caplog):
+def test_a_cover_that_breaks_off_aborts_the_response_and_releases_the_upstream(
+    monkeypatch, caplog
+):
     """Ending the body quietly would finish the response, and the browser would
     keep a truncated poster for a day. It has to fail, as the exception the
     logger knows not to print a traceback for."""
@@ -375,7 +408,9 @@ def test_a_cover_that_breaks_off_aborts_the_response_and_releases_the_upstream(m
     with caplog.at_level("DEBUG"), pytest.raises(CoverStreamAborted):
         response.get_data()
     assert upstream.closed is True
-    assert [record.levelname for record in caplog.records if "cover" in record.getMessage()] == ["DEBUG"]
+    assert [
+        record.levelname for record in caplog.records if "cover" in record.getMessage()
+    ] == ["DEBUG"]
 
 
 def test_a_whole_cover_releases_the_upstream_too(monkeypatch):
@@ -403,17 +438,22 @@ def test_a_head_request_for_a_cover_releases_the_upstream(monkeypatch):
     assert upstream.closed is True
 
 
-@pytest.mark.parametrize("upstream_headers,relayed", [
-    ({"Content-Length": "1000"}, "1000"),
-    ({"Content-Length": "1000", "Content-Encoding": "identity"}, "1000"),
-    # requests decodes a compressed body, so the upstream length is not this one's.
-    ({"Content-Length": "400", "Content-Encoding": "gzip"}, None),
-    # Chunking wins over a length sent beside it, so that length need not match.
-    ({"Content-Length": "400", "Transfer-Encoding": "chunked"}, None),
-    ({"Content-Length": "a lot"}, None),
-    ({}, None),
-])
-def test_a_cover_carries_the_upstream_length_when_it_is_the_length_sent(monkeypatch, upstream_headers, relayed):
+@pytest.mark.parametrize(
+    "upstream_headers,relayed",
+    [
+        ({"Content-Length": "1000"}, "1000"),
+        ({"Content-Length": "1000", "Content-Encoding": "identity"}, "1000"),
+        # requests decodes a compressed body, so the upstream length is not this one's.
+        ({"Content-Length": "400", "Content-Encoding": "gzip"}, None),
+        # Chunking wins over a length sent beside it, so that length need not match.
+        ({"Content-Length": "400", "Transfer-Encoding": "chunked"}, None),
+        ({"Content-Length": "a lot"}, None),
+        ({}, None),
+    ],
+)
+def test_a_cover_carries_the_upstream_length_when_it_is_the_length_sent(
+    monkeypatch, upstream_headers, relayed
+):
     """Without a length, a reverse proxy speaking HTTP/1.0 to Bazarr, as nginx does
     by default, reads a dropped connection as the end of a complete image."""
     upstream = _BreakingUpstream(upstream_headers)
@@ -454,7 +494,9 @@ def _waitress(app):
 def _raw_get(port, path, version):
     """One request as a proxy or browser sends it, read to the end of the connection."""
     with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
-        connection.sendall(f"GET {path} HTTP/{version}\r\nHost: 127.0.0.1\r\n\r\n".encode())
+        connection.sendall(
+            f"GET {path} HTTP/{version}\r\nHost: 127.0.0.1\r\n\r\n".encode()
+        )
         received = b""
         while True:
             chunk = connection.recv(65536)
@@ -463,12 +505,17 @@ def _raw_get(port, path, version):
             received += chunk
     head, _, body = received.partition(b"\r\n\r\n")
     status, *header_lines = head.decode("latin-1").split("\r\n")
-    headers = {name.lower(): value.strip() for name, _, value in (line.partition(":") for line in header_lines)}
+    headers = {
+        name.lower(): value.strip()
+        for name, _, value in (line.partition(":") for line in header_lines)
+    }
     return status, headers, body
 
 
 @pytest.mark.parametrize("version", ["1.0", "1.1"])
-def test_a_cover_that_breaks_off_is_visibly_incomplete_on_the_wire(monkeypatch, version):
+def test_a_cover_that_breaks_off_is_visibly_incomplete_on_the_wire(
+    monkeypatch, version
+):
     """What a browser or a reverse proxy actually receives from waitress.
 
     The response declares the upstream length and the connection closes short
@@ -495,7 +542,11 @@ def test_a_cover_that_breaks_off_is_visibly_incomplete_on_the_wire(monkeypatch, 
     assert upstream.closed is True
     # waitress reports the abort, and the filter configure_logging installs
     # recognises that exact record, so a normal install logs no traceback.
-    served = [record for record in records if record.getMessage().startswith("Exception while serving")]
+    served = [
+        record
+        for record in records
+        if record.getMessage().startswith("Exception while serving")
+    ]
     assert len(served) == 1
     assert isinstance(served[0].exc_info[1], CoverStreamAborted)
     assert not UnwantedWaitressMessageFilter(debug=False).filter(served[0])
@@ -519,11 +570,12 @@ def test_check_login_no_authentication():
     """
     Test check_login decorator when no authentication is configured.
     """
+
     def test_function():
         return "success_response"
 
     # Mock settings for no authentication
-    with patch('app.ui.settings') as mock_settings:
+    with patch("app.ui.settings") as mock_settings:
         mock_settings.auth.type = None
 
         decorated_function = check_login(test_function)
@@ -536,16 +588,18 @@ def test_check_login_basic_auth_success():
     """
     Test check_login decorator with valid basic authentication.
     """
+
     def test_function():
         return "authenticated_response"
 
     # Mock Flask request context with basic auth
     app = Flask(__name__)
-    with app.test_request_context(headers={'Authorization': 'Basic dGVzdDp0ZXN0'}):
-        with patch('app.ui.settings') as mock_settings, \
-             patch('app.ui.check_credentials', return_value=True):
-
-            mock_settings.auth.type = 'basic'
+    with app.test_request_context(headers={"Authorization": "Basic dGVzdDp0ZXN0"}):
+        with (
+            patch("app.ui.settings") as mock_settings,
+            patch("app.ui.check_credentials", return_value=True),
+        ):
+            mock_settings.auth.type = "basic"
 
             decorated_function = check_login(test_function)
             result = decorated_function()
@@ -557,16 +611,18 @@ def test_check_login_basic_auth_failure():
     """
     Test check_login decorator with invalid basic authentication.
     """
+
     def test_function():
         return "should_not_reach"
 
     # Mock Flask request context with invalid basic auth
     app = Flask(__name__)
-    with app.test_request_context(headers={'Authorization': 'Basic aW52YWxpZA=='}):
-        with patch('app.ui.settings') as mock_settings, \
-             patch('app.ui.check_credentials', return_value=False):
-
-            mock_settings.auth.type = 'basic'
+    with app.test_request_context(headers={"Authorization": "Basic aW52YWxpZA=="}):
+        with (
+            patch("app.ui.settings") as mock_settings,
+            patch("app.ui.check_credentials", return_value=False),
+        ):
+            mock_settings.auth.type = "basic"
 
             decorated_function = check_login(test_function)
             result = decorated_function()
@@ -574,21 +630,22 @@ def test_check_login_basic_auth_failure():
             # Should return 401 tuple
             assert isinstance(result, tuple)
             assert result[1] == 401
-            assert result[0] == 'Unauthorized'
+            assert result[0] == "Unauthorized"
 
 
 def test_check_login_basic_auth_missing():
     """
     Test check_login decorator when basic auth is required but not provided.
     """
+
     def test_function():
         return "should_not_reach"
 
     # Mock Flask request context without authorization header
     app = Flask(__name__)
     with app.test_request_context():
-        with patch('app.ui.settings') as mock_settings:
-            mock_settings.auth.type = 'basic'
+        with patch("app.ui.settings") as mock_settings:
+            mock_settings.auth.type = "basic"
 
             decorated_function = check_login(test_function)
             result = decorated_function()
@@ -596,24 +653,25 @@ def test_check_login_basic_auth_missing():
             # Should return 401 tuple
             assert isinstance(result, tuple)
             assert result[1] == 401
-            assert result[0] == 'Unauthorized'
+            assert result[0] == "Unauthorized"
 
 
 def test_check_login_form_auth_success():
     """
     Test check_login decorator with valid form authentication session.
     """
+
     def test_function():
         return "form_authenticated_response"
 
     # Mock Flask request context with valid session
     app = Flask(__name__)
-    app.secret_key = 'test_secret'
+    app.secret_key = "test_secret"
 
     with app.test_request_context():
-        with patch('app.ui.settings') as mock_settings:
-            mock_settings.auth.type = 'form'
-            flask_session['logged_in'] = True
+        with patch("app.ui.settings") as mock_settings:
+            mock_settings.auth.type = "form"
+            flask_session["logged_in"] = True
 
             decorated_function = check_login(test_function)
             result = decorated_function()
@@ -625,17 +683,19 @@ def test_check_login_form_auth_failure():
     """
     Test check_login decorator when form auth session is invalid.
     """
+
     def test_function():
         return "should_not_reach"
 
     app = Flask(__name__)
-    app.secret_key = 'test_secret'
+    app.secret_key = "test_secret"
     with app.test_request_context():
-        with patch('app.ui.settings') as mock_settings, \
-             patch('app.ui.abort') as mock_abort:
-
-            mock_settings.auth.type = 'form'
-            mock_abort.return_value = ('Unauthorized', 401)
+        with (
+            patch("app.ui.settings") as mock_settings,
+            patch("app.ui.abort") as mock_abort,
+        ):
+            mock_settings.auth.type = "form"
+            mock_abort.return_value = ("Unauthorized", 401)
 
             decorated_function = check_login(test_function)
             result = decorated_function()  # noqa: F841
@@ -648,10 +708,11 @@ def test_check_login_preserves_function_arguments():
     """
     Test that check_login decorator properly passes through function arguments.
     """
+
     def test_function(arg1, arg2, kwarg1=None):
         return f"args:{arg1},{arg2} kwargs:{kwarg1}"
 
-    with patch('app.ui.settings') as mock_settings:
+    with patch("app.ui.settings") as mock_settings:
         mock_settings.auth.type = None
 
         decorated_function = check_login(test_function)
@@ -664,10 +725,11 @@ def test_check_login_preserves_function_exceptions():
     """
     Test that check_login decorator allows function exceptions to propagate.
     """
+
     def test_function():
         raise ValueError("Test exception")
 
-    with patch('app.ui.settings') as mock_settings:
+    with patch("app.ui.settings") as mock_settings:
         mock_settings.auth.type = None
 
         decorated_function = check_login(test_function)
@@ -688,10 +750,11 @@ def test_check_login_with_different_return_types():
         (None, type(None)),
     ]
 
-    with patch('app.ui.settings') as mock_settings:
+    with patch("app.ui.settings") as mock_settings:
         mock_settings.auth.type = None
 
         for expected_value, expected_type in test_cases:
+
             def test_function():
                 return expected_value
 
@@ -704,14 +767,18 @@ def test_check_login_with_different_return_types():
 
 # --- connection-test proxy API-key gate (SSRF hardening) ---------------------
 
+
 def test_proxy_route_requires_api_key(monkeypatch):
     """The /test connection proxy must reject requests without the API key,
     even when UI auth is disabled (the default), so it is never an
     unauthenticated SSRF surface."""
     from app import ui
 
-    monkeypatch.setattr(ui, "settings", SimpleNamespace(
-        auth=SimpleNamespace(type=None, apikey="secret-key")))
+    monkeypatch.setattr(
+        ui,
+        "settings",
+        SimpleNamespace(auth=SimpleNamespace(type=None, apikey="secret-key")),
+    )
     app = Flask(__name__)
     app.register_blueprint(ui.ui_bp)
     client = app.test_client()
@@ -728,15 +795,23 @@ def test_proxy_route_requires_api_key(monkeypatch):
 def test_proxy_route_rejects_wrong_api_key(monkeypatch):
     from app import ui
 
-    monkeypatch.setattr(ui, "settings", SimpleNamespace(
-        auth=SimpleNamespace(type=None, apikey="secret-key")))
+    monkeypatch.setattr(
+        ui,
+        "settings",
+        SimpleNamespace(auth=SimpleNamespace(type=None, apikey="secret-key")),
+    )
     app = Flask(__name__)
     app.register_blueprint(ui.ui_bp)
-    assert app.test_client().get(
-        "/test/ftp/x/", headers={"X-API-KEY": "wrong"}).status_code == 401
+    assert (
+        app.test_client()
+        .get("/test/ftp/x/", headers={"X-API-KEY": "wrong"})
+        .status_code
+        == 401
+    )
 
 
 # --- backup download containment (path-traversal hardening) ------------------
+
 
 @pytest.fixture
 def backup_app(monkeypatch, tmp_path):
@@ -752,21 +827,31 @@ def backup_app(monkeypatch, tmp_path):
     sibling.mkdir()
     (sibling / "secret.txt").write_text("top-secret")
 
-    monkeypatch.setattr(ui, "settings", SimpleNamespace(
-        auth=SimpleNamespace(type=None),
-        backup=SimpleNamespace(folder=str(backup_dir))))
+    monkeypatch.setattr(
+        ui,
+        "settings",
+        SimpleNamespace(
+            auth=SimpleNamespace(type=None),
+            backup=SimpleNamespace(folder=str(backup_dir)),
+        ),
+    )
     app = Flask(__name__)
     app.register_blueprint(ui.ui_bp)
     return app, tmp_path
 
 
-@pytest.mark.parametrize("filename", [
-    ".",
-    "../config.yaml",
-    "ABSOLUTE",
-    "../backup-evil/secret.txt",
-])
-def test_backup_download_refuses_anything_outside_the_backup_folder(backup_app, filename):
+@pytest.mark.parametrize(
+    "filename",
+    [
+        ".",
+        "../config.yaml",
+        "ABSOLUTE",
+        "../backup-evil/secret.txt",
+    ],
+)
+def test_backup_download_refuses_anything_outside_the_backup_folder(
+    backup_app, filename
+):
     """The folder itself, a parent-relative path, an absolute path and a sibling
     directory sharing the folder's name prefix are all a plain 404."""
     from app import ui
@@ -775,7 +860,7 @@ def test_backup_download_refuses_anything_outside_the_backup_folder(backup_app, 
     if filename == "ABSOLUTE":
         filename = str(root / "config.yaml")
     with app.test_request_context():
-        assert ui.backup_download(filename) == ('', 404)
+        assert ui.backup_download(filename) == ("", 404)
 
 
 def test_backup_download_serves_a_real_backup(backup_app):
@@ -806,7 +891,9 @@ def test_catch_all_returns_404_for_unregistered_api_paths():
     ):
         for method in ("get", "post", "put", "delete", "patch"):
             resp = getattr(client, method)(path)
-            assert resp.status_code == 404, f"{method.upper()} {path} returned {resp.status_code}"
+            assert resp.status_code == 404, (
+                f"{method.upper()} {path} returned {resp.status_code}"
+            )
             assert resp.get_json() == {"message": "Not Found"}
 
     assert client.post("/movies/653").status_code == 405
@@ -824,10 +911,16 @@ def test_full_app_api_and_ui_routing(monkeypatch, tmp_path, base_prefix):
 
     socketio = app_module.socketio
     for name in ("server", "sockio_mw", "async_mode"):
-        monkeypatch.setattr(socketio, name, getattr(socketio, name, None), raising=False)
+        monkeypatch.setattr(
+            socketio, name, getattr(socketio, name, None), raising=False
+        )
     monkeypatch.setattr(socketio, "server_options", dict(socketio.server_options))
-    monkeypatch.setattr(host_allowlist, "_refusals", host_allowlist.BoundedRefusalRecorder())
-    monkeypatch.setattr(host_allowlist, "_approval_code", host_allowlist._ApprovalCode())
+    monkeypatch.setattr(
+        host_allowlist, "_refusals", host_allowlist.BoundedRefusalRecorder()
+    )
+    monkeypatch.setattr(
+        host_allowlist, "_approval_code", host_allowlist._ApprovalCode()
+    )
 
     original_base = config_module.settings.general.base_url
     original_auth_type = config_module.settings.auth.type
@@ -840,7 +933,9 @@ def test_full_app_api_and_ui_routing(monkeypatch, tmp_path, base_prefix):
     monkeypatch.setattr(config_module.settings.auth, "apikey", "ui-test-key")
     monkeypatch.setattr(ui_module, "settings", config_module.settings)
 
-    (tmp_path / "index.html").write_text("<html><body>spa</body></html>", encoding="utf-8")
+    (tmp_path / "index.html").write_text(
+        "<html><body>spa</body></html>", encoding="utf-8"
+    )
     monkeypatch.setattr(ui_module.ui_bp, "template_folder", str(tmp_path))
 
     flask_app = app_module.create_app()
@@ -856,30 +951,50 @@ def test_full_app_api_and_ui_routing(monkeypatch, tmp_path, base_prefix):
         for path in (f"{base_prefix}/api", f"{base_prefix}/api/nonexistent"):
             for method in ("get", "post", "put", "delete", "patch"):
                 resp = getattr(client, method)(path, headers=headers)
-                assert resp.status_code == 404, f"{method.upper()} {path} -> {resp.status_code}"
+                assert resp.status_code == 404, (
+                    f"{method.upper()} {path} -> {resp.status_code}"
+                )
                 assert resp.is_json
                 assert resp.get_json() == {"message": "Not Found"}
 
         assert client.get(f"{base_prefix}/api/", headers=headers).status_code == 200
-        assert client.get(f"{base_prefix}/api/swagger.json", headers=headers).status_code == 200
-        assert client.get(f"{base_prefix}/api/system/status", headers=headers).status_code == 200
+        assert (
+            client.get(f"{base_prefix}/api/swagger.json", headers=headers).status_code
+            == 200
+        )
+        assert (
+            client.get(f"{base_prefix}/api/system/status", headers=headers).status_code
+            == 200
+        )
 
         for method in ("post", "put", "delete", "patch"):
-            resp = getattr(client, method)(f"{base_prefix}/api/system/status", headers=headers)
-            assert resp.status_code == 405, f"{method.upper()} /api/system/status -> {resp.status_code}"
+            resp = getattr(client, method)(
+                f"{base_prefix}/api/system/status", headers=headers
+            )
+            assert resp.status_code == 405, (
+                f"{method.upper()} /api/system/status -> {resp.status_code}"
+            )
             assert resp.is_json
 
         for method in ("get", "put", "delete", "patch"):
-            resp = getattr(client, method)(f"{base_prefix}/api/webhooks/plex", headers=headers)
-            assert resp.status_code == 405, f"{method.upper()} /api/webhooks/plex -> {resp.status_code}"
+            resp = getattr(client, method)(
+                f"{base_prefix}/api/webhooks/plex", headers=headers
+            )
+            assert resp.status_code == 405, (
+                f"{method.upper()} /api/webhooks/plex -> {resp.status_code}"
+            )
             assert resp.is_json
 
-        opt_resp = client.options(f"{base_prefix}/api/editor/stream-token", headers=headers)
+        opt_resp = client.options(
+            f"{base_prefix}/api/editor/stream-token", headers=headers
+        )
         assert opt_resp.status_code == 200
         assert opt_resp.headers["Cache-Control"] == "no-store"
         assert opt_resp.headers["X-Bazarr-Stream-Token-Route"] == "1"
 
-        post_token_resp = client.post(f"{base_prefix}/api/editor/stream-token", headers=headers)
+        post_token_resp = client.post(
+            f"{base_prefix}/api/editor/stream-token", headers=headers
+        )
         assert post_token_resp.status_code == 405
         assert post_token_resp.is_json
         assert post_token_resp.headers["Cache-Control"] == "no-store"
@@ -912,7 +1027,9 @@ def test_full_app_translation_routes_return_404_when_runtime_v2_disabled(tmp_pat
     )
     tpl_dir = tmp_path / "tpl"
     tpl_dir.mkdir()
-    (tpl_dir / "index.html").write_text("<html><body>spa</body></html>", encoding="utf-8")
+    (tpl_dir / "index.html").write_text(
+        "<html><body>spa</body></html>", encoding="utf-8"
+    )
 
     script = f"""
 import sys
@@ -955,5 +1072,11 @@ assert client.get('/movies/653', headers=headers).status_code == 200
 """
     env = dict(os.environ)
     env["BAZARR_CONFIG_DIR"] = str(cfg_dir)
-    proc = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, check=False)
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"

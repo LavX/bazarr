@@ -23,6 +23,7 @@ from app.config import settings
 
 from ..download import generate_subtitles
 from ..wanted.forced_flag import run_flagged_search
+from ..whisper import resolve_whisper_fallback, whisper_fallback_available_for
 
 
 def series_download_subtitles(no, job_id=None, job_sub_function=False, arr_instance_id=None):
@@ -54,7 +55,9 @@ def series_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
                TableEpisodes.season,
                TableEpisodes.episode,
                TableEpisodes.title.label('episodeTitle'),
-               TableEpisodes.missing_subtitles)
+               TableEpisodes.missing_subtitles,
+               TableEpisodes.whisper_fallback,
+               TableShows.whisper_fallback.label('series_whisper_fallback'))
         .select_from(TableEpisodes)
         .join(TableShows)
         .where(reduce(operator.and_, conditions)),
@@ -74,7 +77,9 @@ def series_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
                TableEpisodes.season,
                TableEpisodes.episode,
                TableEpisodes.title.label('episodeTitle'),
-               TableEpisodes.missing_subtitles)
+               TableEpisodes.missing_subtitles,
+               TableEpisodes.whisper_fallback,
+               TableShows.whisper_fallback.label('series_whisper_fallback'))
         .select_from(TableEpisodes)
         .join(TableShows)
         .where(reduce(operator.and_, flagged_conditions)),
@@ -109,12 +114,29 @@ def series_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
 
             providers_list = get_providers()
             fallback_allowed = settings.general.use_whisper_fallback and settings.general.use_whisper_fallback_series
-            if providers_list:
+            if providers_list or whisper_fallback_available_for(
+                'series',
+                series_override=getattr(episode, 'series_whisper_fallback', None),
+                item_override=getattr(episode, 'whisper_fallback', None),
+                default_global=fallback_allowed,
+                settings_obj=settings,
+            ):
                 episode_download_subtitles(no=episode.sonarrEpisodeId, job_id=job_id, job_sub_function=True,
                                            providers_list=providers_list, fallback_allowed=fallback_allowed,
                                            arr_instance_id=episode.arr_instance_id,
                                            forced=(episode.arr_instance_id, episode.sonarrEpisodeId) in flagged_keys)
             else:
+                if any(
+                    whisper_fallback_available_for(
+                        'series',
+                        series_override=getattr(rem, 'series_whisper_fallback', None),
+                        item_override=getattr(rem, 'whisper_fallback', None),
+                        default_global=fallback_allowed,
+                        settings_obj=settings,
+                    )
+                    for rem in episodes_details[i:]
+                ):
+                    continue
                 if not job_sub_function:
                     jobs_queue.update_job_progress(job_id=job_id, progress_value=count_episodes_details)
                 logging.info("BAZARR All providers are throttled")
@@ -179,7 +201,9 @@ def episode_download_subtitles(no, job_id=None, job_sub_function=False, provider
                   TableShows.profileId,
                   TableEpisodes.subtitles,
                   TableEpisodes.forced_search_requested_at,
-                  TableEpisodes.failedAttempts)
+                  TableEpisodes.failedAttempts,
+                  TableEpisodes.whisper_fallback,
+                  TableShows.whisper_fallback.label('series_whisper_fallback'))
         .select_from(TableEpisodes)
         .join(TableShows)
         .where(reduce(operator.and_, conditions)),
@@ -213,17 +237,35 @@ def episode_download_subtitles(no, job_id=None, job_sub_function=False, provider
         providers_list = get_providers()
 
     downloaded_count = 0
-    if providers_list and forced and episode.forced_search_requested_at is not None:
+    effective_fallback = resolve_whisper_fallback(
+        'series',
+        series_override=getattr(episode, 'series_whisper_fallback', None),
+        item_override=getattr(episode, 'whisper_fallback', None),
+        default_global=bool(fallback_allowed),
+        settings_obj=settings,
+    )
+    whisper_ok = whisper_fallback_available_for(
+        'series',
+        series_override=getattr(episode, 'series_whisper_fallback', None),
+        item_override=getattr(episode, 'whisper_fallback', None),
+        default_global=bool(fallback_allowed),
+        settings_obj=settings,
+    )
+    if (
+        (providers_list or whisper_ok)
+        and forced
+        and getattr(episode, "forced_search_requested_at", None) is not None
+    ):
         # A flagged episode gets the forced duplicate search in place of the normal one.
         if not job_sub_function and job_id:
             jobs_queue.update_job_progress(job_id=job_id, progress_max=1,
                                            progress_message=f'{episode.title} - S{episode.season:02d}E'
                                                             f'{episode.episode:02d} - {episode.episodeTitle}')
-        searched = run_flagged_search(episode, job_id=job_id, fallback_allowed=fallback_allowed)
+        searched = run_flagged_search(episode, job_id=job_id, fallback_allowed=effective_fallback)
         downloaded_count = len(searched.downloaded) if searched else 0
         outcome_msg = (f"{downloaded_count} subtitle(s) downloaded"
                        if downloaded_count else "No subtitles found")
-    elif providers_list:
+    elif providers_list or whisper_ok:
         audio_language_list = get_audio_profile_languages(episode.audio_language)
         if len(audio_language_list) > 0:
             audio_language = audio_language_list[0]['name']
@@ -253,7 +295,7 @@ def episode_download_subtitles(no, job_id=None, job_sub_function=False, provider
                                              episode.profileId,
                                              check_if_still_required=True,
                                              job_id=job_id,
-                                             fallback_allowed=fallback_allowed,
+                                             fallback_allowed=effective_fallback,
                                              arr_instance_id=arr_instance_id):
                 if result:
                     store_subtitles(episode.path,
@@ -296,7 +338,9 @@ def episode_download_specific_subtitles(sonarr_series_id, sonarr_episode_id, lan
                    TableEpisodes.episode,
                    TableEpisodes.title.label("episodeTitle"),
                    TableShows.profileId,
-                   TableShows.title)
+                   TableShows.title,
+                   TableEpisodes.whisper_fallback,
+                   TableShows.whisper_fallback.label('series_whisper_fallback'))
             .select_from(TableEpisodes)
             .join(TableShows)
             .where(TableEpisodes.sonarrEpisodeId == sonarr_episode_id),
@@ -336,9 +380,17 @@ def episode_download_specific_subtitles(sonarr_series_id, sonarr_episode_id, lan
         audio_language = None
 
     try:
+        fallback_allowed = resolve_whisper_fallback(
+            'series',
+            series_override=getattr(episodeInfo, 'series_whisper_fallback', None),
+            item_override=getattr(episodeInfo, 'whisper_fallback', None),
+            default_global=False,
+            settings_obj=settings,
+        )
         result = list(generate_subtitles(episodePath, [(language, hi, forced)], audio_language, sceneName,
                                          title, 'series', profile_id=episodeInfo.profileId,
-                                         job_id=job_id, arr_instance_id=arr_instance_id))
+                                         job_id=job_id, fallback_allowed=fallback_allowed,
+                                         arr_instance_id=arr_instance_id))
         if isinstance(result, list) and len(result):
             result = result[0]
             history_log(1, sonarr_series_id, sonarr_episode_id, result, arr_instance_id=arr_instance_id)

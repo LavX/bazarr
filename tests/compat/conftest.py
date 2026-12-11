@@ -35,6 +35,7 @@ def _guarantee_compat_secrets():
     sync regardless of which layer any individual caller reads.
     """
     from app.config import settings
+
     _defaults = {
         "enabled": True,
         "token": "t" * 32,
@@ -56,9 +57,9 @@ def _guarantee_compat_secrets():
     # key/usage rows before each test so a leftover is_legacy row can't poison
     # the next test's auth resolution. Best-effort: no-op if the table is absent.
     try:
-        from app.database import (database, delete, TableCompatApiKeys,
-                                  TableCompatUsage)
+        from app.database import database, delete, TableCompatApiKeys, TableCompatUsage
         from compat import keyring, meter
+
         database.execute(delete(TableCompatUsage))
         database.execute(delete(TableCompatApiKeys))
         keyring.invalidate_cache()
@@ -77,7 +78,14 @@ def compat_db():
     the two compat tables and the in-memory caches before and after the test."""
     import os
     from app.config import args
-    from app.database import engine, metadata, database, delete, TableCompatApiKeys, TableCompatUsage
+    from app.database import (
+        engine,
+        metadata,
+        database,
+        delete,
+        TableCompatApiKeys,
+        TableCompatUsage,
+    )
     from compat import keyring, meter
 
     os.makedirs(os.path.join(args.config_dir, "db"), exist_ok=True)

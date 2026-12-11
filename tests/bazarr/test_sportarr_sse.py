@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import pytest
 
 
-
 @pytest.fixture
 def sportarr_enabled(monkeypatch):
     """The manager now refuses to start a stream while the master toggle is
@@ -16,7 +15,8 @@ def sportarr_enabled(monkeypatch):
     lifecycle underneath it, so they state the precondition explicitly."""
     from app.config import settings
 
-    monkeypatch.setattr(settings.general, 'use_sportarr', True)
+    monkeypatch.setattr(settings.general, "use_sportarr", True)
+
 
 def test_sse_complete_frames_and_no_id_resync():
     from sportarr.sse_client import parse_sse
@@ -209,7 +209,9 @@ def test_reconnect_uses_cursor_and_bounded_backoff():
     assert all(t.closed.is_set() for t in transports)
 
 
-def test_manager_only_enabled_owners_replaces_changed_connection_and_joins(schema_session, sportarr_enabled):
+def test_manager_only_enabled_owners_replaces_changed_connection_and_joins(
+    schema_session, sportarr_enabled
+):
     from arr_instances.repository import ArrInstanceRepository
     from sportarr.sse_client import SportarrClientManager
 
@@ -252,7 +254,9 @@ def test_manager_only_enabled_owners_replaces_changed_connection_and_joins(schem
     manager.stop()
 
 
-def test_manager_never_starts_replacement_before_old_workers_stop(schema_session, sportarr_enabled):
+def test_manager_never_starts_replacement_before_old_workers_stop(
+    schema_session, sportarr_enabled
+):
     from arr_instances.repository import ArrInstanceRepository
     from sportarr.sse_client import SportarrClientManager
 
@@ -432,21 +436,27 @@ def test_stream_full_sync_runs_inline_and_never_through_the_jobs_queue(
     monkeypatch.setattr(sse, "database", schema_session)
     full, queued = [], []
     monkeypatch.setattr(
-        leagues, "update_sports_for_instance",
+        leagues,
+        "update_sports_for_instance",
         lambda owner_id, **kw: full.append((owner_id, kw)),
     )
     monkeypatch.setattr(
-        leagues, "sync_sports_for_instance",
+        leagues,
+        "sync_sports_for_instance",
         lambda *a, **k: queued.append(("wrapper", a, k)),
     )
     monkeypatch.setattr(
-        leagues.jobs_queue, "add_job_from_function",
+        leagues.jobs_queue,
+        "add_job_from_function",
         lambda *a, **k: queued.append(("queue", a, k)),
     )
     cancel = threading.Event()
     sse.reconcile_work(
-        owner.id, sse.PendingWork(full=True), cancel=cancel,
-        expected_connection=connection_identity(owner), lock_timeout=5,
+        owner.id,
+        sse.PendingWork(full=True),
+        cancel=cancel,
+        expected_connection=connection_identity(owner),
+        lock_timeout=5,
     )
     assert queued == []
     assert len(full) == 1
@@ -957,7 +967,9 @@ def test_oversized_worker_message_is_rejected_and_reaped(tmp_path, monkeypatch):
     assert transport._process.poll() is not None
 
 
-def test_manager_replacement_and_shutdown_reap_actual_setup_helpers(schema_session, slow_headers_server, sportarr_enabled):
+def test_manager_replacement_and_shutdown_reap_actual_setup_helpers(
+    schema_session, slow_headers_server, sportarr_enabled
+):
     from arr_instances.repository import ArrInstanceRepository
     from sportarr.sse_client import (
         OwnedHTTPTransport,
@@ -1172,19 +1184,19 @@ def test_the_master_toggle_stops_every_stream(schema_session, monkeypatch):
     repo.create("sportarr", "B")
 
     manager = SportarrClientManager(client_factory=Managed)
-    monkeypatch.setattr(settings.general, 'use_sportarr', True)
+    monkeypatch.setattr(settings.general, "use_sportarr", True)
     manager.refresh(schema_session)
     assert len(manager.clients) == 2
     assert all(client.running for client in created)
 
     # Turning the toggle off drops them, without anything else changing.
-    monkeypatch.setattr(settings.general, 'use_sportarr', False)
+    monkeypatch.setattr(settings.general, "use_sportarr", False)
     manager.refresh(schema_session)
     assert manager.clients == {}
     assert not any(client.running for client in created)
 
     # And back on brings them up again, so the gate is not one-way.
-    monkeypatch.setattr(settings.general, 'use_sportarr', True)
+    monkeypatch.setattr(settings.general, "use_sportarr", True)
     manager.refresh(schema_session)
     assert len(manager.clients) == 2
 
@@ -1202,7 +1214,7 @@ def test_saving_the_master_toggle_refreshes_the_sports_runtime():
     source = inspect.getsource(config._save_settings)
     assert "sportarr_changed = True" in source
     assert "settings-general-use_sportarr" in source
-    hook = source[source.index("if sportarr_changed:"):]
+    hook = source[source.index("if sportarr_changed:") :]
     # Streams and jobs together: configure_sports_jobs is gated on the same
     # toggle, so refreshing only the streams would leave the jobs registered.
     assert "refresh_sports_runtime()" in hook.split("if update_path_map")[0]

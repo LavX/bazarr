@@ -13,6 +13,7 @@ The desired behaviour:
   * a merely URL-encoded scene name should be URL-decoded and retried so we
     still harvest its hints (release group, codec, ...).
 """
+
 from unittest.mock import patch
 
 from subliminal.video import Episode
@@ -26,7 +27,9 @@ except ImportError:  # older subliminal
 PATH = "/tv/Rick and Morty (2013)/Season 09/Rick and Morty (2013) - S09E02 - Ricks Days Seven Nights [HDTV-1080p][AC3 5.1][x265]-ELiTE.mkv"
 # Scene name as stored by the indexer, without extension (get_video appends the
 # on-disk file's extension itself).
-ENCODED_SCENE = "Rick%20and%20Morty%20S09E02%201080p%20x265-ELiTE%20%5B%20UIndex.org%20%5D"
+ENCODED_SCENE = (
+    "Rick%20and%20Morty%20S09E02%201080p%20x265-ELiTE%20%5B%20UIndex.org%20%5D"
+)
 
 
 def _on_disk_episode():
@@ -49,15 +52,24 @@ def test_unparsable_scene_name_falls_back_to_on_disk_video():
 
     on_disk = _on_disk_episode()
 
-    def fake_parse_video(name, hints=None, skip_hashing=False, dry_run=False, providers=None):
+    def fake_parse_video(
+        name, hints=None, skip_hashing=False, dry_run=False, providers=None
+    ):
         if not dry_run:
-            return on_disk          # the real on-disk file parses fine
+            return on_disk  # the real on-disk file parses fine
         raise GuessingError(f"Insufficient data to process the guess for {name!r}")
 
-    with patch.object(u, "parse_video", side_effect=fake_parse_video), \
-            patch.object(u, "registered_refiners", {}):
-        result = u.get_video(PATH, "Rick and Morty", "garbage_scene_name_no_episode",
-                             providers=["dummy"], media_type="series")
+    with (
+        patch.object(u, "parse_video", side_effect=fake_parse_video),
+        patch.object(u, "registered_refiners", {}),
+    ):
+        result = u.get_video(
+            PATH,
+            "Rick and Morty",
+            "garbage_scene_name_no_episode",
+            providers=["dummy"],
+            media_type="series",
+        )
 
     assert result is on_disk, "get_video should return the on-disk Video, not None"
 
@@ -70,18 +82,27 @@ def test_url_encoded_scene_name_is_decoded_and_refines_video():
     scene = _scene_episode()
     decoded_names = []
 
-    def fake_parse_video(name, hints=None, skip_hashing=False, dry_run=False, providers=None):
+    def fake_parse_video(
+        name, hints=None, skip_hashing=False, dry_run=False, providers=None
+    ):
         if not dry_run:
             return on_disk
-        if "%" in name:                      # encoded form: guessit gives up
+        if "%" in name:  # encoded form: guessit gives up
             raise GuessingError(f"Insufficient data to process the guess for {name!r}")
-        decoded_names.append(name)           # decoded form: parses fine
+        decoded_names.append(name)  # decoded form: parses fine
         return scene
 
-    with patch.object(u, "parse_video", side_effect=fake_parse_video), \
-            patch.object(u, "registered_refiners", {}):
-        result = u.get_video(PATH, "Rick and Morty", ENCODED_SCENE,
-                             providers=["dummy"], media_type="series")
+    with (
+        patch.object(u, "parse_video", side_effect=fake_parse_video),
+        patch.object(u, "registered_refiners", {}),
+    ):
+        result = u.get_video(
+            PATH,
+            "Rick and Morty",
+            ENCODED_SCENE,
+            providers=["dummy"],
+            media_type="series",
+        )
 
     assert result is on_disk
     # release_group was empty on the on-disk parse and should be filled from the

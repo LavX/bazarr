@@ -39,14 +39,6 @@ export interface ProviderInfo {
   languages?: string[];
 }
 
-export const logLevelOptions: SelectorOption<string>[] = [
-  { label: "DEBUG", value: "DEBUG" },
-  { label: "INFO", value: "INFO" },
-  { label: "WARNING", value: "WARNING" },
-  { label: "ERROR", value: "ERROR" },
-  { label: "CRITICAL", value: "CRITICAL" },
-];
-
 export const ProviderList: Readonly<ProviderInfo[]> = [
   {
     key: "addic7ed",
@@ -476,10 +468,21 @@ export const ProviderList: Readonly<ProviderInfo[]> = [
         type: "text",
         key: "username",
         validation: {
-          rule: (value: string) =>
-            /^.\S+@\S+$/.test(value)
-              ? "Invalid Username. Do not use your e-mail."
-              : null,
+          rule: (value: string) => {
+            if (
+              typeof value === "string" &&
+              value.length >= 4 &&
+              value[0] !== "\n" &&
+              value[0] !== "\r" &&
+              !/\s/.test(value.slice(1))
+            ) {
+              const lastAt = value.lastIndexOf("@");
+              if (lastAt >= 2 && lastAt < value.length - 1) {
+                return "Invalid Username. Do not use your e-mail.";
+              }
+            }
+            return null;
+          },
         },
       },
       {
@@ -717,48 +720,6 @@ export const ProviderList: Readonly<ProviderInfo[]> = [
     ],
   },
   { key: "tvsubtitles", name: "TVSubtitles" },
-  {
-    key: "whisperai",
-    name: "Whisper",
-    description: "AI Generated Subtitles powered by Whisper",
-    inputs: [
-      {
-        type: "text",
-        key: "endpoint",
-        defaultValue: "http://127.0.0.1:9000",
-        name: "Whisper ASR Docker Endpoint",
-      },
-      {
-        type: "text",
-        key: "response",
-        defaultValue: 5,
-        name: "Connection/response timeout in seconds",
-      },
-      {
-        type: "text",
-        key: "timeout",
-        defaultValue: 3600,
-        name: "Transcription/translation timeout in seconds",
-      },
-      {
-        type: "select",
-        key: "loglevel",
-        name: "Logging level",
-        options: logLevelOptions,
-      },
-      {
-        type: "switch",
-        key: "pass_video_name",
-        name: "Pass video filename to Whisper (for logging)",
-        defaultValue: false,
-      },
-      {
-        type: "testbutton",
-        key: "whisperai",
-        name: "Test Connection button",
-      },
-    ],
-  },
   { key: "wizdom", description: "Wizdom.xyz Subtitles Provider" },
   {
     key: "yavkanet",

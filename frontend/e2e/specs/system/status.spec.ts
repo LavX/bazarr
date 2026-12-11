@@ -6,6 +6,7 @@
  * rows) and on a real install alike.
  */
 import { expect, test } from "@e2e/fixtures";
+import { expectAccessible } from "@e2e/lib/a11y";
 import { appPath } from "@e2e/lib/base";
 import { skipWhatsNew } from "@e2e/lib/whatsNew";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -94,6 +95,7 @@ test.describe("system status", { tag: ["@status"] }, () => {
       expected.mediaServers,
     );
     await expect(page.getByText(/not configured/i)).toHaveCount(0);
+    await expectAccessible(page, { label: "System > Status" });
   });
 });
 

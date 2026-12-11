@@ -30,14 +30,25 @@ def emby_get_libraries(url: str, apikey: str, verify_ssl: bool = True) -> dict:
             continue
         lib_id = row.get("ItemId") or row.get("Id")
         name = row.get("Name")
-        if not isinstance(lib_id, str) or not lib_id.strip() or not isinstance(name, str) or not name.strip():
+        if (
+            not isinstance(lib_id, str)
+            or not lib_id.strip()
+            or not isinstance(name, str)
+            or not name.strip()
+        ):
             continue
         raw_paths = row.get("Locations")
-        paths = [p for p in raw_paths if isinstance(p, str)] if isinstance(raw_paths, list) else []
-        libraries.append({
-            "id": lib_id.strip(),
-            "name": name.strip(),
-            "type": str(row.get("CollectionType") or "").strip().lower(),
-            "paths": paths,
-        })
+        paths = (
+            [p for p in raw_paths if isinstance(p, str)]
+            if isinstance(raw_paths, list)
+            else []
+        )
+        libraries.append(
+            {
+                "id": lib_id.strip(),
+                "name": name.strip(),
+                "type": str(row.get("CollectionType") or "").strip().lower(),
+                "paths": paths,
+            }
+        )
     return {"data": libraries, "error_code": None}

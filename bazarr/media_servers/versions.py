@@ -45,27 +45,32 @@ _lock = threading.Lock()
 # key -> (state, version, recorded monotonic time)
 _recorded = {}
 _inflight = set()
-_executor = ThreadPoolExecutor(max_workers=_MAX_WORKERS, thread_name_prefix='media-server-version')
+_executor = ThreadPoolExecutor(
+    max_workers=_MAX_WORKERS, thread_name_prefix="media-server-version"
+)
 
 
 def _key(instance_id, revision):
     # The revision is part of the key, so editing a destination's URL or
     # credentials retires what the previous one reported instead of showing
     # the old server's version against the new one.
-    return f'{instance_id}:{revision}'
+    return f"{instance_id}:{revision}"
 
 
 def record(instance_id, revision, result):
     """Remember what a probe just learned about one destination."""
     if not isinstance(result, dict):
         return
-    connected = result.get('success') is True
-    version = result.get('version') if connected else ''
+    connected = result.get("success") is True
+    version = result.get("version") if connected else ""
     if not isinstance(version, str):
-        version = ''
+        version = ""
     with _lock:
         _recorded[_key(instance_id, revision)] = (
-            'connected' if connected else 'unreachable', version, time.monotonic())
+            "connected" if connected else "unreachable",
+            version,
+            time.monotonic(),
+        )
 
 
 def reset():
@@ -77,11 +82,22 @@ def reset():
 
 def _probe(snapshot):
     from .service import _probe as probe_kind
+
     try:
-        return probe_kind(snapshot.kind, snapshot.url, snapshot.apikey, bool(snapshot.verify_ssl), False)
+        return probe_kind(
+            snapshot.kind,
+            snapshot.url,
+            snapshot.apikey,
+            bool(snapshot.verify_ssl),
+            False,
+        )
     except Exception:
-        logging.debug('BAZARR cannot get the %s version for destination %s', snapshot.kind, snapshot.id)
-        return {'success': False}
+        logging.debug(
+            "BAZARR cannot get the %s version for destination %s",
+            snapshot.kind,
+            snapshot.id,
+        )
+        return {"success": False}
 
 
 def _run(snapshot, key):
@@ -123,26 +139,43 @@ def statuses(session, settings, *, refresh=True):
         # A snapshot the destination rule holds back carries a credential that
         # is sent nowhere, so no probe goes out for it either: the page shows
         # nothing rather than asking the server it must not talk to.
-        if (not snapshot.enabled or snapshot.configuration_error
-                or not snapshot.apikey or not snapshot.sendable):
+        if (
+            not snapshot.enabled
+            or snapshot.configuration_error
+            or not snapshot.apikey
+            or not snapshot.sendable
+        ):
             continue
         with _lock:
             cached = _recorded.get(key)
-        ttl = CACHE_SECONDS if cached and cached[0] == 'connected' else FAILURE_SECONDS
+        ttl = CACHE_SECONDS if cached and cached[0] == "connected" else FAILURE_SECONDS
         if refresh and (cached is None or time.monotonic() - cached[2] >= ttl):
             _schedule(snapshot, key)
-        state, version = (cached[0], cached[1]) if cached else ('checking', '')
+        state, version = (cached[0], cached[1]) if cached else ("checking", "")
         with _lock:
             probing = key in _inflight
         # Zero while a probe is in flight, because the state above is the old
         # answer and the new one lands in seconds. Otherwise the time left on
         # this entry: until it expires, every request returns exactly what
         # this one did, so there is nothing for the page to come back for.
-        refresh_in = 0 if probing or cached is None else int(
-            math.ceil(max(0.0, cached[2] + ttl - time.monotonic())))
-        entries.append({'id': snapshot.id, 'kind': snapshot.kind, 'name': snapshot.name,
-                        'state': state, 'version': version, 'refresh_in': refresh_in})
+        refresh_in = (
+            0
+            if probing or cached is None
+            else int(math.ceil(max(0.0, cached[2] + ttl - time.monotonic())))
+        )
+        entries.append(
+            {
+                "id": snapshot.id,
+                "kind": snapshot.kind,
+                "name": snapshot.name,
+                "state": state,
+                "version": version,
+                "refresh_in": refresh_in,
+            }
+        )
     with _lock:
-        for stale in [key for key in _recorded if key not in live and key not in _inflight]:
+        for stale in [
+            key for key in _recorded if key not in live and key not in _inflight
+        ]:
             del _recorded[stale]
     return entries

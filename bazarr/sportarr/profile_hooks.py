@@ -27,7 +27,11 @@ from sportarr.subtitles import (
     sports_history,
 )
 from subtitles.language_profiles import profile_item_language_code
-from subtitles.score_override import MANUAL_SCORE_ACTION, manual_score_percent, sports_history_path
+from subtitles.score_override import (
+    MANUAL_SCORE_ACTION,
+    manual_score_percent,
+    sports_history_path,
+)
 from subtitles.wanted.utils import FILE_REPLACING_ACTIONS
 from utilities.path_mappings import apply_sports_mapping, read_sports_mappings
 from subtitles.tools.subsync_engines import (
@@ -90,12 +94,18 @@ def _is_extraction_artifact(context, path):
     recomputed here from the event's own mapped path. An arbitrary file dropped
     in the directory, or another event's extraction, does not match.
     """
-    from subtitles.tools.translate.batch import (extracted_subtitle_key,
-                                                 extracted_subtitles_dir)
+    from subtitles.tools.translate.batch import (
+        extracted_subtitle_key,
+        extracted_subtitles_dir,
+    )
 
-    if os.path.realpath(os.path.dirname(path)) != os.path.realpath(extracted_subtitles_dir()):
+    if os.path.realpath(os.path.dirname(path)) != os.path.realpath(
+        extracted_subtitles_dir()
+    ):
         return False
-    return os.path.basename(path).startswith(extracted_subtitle_key(context.mapped_path) + ".")
+    return os.path.basename(path).startswith(
+        extracted_subtitle_key(context.mapped_path) + "."
+    )
 
 
 def _source_path(context, path):
@@ -123,10 +133,9 @@ def _source_path(context, path):
         ),
     }
     stem = os.path.splitext(os.path.basename(context.mapped_path))[0].lower()
-    if (
-        os.path.realpath(os.path.dirname(path)) not in roots
-        or not os.path.basename(path).lower().startswith(stem + ".")
-    ):
+    if os.path.realpath(os.path.dirname(path)) not in roots or not os.path.basename(
+        path
+    ).lower().startswith(stem + "."):
         raise ValueError("Sports subtitle source does not belong to its event")
 
 
@@ -268,13 +277,23 @@ def translation_destination(video_path, language, forced, hi):
     destination with: the sports write guard compares the two, so the
     binding and the write must resolve the same name.
     """
-    from subtitles.tools.translate.core.translator_utils import translated_destination_path
+    from subtitles.tools.translate.core.translator_utils import (
+        translated_destination_path,
+    )
 
     return translated_destination_path(video_path, language, forced, hi)
 
 
-def manual_translation_operation(event_id, arr_instance_id, source_path, to_language,
-                                 from_language=None, forced=False, hi=False, cancel=None):
+def manual_translation_operation(
+    event_id,
+    arr_instance_id,
+    source_path,
+    to_language,
+    from_language=None,
+    forced=False,
+    hi=False,
+    cancel=None,
+):
     """A bound profile operation for a user-initiated sports translation.
 
     translate_subtitles_file refuses a sports translation without one, so the
@@ -310,8 +329,11 @@ def manual_translation_operation(event_id, arr_instance_id, source_path, to_lang
         )
     destination = translation_destination(context.mapped_path, to_language, forced, hi)
     return operation.bind(
-        (source_path,), destination, target=target,
-        source_language=from_language, cancel=cancel,
+        (source_path,),
+        destination,
+        target=target,
+        source_language=from_language,
+        cancel=cancel,
     )
 
 
@@ -386,9 +408,14 @@ def translate_from_existing(context, target_code, cancel=None, translation_gate=
     from app.jobs_queue import jobs_queue
     from subtitles.tools.translate.failure_record import translation_recently_failed
     from subtitles.tools.translate.main import translate_subtitles_file
-    from subtitles.wanted.utils import _find_existing_subtitle_path, evaluate_translation_gate
+    from subtitles.wanted.utils import (
+        _find_existing_subtitle_path,
+        evaluate_translation_gate,
+    )
 
-    operation = capture_profile_operation(context, candidate_signature(context), cancel=cancel)
+    operation = capture_profile_operation(
+        context, candidate_signature(context), cancel=cancel
+    )
     if not operation.profile:
         return False
 
@@ -430,15 +457,23 @@ def translate_from_existing(context, target_code, cancel=None, translation_gate=
         return False
     hi, forced = item.get("hi") == "True", item.get("forced") == "True"
     if translation_recently_failed(
-            context.arr_instance_id, "sports", context.event_id, source_lang, item["language"],
-            forced, hi):
+        context.arr_instance_id,
+        "sports",
+        context.event_id,
+        source_lang,
+        item["language"],
+        forced,
+        hi,
+    ):
         # The last translation of this event died inside the job, so
         # re-offering it would only queue another doomed job every scan; the
         # hold expires and every settings save clears it.
         logging.debug(
             "BAZARR sports auto-translate skipped for event %s: a recent translation of "
             "%s -> %s failed (falling back to a provider search)",
-            context.event_id, source_lang, item["language"],
+            context.event_id,
+            source_lang,
+            item["language"],
         )
         return False
 
@@ -480,10 +515,10 @@ def translate_from_existing(context, target_code, cancel=None, translation_gate=
     # that was already pending is not a new download to count, so the caller
     # hears False and the provider search runs for this language anyway.
     if jobs_queue._is_an_existing_job(
-            module="subtitles.tools.translate.main",
-            func="translate_subtitles_file",
-            args=[],
-            kwargs={**translate_kwargs, 'source': None},
+        module="subtitles.tools.translate.main",
+        func="translate_subtitles_file",
+        args=[],
+        kwargs={**translate_kwargs, "source": None},
     ):
         return False
     translate_subtitles_file(**translate_kwargs)
@@ -523,11 +558,20 @@ def _source_score_below_threshold(context, source_lang, source_path=None):
     from app.database import TableHistorySports
 
     rows = database.execute(
-        select(TableHistorySports.score, TableHistorySports.score_out_of,
-               TableHistorySports.action, sports_history_path(TableHistorySports.subtitles_path).label('subtitles_path'))
+        select(
+            TableHistorySports.score,
+            TableHistorySports.score_out_of,
+            TableHistorySports.action,
+            sports_history_path(TableHistorySports.subtitles_path).label(
+                "subtitles_path"
+            ),
+        )
         .where(TableHistorySports.event_id == context.event_id)
         .where(TableHistorySports.arr_instance_id == context.arr_instance_id)
-        .where(sports_history_path(TableHistorySports.video_path) == sports_history_path(context.original_path))
+        .where(
+            sports_history_path(TableHistorySports.video_path)
+            == sports_history_path(context.original_path)
+        )
         .where(TableHistorySports.language.like(f"{source_lang}%"))
         .where(
             TableHistorySports.score.is_not(None)
@@ -537,10 +581,12 @@ def _source_score_below_threshold(context, source_lang, source_path=None):
     ).all()
     if source_path is not None:
         mappings = read_sports_mappings(_instance_mappings(context))
-        local_source = source_path.replace('\\', '/')
+        local_source = source_path.replace("\\", "/")
         rows = [
-            row for row in rows
-            if row.subtitles_path and apply_sports_mapping(row.subtitles_path, mappings).replace('\\', '/')
+            row
+            for row in rows
+            if row.subtitles_path
+            and apply_sports_mapping(row.subtitles_path, mappings).replace("\\", "/")
             == local_source
         ]
     from subtitles.utils import MAX_SCORES
@@ -552,11 +598,16 @@ def _source_score_below_threshold(context, source_lang, source_path=None):
             continue
         if record.action == MANUAL_SCORE_ACTION:
             for origin_index, origin in enumerate(rows):
-                if origin.subtitles_path == record.subtitles_path and origin.action in FILE_REPLACING_ACTIONS:
+                if (
+                    origin.subtitles_path == record.subtitles_path
+                    and origin.action in FILE_REPLACING_ACTIONS
+                ):
                     if origin.action == 4 or origin_index < index:
                         return False
                     break
-            pct = manual_score_percent(record.score, record.score_out_of or MAX_SCORES["movie"])
+            pct = manual_score_percent(
+                record.score, record.score_out_of or MAX_SCORES["movie"]
+            )
         else:
             pct = round((record.score / MAX_SCORES["movie"]) * 100, 1)
         return pct < settings.translator.min_source_score

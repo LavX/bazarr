@@ -10,6 +10,7 @@ Download and Save give the file is the one a downloaded subtitle would get.
 
 Runs on SQLite, and on PostgreSQL when BAZARR_PG_TEST_URL is set.
 """
+
 # ruff: noqa: F811
 import os
 
@@ -30,19 +31,21 @@ LANGUAGES = [
     {"code2": "hu", "code3": "hun", "code3b": "hun", "name": "Hungarian"},
 ]
 
-MOVIE_SUBTITLES = repr([
-    ["en", "/remote/Film/Film.en.srt", 60],
-    ["en", None, None, "subrip"],
-    ["en:hi", None, None, "pgs"],
-    ["en:hi:forced", None, None, "subrip"],
-    ["fr", None, None, "pgs"],
-    ["fr", None, None, "subrip"],
-    ["de", None, None],
-    ["hu:forced", None, None, "subrip"],
-    # Two text tracks under one key, listed as two rows: an SRT and an ASS.
-    ["it", None, None, "subrip"],
-    ["it", None, None, "ass"],
-])
+MOVIE_SUBTITLES = repr(
+    [
+        ["en", "/remote/Film/Film.en.srt", 60],
+        ["en", None, None, "subrip"],
+        ["en:hi", None, None, "pgs"],
+        ["en:hi:forced", None, None, "subrip"],
+        ["fr", None, None, "pgs"],
+        ["fr", None, None, "subrip"],
+        ["de", None, None],
+        ["hu:forced", None, None, "subrip"],
+        # Two text tracks under one key, listed as two rows: an SRT and an ASS.
+        ["it", None, None, "subrip"],
+        ["it", None, None, "ass"],
+    ]
+)
 
 
 class _Mappings:
@@ -83,28 +86,76 @@ def library(migration_engine, monkeypatch, tmp_path):
         show = tmp_path / f"instance{owner}" / "Show"
         show.mkdir()
         (show / "Show.S01E01.mkv").write_bytes(b"video")
-        session.execute(sa.insert(db.TableMovies).values(
-            id=owner, radarrId=30, arr_instance_id=owner, title="Film", tmdbId=str(100 + owner),
-            path="/remote/Film/Film.mkv", movie_file_id=owner, file_size=5,
-            subtitles=MOVIE_SUBTITLES, missing_subtitles="[]"))
-        session.execute(sa.insert(db.TableShows).values(
-            id=owner, sonarrSeriesId=10, arr_instance_id=owner, title="Show", path="/remote/Show",
-            tags="[]"))
-        session.execute(sa.insert(db.TableEpisodes).values(
-            id=owner, series_id=owner, sonarrSeriesId=10, sonarrEpisodeId=20, arr_instance_id=owner,
-            title="Pilot", season=1, episode=1, monitored="True", path="/remote/Show/Show.S01E01.mkv",
-            episode_file_id=owner, file_size=5, subtitles=repr([["en:hi", None, None, "subrip"]]),
-            missing_subtitles="[]"))
+        session.execute(
+            sa.insert(db.TableMovies).values(
+                id=owner,
+                radarrId=30,
+                arr_instance_id=owner,
+                title="Film",
+                tmdbId=str(100 + owner),
+                path="/remote/Film/Film.mkv",
+                movie_file_id=owner,
+                file_size=5,
+                subtitles=MOVIE_SUBTITLES,
+                missing_subtitles="[]",
+            )
+        )
+        session.execute(
+            sa.insert(db.TableShows).values(
+                id=owner,
+                sonarrSeriesId=10,
+                arr_instance_id=owner,
+                title="Show",
+                path="/remote/Show",
+                tags="[]",
+            )
+        )
+        session.execute(
+            sa.insert(db.TableEpisodes).values(
+                id=owner,
+                series_id=owner,
+                sonarrSeriesId=10,
+                sonarrEpisodeId=20,
+                arr_instance_id=owner,
+                title="Pilot",
+                season=1,
+                episode=1,
+                monitored="True",
+                path="/remote/Show/Show.S01E01.mkv",
+                episode_file_id=owner,
+                file_size=5,
+                subtitles=repr([["en:hi", None, None, "subrip"]]),
+                missing_subtitles="[]",
+            )
+        )
     session.commit()
 
     cache = tmp_path / "config" / "extracted_subs"
     cache.mkdir(parents=True)
     calls = []
 
-    def extract(video_path, language_code2, media_type, hi=False, forced=False,
-                arr_instance_id=None, exact=False, codec=None):
-        calls.append(dict(video_path=video_path, language=language_code2, media_type=media_type,
-                          hi=hi, forced=forced, owner=arr_instance_id, exact=exact, codec=codec))
+    def extract(
+        video_path,
+        language_code2,
+        media_type,
+        hi=False,
+        forced=False,
+        arr_instance_id=None,
+        exact=False,
+        codec=None,
+    ):
+        calls.append(
+            dict(
+                video_path=video_path,
+                language=language_code2,
+                media_type=media_type,
+                hi=hi,
+                forced=forced,
+                owner=arr_instance_id,
+                exact=exact,
+                codec=codec,
+            )
+        )
         if language_code2 == "de":
             return None
         name = f"{arr_instance_id}.{language_code2}" + (f".{codec}" if codec else "")
@@ -155,19 +206,34 @@ def test_the_track_is_read_while_a_file_has_the_same_key(library):
     assert embedded["arrInstanceId"] == 1
     assert "ETag" not in response.headers
     assert response.headers["Cache-Control"] == "no-store"
-    assert calls == [dict(video_path=str(film / "Film.mkv"), language="en", media_type="movie",
-                          hi=False, forced=False, owner=1, exact=True, codec="subrip")]
+    assert calls == [
+        dict(
+            video_path=str(film / "Film.mkv"),
+            language="en",
+            media_type="movie",
+            hi=False,
+            forced=False,
+            owner=1,
+            exact=True,
+            codec="subrip",
+        )
+    ]
     assert sorted(os.listdir(film)) == before
 
 
 def test_a_bitmap_only_key_answers_415_naming_the_codec(library):
     _session, _root, calls = library
 
-    message, status = _get("movie", 30, "en:hi", query="source=embedded&arr_instance_id=1")
+    message, status = _get(
+        "movie", 30, "en:hi", query="source=embedded&arr_instance_id=1"
+    )
 
     assert status == 415
     assert "PGS" in message
-    assert message == "This embedded track is image-based (PGS). Extract it to a file, or OCR it to text, first."
+    assert (
+        message
+        == "This embedded track is image-based (PGS). Extract it to a file, or OCR it to text, first."
+    )
     assert calls == []
 
 
@@ -185,7 +251,9 @@ def test_a_text_codec_picks_between_text_tracks_of_one_key(library):
     """An English SRT and an English ASS are two rows; each reads its own track."""
     _session, _root, calls = library
 
-    body = _json(_get("movie", 30, "it", query="source=embedded&codec=ass&arr_instance_id=1"))
+    body = _json(
+        _get("movie", 30, "it", query="source=embedded&codec=ass&arr_instance_id=1")
+    )
 
     assert body["content"] == TRACK_TEXT
     assert body["codec"] == "ass"
@@ -204,7 +272,9 @@ def test_without_a_codec_the_first_text_track_is_read(library):
 def test_a_codec_the_list_does_not_hold_is_refused_before_ffmpeg(library):
     _session, _root, calls = library
 
-    _message, status = _get("movie", 30, "it", query="source=embedded&codec=mov_text&arr_instance_id=1")
+    _message, status = _get(
+        "movie", 30, "it", query="source=embedded&codec=mov_text&arr_instance_id=1"
+    )
 
     assert status == 404
     assert calls == []
@@ -214,7 +284,9 @@ def test_a_bitmap_codec_answers_415_even_when_the_key_holds_text(library):
     """The row is what the user clicked: an image-based row has no text."""
     _session, _root, calls = library
 
-    message, status = _get("movie", 30, "fr", query="source=embedded&codec=pgs&arr_instance_id=1")
+    message, status = _get(
+        "movie", 30, "fr", query="source=embedded&codec=pgs&arr_instance_id=1"
+    )
 
     assert status == 415
     assert "PGS" in message
@@ -236,7 +308,9 @@ def test_a_key_the_list_does_not_hold_is_refused_before_ffmpeg(library, language
     """Hidden tracks are left out of the stored list, so they land here too."""
     _session, _root, calls = library
 
-    message, status = _get("movie", 30, language, query="source=embedded&arr_instance_id=1")
+    message, status = _get(
+        "movie", 30, language, query="source=embedded&arr_instance_id=1"
+    )
 
     assert status == 404
     assert calls == []
@@ -246,7 +320,9 @@ def test_a_key_the_list_does_not_hold_is_refused_before_ffmpeg(library, language
 def test_keys_that_name_a_file_or_nothing_are_refused(library, language):
     _session, _root, calls = library
 
-    _message, status = _get("movie", 30, language, query="source=embedded&arr_instance_id=1")
+    _message, status = _get(
+        "movie", 30, language, query="source=embedded&arr_instance_id=1"
+    )
 
     assert status == 400
     assert calls == []
@@ -257,7 +333,9 @@ def test_a_key_with_modifiers_in_any_case_names_the_stored_track(library):
     the stored en:hi, not a missing key."""
     _session, _root, calls = library
 
-    _message, status = _get("movie", 30, "en:HI", query="source=embedded&arr_instance_id=1")
+    _message, status = _get(
+        "movie", 30, "en:HI", query="source=embedded&arr_instance_id=1"
+    )
 
     assert status == 415
     assert "PGS" in _message
@@ -299,31 +377,47 @@ def test_extract_to_file_refuses_the_same_unscoped_id(library):
 
     assert refused.value.status == 400
     assert resolve_track("movie", 30, 2, "en").video_path.startswith(
-        str(library[1] / "instance2"))
+        str(library[1] / "instance2")
+    )
 
 
 def test_an_episode_track_keeps_its_hi_flag(library):
     _session, root, calls = library
 
-    body = _json(_get("episode", 20, "en:hi", query="source=embedded&arr_instance_id=1"))
+    body = _json(
+        _get("episode", 20, "en:hi", query="source=embedded&arr_instance_id=1")
+    )
 
     assert body["fileName"] == "Show.S01E01.en.hi.srt"
     assert body["episodeTitle"] == "Pilot"
-    assert calls == [dict(video_path=str(root / "instance1" / "Show" / "Show.S01E01.mkv"),
-                          language="en", media_type="episode", hi=True, forced=False, owner=1,
-                          exact=True, codec="subrip")]
+    assert calls == [
+        dict(
+            video_path=str(root / "instance1" / "Show" / "Show.S01E01.mkv"),
+            language="en",
+            media_type="episode",
+            hi=True,
+            forced=False,
+            owner=1,
+            exact=True,
+            codec="subrip",
+        )
+    ]
 
 
 def test_hi_is_named_by_the_hi_extension_setting(library, monkeypatch):
     monkeypatch.setenv("SZ_HI_EXTENSION", "sdh")
 
-    body = _json(_get("episode", 20, "en:hi", query="source=embedded&arr_instance_id=1"))
+    body = _json(
+        _get("episode", 20, "en:hi", query="source=embedded&arr_instance_id=1")
+    )
 
     assert body["fileName"] == "Show.S01E01.en.sdh.srt"
 
 
 def test_a_forced_track_is_named_like_a_forced_download(library):
-    body = _json(_get("movie", 30, "hu:forced", query="source=embedded&arr_instance_id=1"))
+    body = _json(
+        _get("movie", 30, "hu:forced", query="source=embedded&arr_instance_id=1")
+    )
 
     assert body["fileName"] == "Film.hu.forced.srt"
 
@@ -331,7 +425,9 @@ def test_a_forced_track_is_named_like_a_forced_download(library):
 def test_a_track_both_hi_and_forced_is_named_forced_like_a_download(library):
     _session, _root, calls = library
 
-    body = _json(_get("movie", 30, "en:hi:forced", query="source=embedded&arr_instance_id=1"))
+    body = _json(
+        _get("movie", 30, "en:hi:forced", query="source=embedded&arr_instance_id=1")
+    )
 
     assert body["fileName"] == "Film.en.forced.srt"
     assert (calls[0]["hi"], calls[0]["forced"]) == (True, True)
@@ -353,7 +449,14 @@ def sports_event(indexed_library, monkeypatch):
     (root / "1" / "event.fr.srt").write_text(FILE_TEXT)
     module = sports(monkeypatch, session)
     module.store_subtitles_sports(61, 1)
-    for target in (content, embedded_source, embedded_extract, service, workflows, batch):
+    for target in (
+        content,
+        embedded_source,
+        embedded_extract,
+        service,
+        workflows,
+        batch,
+    ):
         monkeypatch.setattr(target, "database", session)
     config = root / "config"
     config.mkdir()
@@ -366,7 +469,8 @@ def _sports(event_id, language, query):
 
     with Flask(__name__).test_request_context(f"/?{query}"):
         return content.SportsEventSubtitleContent.get.__wrapped__(
-            content.SportsEventSubtitleContent(), event_id, language)
+            content.SportsEventSubtitleContent(), event_id, language
+        )
 
 
 def test_a_sports_track_is_read_out_of_the_real_container(sports_event):
@@ -421,7 +525,9 @@ def test_download_streams_the_track_under_the_name_save_would_use(library):
     _session, root, _calls = library
     before = sorted(os.listdir(root / "instance1" / "Film"))
 
-    response = _get("movie-download", 30, "en", query="source=embedded&arr_instance_id=1")
+    response = _get(
+        "movie-download", 30, "en", query="source=embedded&arr_instance_id=1"
+    )
     response.direct_passthrough = False
 
     assert response.status_code == 200
@@ -431,7 +537,9 @@ def test_download_streams_the_track_under_the_name_save_would_use(library):
 
 
 def test_download_of_a_bitmap_track_answers_415(library):
-    message, status = _get("movie-download", 30, "en:hi", query="source=embedded&arr_instance_id=1")
+    message, status = _get(
+        "movie-download", 30, "en:hi", query="source=embedded&arr_instance_id=1"
+    )
 
     assert status == 415
     assert "PGS" in message
@@ -440,7 +548,9 @@ def test_download_of_a_bitmap_track_answers_415(library):
 def test_download_of_a_row_reads_that_row_s_track(library):
     _session, _root, calls = library
 
-    response = _get("movie-download", 30, "it", query="source=embedded&codec=ass&arr_instance_id=1")
+    response = _get(
+        "movie-download", 30, "it", query="source=embedded&codec=ass&arr_instance_id=1"
+    )
     response.direct_passthrough = False
 
     assert response.status_code == 200
@@ -464,14 +574,23 @@ def create(library, monkeypatch):
     from subtitles import new_subtitle
 
     reindexed = []
-    monkeypatch.setattr(content, "store_subtitles_movie",
-                        lambda *args, **kwargs: reindexed.append(kwargs.get("arr_instance_id")))
+    monkeypatch.setattr(
+        content,
+        "store_subtitles_movie",
+        lambda *args, **kwargs: reindexed.append(kwargs.get("arr_instance_id")),
+    )
     monkeypatch.setattr(content, "event_stream", lambda **kwargs: None)
-    monkeypatch.setattr(new_subtitle, "publication_callback", lambda *args: (lambda path: None))
+    monkeypatch.setattr(
+        new_subtitle, "publication_callback", lambda *args: lambda path: None
+    )
 
     def post(body, query="arr_instance_id=1"):
-        with Flask(__name__).test_request_context(f"/?{query}", method="POST", json=body):
-            return content.MovieSubtitleCreate.post.__wrapped__(content.MovieSubtitleCreate(), 30)
+        with Flask(__name__).test_request_context(
+            f"/?{query}", method="POST", json=body
+        ):
+            return content.MovieSubtitleCreate.post.__wrapped__(
+                content.MovieSubtitleCreate(), 30
+            )
 
     return post, reindexed
 
@@ -480,12 +599,16 @@ def test_an_unscoped_create_refuses_an_id_two_instances_share(library, create):
     _session, root, _calls = library
     post, reindexed = create
 
-    result = post({"content": TRACK_TEXT, "language": "en", "format": "srt",
-                   "overwrite": True}, query="")
+    result = post(
+        {"content": TRACK_TEXT, "language": "en", "format": "srt", "overwrite": True},
+        query="",
+    )
 
     assert result == ("Media id is ambiguous across instances", 400)
     for owner in (1, 2):
-        assert (root / f"instance{owner}" / "Film" / "Film.en.srt").read_text() == FILE_TEXT
+        assert (
+            root / f"instance{owner}" / "Film" / "Film.en.srt"
+        ).read_text() == FILE_TEXT
     assert reindexed == []
 
 
@@ -494,11 +617,18 @@ def test_an_unscoped_episode_create_refuses_an_id_two_instances_share(library):
     from api.subtitles import content
 
     with Flask(__name__).test_request_context(
-            "/", method="POST",
-            json={"content": TRACK_TEXT, "language": "en", "format": "srt",
-                  "overwrite": True}):
+        "/",
+        method="POST",
+        json={
+            "content": TRACK_TEXT,
+            "language": "en",
+            "format": "srt",
+            "overwrite": True,
+        },
+    ):
         result = content.EpisodeSubtitleCreate.post.__wrapped__(
-            content.EpisodeSubtitleCreate(), 20)
+            content.EpisodeSubtitleCreate(), 20
+        )
 
     assert result == ("Media id is ambiguous across instances", 400)
     for owner in (1, 2):
@@ -521,7 +651,9 @@ def test_only_a_json_true_overwrites(library, create, flag):
     _session, root, _calls = library
     post, _reindexed = create
 
-    result = post({"content": TRACK_TEXT, "language": "en", "format": "srt", "overwrite": flag})
+    result = post(
+        {"content": TRACK_TEXT, "language": "en", "format": "srt", "overwrite": flag}
+    )
 
     assert result[1] == 409
     assert (root / "instance1" / "Film" / "Film.en.srt").read_text() == FILE_TEXT
@@ -533,17 +665,23 @@ def test_a_confirmed_overwrite_replaces_exactly_the_named_file(library, create):
     other = root / "instance1" / "Film" / "Film.en.ass"
     other.write_text("[Script Info]\n")
 
-    body, status = post({"content": TRACK_TEXT, "language": "en", "format": "srt",
-                         "overwrite": True})
+    body, status = post(
+        {"content": TRACK_TEXT, "language": "en", "format": "srt", "overwrite": True}
+    )
 
     assert status == 200
-    assert body == {"path": str(root / "instance1" / "Film" / "Film.en.srt"), "language": "en"}
+    assert body == {
+        "path": str(root / "instance1" / "Film" / "Film.en.srt"),
+        "language": "en",
+    }
     assert (root / "instance1" / "Film" / "Film.en.srt").read_text() == TRACK_TEXT
     assert other.read_text() == "[Script Info]\n"
     assert reindexed == [1]
 
 
-def test_the_success_code_comes_from_the_state_the_write_saw(library, create, monkeypatch):
+def test_the_success_code_comes_from_the_state_the_write_saw(
+    library, create, monkeypatch
+):
     """The 200 or 201 is decided under the write's lock, not by a check taken
     before it: a file that appears or vanishes in between gets the true code."""
     from api.subtitles import content
@@ -559,8 +697,15 @@ def test_the_success_code_comes_from_the_state_the_write_saw(library, create, mo
         return real(*args, **kwargs)
 
     monkeypatch.setattr(content, "write_new_subtitle", appeared)
-    _body, status = post({"content": TRACK_TEXT, "language": "en", "hi": True, "format": "srt",
-                          "overwrite": True})
+    _body, status = post(
+        {
+            "content": TRACK_TEXT,
+            "language": "en",
+            "hi": True,
+            "format": "srt",
+            "overwrite": True,
+        }
+    )
 
     assert status == 200
     assert (film / "Film.en.hi.srt").read_text() == TRACK_TEXT
@@ -570,8 +715,9 @@ def test_the_success_code_comes_from_the_state_the_write_saw(library, create, mo
         return real(*args, **kwargs)
 
     monkeypatch.setattr(content, "write_new_subtitle", vanished)
-    _body, status = post({"content": TRACK_TEXT, "language": "en", "format": "srt",
-                          "overwrite": True})
+    _body, status = post(
+        {"content": TRACK_TEXT, "language": "en", "format": "srt", "overwrite": True}
+    )
 
     assert status == 201
     assert (film / "Film.en.srt").read_text() == TRACK_TEXT
@@ -581,8 +727,15 @@ def test_a_new_file_still_answers_201(library, create):
     _session, root, _calls = library
     post, _reindexed = create
 
-    body, status = post({"content": TRACK_TEXT, "language": "en", "hi": True, "format": "srt",
-                         "overwrite": True})
+    body, status = post(
+        {
+            "content": TRACK_TEXT,
+            "language": "en",
+            "hi": True,
+            "format": "srt",
+            "overwrite": True,
+        }
+    )
 
     assert status == 201
     assert body["language"] == "en:hi"
@@ -596,10 +749,15 @@ def test_save_names_the_file_the_way_download_does(library, create, monkeypatch)
     post, _reindexed = create
     monkeypatch.setenv("SZ_HI_EXTENSION", "sdh")
 
-    body, status = post({"content": TRACK_TEXT, "language": "en", "hi": True, "format": "srt"})
+    body, status = post(
+        {"content": TRACK_TEXT, "language": "en", "hi": True, "format": "srt"}
+    )
 
     assert status == 201
-    assert body == {"path": str(root / "instance1" / "Film" / "Film.en.sdh.srt"), "language": "en:hi"}
+    assert body == {
+        "path": str(root / "instance1" / "Film" / "Film.en.sdh.srt"),
+        "language": "en:hi",
+    }
     assert not (root / "instance1" / "Film" / "Film.en.hi.srt").exists()
 
 
@@ -607,7 +765,9 @@ def test_a_code_the_language_table_does_not_know_keeps_its_plain_name(library, c
     _session, root, _calls = library
     post, _reindexed = create
 
-    body, status = post({"content": TRACK_TEXT, "language": "xx", "forced": True, "format": "srt"})
+    body, status = post(
+        {"content": TRACK_TEXT, "language": "xx", "forced": True, "format": "srt"}
+    )
 
     assert status == 201
     assert body["path"] == str(root / "instance1" / "Film" / "Film.xx.forced.srt")
@@ -621,17 +781,23 @@ def test_a_sports_save_overwrites_only_when_confirmed(sports_event, monkeypatch)
 
     _session, root, _config = sports_event
     monkeypatch.setattr(content, "event_stream", lambda **kwargs: None)
-    monkeypatch.setattr(new_subtitle, "publication_callback", lambda *args: (lambda path: None))
+    monkeypatch.setattr(
+        new_subtitle, "publication_callback", lambda *args: lambda path: None
+    )
     target = root / "1" / "event.fr.srt"
 
     def post(body):
-        with Flask(__name__).test_request_context("/?arr_instance_id=1", method="POST", json=body):
+        with Flask(__name__).test_request_context(
+            "/?arr_instance_id=1", method="POST", json=body
+        ):
             return content.SportsEventSubtitleCreate.post.__wrapped__(
-                content.SportsEventSubtitleCreate(), 61)
+                content.SportsEventSubtitleCreate(), 61
+            )
 
     refused = post({"content": TRACK_TEXT, "language": "fr", "format": "srt"})
-    body, status = post({"content": TRACK_TEXT, "language": "fr", "format": "srt",
-                         "overwrite": True})
+    body, status = post(
+        {"content": TRACK_TEXT, "language": "fr", "format": "srt", "overwrite": True}
+    )
 
     assert refused == ("Subtitle file already exists", 409)
     assert status == 200

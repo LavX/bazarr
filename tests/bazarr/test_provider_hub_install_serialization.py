@@ -7,6 +7,7 @@ killer. PluginEnvironment.install() serializes the heavy subprocess work behind 
 module-level lock so at most one venv builds at a time, bounding peak memory regardless of
 how many callers fan out.
 """
+
 import threading
 import time
 from types import SimpleNamespace
@@ -32,10 +33,14 @@ def test_install_serializes_concurrent_venv_creation(tmp_path, monkeypatch):
 
     monkeypatch.setattr(venvmod.subprocess, "run", fake_run)
     # Force the venv-creation branch (treat the venv python as missing).
-    monkeypatch.setattr(venvmod, "python_executable", lambda p: tmp_path / "missing-python")
+    monkeypatch.setattr(
+        venvmod, "python_executable", lambda p: tmp_path / "missing-python"
+    )
 
     def make_manifest(pid):
-        return SimpleNamespace(provider_id=pid, version="1.0.0", dependency_requirements=())
+        return SimpleNamespace(
+            provider_id=pid, version="1.0.0", dependency_requirements=()
+        )
 
     env = venvmod.PluginEnvironment(tmp_path)
 
@@ -52,7 +57,9 @@ def test_install_serializes_concurrent_venv_creation(tmp_path, monkeypatch):
         t.join()
 
     assert not errors, f"install raised: {errors}"
-    assert active["max"] == 1, f"venv creation must be serialized (saw {active['max']} concurrent)"
+    assert active["max"] == 1, (
+        f"venv creation must be serialized (saw {active['max']} concurrent)"
+    )
 
 
 def test_timed_install_does_not_block_forever_on_held_lock(tmp_path):
@@ -60,7 +67,9 @@ def test_timed_install_does_not_block_forever_on_held_lock(tmp_path):
     # if another (e.g. unbounded manual) install holds it, the timed one should raise within
     # ~the budget rather than hang. Regression guard for the lock-wait being outside the
     # deadline accounting.
-    manifest = SimpleNamespace(provider_id="p", version="1.0.0", dependency_requirements=())
+    manifest = SimpleNamespace(
+        provider_id="p", version="1.0.0", dependency_requirements=()
+    )
     env = venvmod.PluginEnvironment(tmp_path)
 
     venvmod._INSTALL_LOCK.acquire()  # simulate a long-running install holding the lock

@@ -7,6 +7,7 @@ Overrides live under ``options["subtitle_settings"][<section>][<key>]``; an
 absent key inherits the global value. See
 https://github.com/LavX/bazarr/issues/227
 """
+
 import json
 
 SUBTITLE_SETTINGS_KEY = "subtitle_settings"
@@ -25,7 +26,11 @@ def _is_percent(value):
 
 
 def _is_offset(value):
-    return isinstance(value, int) and not isinstance(value, bool) and value in (60, 120, 300, 600)
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and value in (60, 120, 300, 600)
+    )
 
 
 def _is_str_list(value):
@@ -36,6 +41,7 @@ def _is_engine_list(value):
     if not isinstance(value, list):
         return False
     from subtitles.tools.subsync_engines import SYNC_ENGINES
+
     return all(isinstance(item, str) and item in SYNC_ENGINES for item in value)
 
 
@@ -100,6 +106,7 @@ def validate_subtitle_settings(blob):
     command = general.get("postprocessing_cmd")
     inherited = command is None and general.get("use_postprocessing")
     from app.config import settings
+
     if inherited:
         # Turning post-processing on without a command override inherits the
         # global command, which may predate the no-shell switch: the command
@@ -118,14 +125,18 @@ def validate_subtitle_settings(blob):
         # Post-processing is on with nothing to run, which would silently
         # skip every download for this instance; the toggle and the command
         # go together.
-        raise ValueError("general.postprocessing_cmd: post-processing is on with no command")
+        raise ValueError(
+            "general.postprocessing_cmd: post-processing is on with no command"
+        )
     from utilities.post_processing import parse_postprocessing_command
+
     try:
         parse_postprocessing_command(command)
     except ValueError as exc:
         if inherited:
-            raise ValueError(f"general.postprocessing_cmd (the inherited global "
-                             f"command): {exc}") from None
+            raise ValueError(
+                f"general.postprocessing_cmd (the inherited global command): {exc}"
+            ) from None
         raise ValueError(f"general.postprocessing_cmd: {exc}") from None
     return cleaned
 
@@ -139,7 +150,9 @@ def read_subtitle_settings(options_json):
         options = json.loads(options_json)
     except (ValueError, TypeError):
         return {}
-    if isinstance(options, dict) and isinstance(options.get(SUBTITLE_SETTINGS_KEY), dict):
+    if isinstance(options, dict) and isinstance(
+        options.get(SUBTITLE_SETTINGS_KEY), dict
+    ):
         return options[SUBTITLE_SETTINGS_KEY]
     return {}
 

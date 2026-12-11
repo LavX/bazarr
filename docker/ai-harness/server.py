@@ -7,6 +7,7 @@ file, hook, MCP, and auto-update features disabled. Accepts OpenAI-style chat
 completion requests as well as guided authentication endpoints so credentials can
 live encrypted in Bazarr+ and be synced to ephemeral containers at lease open.
 """
+
 from __future__ import annotations
 
 import fcntl
@@ -45,18 +46,40 @@ CURATED_MODELS: tuple[dict[str, str], ...] = (
     {"id": "claude/haiku", "harness": "claude", "name": "Claude Haiku (claude -p)"},
     {"id": "claude/opus", "harness": "claude", "name": "Claude Opus (claude -p)"},
     {"id": "codex/gpt-5.4", "harness": "codex", "name": "GPT-5.4 (Codex CLI)"},
-    {"id": "codex/gpt-5.3-codex", "harness": "codex", "name": "GPT-5.3 Codex (Codex CLI)"},
+    {
+        "id": "codex/gpt-5.3-codex",
+        "harness": "codex",
+        "name": "GPT-5.3 Codex (Codex CLI)",
+    },
     {"id": "codex/o4-mini", "harness": "codex", "name": "o4-mini (Codex CLI)"},
-    {"id": "opencode/big-pickle", "harness": "opencode", "name": "Big Pickle (OpenCode Free)"},
-    {"id": "opencode/minimax-m2.5-free", "harness": "opencode", "name": "MiniMax M2.5 Free (OpenCode)"},
-    {"id": "opencode/kimi-k2.5-free", "harness": "opencode", "name": "Kimi K2.5 Free (OpenCode)"},
-    {"id": "opencode/glm-4.7-free", "harness": "opencode", "name": "GLM 4.7 Free (OpenCode)"},
+    {
+        "id": "opencode/big-pickle",
+        "harness": "opencode",
+        "name": "Big Pickle (OpenCode Free)",
+    },
+    {
+        "id": "opencode/minimax-m2.5-free",
+        "harness": "opencode",
+        "name": "MiniMax M2.5 Free (OpenCode)",
+    },
+    {
+        "id": "opencode/kimi-k2.5-free",
+        "harness": "opencode",
+        "name": "Kimi K2.5 Free (OpenCode)",
+    },
+    {
+        "id": "opencode/glm-4.7-free",
+        "harness": "opencode",
+        "name": "GLM 4.7 Free (OpenCode)",
+    },
 )
 
 MAX_BODY_BYTES = 4 * 1024 * 1024
 DEVICE_SESSION_TTL = 900.0
 _SAFE_SESSION_RE = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")
-_MODEL_RE = re.compile(r"\A(claude|codex|opencode)/([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})\Z")
+_MODEL_RE = re.compile(
+    r"\A(claude|codex|opencode)/([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})\Z"
+)
 _OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _URL_RE = re.compile(r"https://[^\s\"'<>\x00-\x1f]+")
@@ -84,7 +107,14 @@ _SAFE_BASE_ENV_KEYS = (
 class HarnessHttpError(Exception):
     """Structured HTTP error returned as OpenAI-compatible JSON."""
 
-    def __init__(self, status: int, message: str, *, error_type: str = "invalid_request_error", code: str | None = None):
+    def __init__(
+        self,
+        status: int,
+        message: str,
+        *,
+        error_type: str = "invalid_request_error",
+        code: str | None = None,
+    ):
         super().__init__(message)
         self.status = status
         self.message = message
@@ -117,7 +147,8 @@ def _extract_messages(messages: Any) -> tuple[str, str]:
             chunks = [
                 str(part.get("text") or "")
                 for part in content
-                if isinstance(part, Mapping) and part.get("type") in ("text", "input_text")
+                if isinstance(part, Mapping)
+                and part.get("type") in ("text", "input_text")
             ]
             text = "\n".join(c for c in chunks if c)
         elif isinstance(content, str):
@@ -233,9 +264,17 @@ def _run_subprocess(
             start_new_session=True,
         )
     except FileNotFoundError as error:
-        raise HarnessHttpError(503, f"CLI binary is not installed: {argv[0]}", error_type="service_unavailable") from error
+        raise HarnessHttpError(
+            503,
+            f"CLI binary is not installed: {argv[0]}",
+            error_type="service_unavailable",
+        ) from error
     except OSError as error:
-        raise HarnessHttpError(502, f"failed to start CLI process: {type(error).__name__}", error_type="server_error") from error
+        raise HarnessHttpError(
+            502,
+            f"failed to start CLI process: {type(error).__name__}",
+            error_type="server_error",
+        ) from error
 
     stdin_bytes = stdin_text.encode("utf-8")
     out_chunks: list[bytes] = []
@@ -269,8 +308,12 @@ def _run_subprocess(
                 pass
 
     writer_t = threading.Thread(target=_write_stdin, daemon=True)
-    stdout_t = threading.Thread(target=_read_pipe, args=(proc.stdout, out_chunks), daemon=True)
-    stderr_t = threading.Thread(target=_read_pipe, args=(proc.stderr, err_chunks), daemon=True)
+    stdout_t = threading.Thread(
+        target=_read_pipe, args=(proc.stdout, out_chunks), daemon=True
+    )
+    stderr_t = threading.Thread(
+        target=_read_pipe, args=(proc.stderr, err_chunks), daemon=True
+    )
     writer_t.start()
     stdout_t.start()
     stderr_t.start()
@@ -282,13 +325,19 @@ def _run_subprocess(
                 _kill_proc_tree(proc)
                 for thread in (writer_t, stdout_t, stderr_t):
                     thread.join(timeout=1.0)
-                raise HarnessHttpError(499, "Client disconnected before CLI request finished", error_type="client_closed")
+                raise HarnessHttpError(
+                    499,
+                    "Client disconnected before CLI request finished",
+                    error_type="client_closed",
+                )
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 _kill_proc_tree(proc)
                 for thread in (writer_t, stdout_t, stderr_t):
                     thread.join(timeout=1.0)
-                raise HarnessHttpError(504, "CLI request timed out", error_type="timeout") from None
+                raise HarnessHttpError(
+                    504, "CLI request timed out", error_type="timeout"
+                ) from None
             step = min(0.1, remaining)
             if cancel_event is not None:
                 cancel_event.wait(step)
@@ -305,10 +354,14 @@ def _run_subprocess(
     return int(proc.returncode or 0), stdout, stderr
 
 
-def _parse_claude_output(stdout: str, stderr: str, returncode: int) -> tuple[str, dict[str, int]]:
+def _parse_claude_output(
+    stdout: str, stderr: str, returncode: int
+) -> tuple[str, dict[str, int]]:
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     if returncode != 0:
-        detail = _first_error_line(stdout, stderr) or f"claude exited with code {returncode}"
+        detail = (
+            _first_error_line(stdout, stderr) or f"claude exited with code {returncode}"
+        )
         raise HarnessHttpError(_error_status_for_detail(detail), detail)
     if not stdout:
         raise HarnessHttpError(502, "claude returned empty output")
@@ -318,20 +371,28 @@ def _parse_claude_output(stdout: str, stderr: str, returncode: int) -> tuple[str
         return stdout, usage
     if isinstance(doc, dict):
         if doc.get("is_error") is True:
-            detail = str(doc.get("result") or doc.get("error") or "claude returned an error")
+            detail = str(
+                doc.get("result") or doc.get("error") or "claude returned an error"
+            )
             raise HarnessHttpError(_error_status_for_detail(detail), detail)
         u = doc.get("usage")
         if isinstance(u, dict):
             pt = int(u.get("input_tokens") or 0)
             ct = int(u.get("output_tokens") or 0)
-            usage = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct}
+            usage = {
+                "prompt_tokens": pt,
+                "completion_tokens": ct,
+                "total_tokens": pt + ct,
+            }
         result = doc.get("result")
         if isinstance(result, str):
             return result, usage
     return stdout, usage
 
 
-def _parse_codex_output(stdout: str, stderr: str, returncode: int) -> tuple[str, dict[str, int]]:
+def _parse_codex_output(
+    stdout: str, stderr: str, returncode: int
+) -> tuple[str, dict[str, int]]:
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     texts: list[str] = []
     error_msgs: list[str] = []
@@ -349,7 +410,11 @@ def _parse_codex_output(stdout: str, stderr: str, returncode: int) -> tuple[str,
         ev_type = str(ev.get("type") or "")
         if ev_type == "item.completed":
             item = ev.get("item")
-            if isinstance(item, dict) and item.get("type") in ("agent_message", "assistant_message", "message"):
+            if isinstance(item, dict) and item.get("type") in (
+                "agent_message",
+                "assistant_message",
+                "message",
+            ):
                 text = item.get("text") or item.get("content")
                 if isinstance(text, str) and text:
                     texts.append(text)
@@ -358,13 +423,25 @@ def _parse_codex_output(stdout: str, stderr: str, returncode: int) -> tuple[str,
             if isinstance(u, dict):
                 pt = int(u.get("input_tokens") or 0)
                 ct = int(u.get("output_tokens") or 0)
-                usage = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct}
+                usage = {
+                    "prompt_tokens": pt,
+                    "completion_tokens": ct,
+                    "total_tokens": pt + ct,
+                }
         elif ev_type in ("error", "turn.failed"):
-            msg = ev.get("message") or (ev.get("error") or {}).get("message") if isinstance(ev.get("error"), dict) else ev.get("message")
+            msg = (
+                ev.get("message") or (ev.get("error") or {}).get("message")
+                if isinstance(ev.get("error"), dict)
+                else ev.get("message")
+            )
             if isinstance(msg, str) and msg:
                 error_msgs.append(msg)
     if returncode != 0:
-        detail = "; ".join(error_msgs) or _first_error_line(stdout, stderr) or f"codex exited with code {returncode}"
+        detail = (
+            "; ".join(error_msgs)
+            or _first_error_line(stdout, stderr)
+            or f"codex exited with code {returncode}"
+        )
         raise HarnessHttpError(_error_status_for_detail(detail), detail)
     if texts:
         return "\n".join(texts).strip(), usage
@@ -373,7 +450,9 @@ def _parse_codex_output(stdout: str, stderr: str, returncode: int) -> tuple[str,
     raise HarnessHttpError(502, "codex returned empty output")
 
 
-def _parse_opencode_output(stdout: str, stderr: str, returncode: int) -> tuple[str, dict[str, int]]:
+def _parse_opencode_output(
+    stdout: str, stderr: str, returncode: int
+) -> tuple[str, dict[str, int]]:
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     texts: list[str] = []
     error_msgs: list[str] = []
@@ -401,14 +480,26 @@ def _parse_opencode_output(stdout: str, stderr: str, returncode: int) -> tuple[s
                 tok = part["tokens"]
                 pt = int(tok.get("input") or 0)
                 ct = int(tok.get("output") or 0)
-                usage = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct}
+                usage = {
+                    "prompt_tokens": pt,
+                    "completion_tokens": ct,
+                    "total_tokens": pt + ct,
+                }
         elif ev_type == "error":
             err = ev.get("error")
-            msg = err.get("message") if isinstance(err, dict) else (err or ev.get("message"))
+            msg = (
+                err.get("message")
+                if isinstance(err, dict)
+                else (err or ev.get("message"))
+            )
             if isinstance(msg, str) and msg:
                 error_msgs.append(msg)
     if returncode != 0:
-        detail = "; ".join(error_msgs) or _first_error_line(stdout, stderr) or f"opencode exited with code {returncode}"
+        detail = (
+            "; ".join(error_msgs)
+            or _first_error_line(stdout, stderr)
+            or f"opencode exited with code {returncode}"
+        )
         raise HarnessHttpError(_error_status_for_detail(detail), detail)
     if texts:
         return "".join(texts).strip(), usage
@@ -430,25 +521,71 @@ def _last_error_line(text: str) -> str:
     lines = [line.strip() for line in _strip_ansi(text).splitlines() if line.strip()]
     for line in reversed(lines):
         low = line.lower()
-        if any(tok in low for tok in ("error", "couldn't", "failed", "expired", "invalid", "cancelled", "denied")):
+        if any(
+            tok in low
+            for tok in (
+                "error",
+                "couldn't",
+                "failed",
+                "expired",
+                "invalid",
+                "cancelled",
+                "denied",
+            )
+        ):
             return line[:240]
     return lines[-1][:240] if lines else ""
 
 
 def _looks_unauthenticated(detail: str) -> bool:
     low = detail.lower()
-    return any(tok in low for tok in ("unauthorized", "authentication", "not logged in", "api key", "invalid token", "oauth"))
+    return any(
+        tok in low
+        for tok in (
+            "unauthorized",
+            "authentication",
+            "not logged in",
+            "api key",
+            "invalid token",
+            "oauth",
+        )
+    )
 
 
 def _error_status_for_detail(detail: str) -> int:
     if _looks_unauthenticated(detail):
         return 401
     low = detail.lower()
-    if any(tok in low for tok in ("rate limit", "too many requests", "overloaded", "try again later")):
+    if any(
+        tok in low
+        for tok in ("rate limit", "too many requests", "overloaded", "try again later")
+    ):
         return 429
-    if any(tok in low for tok in ("usage limit", "quota", "subscribe", "credit", "billing", "insufficient", "payment")):
+    if any(
+        tok in low
+        for tok in (
+            "usage limit",
+            "quota",
+            "subscribe",
+            "credit",
+            "billing",
+            "insufficient",
+            "payment",
+        )
+    ):
         return 402
-    if any(tok in low for tok in ("model not found", "model unavailable", "does not exist", "not supported", "unknown model", "invalid model", "not available")):
+    if any(
+        tok in low
+        for tok in (
+            "model not found",
+            "model unavailable",
+            "does not exist",
+            "not supported",
+            "unknown model",
+            "invalid model",
+            "not available",
+        )
+    ):
         return 400
     return 502
 
@@ -477,10 +614,12 @@ class _DeviceAuthSession:
     def start(self) -> None:
         self.session_home.mkdir(parents=True, exist_ok=True)
         os.chmod(self.session_home, 0o700)
-        env = _clean_base_env({
-            "HOME": str(self.session_home),
-            "CODEX_HOME": str(self.session_home / ".codex"),
-        })
+        env = _clean_base_env(
+            {
+                "HOME": str(self.session_home),
+                "CODEX_HOME": str(self.session_home / ".codex"),
+            }
+        )
         (self.session_home / ".codex").mkdir(parents=True, exist_ok=True)
         os.chmod(self.session_home / ".codex", 0o700)
         try:
@@ -536,7 +675,10 @@ class _DeviceAuthSession:
             else:
                 with self.lock:
                     self.status = "failed"
-                    self.error = _first_error_line("", "\n".join(collected)) or f"device login exited with code {rc}"
+                    self.error = (
+                        _first_error_line("", "\n".join(collected))
+                        or f"device login exited with code {rc}"
+                    )
         except Exception as error:
             with self.lock:
                 self.status = "failed"
@@ -545,7 +687,9 @@ class _DeviceAuthSession:
             self._ready_event.set()
 
     def submit_code(self, code: str) -> None:
-        raise HarnessHttpError(400, "Codex device login completes automatically in the browser")
+        raise HarnessHttpError(
+            400, "Codex device login completes automatically in the browser"
+        )
 
     def close(self) -> None:
         if self._proc is not None:
@@ -579,16 +723,28 @@ class _OpenCodeDeviceAuthSession:
         self.session_home.mkdir(parents=True, exist_ok=True)
         os.chmod(self.session_home, 0o700)
         (self.session_home / ".config" / "opencode").mkdir(parents=True, exist_ok=True)
-        (self.session_home / ".local" / "share" / "opencode" / "log").mkdir(parents=True, exist_ok=True)
-        self._env = _clean_base_env({
-            "HOME": str(self.session_home),
-            "XDG_CONFIG_HOME": str(self.session_home / ".config"),
-            "XDG_DATA_HOME": str(self.session_home / ".local" / "share"),
-            "OPENCODE_DISABLE_AUTOUPDATE": "1",
-        })
+        (self.session_home / ".local" / "share" / "opencode" / "log").mkdir(
+            parents=True, exist_ok=True
+        )
+        self._env = _clean_base_env(
+            {
+                "HOME": str(self.session_home),
+                "XDG_CONFIG_HOME": str(self.session_home / ".config"),
+                "XDG_DATA_HOME": str(self.session_home / ".local" / "share"),
+                "OPENCODE_DISABLE_AUTOUPDATE": "1",
+            }
+        )
         try:
             self._proc = subprocess.Popen(
-                [self.opencode_bin, "auth", "login", "--standalone", "opencode", "--method", "device"],
+                [
+                    self.opencode_bin,
+                    "auth",
+                    "login",
+                    "--standalone",
+                    "opencode",
+                    "--method",
+                    "device",
+                ],
                 cwd=str(self.session_home),
                 env=self._env,
                 stdin=subprocess.DEVNULL,
@@ -639,10 +795,17 @@ class _OpenCodeDeviceAuthSession:
                     timeout=15.0,
                     check=False,
                 )
-                exported = json.loads(exp.stdout.decode("utf-8", errors="replace") or "[]") if exp.returncode == 0 else []
+                exported = (
+                    json.loads(exp.stdout.decode("utf-8", errors="replace") or "[]")
+                    if exp.returncode == 0
+                    else []
+                )
                 if isinstance(exported, list) and exported:
                     with self.lock:
-                        self.auth_bundle = {"method": "device_auth", "auth_export": exported}
+                        self.auth_bundle = {
+                            "method": "device_auth",
+                            "auth_export": exported,
+                        }
                         self.status = "complete"
                 else:
                     with self.lock:
@@ -651,7 +814,10 @@ class _OpenCodeDeviceAuthSession:
             else:
                 with self.lock:
                     self.status = "failed"
-                    self.error = _first_error_line("", "\n".join(collected)) or f"opencode login exited with code {rc}"
+                    self.error = (
+                        _first_error_line("", "\n".join(collected))
+                        or f"opencode login exited with code {rc}"
+                    )
         except Exception as error:
             with self.lock:
                 self.status = "failed"
@@ -660,7 +826,9 @@ class _OpenCodeDeviceAuthSession:
             self._ready_event.set()
 
     def submit_code(self, code: str) -> None:
-        raise HarnessHttpError(400, "OpenCode device login completes automatically in the browser")
+        raise HarnessHttpError(
+            400, "OpenCode device login completes automatically in the browser"
+        )
 
     def close(self) -> None:
         if self._proc is not None:
@@ -697,26 +865,32 @@ class _ClaudeOAuthSession:
         claude_dir = self.session_home / ".claude"
         claude_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(claude_dir, 0o700)
-        env = _clean_base_env({
-            "HOME": str(self.session_home),
-            "XDG_CONFIG_HOME": str(self.session_home / ".config"),
-            "CLAUDE_CONFIG_DIR": str(claude_dir),
-            "BROWSER": "/bin/true",
-            "COLUMNS": "2000",
-            "CLAUDE_CODE_FULL_SIGN_IN_LINK": "1",
-            "DISABLE_AUTOUPDATER": "1",
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-        })
+        env = _clean_base_env(
+            {
+                "HOME": str(self.session_home),
+                "XDG_CONFIG_HOME": str(self.session_home / ".config"),
+                "CLAUDE_CONFIG_DIR": str(claude_dir),
+                "BROWSER": "/bin/true",
+                "COLUMNS": "2000",
+                "CLAUDE_CODE_FULL_SIGN_IN_LINK": "1",
+                "DISABLE_AUTOUPDATER": "1",
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            }
+        )
         try:
             master_fd, slave_fd = pty.openpty()
         except OSError as error:
             self.status = "failed"
-            self.error = f"could not allocate terminal for claude login: {type(error).__name__}"
+            self.error = (
+                f"could not allocate terminal for claude login: {type(error).__name__}"
+            )
             self._ready_event.set()
             self._done_event.set()
             return
         try:
-            fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 2000, 0, 0))
+            fcntl.ioctl(
+                slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 2000, 0, 0)
+            )
         except OSError:
             pass
         self._master_fd = master_fd
@@ -782,7 +956,11 @@ class _ClaudeOAuthSession:
                 with self.lock:
                     if self.verification_url is None:
                         m_url = _URL_RE.search(buf)
-                        if m_url and m_url.end() < len(buf) and buf[m_url.end()].isspace():
+                        if (
+                            m_url
+                            and m_url.end() < len(buf)
+                            and buf[m_url.end()].isspace()
+                        ):
                             self.verification_url = m_url.group(0)
                             self.status = "awaiting_code"
                             self._ready_event.set()
@@ -791,7 +969,10 @@ class _ClaudeOAuthSession:
             if rc == 0 and creds_file.is_file():
                 creds_data = json.loads(creds_file.read_text(encoding="utf-8"))
                 claude_meta = self.session_home / ".claude.json"
-                bundle: dict[str, Any] = {"method": "claude_oauth", "credentials_json": creds_data}
+                bundle: dict[str, Any] = {
+                    "method": "claude_oauth",
+                    "credentials_json": creds_data,
+                }
                 if claude_meta.is_file():
                     try:
                         meta = json.loads(claude_meta.read_text(encoding="utf-8"))
@@ -805,7 +986,9 @@ class _ClaudeOAuthSession:
             else:
                 with self.lock:
                     self.status = "failed"
-                    self.error = _last_error_line(buf) or f"claude login exited with code {rc}"
+                    self.error = (
+                        _last_error_line(buf) or f"claude login exited with code {rc}"
+                    )
         except Exception as error:
             with self.lock:
                 self.status = "failed"
@@ -821,12 +1004,16 @@ class _ClaudeOAuthSession:
         with self.lock:
             fd = self._master_fd
             if fd is None or self.status not in ("pending", "awaiting_code"):
-                raise HarnessHttpError(409, "claude login session is no longer waiting for a code")
+                raise HarnessHttpError(
+                    409, "claude login session is no longer waiting for a code"
+                )
             self.status = "pending"
         try:
             os.write(fd, (clean + "\r").encode("utf-8"))
         except OSError as error:
-            raise HarnessHttpError(502, f"failed to deliver authorization code: {type(error).__name__}") from None
+            raise HarnessHttpError(
+                502, f"failed to deliver authorization code: {type(error).__name__}"
+            ) from None
         self._done_event.wait(timeout=15.0)
 
     def close(self) -> None:
@@ -856,15 +1043,30 @@ class HarnessState:
         bearer_token: str | None = None,
         runner: Callable[..., tuple[int, str, str]] | None = None,
     ) -> None:
-        self.state_dir = state_dir or Path(os.environ.get("HARNESS_STATE_DIR") or "/tmp/harness-state")
+        self.state_dir = state_dir or Path(
+            os.environ.get("HARNESS_STATE_DIR")
+            or "/tmp/harness-state"  # NOSONAR - container-local tmpfs fallback
+        )
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.claude_bin = claude_bin or os.environ.get("CLAUDE_BIN") or "claude"
         self.codex_bin = codex_bin or os.environ.get("CODEX_BIN") or "codex"
         self.opencode_bin = opencode_bin or os.environ.get("OPENCODE_BIN") or "opencode"
-        concurrency = int(max_concurrent if max_concurrent is not None else os.environ.get("HARNESS_MAX_CONCURRENT") or "2")
+        concurrency = int(
+            max_concurrent
+            if max_concurrent is not None
+            else os.environ.get("HARNESS_MAX_CONCURRENT") or "2"
+        )
         self._sem = threading.Semaphore(max(1, concurrency))
-        self.request_timeout = float(request_timeout if request_timeout is not None else os.environ.get("HARNESS_REQUEST_TIMEOUT") or "240")
-        self._bearer_token = (bearer_token if bearer_token is not None else os.environ.get("HARNESS_BEARER_TOKEN") or "").strip()
+        self.request_timeout = float(
+            request_timeout
+            if request_timeout is not None
+            else os.environ.get("HARNESS_REQUEST_TIMEOUT") or "240"
+        )
+        self._bearer_token = (
+            bearer_token
+            if bearer_token is not None
+            else os.environ.get("HARNESS_BEARER_TOKEN") or ""
+        ).strip()
         self._runner = runner or _run_subprocess
         try:
             sig = inspect.signature(self._runner)
@@ -883,16 +1085,28 @@ class HarnessState:
         scheme, _, value = (header or "").partition(" ")
         if scheme.lower() != "bearer" or not value:
             return False
-        return hmac.compare_digest(value.strip().encode("utf-8"), self._bearer_token.encode("utf-8"))
+        return hmac.compare_digest(
+            value.strip().encode("utf-8"), self._bearer_token.encode("utf-8")
+        )
 
     def binary_for(self, harness: str) -> str:
-        return {"claude": self.claude_bin, "codex": self.codex_bin, "opencode": self.opencode_bin}[harness]
+        return {
+            "claude": self.claude_bin,
+            "codex": self.codex_bin,
+            "opencode": self.opencode_bin,
+        }[harness]
 
     def binary_available(self, harness: str) -> bool:
         binary = self.binary_for(harness)
-        return os.path.isabs(binary) and os.path.isfile(binary) or shutil.which(binary) is not None
+        return (
+            os.path.isabs(binary)
+            and os.path.isfile(binary)
+            or shutil.which(binary) is not None
+        )
 
-    def set_credentials(self, harness: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    def set_credentials(
+        self, harness: str, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
         if harness not in HARNESSES:
             raise HarnessHttpError(404, f"unknown harness: {harness}")
         clean = dict(payload)
@@ -906,7 +1120,9 @@ class HarnessState:
         with self._lock:
             self._creds.pop(harness, None)
 
-    def _public_status(self, harness: str, cred: Mapping[str, Any] | None) -> dict[str, Any]:
+    def _public_status(
+        self, harness: str, cred: Mapping[str, Any] | None
+    ) -> dict[str, Any]:
         method = str((cred or {}).get("method") or "") or None
         return {
             "authenticated": bool(cred and method),
@@ -916,7 +1132,9 @@ class HarnessState:
 
     def auth_status(self) -> dict[str, Any]:
         with self._lock:
-            snap = {h: dict(self._creds[h]) if h in self._creds else None for h in HARNESSES}
+            snap = {
+                h: dict(self._creds[h]) if h in self._creds else None for h in HARNESSES
+            }
         return {"harnesses": {h: self._public_status(h, snap[h]) for h in HARNESSES}}
 
     def models_payload(self) -> dict[str, Any]:
@@ -940,7 +1158,11 @@ class HarnessState:
 
     def _prune_sessions(self) -> None:
         now = time.monotonic()
-        expired = [sid for sid, sess in self._device_sessions.items() if now - sess.created_at > DEVICE_SESSION_TTL]
+        expired = [
+            sid
+            for sid, sess in self._device_sessions.items()
+            if now - sess.created_at > DEVICE_SESSION_TTL
+        ]
         for sid in expired:
             sess = self._device_sessions.pop(sid, None)
             if sess is not None:
@@ -950,9 +1172,15 @@ class HarnessState:
         if harness not in HARNESSES:
             raise HarnessHttpError(404, f"unknown harness: {harness}")
         if not self.binary_available(harness):
-            raise HarnessHttpError(503, f"{harness} CLI binary is not available in this container", error_type="service_unavailable")
+            raise HarnessHttpError(
+                503,
+                f"{harness} CLI binary is not available in this container",
+                error_type="service_unavailable",
+            )
         sid = secrets.token_urlsafe(16)
-        sess_home = Path(tempfile.mkdtemp(prefix=f"{harness}-login-{sid[:8]}-", dir=self.state_dir))
+        sess_home = Path(
+            tempfile.mkdtemp(prefix=f"{harness}-login-{sid[:8]}-", dir=self.state_dir)
+        )
         if harness == "codex":
             sess: Any = _DeviceAuthSession(sid, self.codex_bin, sess_home)
         elif harness == "opencode":
@@ -1028,7 +1256,9 @@ class HarnessState:
     def poll_codex_device_auth(self, session_id: str) -> dict[str, Any]:
         return self.poll_interactive_auth("codex", session_id)
 
-    def submit_interactive_code(self, harness: str, session_id: str, code: str) -> dict[str, Any]:
+    def submit_interactive_code(
+        self, harness: str, session_id: str, code: str
+    ) -> dict[str, Any]:
         if harness not in HARNESSES:
             raise HarnessHttpError(404, f"unknown harness: {harness}")
         if not _SAFE_SESSION_RE.fullmatch(session_id):
@@ -1077,7 +1307,10 @@ class HarnessState:
         raw_model = str(payload.get("model") or "").strip()
         matched = _MODEL_RE.fullmatch(raw_model)
         if matched is None or ".." in raw_model:
-            raise HarnessHttpError(400, f"model must start with claude/, codex/, or opencode/: {raw_model!r}")
+            raise HarnessHttpError(
+                400,
+                f"model must start with claude/, codex/, or opencode/: {raw_model!r}",
+            )
         harness, model_name = matched.group(1), matched.group(2)
         system_text, user_text = _extract_messages(payload.get("messages"))
         schema = _extract_schema(payload.get("response_format"))
@@ -1085,30 +1318,70 @@ class HarnessState:
         with self._lock:
             cred = dict(self._creds.get(harness) or {})
         if not cred.get("method"):
-            raise HarnessHttpError(401, f"{harness} harness is not authenticated", error_type="authentication_error")
+            raise HarnessHttpError(
+                401,
+                f"{harness} harness is not authenticated",
+                error_type="authentication_error",
+            )
 
         acquire_deadline = time.monotonic() + min(30.0, self.request_timeout)
         acquired = False
         while not acquired:
             if cancel_event is not None and cancel_event.is_set():
-                raise HarnessHttpError(499, "Client disconnected before CLI request started", error_type="client_closed")
+                raise HarnessHttpError(
+                    499,
+                    "Client disconnected before CLI request started",
+                    error_type="client_closed",
+                )
             remaining = acquire_deadline - time.monotonic()
             if remaining <= 0:
                 break
             acquired = self._sem.acquire(timeout=min(0.1, remaining))
         if not acquired:
-            raise HarnessHttpError(429, "AI harness is busy with concurrent requests", error_type="rate_limit_error")
+            raise HarnessHttpError(
+                429,
+                "AI harness is busy with concurrent requests",
+                error_type="rate_limit_error",
+            )
         req_dir = Path(tempfile.mkdtemp(prefix=f"req-{harness}-", dir=self.state_dir))
         os.chmod(req_dir, 0o700)
         try:
             if cancel_event is not None and cancel_event.is_set():
-                raise HarnessHttpError(499, "Client disconnected before CLI request started", error_type="client_closed")
+                raise HarnessHttpError(
+                    499,
+                    "Client disconnected before CLI request started",
+                    error_type="client_closed",
+                )
             if harness == "claude":
-                text, usage = self._invoke_claude(model_name, system_text, user_text, schema, cred, req_dir, cancel_event=cancel_event)
+                text, usage = self._invoke_claude(
+                    model_name,
+                    system_text,
+                    user_text,
+                    schema,
+                    cred,
+                    req_dir,
+                    cancel_event=cancel_event,
+                )
             elif harness == "codex":
-                text, usage = self._invoke_codex(model_name, system_text, user_text, schema, cred, req_dir, cancel_event=cancel_event)
+                text, usage = self._invoke_codex(
+                    model_name,
+                    system_text,
+                    user_text,
+                    schema,
+                    cred,
+                    req_dir,
+                    cancel_event=cancel_event,
+                )
             else:
-                text, usage = self._invoke_opencode(model_name, system_text, user_text, schema, cred, req_dir, cancel_event=cancel_event)
+                text, usage = self._invoke_opencode(
+                    model_name,
+                    system_text,
+                    user_text,
+                    schema,
+                    cred,
+                    req_dir,
+                    cancel_event=cancel_event,
+                )
         finally:
             self._sem.release()
             shutil.rmtree(req_dir, ignore_errors=True)
@@ -1150,7 +1423,11 @@ class HarnessState:
         if method == "claude_oauth":
             creds_json = cred.get("credentials_json")
             if not isinstance(creds_json, Mapping):
-                raise HarnessHttpError(401, "claude OAuth credentials are missing", error_type="authentication_error")
+                raise HarnessHttpError(
+                    401,
+                    "claude OAuth credentials are missing",
+                    error_type="authentication_error",
+                )
             claude_dir = req_dir / ".claude"
             claude_dir.mkdir(parents=True, exist_ok=True)
             os.chmod(claude_dir, 0o700)
@@ -1160,12 +1437,17 @@ class HarnessState:
             env_extra["CLAUDE_CONFIG_DIR"] = str(claude_dir)
             if isinstance(cred.get("oauth_account"), Mapping):
                 meta_path = req_dir / ".claude.json"
-                meta_path.write_text(json.dumps({"oauthAccount": cred["oauth_account"]}), encoding="utf-8")
+                meta_path.write_text(
+                    json.dumps({"oauthAccount": cred["oauth_account"]}),
+                    encoding="utf-8",
+                )
                 os.chmod(meta_path, 0o600)
         else:
             token = str(cred.get("token") or "")
             if not token:
-                raise HarnessHttpError(401, "claude token is missing", error_type="authentication_error")
+                raise HarnessHttpError(
+                    401, "claude token is missing", error_type="authentication_error"
+                )
             if method == "oauth":
                 env_extra["CLAUDE_CODE_OAUTH_TOKEN"] = token
             else:
@@ -1190,7 +1472,10 @@ class HarnessState:
         ]
         effective_system = system_text
         if schema is not None:
-            schema_note = "Return only valid JSON matching this JSON Schema:\n" + json.dumps(schema, ensure_ascii=False)
+            schema_note = (
+                "Return only valid JSON matching this JSON Schema:\n"
+                + json.dumps(schema, ensure_ascii=False)
+            )
             effective_system = f"{effective_system}\n\n{schema_note}".strip()
         if effective_system:
             argv.extend(["--append-system-prompt", effective_system])
@@ -1233,12 +1518,16 @@ class HarnessState:
         if method == "api_key":
             api_key = str(cred.get("token") or cred.get("api_key") or "")
             if not api_key:
-                raise HarnessHttpError(401, "codex API key is missing", error_type="authentication_error")
+                raise HarnessHttpError(
+                    401, "codex API key is missing", error_type="authentication_error"
+                )
             env_extra["CODEX_API_KEY"] = api_key
         else:
             bundle = cred.get("auth_json")
             if not isinstance(bundle, Mapping):
-                raise HarnessHttpError(401, "codex auth.json is missing", error_type="authentication_error")
+                raise HarnessHttpError(
+                    401, "codex auth.json is missing", error_type="authentication_error"
+                )
             auth_path = codex_home / "auth.json"
             auth_path.write_text(json.dumps(bundle), encoding="utf-8")
             os.chmod(auth_path, 0o600)
@@ -1285,7 +1574,9 @@ class HarnessState:
     ) -> tuple[str, dict[str, int]]:
         cfg_dir = req_dir / ".config" / "opencode"
         cfg_dir.mkdir(parents=True, exist_ok=True)
-        (req_dir / ".local" / "share" / "opencode" / "log").mkdir(parents=True, exist_ok=True)
+        (req_dir / ".local" / "share" / "opencode" / "log").mkdir(
+            parents=True, exist_ok=True
+        )
         (cfg_dir / "opencode.json").write_text(
             json.dumps({"permission": {"*": "deny"}, "plugin": [], "mcp": {}}),
             encoding="utf-8",
@@ -1300,7 +1591,11 @@ class HarnessState:
         if method == "device_auth":
             auth_export = cred.get("auth_export")
             if not isinstance(auth_export, list) or not auth_export:
-                raise HarnessHttpError(401, "opencode device credentials are missing", error_type="authentication_error")
+                raise HarnessHttpError(
+                    401,
+                    "opencode device credentials are missing",
+                    error_type="authentication_error",
+                )
             imp_rc, _imp_out, imp_err = self._call_runner(
                 [self.opencode_bin, "auth", "import", "--standalone"],
                 env=_clean_base_env(env_extra),
@@ -1310,13 +1605,22 @@ class HarnessState:
                 cancel_event=cancel_event,
             )
             if imp_rc != 0:
-                raise HarnessHttpError(401, _first_error_line("", imp_err) or "could not import opencode credentials", error_type="authentication_error")
+                raise HarnessHttpError(
+                    401,
+                    _first_error_line("", imp_err)
+                    or "could not import opencode credentials",
+                    error_type="authentication_error",
+                )
         elif method == "free":
             pass
         else:
             api_key = str(cred.get("token") or cred.get("api_key") or "")
             if not api_key:
-                raise HarnessHttpError(401, "opencode API key is missing", error_type="authentication_error")
+                raise HarnessHttpError(
+                    401,
+                    "opencode API key is missing",
+                    error_type="authentication_error",
+                )
             if method == "go":
                 env_extra["OPENCODE_GO_API_KEY"] = api_key
             else:
@@ -1325,9 +1629,16 @@ class HarnessState:
         target_model = model_name if "/" in model_name else f"opencode/{model_name}"
         effective_system = system_text
         if schema is not None:
-            schema_note = "Return only valid JSON matching this JSON Schema:\n" + json.dumps(schema, ensure_ascii=False)
+            schema_note = (
+                "Return only valid JSON matching this JSON Schema:\n"
+                + json.dumps(schema, ensure_ascii=False)
+            )
             effective_system = f"{effective_system}\n\n{schema_note}".strip()
-        prompt = f"{effective_system}\n\n{user_text}".strip() if effective_system else user_text
+        prompt = (
+            f"{effective_system}\n\n{user_text}".strip()
+            if effective_system
+            else user_text
+        )
         argv = [
             self.opencode_bin,
             "run",
@@ -1356,7 +1667,9 @@ class HarnessState:
         try:
             cfg_dir = req_dir / ".config" / "opencode"
             cfg_dir.mkdir(parents=True, exist_ok=True)
-            (req_dir / ".local" / "share" / "opencode" / "log").mkdir(parents=True, exist_ok=True)
+            (req_dir / ".local" / "share" / "opencode" / "log").mkdir(
+                parents=True, exist_ok=True
+            )
             (cfg_dir / "opencode.json").write_text(
                 json.dumps({"permission": {"*": "deny"}, "plugin": [], "mcp": {}}),
                 encoding="utf-8",
@@ -1381,7 +1694,9 @@ class HarnessState:
             elif method in ("zen", "go", "api_key"):
                 api_key = str(cred.get("token") or cred.get("api_key") or "")
                 if api_key:
-                    env_extra["OPENCODE_GO_API_KEY" if method == "go" else "OPENCODE_API_KEY"] = api_key
+                    env_extra[
+                        "OPENCODE_GO_API_KEY" if method == "go" else "OPENCODE_API_KEY"
+                    ] = api_key
 
             rc, stdout, stderr = self._runner(
                 [self.opencode_bin, "models", "--standalone"],
@@ -1391,7 +1706,10 @@ class HarnessState:
                 timeout=30.0,
             )
             if rc != 0:
-                detail = _first_error_line(stdout, stderr) or f"opencode models exited with code {rc}"
+                detail = (
+                    _first_error_line(stdout, stderr)
+                    or f"opencode models exited with code {rc}"
+                )
                 raise HarnessHttpError(_error_status_for_detail(detail), detail)
 
             items: list[dict[str, str]] = []
@@ -1407,7 +1725,9 @@ class HarnessState:
                 if harness_id in seen or not _MODEL_RE.fullmatch(harness_id):
                     continue
                 seen.add(harness_id)
-                items.append({"id": harness_id, "raw_id": line, "provider": prov, "model": mod})
+                items.append(
+                    {"id": harness_id, "raw_id": line, "provider": prov, "model": mod}
+                )
             return {"harness": "opencode", "models": items}
         finally:
             shutil.rmtree(req_dir, ignore_errors=True)
@@ -1444,7 +1764,16 @@ class HarnessHandler(http.server.BaseHTTPRequestHandler):
         self.close_connection = True
 
     def _send_error_json(self, error: HarnessHttpError) -> None:
-        self._send_json(error.status, {"error": {"message": error.message, "type": error.error_type, "code": error.code}})
+        self._send_json(
+            error.status,
+            {
+                "error": {
+                    "message": error.message,
+                    "type": error.error_type,
+                    "code": error.code,
+                }
+            },
+        )
 
     def _read_json(self) -> dict[str, Any]:
         raw_len = self.headers.get("Content-Length")
@@ -1466,10 +1795,15 @@ class HarnessHandler(http.server.BaseHTTPRequestHandler):
         state: HarnessState = self.server.state  # type: ignore[attr-defined]
         path = self.path.split("?", 1)[0]
         if path == "/health" and self.command == "GET":
-            return self._send_json(200, {"status": "ok", "version": VERSION, "harnesses": list(HARNESSES)})
+            return self._send_json(
+                200, {"status": "ok", "version": VERSION, "harnesses": list(HARNESSES)}
+            )
 
         if not state.check_bearer(self.headers.get("Authorization") or ""):
-            return self._send_json(401, {"error": {"message": "unauthorized", "type": "authentication_error"}})
+            return self._send_json(
+                401,
+                {"error": {"message": "unauthorized", "type": "authentication_error"}},
+            )
 
         cancel_event: threading.Event | None = None
         try:
@@ -1495,18 +1829,35 @@ class HarnessHandler(http.server.BaseHTTPRequestHandler):
                 return self._send_json(200, result)
             if path == "/auth/status" and self.command == "GET":
                 return self._send_json(200, state.auth_status())
-            if path in ("/auth/claude/start", "/auth/codex/start", "/auth/opencode/start") and self.command == "POST":
+            if (
+                path
+                in ("/auth/claude/start", "/auth/codex/start", "/auth/opencode/start")
+                and self.command == "POST"
+            ):
                 harness = path.split("/")[2]
                 return self._send_json(200, state.start_interactive_auth(harness))
-            if path.startswith("/auth/") and "/status/" in path and self.command == "GET":
+            if (
+                path.startswith("/auth/")
+                and "/status/" in path
+                and self.command == "GET"
+            ):
                 parts = path.split("/")
-                if len(parts) == 5 and parts[1] == "auth" and parts[3] == "status" and parts[2] in HARNESSES:
-                    return self._send_json(200, state.poll_interactive_auth(parts[2], parts[4]))
+                if (
+                    len(parts) == 5
+                    and parts[1] == "auth"
+                    and parts[3] == "status"
+                    and parts[2] in HARNESSES
+                ):
+                    return self._send_json(
+                        200, state.poll_interactive_auth(parts[2], parts[4])
+                    )
             if path.startswith("/auth/claude/code/") and self.command == "POST":
-                sid = path[len("/auth/claude/code/"):]
+                sid = path[len("/auth/claude/code/") :]
                 body = self._read_json()
                 code = str(body.get("code") or "").strip()
-                return self._send_json(200, state.submit_interactive_code("claude", sid, code))
+                return self._send_json(
+                    200, state.submit_interactive_code("claude", sid, code)
+                )
             if path == "/auth/claude/token" and self.command == "POST":
                 body = self._read_json()
                 token = str(body.get("token") or "").strip()
@@ -1515,7 +1866,10 @@ class HarnessHandler(http.server.BaseHTTPRequestHandler):
                 method = str(body.get("auth_type") or "").strip()
                 if not method:
                     method = "oauth" if token.startswith("sk-ant-oat") else "api_key"
-                return self._send_json(200, state.set_credentials("claude", {"method": method, "token": token}))
+                return self._send_json(
+                    200,
+                    state.set_credentials("claude", {"method": method, "token": token}),
+                )
             if path == "/auth/codex/token" and self.command == "POST":
                 body = self._read_json()
                 if "auth_json" in body:
@@ -1524,50 +1878,87 @@ class HarnessHandler(http.server.BaseHTTPRequestHandler):
                         try:
                             parsed = json.loads(raw_auth)
                         except json.JSONDecodeError:
-                            raise HarnessHttpError(400, "auth_json must be valid JSON") from None
+                            raise HarnessHttpError(
+                                400, "auth_json must be valid JSON"
+                            ) from None
                     else:
                         parsed = raw_auth
                     if not isinstance(parsed, dict) or not parsed:
-                        raise HarnessHttpError(400, "auth_json must be a non-empty JSON object")
-                    return self._send_json(200, state.set_credentials("codex", {"method": "auth_json", "auth_json": parsed}))
+                        raise HarnessHttpError(
+                            400, "auth_json must be a non-empty JSON object"
+                        )
+                    return self._send_json(
+                        200,
+                        state.set_credentials(
+                            "codex", {"method": "auth_json", "auth_json": parsed}
+                        ),
+                    )
                 api_key = str(body.get("api_key") or body.get("token") or "").strip()
                 if not api_key:
                     raise HarnessHttpError(400, "api_key or auth_json is required")
-                return self._send_json(200, state.set_credentials("codex", {"method": "api_key", "token": api_key}))
+                return self._send_json(
+                    200,
+                    state.set_credentials(
+                        "codex", {"method": "api_key", "token": api_key}
+                    ),
+                )
             if path == "/auth/opencode/token" and self.command == "POST":
                 body = self._read_json()
                 mode = str(body.get("mode") or "zen").strip().lower()
                 if mode == "free":
-                    return self._send_json(200, state.set_credentials("opencode", {"method": "free", "mode": "free"}))
+                    return self._send_json(
+                        200,
+                        state.set_credentials(
+                            "opencode", {"method": "free", "mode": "free"}
+                        ),
+                    )
                 api_key = str(body.get("api_key") or body.get("token") or "").strip()
                 if mode not in ("zen", "go", "api_key"):
-                    raise HarnessHttpError(400, "mode must be free, zen, go, or api_key")
+                    raise HarnessHttpError(
+                        400, "mode must be free, zen, go, or api_key"
+                    )
                 if not api_key:
                     raise HarnessHttpError(400, "api_key is required")
-                return self._send_json(200, state.set_credentials("opencode", {"method": mode, "mode": mode, "token": api_key}))
-            if path.startswith("/auth/") and path.endswith("/sync") and self.command == "POST":
-                harness = path[len("/auth/"):-len("/sync")]
+                return self._send_json(
+                    200,
+                    state.set_credentials(
+                        "opencode", {"method": mode, "mode": mode, "token": api_key}
+                    ),
+                )
+            if (
+                path.startswith("/auth/")
+                and path.endswith("/sync")
+                and self.command == "POST"
+            ):
+                harness = path[len("/auth/") : -len("/sync")]
                 body = self._read_json()
                 return self._send_json(200, state.set_credentials(harness, body))
             if path.startswith("/auth/") and self.command == "DELETE":
-                harness = path[len("/auth/"):]
+                harness = path[len("/auth/") :]
                 state.clear_credentials(harness)
                 return self._send_json(200, {"cleared": harness})
             raise HarnessHttpError(404, f"not found: {path}", error_type="not_found")
         except HarnessHttpError as error:
-            if error.status == 499 or (cancel_event is not None and cancel_event.is_set()):
+            if error.status == 499 or (
+                cancel_event is not None and cancel_event.is_set()
+            ):
                 self.close_connection = True
                 return
             return self._send_error_json(error)
         except Exception as error:
             logger.exception("Unhandled harness error")
-            return self._send_error_json(HarnessHttpError(500, type(error).__name__, error_type="server_error"))
+            return self._send_error_json(
+                HarnessHttpError(500, type(error).__name__, error_type="server_error")
+            )
 
     do_GET = do_POST = do_DELETE = do_HEAD = _dispatch
 
 
 def main() -> int:
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "WARNING").upper(), format="%(levelname)s %(message)s")
+    logging.basicConfig(
+        level=os.environ.get("LOG_LEVEL", "WARNING").upper(),
+        format="%(levelname)s %(message)s",
+    )
     host = os.environ.get("HARNESS_HOST") or "0.0.0.0"
     port = int(os.environ.get("HARNESS_PORT") or "8195")
     state = HarnessState()

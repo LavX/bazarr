@@ -16,8 +16,26 @@ export function parseAssTimestamp(raw: string): number | null {
 }
 
 function stripOverrideTags(text: string): string {
-  // Remove {...} override blocks
-  return text.replace(/\{[^}]*\}/g, "");
+  // Remove {...} override blocks in linear time without regex backtracking.
+  let out = "";
+  let pos = 0;
+  while (pos < text.length) {
+    const open = text.indexOf("{", pos);
+    if (open === -1) {
+      out += text.slice(pos);
+      break;
+    }
+    if (open > pos) {
+      out += text.slice(pos, open);
+    }
+    const close = text.indexOf("}", open + 1);
+    if (close === -1) {
+      out += text.slice(open);
+      break;
+    }
+    pos = close + 1;
+  }
+  return out;
 }
 
 export function assTextToDisplay(text: string): string {
@@ -170,9 +188,11 @@ export const assParser: SubtitleParser = {
     // Extract title from Script Info
     let title: string | undefined;
     const scriptInfo = sections["Script Info"] ?? "";
-    const titleMatch = scriptInfo.match(/^Title:\s*(.+)$/m);
-    if (titleMatch) {
-      title = titleMatch[1].trim();
+    for (const infoLine of scriptInfo.split("\n")) {
+      if (infoLine.startsWith("Title:") && infoLine.length > "Title:".length) {
+        title = infoLine.slice("Title:".length).trim();
+        break;
+      }
     }
 
     // Extract styles

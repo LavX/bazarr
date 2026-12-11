@@ -11,10 +11,36 @@ import flask_migrate
 from dogpile.cache import make_region
 from datetime import datetime
 
-from sqlalchemy import event, create_engine, inspect, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint, Index, Integer, LargeBinary, Text, Boolean, Float, func, text, BigInteger, JSON
+from sqlalchemy import (
+    event,
+    create_engine,
+    inspect,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    UniqueConstraint,
+    Index,
+    Integer,
+    LargeBinary,
+    Text,
+    Boolean,
+    Float,
+    func,
+    text,
+    BigInteger,
+    JSON,
+)
+
 # importing here to be indirectly imported in other modules later
 from sqlalchemy import update, delete, select, func  # noqa: F401, F811
-from sqlalchemy.orm import scoped_session, sessionmaker, mapped_column, close_all_sessions, declarative_base
+from sqlalchemy.orm import (
+    scoped_session,
+    sessionmaker,
+    mapped_column,
+    close_all_sessions,
+    declarative_base,
+)
 from sqlalchemy.pool import NullPool
 from alembic.migration import MigrationContext
 
@@ -24,15 +50,20 @@ from .ownership_revision import metadata_created, install_ownership_revision
 from .postgres_url import postgres_engine_url
 from .config import settings
 from .get_args import args
-from .upstream_adoption import (adopt_upstream_database, explain_unknown_revision,
-                               known_revisions, repair_missing_columns_after_upgrade,
-                               restore_missing_model_indexes, stamped_revision)
+from .upstream_adoption import (
+    adopt_upstream_database,
+    explain_unknown_revision,
+    known_revisions,
+    repair_missing_columns_after_upgrade,
+    restore_missing_model_indexes,
+    stamped_revision,
+)
 
 logger = logging.getLogger(__name__)
 
 POSTGRES_ENABLED_ENV = os.getenv("POSTGRES_ENABLED")
 if POSTGRES_ENABLED_ENV:
-    postgresql = POSTGRES_ENABLED_ENV.lower() == 'true'
+    postgresql = POSTGRES_ENABLED_ENV.lower() == "true"
 else:
     postgresql = settings.postgresql.enabled
 
@@ -40,11 +71,13 @@ else:
 # (one key only). The 60s TTL is a safety net so a missed manual
 # invalidation does not pin stale profile data forever.
 region = make_region().configure(
-    'dogpile.cache.memory',
+    "dogpile.cache.memory",
     expiration_time=60,
 )
 
-migrations_directory = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'migrations')
+migrations_directory = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "migrations"
+)
 
 
 def configure_sqlite_connection(dbapi_connection, connection_record):
@@ -57,7 +90,9 @@ def configure_sqlite_connection(dbapi_connection, connection_record):
     # SQLite's lower() only folds ASCII. Windows paths also compare non-ASCII letters without case.
     from utilities.path_case import windows_path_casefold
 
-    dbapi_connection.create_function('unicode_path_casefold', 1, windows_path_casefold, deterministic=True)
+    dbapi_connection.create_function(
+        "unicode_path_casefold", 1, windows_path_casefold, deterministic=True
+    )
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute("PRAGMA journal_mode=WAL")
@@ -69,7 +104,7 @@ def configure_sqlite_connection(dbapi_connection, connection_record):
 
 
 def optimize_sqlite_database(engine_to_optimize):
-    if engine_to_optimize.dialect.name != 'sqlite':
+    if engine_to_optimize.dialect.name != "sqlite":
         return False
     if sqlite3.sqlite_version_info < (3, 46, 0):
         logger.debug("Skipping PRAGMA optimize on SQLite %s", sqlite3.sqlite_version)
@@ -85,7 +120,7 @@ def optimize_sqlite_database(engine_to_optimize):
 
 
 def log_sqlite_runtime_version(engine_to_log):
-    if engine_to_log.dialect.name != 'sqlite':
+    if engine_to_log.dialect.name != "sqlite":
         return False
     logging.info("SQLite runtime version: %s", sqlite3.sqlite_version)
     return True
@@ -104,7 +139,9 @@ if postgresql:
     # is not recognised as a sanitizer.
     logger.debug(
         "Connecting to PostgreSQL database: postgresql://%s@%s:%s/%s",
-        url.username or "<default>", url.host or "<default>", url.port or "<default>",
+        url.username or "<default>",
+        url.host or "<default>",
+        url.port or "<default>",
         url.database or "<default>",
     )
 
@@ -130,14 +167,17 @@ if postgresql:
 else:
     # insert is different between database types
     from sqlalchemy.dialects.sqlite import insert
-    url = f'sqlite:///{os.path.join(args.config_dir, "db", "bazarr.db")}'
+
+    url = f"sqlite:///{os.path.join(args.config_dir, 'db', 'bazarr.db')}"
     logger.debug(f"Connecting to SQLite database: {url}")  # noqa: G004
     # SQLite: keep NullPool. SQLite's single-writer file-lock model produces
     # "database is locked" errors when connections are pooled and shared
     # across threads, so the safest pattern is one fresh connection per
     # statement and let the WAL / busy_timeout PRAGMAs below absorb
     # contention. Do NOT switch this to QueuePool.
-    engine = create_engine(url, poolclass=NullPool, isolation_level="AUTOCOMMIT", hide_parameters=True)
+    engine = create_engine(
+        url, poolclass=NullPool, isolation_level="AUTOCOMMIT", hide_parameters=True
+    )
 
     from sqlalchemy.engine import Engine
     from sqlalchemy import event
@@ -148,6 +188,7 @@ else:
 # is a cheap function call and a hard early-return when disabled, so
 # we wire it once for both engines without branching.
 from utilities.sql_profiler import install_slow_query_log  # noqa: E402
+
 install_slow_query_log(engine)
 
 # sessionmaker defaults are wrong for this codebase's access pattern.
@@ -174,12 +215,13 @@ def close_database():
 def _stop_worker_threads():
     database.remove()
 
+
 Base = declarative_base()
 metadata = Base.metadata
 
 
 class System(Base):
-    __tablename__ = 'system'
+    __tablename__ = "system"
 
     id = mapped_column(Integer, primary_key=True)
     configured = mapped_column(Text)
@@ -187,7 +229,7 @@ class System(Base):
 
 
 class TableAnnouncements(Base):
-    __tablename__ = 'table_announcements'
+    __tablename__ = "table_announcements"
 
     id = mapped_column(Integer, primary_key=True)
     timestamp = mapped_column(DateTime, nullable=False, default=datetime.now)
@@ -196,33 +238,45 @@ class TableAnnouncements(Base):
 
 
 class TableMediaServerInstances(Base):
-    __tablename__ = 'media_server_instances'
+    __tablename__ = "media_server_instances"
     __table_args__ = (
-        CheckConstraint("kind IN ('emby', 'jellyfin', 'plex', 'silo')", name='ck_media_server_kind'),
-        CheckConstraint('enabled IN (0, 1)', name='ck_media_server_enabled'),
-        CheckConstraint('verify_ssl IN (0, 1)', name='ck_media_server_verify_ssl'),
-        CheckConstraint('refresh_movies IN (0, 1)', name='ck_media_server_refresh_movies'),
-        CheckConstraint('refresh_episodes IN (0, 1)', name='ck_media_server_refresh_episodes'),
+        CheckConstraint(
+            "kind IN ('emby', 'jellyfin', 'plex', 'silo')", name="ck_media_server_kind"
+        ),
+        CheckConstraint("enabled IN (0, 1)", name="ck_media_server_enabled"),
+        CheckConstraint("verify_ssl IN (0, 1)", name="ck_media_server_verify_ssl"),
+        CheckConstraint(
+            "refresh_movies IN (0, 1)", name="ck_media_server_refresh_movies"
+        ),
+        CheckConstraint(
+            "refresh_episodes IN (0, 1)", name="ck_media_server_refresh_episodes"
+        ),
     )
 
     id = mapped_column(Text, primary_key=True)
     kind = mapped_column(Text, nullable=False)
     name = mapped_column(Text, nullable=False)
-    enabled = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    enabled = mapped_column(Integer, nullable=False, default=0, server_default="0")
     url = mapped_column(Text, nullable=False)
-    api_key = mapped_column(Text, nullable=False, default='', server_default='')
-    verify_ssl = mapped_column(Integer, nullable=False, default=1, server_default='1')
-    path_mappings = mapped_column(Text, nullable=False, default='[]', server_default='[]')
+    api_key = mapped_column(Text, nullable=False, default="", server_default="")
+    verify_ssl = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    path_mappings = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
     # Whether this destination refreshes movies or episodes is a property of
     # the instance, not of the server product, so it lives beside the rest of
     # what every kind has rather than in the per-kind options blob.
-    refresh_movies = mapped_column(Integer, nullable=False, default=1, server_default='1')
-    refresh_episodes = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    refresh_movies = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    refresh_episodes = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
     # What is genuinely kind-specific: Jellyfin's library ids and refresh
     # method, Plex's library section names. Emby and Silo scope their libraries
     # through path_mappings and leave this empty.
-    options = mapped_column(Text, nullable=False, default='{}', server_default='{}')
-    revision = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    options = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    revision = mapped_column(Integer, nullable=False, default=1, server_default="1")
     # The address a browser opens this server at, when it is not ``url``: a
     # container name Bazarr reaches is not one a browser can. Every kind has
     # one, so it is a column rather than an option. NULL means use ``url``.
@@ -230,9 +284,13 @@ class TableMediaServerInstances(Base):
 
 
 class TableMediaServerImports(Base):
-    __tablename__ = 'media_server_imports'
-    __table_args__ = (CheckConstraint("kind IN ('emby', 'jellyfin', 'plex', 'silo')",
-                                      name='ck_media_server_import_kind'),)
+    __tablename__ = "media_server_imports"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('emby', 'jellyfin', 'plex', 'silo')",
+            name="ck_media_server_import_kind",
+        ),
+    )
 
     kind = mapped_column(Text, primary_key=True)
 
@@ -247,20 +305,28 @@ class TableArrInstances(Base):
     # 'enc:v1:' marker), encrypted/decrypted at the ArrInstanceRepository
     # boundary: arr_instances lives outside config.yaml and does not inherit
     # its Fernet-at-rest encryption.
-    __tablename__ = 'arr_instances'
+    __tablename__ = "arr_instances"
     __table_args__ = (
-        CheckConstraint("kind IN ('sonarr', 'radarr', 'sportarr')", name='ck_arr_instances_kind'),
-        CheckConstraint("enabled IN (0, 1)", name='ck_arr_instances_enabled'),
-        CheckConstraint("is_default IN (0, 1)", name='ck_arr_instances_is_default'),
-        CheckConstraint("is_default = 0 OR enabled = 1", name='ck_arr_instances_default_enabled'),
-        Index('ux_arr_instances_kind_stable_key', 'kind', 'stable_key', unique=True),
+        CheckConstraint(
+            "kind IN ('sonarr', 'radarr', 'sportarr')", name="ck_arr_instances_kind"
+        ),
+        CheckConstraint("enabled IN (0, 1)", name="ck_arr_instances_enabled"),
+        CheckConstraint("is_default IN (0, 1)", name="ck_arr_instances_is_default"),
+        CheckConstraint(
+            "is_default = 0 OR enabled = 1", name="ck_arr_instances_default_enabled"
+        ),
+        Index("ux_arr_instances_kind_stable_key", "kind", "stable_key", unique=True),
         # At most one enabled default per kind. Partial unique index so disabled
         # or non-default rows never collide. SQLite and PostgreSQL both honour
         # the WHERE predicate; backends without partial-index support fall back
         # to repository/API-level enforcement.
-        Index('ux_arr_instances_default_kind', 'kind', unique=True,
-              sqlite_where=text('is_default = 1 AND enabled = 1'),
-              postgresql_where=text('is_default = 1 AND enabled = 1')),
+        Index(
+            "ux_arr_instances_default_kind",
+            "kind",
+            unique=True,
+            sqlite_where=text("is_default = 1 AND enabled = 1"),
+            postgresql_where=text("is_default = 1 AND enabled = 1"),
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True)
@@ -270,17 +336,17 @@ class TableArrInstances(Base):
     enabled = mapped_column(Integer, nullable=False, default=1)
     is_default = mapped_column(Integer, nullable=False, default=0)
     # connection - mirrors the scalar settings.sonarr / settings.radarr fields
-    ip = mapped_column(Text, nullable=False, default='127.0.0.1')
+    ip = mapped_column(Text, nullable=False, default="127.0.0.1")
     port = mapped_column(Integer, nullable=False)
-    base_url = mapped_column(Text, nullable=False, default='/')
+    base_url = mapped_column(Text, nullable=False, default="/")
     ssl = mapped_column(Integer, nullable=False, default=0)
     verify_ssl = mapped_column(Integer, nullable=False, default=0)
     http_timeout = mapped_column(Integer, nullable=False, default=60)
-    api_key = mapped_column(Text, nullable=False, default='')  # encrypted at rest
+    api_key = mapped_column(Text, nullable=False, default="")  # encrypted at rest
     # per-instance JSON config blobs
-    options = mapped_column(Text)        # sync / exclusion options
+    options = mapped_column(Text)  # sync / exclusion options
     path_mappings = mapped_column(Text)  # per-instance remote->local path map
-    schedule = mapped_column(Text)       # full_update / sync cadence
+    schedule = mapped_column(Text)  # full_update / sync cadence
     # runtime status
     status = mapped_column(Text)
     last_error = mapped_column(Text)
@@ -290,7 +356,11 @@ class TableArrInstances(Base):
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
     def to_dict(self):
-        return {column.name: getattr(self, column.name) for column in self.__table__.columns if column.name != 'api_key'}
+        return {
+            column.name: getattr(self, column.name)
+            for column in self.__table__.columns
+            if column.name != "api_key"
+        }
 
 
 class TableArrInstanceRetiredIds(Base):
@@ -298,7 +368,7 @@ class TableArrInstanceRetiredIds(Base):
     # out again once its row is gone, and a write already in flight when the
     # delete committed can still land afterwards, naming it. The repository
     # picks new ids above these, so no instance ever takes over such a row.
-    __tablename__ = 'arr_instance_retired_ids'
+    __tablename__ = "arr_instance_retired_ids"
 
     id = mapped_column(Integer, primary_key=True, autoincrement=False)
 
@@ -308,17 +378,19 @@ class TableCompatApiKeys(Base):
     # The full token is never stored - only its sha256 (key_hash) and an
     # 8-char prefix for UI identification. The legacy shared
     # compat_endpoint.token is migrated in as an is_legacy Unlimited row.
-    __tablename__ = 'compat_api_keys'
+    __tablename__ = "compat_api_keys"
 
     id = mapped_column(Integer, primary_key=True)
     name = mapped_column(Text, nullable=False)
     key_prefix = mapped_column(Text)
     key_hash = mapped_column(Text, nullable=False, unique=True, index=True)
-    tier = mapped_column(Text, nullable=False, default='free')
-    custom_limits = mapped_column(Text)            # JSON dict or NULL = inherit tier
-    excluded_providers = mapped_column(Text)       # JSON list or NULL = drop these
-    allowed_providers = mapped_column(Text)        # JSON list or NULL = allow all (only these)
-    timeout_seconds = mapped_column(Integer)       # NULL = inherit global
+    tier = mapped_column(Text, nullable=False, default="free")
+    custom_limits = mapped_column(Text)  # JSON dict or NULL = inherit tier
+    excluded_providers = mapped_column(Text)  # JSON list or NULL = drop these
+    allowed_providers = mapped_column(
+        Text
+    )  # JSON list or NULL = allow all (only these)
+    timeout_seconds = mapped_column(Integer)  # NULL = inherit global
     enabled = mapped_column(Integer, nullable=False, default=1)
     is_legacy = mapped_column(Integer, nullable=False, default=0)
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
@@ -330,36 +402,47 @@ class TableCompatUsage(Base):
     # Distribution Hub: hourly-bucketed per-key usage counters. Source of
     # truth for both rate-limit window sums and usage statistics. One row
     # per (key_id, kind, hour_start); upserted on each metered request.
-    __tablename__ = 'compat_usage'
+    __tablename__ = "compat_usage"
     __table_args__ = (
-        Index('ix_compat_usage_key_kind_hour', 'key_id', 'kind', 'hour_start',
-              unique=True),
+        Index(
+            "ix_compat_usage_key_kind_hour", "key_id", "kind", "hour_start", unique=True
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True)
     key_id = mapped_column(Integer, nullable=False, index=True)
-    kind = mapped_column(Text, nullable=False)        # 'search' | 'download'
+    kind = mapped_column(Text, nullable=False)  # 'search' | 'download'
     hour_start = mapped_column(DateTime, nullable=False, index=True)
     count = mapped_column(Integer, nullable=False, default=0)
     blocked = mapped_column(Integer, nullable=False, default=0)
 
 
 class TableBlacklist(Base):
-    __tablename__ = 'table_blacklist'
+    __tablename__ = "table_blacklist"
     # Composite instance-scoped indexes match the Phase 1e cutover (fresh==upgraded).
     __table_args__ = (
-        Index('ix_blacklist_instance_upstream_series', 'arr_instance_id', 'sonarr_series_id'),
-        Index('ix_blacklist_instance_upstream_episode', 'arr_instance_id', 'sonarr_episode_id'),
+        Index(
+            "ix_blacklist_instance_upstream_series",
+            "arr_instance_id",
+            "sonarr_series_id",
+        ),
+        Index(
+            "ix_blacklist_instance_upstream_episode",
+            "arr_instance_id",
+            "sonarr_episode_id",
+        ),
         # The media links, looked up once per deleted show or episode: see
         # the comment on table_history.
-        Index('ix_table_blacklist_series_id', 'series_id'),
-        Index('ix_table_blacklist_episode_id', 'episode_id'),
+        Index("ix_table_blacklist_series_id", "series_id"),
+        Index("ix_table_blacklist_episode_id", "episode_id"),
     )
 
     # multi-instance additive columns (#156): nullable owner + local refs.
     arr_instance_id = mapped_column(Integer)
-    series_id = mapped_column(Integer, ForeignKey('table_shows.id', ondelete='CASCADE'))
-    episode_id = mapped_column(Integer, ForeignKey('table_episodes.id', ondelete='CASCADE'))
+    series_id = mapped_column(Integer, ForeignKey("table_shows.id", ondelete="CASCADE"))
+    episode_id = mapped_column(
+        Integer, ForeignKey("table_episodes.id", ondelete="CASCADE")
+    )
     id = mapped_column(Integer, primary_key=True)
     language = mapped_column(Text)
     provider = mapped_column(Text)
@@ -370,16 +453,16 @@ class TableBlacklist(Base):
 
 
 class TableBlacklistMovie(Base):
-    __tablename__ = 'table_blacklist_movie'
+    __tablename__ = "table_blacklist_movie"
     # Composite instance-scoped index matches the Phase 1e cutover (fresh==upgraded).
     __table_args__ = (
-        Index('ix_blacklist_movie_instance_upstream', 'arr_instance_id', 'radarr_id'),
-        Index('ix_table_blacklist_movie_movie_id', 'movie_id'),
+        Index("ix_blacklist_movie_instance_upstream", "arr_instance_id", "radarr_id"),
+        Index("ix_table_blacklist_movie_movie_id", "movie_id"),
     )
 
     # multi-instance additive columns (#156): nullable owner + local ref.
     arr_instance_id = mapped_column(Integer)
-    movie_id = mapped_column(Integer, ForeignKey('table_movies.id', ondelete='CASCADE'))
+    movie_id = mapped_column(Integer, ForeignKey("table_movies.id", ondelete="CASCADE"))
     id = mapped_column(Integer, primary_key=True)
     language = mapped_column(Text)
     provider = mapped_column(Text)
@@ -389,35 +472,50 @@ class TableBlacklistMovie(Base):
 
 
 class TableEpisodes(Base):
-    __tablename__ = 'table_episodes'
+    __tablename__ = "table_episodes"
     # Phase 8 ORM PK flip (#156): local ``id`` PK; ``series_id`` is the local FK
     # to table_shows.id; the upstream sonarrEpisodeId is unique per instance.
     # Index names match the Phase 1e cutover migration exactly, so a fresh
     # create_all() install and an upgraded install have byte-identical schemas.
     __table_args__ = (
-        Index('ux_table_episodes_instance_upstream_id', 'arr_instance_id', 'sonarrEpisodeId', unique=True),
+        Index(
+            "ux_table_episodes_instance_upstream_id",
+            "arr_instance_id",
+            "sonarrEpisodeId",
+            unique=True,
+        ),
         # series_id is the local FK to table_shows.id; the cutover migration
         # indexes it but fresh installs missed it (sonarrSeriesId/episode_file_id
         # are already indexed via index=True on their columns).
-        Index('ix_table_episodes_series_id', 'series_id'),
+        Index("ix_table_episodes_series_id", "series_id"),
         # The Wanted page filters on this exact predicate and orders by
         # sonarrEpisodeId; the partial index lets both the page and its count
         # run off the index instead of scanning every (fat) episode row twice
         # per request. The predicate must stay verbatim in sync with the
         # wanted queries or neither planner will use it.
-        Index('ix_table_episodes_wanted', 'sonarrEpisodeId',
-              sqlite_where=text("missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"),
-              postgresql_where=text("missing_subtitles IS NOT NULL AND missing_subtitles != '[]'")),
+        Index(
+            "ix_table_episodes_wanted",
+            "sonarrEpisodeId",
+            sqlite_where=text(
+                "missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"
+            ),
+            postgresql_where=text(
+                "missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"
+            ),
+        ),
         # Search runs look up the few episodes with a pending forced search
         # request; the index holds only those rows.
-        Index('ix_table_episodes_forced_search', 'id',
-              sqlite_where=text('forced_search_requested_at IS NOT NULL'),
-              postgresql_where=text('forced_search_requested_at IS NOT NULL')),
+        Index(
+            "ix_table_episodes_forced_search",
+            "id",
+            sqlite_where=text("forced_search_requested_at IS NOT NULL"),
+            postgresql_where=text("forced_search_requested_at IS NOT NULL"),
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
     arr_instance_id = mapped_column(Integer)
-    series_id = mapped_column(Integer, ForeignKey('table_shows.id', ondelete='CASCADE'))
+    series_id = mapped_column(Integer, ForeignKey("table_shows.id", ondelete="CASCADE"))
     absoluteEpisode = mapped_column(Integer)
     audio_codec = mapped_column(Text)
     audio_language = mapped_column(Text)
@@ -444,42 +542,59 @@ class TableEpisodes(Base):
     tvdbId = mapped_column(Integer)
     updated_at_timestamp = mapped_column(DateTime)
     video_codec = mapped_column(Text)
+    whisper_fallback = mapped_column(Boolean, nullable=True)
 
     def to_dict(self):
-        return {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        return {
+            column.name: getattr(self, column.name) for column in self.__table__.columns
+        }
 
 
 class TableHistory(Base):
-    __tablename__ = 'table_history'
+    __tablename__ = "table_history"
     # Index set matches the Phase 1e cutover migration (fresh==upgraded): the
     # instance-scoped lookups use the composite (arr_instance_id, upstream id),
     # not a bare single-column index, so query plans are identical either way.
     __table_args__ = (
-        Index('ix_table_history_video_path_language_timestamp',
-              'video_path', 'language', 'timestamp'),
+        Index(
+            "ix_table_history_video_path_language_timestamp",
+            "video_path",
+            "language",
+            "timestamp",
+        ),
         # Pagination orders by timestamp; without this the History page pays a
         # scan-and-sort of the whole table (six figures of rows once embedded
         # indexing has run). The partial events index serves the default view,
         # which hides Embedded Source rows (action=7): right after a library
         # scan the newest rows are all embedded, so the plain timestamp index
         # would walk the flood before finding a page of real events.
-        Index('ix_table_history_timestamp', 'timestamp'),
-        Index('ix_table_history_events', 'timestamp',
-              sqlite_where=text('action != 7'), postgresql_where=text('action != 7')),
-        Index('ix_history_instance_upstream_series', 'arr_instance_id', 'sonarrSeriesId'),
-        Index('ix_history_instance_upstream_episode', 'arr_instance_id', 'sonarrEpisodeId'),
+        Index("ix_table_history_timestamp", "timestamp"),
+        Index(
+            "ix_table_history_events",
+            "timestamp",
+            sqlite_where=text("action != 7"),
+            postgresql_where=text("action != 7"),
+        ),
+        Index(
+            "ix_history_instance_upstream_series", "arr_instance_id", "sonarrSeriesId"
+        ),
+        Index(
+            "ix_history_instance_upstream_episode", "arr_instance_id", "sonarrEpisodeId"
+        ),
         # The media links and the upgrade chain: each deleted show, episode or
         # history row looks up the rows pointing at it by these, so without
         # them removing a library read this table once per deleted row.
-        Index('ix_table_history_series_id', 'series_id'),
-        Index('ix_table_history_episode_id', 'episode_id'),
-        Index('ix_table_history_upgraded_from_id', 'upgradedFromId'),
+        Index("ix_table_history_series_id", "series_id"),
+        Index("ix_table_history_episode_id", "episode_id"),
+        Index("ix_table_history_upgraded_from_id", "upgradedFromId"),
     )
 
     # multi-instance additive columns (#156): nullable owner + local refs.
     arr_instance_id = mapped_column(Integer)
-    series_id = mapped_column(Integer, ForeignKey('table_shows.id', ondelete='CASCADE'))
-    episode_id = mapped_column(Integer, ForeignKey('table_episodes.id', ondelete='CASCADE'))
+    series_id = mapped_column(Integer, ForeignKey("table_shows.id", ondelete="CASCADE"))
+    episode_id = mapped_column(
+        Integer, ForeignKey("table_episodes.id", ondelete="CASCADE")
+    )
     id = mapped_column(Integer, primary_key=True)
     action = mapped_column(Integer, nullable=False, index=True)
     description = mapped_column(Text, nullable=False)
@@ -498,28 +613,36 @@ class TableHistory(Base):
     video_path = mapped_column(Text)
     matched = mapped_column(Text)
     not_matched = mapped_column(Text)
-    upgradedFromId = mapped_column(Integer, ForeignKey('table_history.id'))
+    upgradedFromId = mapped_column(Integer, ForeignKey("table_history.id"))
 
 
 class TableHistoryMovie(Base):
-    __tablename__ = 'table_history_movie'
+    __tablename__ = "table_history_movie"
     # Index set matches the Phase 1e cutover migration (fresh==upgraded).
     __table_args__ = (
-        Index('ix_table_history_movie_video_path_language_timestamp',
-              'video_path', 'language', 'timestamp'),
+        Index(
+            "ix_table_history_movie_video_path_language_timestamp",
+            "video_path",
+            "language",
+            "timestamp",
+        ),
         # Same pair as table_history: see the comment there.
-        Index('ix_table_history_movie_timestamp', 'timestamp'),
-        Index('ix_table_history_movie_events', 'timestamp',
-              sqlite_where=text('action != 7'), postgresql_where=text('action != 7')),
-        Index('ix_history_movie_instance_upstream', 'arr_instance_id', 'radarrId'),
+        Index("ix_table_history_movie_timestamp", "timestamp"),
+        Index(
+            "ix_table_history_movie_events",
+            "timestamp",
+            sqlite_where=text("action != 7"),
+            postgresql_where=text("action != 7"),
+        ),
+        Index("ix_history_movie_instance_upstream", "arr_instance_id", "radarrId"),
         # Same as table_history: see the comment there.
-        Index('ix_table_history_movie_movie_id', 'movie_id'),
-        Index('ix_table_history_movie_upgraded_from_id', 'upgradedFromId'),
+        Index("ix_table_history_movie_movie_id", "movie_id"),
+        Index("ix_table_history_movie_upgraded_from_id", "upgradedFromId"),
     )
 
     # multi-instance additive columns (#156): nullable owner + local ref.
     arr_instance_id = mapped_column(Integer)
-    movie_id = mapped_column(Integer, ForeignKey('table_movies.id', ondelete='CASCADE'))
+    movie_id = mapped_column(Integer, ForeignKey("table_movies.id", ondelete="CASCADE"))
     id = mapped_column(Integer, primary_key=True)
     action = mapped_column(Integer, nullable=False, index=True)
     description = mapped_column(Text, nullable=False)
@@ -536,11 +659,11 @@ class TableHistoryMovie(Base):
     video_path = mapped_column(Text)
     matched = mapped_column(Text)
     not_matched = mapped_column(Text)
-    upgradedFromId = mapped_column(Integer, ForeignKey('table_history_movie.id'))
+    upgradedFromId = mapped_column(Integer, ForeignKey("table_history_movie.id"))
 
 
 class TableLanguagesProfiles(Base):
-    __tablename__ = 'table_languages_profiles'
+    __tablename__ = "table_languages_profiles"
 
     profileId = mapped_column(Integer, primary_key=True)
     cutoff = mapped_column(Integer)
@@ -554,18 +677,32 @@ class TableLanguagesProfiles(Base):
 
 
 class TableMovies(Base):
-    __tablename__ = 'table_movies'
+    __tablename__ = "table_movies"
     # Phase 8 ORM PK flip (#156): local ``id`` is the canonical PK; the upstream
     # radarrId, path and tmdbId are unique only within an instance.
     # Index names match the Phase 1e cutover migration exactly (fresh==upgraded).
     __table_args__ = (
-        Index('ux_table_movies_instance_path', 'arr_instance_id', 'path', unique=True),
-        Index('ux_table_movies_instance_upstream_id', 'arr_instance_id', 'radarrId', unique=True),
-        Index('ux_table_movies_instance_tmdbid', 'arr_instance_id', 'tmdbId', unique=True),
+        Index("ux_table_movies_instance_path", "arr_instance_id", "path", unique=True),
+        Index(
+            "ux_table_movies_instance_upstream_id",
+            "arr_instance_id",
+            "radarrId",
+            unique=True,
+        ),
+        Index(
+            "ux_table_movies_instance_tmdbid", "arr_instance_id", "tmdbId", unique=True
+        ),
         # Same partial wanted index as table_episodes: see the comment there.
-        Index('ix_table_movies_wanted', 'radarrId',
-              sqlite_where=text("missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"),
-              postgresql_where=text("missing_subtitles IS NOT NULL AND missing_subtitles != '[]'")),
+        Index(
+            "ix_table_movies_wanted",
+            "radarrId",
+            sqlite_where=text(
+                "missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"
+            ),
+            postgresql_where=text(
+                "missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"
+            ),
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -587,7 +724,11 @@ class TableMovies(Base):
     overview = mapped_column(Text)
     path = mapped_column(Text, nullable=False)
     poster = mapped_column(Text)
-    profileId = mapped_column(Integer, ForeignKey('table_languages_profiles.profileId', ondelete='SET NULL'), index=True)
+    profileId = mapped_column(
+        Integer,
+        ForeignKey("table_languages_profiles.profileId", ondelete="SET NULL"),
+        index=True,
+    )
     radarrId = mapped_column(Integer)
     resolution = mapped_column(Text)
     sceneName = mapped_column(Text)
@@ -598,19 +739,26 @@ class TableMovies(Base):
     tmdbId = mapped_column(Text, nullable=False)
     updated_at_timestamp = mapped_column(DateTime)
     video_codec = mapped_column(Text)
+    whisper_fallback = mapped_column(Boolean, nullable=True)
     year = mapped_column(Text)
 
     def to_dict(self):
-        return {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        return {
+            column.name: getattr(self, column.name) for column in self.__table__.columns
+        }
 
 
 class TableMoviesRootfolder(Base):
-    __tablename__ = 'table_movies_rootfolder'
+    __tablename__ = "table_movies_rootfolder"
     # Phase 8 ORM PK flip (#156): local_rootfolder_id is the canonical PK; the
     # upstream rootfolder id is unique only within an instance.
     __table_args__ = (
-        Index('ux_movies_rootfolder_instance_upstream',
-              'arr_instance_id', 'upstream_rootfolder_id', unique=True),
+        Index(
+            "ux_movies_rootfolder_instance_upstream",
+            "arr_instance_id",
+            "upstream_rootfolder_id",
+            unique=True,
+        ),
     )
 
     arr_instance_id = mapped_column(Integer)
@@ -623,9 +771,14 @@ class TableMoviesRootfolder(Base):
 
 
 class TableSubsyncEngineFailure(Base):
-    __tablename__ = 'subsync_engine_failures'
+    __tablename__ = "subsync_engine_failures"
     __table_args__ = (
-        Index('ix_subsync_engine_failures_path_engine', 'subtitle_path', 'engine', unique=True),
+        Index(
+            "ix_subsync_engine_failures_path_engine",
+            "subtitle_path",
+            "engine",
+            unique=True,
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True)
@@ -650,11 +803,17 @@ class TableReleaseTypeMismatch(Base):
     and may be reported once more.
     """
 
-    __tablename__ = 'release_type_mismatches'
+    __tablename__ = "release_type_mismatches"
     __table_args__ = (
-        Index('ix_release_type_mismatches_item',
-              'media_type', 'media_id', 'arr_instance_id', 'language', 'video_release_type',
-              unique=True),
+        Index(
+            "ix_release_type_mismatches_item",
+            "media_type",
+            "media_id",
+            "arr_instance_id",
+            "language",
+            "video_release_type",
+            unique=True,
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True)
@@ -685,25 +844,35 @@ class TableEmbeddedTrackHidden(Base):
     when it was hidden, for display only.
     """
 
-    __tablename__ = 'table_embedded_track_hidden'
+    __tablename__ = "table_embedded_track_hidden"
     __table_args__ = (
-        Index('ux_embedded_track_hidden_item',
-              'media_type', 'media_id', 'arr_instance_id', 'language', unique=True),
-        CheckConstraint("media_type IN ('movie', 'episode', 'sports', 'source')",
-                        name='ck_embedded_track_hidden_media_type'),
+        Index(
+            "ux_embedded_track_hidden_item",
+            "media_type",
+            "media_id",
+            "arr_instance_id",
+            "language",
+            unique=True,
+        ),
+        CheckConstraint(
+            "media_type IN ('movie', 'episode', 'sports', 'source')",
+            name="ck_embedded_track_hidden_media_type",
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
     media_type = mapped_column(Text, nullable=False)
     media_id = mapped_column(Integer, nullable=False)
-    arr_instance_id = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    arr_instance_id = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     language = mapped_column(Text, nullable=False)
     codec = mapped_column(Text)
     hidden_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 
 class TableSettingsLanguages(Base):
-    __tablename__ = 'table_settings_languages'
+    __tablename__ = "table_settings_languages"
 
     code3 = mapped_column(Text, primary_key=True)
     code2 = mapped_column(Text)
@@ -713,7 +882,7 @@ class TableSettingsLanguages(Base):
 
 
 class TableSettingsNotifier(Base):
-    __tablename__ = 'table_settings_notifier'
+    __tablename__ = "table_settings_notifier"
 
     name = mapped_column(Text, primary_key=True)
     enabled = mapped_column(Integer)
@@ -721,14 +890,19 @@ class TableSettingsNotifier(Base):
 
 
 class TableShows(Base):
-    __tablename__ = 'table_shows'
+    __tablename__ = "table_shows"
     # Phase 8 ORM PK flip (#156): local ``id`` is the canonical PK (matches the
     # physical schema the cutover migration produced); the upstream
     # sonarrSeriesId and path are unique only within an instance.
     # Index names match the Phase 1e cutover migration exactly (fresh==upgraded).
     __table_args__ = (
-        Index('ux_table_shows_instance_path', 'arr_instance_id', 'path', unique=True),
-        Index('ux_table_shows_instance_upstream_id', 'arr_instance_id', 'sonarrSeriesId', unique=True),
+        Index("ux_table_shows_instance_path", "arr_instance_id", "path", unique=True),
+        Index(
+            "ux_table_shows_instance_upstream_id",
+            "arr_instance_id",
+            "sonarrSeriesId",
+            unique=True,
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -746,26 +920,37 @@ class TableShows(Base):
     overview = mapped_column(Text)
     path = mapped_column(Text, nullable=False)
     poster = mapped_column(Text)
-    profileId = mapped_column(Integer, ForeignKey('table_languages_profiles.profileId', ondelete='SET NULL'), index=True)
+    profileId = mapped_column(
+        Integer,
+        ForeignKey("table_languages_profiles.profileId", ondelete="SET NULL"),
+        index=True,
+    )
     seriesType = mapped_column(Text)
     sonarrSeriesId = mapped_column(Integer)
     sortTitle = mapped_column(Text)
     tags = mapped_column(Text)
     title = mapped_column(Text, nullable=False)
     updated_at_timestamp = mapped_column(DateTime)
+    whisper_fallback = mapped_column(Boolean, nullable=True)
     year = mapped_column(Text)
 
     def to_dict(self):
-        return {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        return {
+            column.name: getattr(self, column.name) for column in self.__table__.columns
+        }
 
 
 class TableShowsRootfolder(Base):
-    __tablename__ = 'table_shows_rootfolder'
+    __tablename__ = "table_shows_rootfolder"
     # Phase 8 ORM PK flip (#156): local_rootfolder_id is the canonical PK; the
     # upstream rootfolder id is unique only within an instance.
     __table_args__ = (
-        Index('ux_shows_rootfolder_instance_upstream',
-              'arr_instance_id', 'upstream_rootfolder_id', unique=True),
+        Index(
+            "ux_shows_rootfolder_instance_upstream",
+            "arr_instance_id",
+            "upstream_rootfolder_id",
+            unique=True,
+        ),
     )
 
     arr_instance_id = mapped_column(Integer)
@@ -778,14 +963,21 @@ class TableShowsRootfolder(Base):
 
 
 class TableSportsLeagues(Base):
-    __tablename__ = 'table_sports_leagues'
+    __tablename__ = "table_sports_leagues"
     __table_args__ = (
-        Index('ux_sports_leagues_owner_upstream', 'arr_instance_id', 'sportarrLeagueId', unique=True),
-        UniqueConstraint('id', 'arr_instance_id', name='uq_sports_leagues_id_owner'),
+        Index(
+            "ux_sports_leagues_owner_upstream",
+            "arr_instance_id",
+            "sportarrLeagueId",
+            unique=True,
+        ),
+        UniqueConstraint("id", "arr_instance_id", name="uq_sports_leagues_id_owner"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    arr_instance_id = mapped_column(Integer, ForeignKey('arr_instances.id', ondelete='CASCADE'), nullable=False)
+    arr_instance_id = mapped_column(
+        Integer, ForeignKey("arr_instances.id", ondelete="CASCADE"), nullable=False
+    )
     sportarrLeagueId = mapped_column(Integer, nullable=False)
     externalId = mapped_column(Text)
     path = mapped_column(Text)
@@ -798,27 +990,51 @@ class TableSportsLeagues(Base):
     monitored = mapped_column(Text)
     tags = mapped_column(Text)
     audio_language = mapped_column(Text)
-    profileId = mapped_column(Integer, ForeignKey('table_languages_profiles.profileId', ondelete='SET NULL'), index=True)
+    profileId = mapped_column(
+        Integer,
+        ForeignKey("table_languages_profiles.profileId", ondelete="SET NULL"),
+        index=True,
+    )
     created_at_timestamp = mapped_column(DateTime)
     updated_at_timestamp = mapped_column(DateTime)
 
     def to_dict(self):
-        return {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        return {
+            column.name: getattr(self, column.name) for column in self.__table__.columns
+        }
 
 
 class TableSportsEvents(Base):
-    __tablename__ = 'table_sports_events'
+    __tablename__ = "table_sports_events"
     __table_args__ = (
-        Index('ux_sports_events_owner_event_part', 'arr_instance_id', 'sportarrEventId', 'partNumber', unique=True),
-        Index('ux_sports_events_owner_file', 'arr_instance_id', 'file_id', unique=True),
-        Index('ix_sports_events_league_owner', 'league_id', 'arr_instance_id'),
-        UniqueConstraint('id', 'arr_instance_id', name='uq_sports_events_id_owner'),
-        UniqueConstraint('id', 'league_id', 'arr_instance_id', name='uq_sports_events_id_league_owner'),
-        ForeignKeyConstraint(['league_id', 'arr_instance_id'], ['table_sports_leagues.id', 'table_sports_leagues.arr_instance_id'], ondelete='CASCADE', name='fk_sports_events_league_owner'),
+        Index(
+            "ux_sports_events_owner_event_part",
+            "arr_instance_id",
+            "sportarrEventId",
+            "partNumber",
+            unique=True,
+        ),
+        Index("ux_sports_events_owner_file", "arr_instance_id", "file_id", unique=True),
+        Index("ix_sports_events_league_owner", "league_id", "arr_instance_id"),
+        UniqueConstraint("id", "arr_instance_id", name="uq_sports_events_id_owner"),
+        UniqueConstraint(
+            "id",
+            "league_id",
+            "arr_instance_id",
+            name="uq_sports_events_id_league_owner",
+        ),
+        ForeignKeyConstraint(
+            ["league_id", "arr_instance_id"],
+            ["table_sports_leagues.id", "table_sports_leagues.arr_instance_id"],
+            ondelete="CASCADE",
+            name="fk_sports_events_league_owner",
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    arr_instance_id = mapped_column(Integer, ForeignKey('arr_instances.id', ondelete='CASCADE'), nullable=False)
+    arr_instance_id = mapped_column(
+        Integer, ForeignKey("arr_instances.id", ondelete="CASCADE"), nullable=False
+    )
     league_id = mapped_column(Integer, nullable=False)
     sportarrEventId = mapped_column(Integer, nullable=False)
     file_id = mapped_column(Integer, nullable=False)
@@ -826,7 +1042,7 @@ class TableSportsEvents(Base):
     externalId = mapped_column(Text)
     season = mapped_column(Integer)
     episode = mapped_column(Integer)
-    partNumber = mapped_column(Integer, nullable=False, server_default='0')
+    partNumber = mapped_column(Integer, nullable=False, server_default="0")
     partName = mapped_column(Text)
     eventDate = mapped_column(Text)
     broadcastDate = mapped_column(Text)
@@ -846,20 +1062,27 @@ class TableSportsEvents(Base):
     ffprobe_cache = mapped_column(LargeBinary)
     created_at_timestamp = mapped_column(DateTime)
     updated_at_timestamp = mapped_column(DateTime)
+    whisper_fallback = mapped_column(Boolean, nullable=True)
 
     def to_dict(self):
-        return {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        return {
+            column.name: getattr(self, column.name) for column in self.__table__.columns
+        }
 
 
 class TableSportsFileIndex(Base):
-    __tablename__ = 'table_sports_file_index'
+    __tablename__ = "table_sports_file_index"
     __table_args__ = (
-        ForeignKeyConstraint(['event_id', 'arr_instance_id'], ['table_sports_events.id', 'table_sports_events.arr_instance_id'],
-                             ondelete='CASCADE', name='fk_sports_file_index_event_owner'),
-        Index('ix_sports_file_index_hash', 'moviehash'),
-        Index('ix_sports_file_index_original_name', 'original_name'),
-        Index('ix_sports_file_index_mapped_name', 'mapped_name'),
-        Index('ix_sports_file_index_release_name', 'release_name'),
+        ForeignKeyConstraint(
+            ["event_id", "arr_instance_id"],
+            ["table_sports_events.id", "table_sports_events.arr_instance_id"],
+            ondelete="CASCADE",
+            name="fk_sports_file_index_event_owner",
+        ),
+        Index("ix_sports_file_index_hash", "moviehash"),
+        Index("ix_sports_file_index_original_name", "original_name"),
+        Index("ix_sports_file_index_mapped_name", "mapped_name"),
+        Index("ix_sports_file_index_release_name", "release_name"),
     )
     event_id = mapped_column(Integer, primary_key=True)
     arr_instance_id = mapped_column(Integer, nullable=False)
@@ -876,16 +1099,32 @@ class TableSportsFileIndex(Base):
 
 
 class TableHistorySports(Base):
-    __tablename__ = 'table_history_sports'
+    __tablename__ = "table_history_sports"
     __table_args__ = (
-        Index('ix_table_history_sports_owner_event', 'arr_instance_id', 'event_id'),
-        ForeignKeyConstraint(['event_id', 'league_id', 'arr_instance_id'], ['table_sports_events.id', 'table_sports_events.league_id', 'table_sports_events.arr_instance_id'], ondelete='CASCADE', onupdate='CASCADE', name='fk_table_history_sports_event_league_owner'),
-        UniqueConstraint('id', 'arr_instance_id', name='uq_history_sports_id_owner'),
-        ForeignKeyConstraint(['upgradedFromId', 'arr_instance_id'], ['table_history_sports.id', 'table_history_sports.arr_instance_id'], name='fk_history_sports_upgrade_owner'),
+        Index("ix_table_history_sports_owner_event", "arr_instance_id", "event_id"),
+        ForeignKeyConstraint(
+            ["event_id", "league_id", "arr_instance_id"],
+            [
+                "table_sports_events.id",
+                "table_sports_events.league_id",
+                "table_sports_events.arr_instance_id",
+            ],
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+            name="fk_table_history_sports_event_league_owner",
+        ),
+        UniqueConstraint("id", "arr_instance_id", name="uq_history_sports_id_owner"),
+        ForeignKeyConstraint(
+            ["upgradedFromId", "arr_instance_id"],
+            ["table_history_sports.id", "table_history_sports.arr_instance_id"],
+            name="fk_history_sports_upgrade_owner",
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    arr_instance_id = mapped_column(Integer, ForeignKey('arr_instances.id', ondelete='CASCADE'), nullable=False)
+    arr_instance_id = mapped_column(
+        Integer, ForeignKey("arr_instances.id", ondelete="CASCADE"), nullable=False
+    )
     league_id = mapped_column(Integer, nullable=False)
     event_id = mapped_column(Integer, nullable=False)
     language = mapped_column(Text)
@@ -905,18 +1144,32 @@ class TableHistorySports(Base):
     upgradedFromId = mapped_column(Integer)
 
     def to_dict(self):
-        return {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        return {
+            column.name: getattr(self, column.name) for column in self.__table__.columns
+        }
 
 
 class TableBlacklistSports(Base):
-    __tablename__ = 'table_blacklist_sports'
+    __tablename__ = "table_blacklist_sports"
     __table_args__ = (
-        Index('ix_table_blacklist_sports_owner_event', 'arr_instance_id', 'event_id'),
-        ForeignKeyConstraint(['event_id', 'league_id', 'arr_instance_id'], ['table_sports_events.id', 'table_sports_events.league_id', 'table_sports_events.arr_instance_id'], ondelete='CASCADE', onupdate='CASCADE', name='fk_table_blacklist_sports_event_league_owner'),
+        Index("ix_table_blacklist_sports_owner_event", "arr_instance_id", "event_id"),
+        ForeignKeyConstraint(
+            ["event_id", "league_id", "arr_instance_id"],
+            [
+                "table_sports_events.id",
+                "table_sports_events.league_id",
+                "table_sports_events.arr_instance_id",
+            ],
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+            name="fk_table_blacklist_sports_event_league_owner",
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    arr_instance_id = mapped_column(Integer, ForeignKey('arr_instances.id', ondelete='CASCADE'), nullable=False)
+    arr_instance_id = mapped_column(
+        Integer, ForeignKey("arr_instances.id", ondelete="CASCADE"), nullable=False
+    )
     league_id = mapped_column(Integer, nullable=False)
     event_id = mapped_column(Integer, nullable=False)
     language = mapped_column(Text)
@@ -925,47 +1178,67 @@ class TableBlacklistSports(Base):
     timestamp = mapped_column(DateTime, default=datetime.now)
 
     def to_dict(self):
-        return {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        return {
+            column.name: getattr(self, column.name) for column in self.__table__.columns
+        }
 
 
 class TableSportsLeaguesRootfolder(Base):
-    __tablename__ = 'table_sports_leagues_rootfolder'
+    __tablename__ = "table_sports_leagues_rootfolder"
     __table_args__ = (
-        Index('ux_sports_rootfolder_owner_upstream', 'arr_instance_id', 'rootfolder_id', unique=True),
+        Index(
+            "ux_sports_rootfolder_owner_upstream",
+            "arr_instance_id",
+            "rootfolder_id",
+            unique=True,
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    arr_instance_id = mapped_column(Integer, ForeignKey('arr_instances.id', ondelete='CASCADE'), nullable=False)
+    arr_instance_id = mapped_column(
+        Integer, ForeignKey("arr_instances.id", ondelete="CASCADE"), nullable=False
+    )
     rootfolder_id = mapped_column(Integer, nullable=False)
     path = mapped_column(Text, nullable=False)
     accessible = mapped_column(Integer)
     error = mapped_column(Text)
 
     def to_dict(self):
-        return {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        return {
+            column.name: getattr(self, column.name) for column in self.__table__.columns
+        }
 
 
 class TableMediaSources(Base):
     """A configured origin of library items that is not an arr: a set of local folders, or one Jellyfin or
     Emby server. Its libraries say what it supplies; its items live in ``table_source_items``."""
-    __tablename__ = 'media_sources'
+
+    __tablename__ = "media_sources"
     __table_args__ = (
-        CheckConstraint("kind IN ('folder', 'jellyfin', 'emby')", name='ck_media_sources_kind'),
-        CheckConstraint('enabled IN (0, 1)', name='ck_media_sources_enabled'),
-        CheckConstraint("(kind = 'folder' AND media_server_instance_id IS NULL) "
-                        "OR (kind IN ('jellyfin', 'emby') AND media_server_instance_id IS NOT NULL)",
-                        name='ck_media_sources_server'),
-        Index('ux_media_sources_name', 'name', unique=True),
+        CheckConstraint(
+            "kind IN ('folder', 'jellyfin', 'emby')", name="ck_media_sources_kind"
+        ),
+        CheckConstraint("enabled IN (0, 1)", name="ck_media_sources_enabled"),
+        CheckConstraint(
+            "(kind = 'folder' AND media_server_instance_id IS NULL) "
+            "OR (kind IN ('jellyfin', 'emby') AND media_server_instance_id IS NOT NULL)",
+            name="ck_media_sources_server",
+        ),
+        Index("ux_media_sources_name", "name", unique=True),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
     kind = mapped_column(Text, nullable=False)
     name = mapped_column(Text, nullable=False)
-    enabled = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    enabled = mapped_column(Integer, nullable=False, default=1, server_default="1")
     # The connection a server source reuses (its URL and key, never its path mappings). Text, like
     # media_server_instances.id, which is a UUID string.
-    media_server_instance_id = mapped_column(Text, ForeignKey('media_server_instances.id', ondelete='CASCADE'))
-    scan_frequency_hours = mapped_column(Integer, nullable=False, default=12, server_default='12')
+    media_server_instance_id = mapped_column(
+        Text, ForeignKey("media_server_instances.id", ondelete="CASCADE")
+    )
+    scan_frequency_hours = mapped_column(
+        Integer, nullable=False, default=12, server_default="12"
+    )
     last_scan_started_at = mapped_column(DateTime)
     last_scan_finished_at = mapped_column(DateTime)
     last_scan_status = mapped_column(Text)
@@ -975,22 +1248,31 @@ class TableMediaSources(Base):
 
 class TableMediaSourceLibraries(Base):
     """One folder (folder kind) or one server library (server kinds) of a source, of a single content kind."""
-    __tablename__ = 'media_source_libraries'
+
+    __tablename__ = "media_source_libraries"
     __table_args__ = (
-        CheckConstraint("content_kind IN ('movie', 'series', 'sports')", name='ck_media_source_libraries_content_kind'),
-        CheckConstraint('enabled IN (0, 1)', name='ck_media_source_libraries_enabled'),
-        Index('ux_media_source_libraries_locator', 'source_id', 'locator', unique=True),
+        CheckConstraint(
+            "content_kind IN ('movie', 'series', 'sports')",
+            name="ck_media_source_libraries_content_kind",
+        ),
+        CheckConstraint("enabled IN (0, 1)", name="ck_media_source_libraries_enabled"),
+        Index("ux_media_source_libraries_locator", "source_id", "locator", unique=True),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    source_id = mapped_column(Integer, ForeignKey('media_sources.id', ondelete='CASCADE'), nullable=False)
+    source_id = mapped_column(
+        Integer, ForeignKey("media_sources.id", ondelete="CASCADE"), nullable=False
+    )
     content_kind = mapped_column(Text, nullable=False)
     # Folder kind: the Bazarr-visible absolute path. Server kinds: the server's library id.
     locator = mapped_column(Text, nullable=False)
     name = mapped_column(Text)
-    profile_id = mapped_column(Integer, ForeignKey('table_languages_profiles.profileId', ondelete='SET NULL'),
-                               index=True)
-    enabled = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    profile_id = mapped_column(
+        Integer,
+        ForeignKey("table_languages_profiles.profileId", ondelete="SET NULL"),
+        index=True,
+    )
+    enabled = mapped_column(Integer, nullable=False, default=1, server_default="1")
     last_scan_status = mapped_column(Text)
     last_scan_message = mapped_column(Text)
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
@@ -999,14 +1281,23 @@ class TableMediaSourceLibraries(Base):
 
 class TableMediaSourceLibraryRoots(Base):
     """Where a library's files are. A server library can have several locations."""
-    __tablename__ = 'media_source_library_roots'
+
+    __tablename__ = "media_source_library_roots"
     __table_args__ = (
-        Index('ux_media_source_library_roots_local', 'library_id', 'local_path', unique=True),
+        Index(
+            "ux_media_source_library_roots_local",
+            "library_id",
+            "local_path",
+            unique=True,
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    library_id = mapped_column(Integer, ForeignKey('media_source_libraries.id', ondelete='CASCADE'),
-                               nullable=False)
+    library_id = mapped_column(
+        Integer,
+        ForeignKey("media_source_libraries.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     # The location as the server reports it; NULL for a folder library.
     server_path = mapped_column(Text)
     # The same location as Bazarr+ sees it; for a folder library, equal to the library's locator.
@@ -1017,23 +1308,35 @@ class TableMediaSourceLibraryRoots(Base):
 
 class TableSourceGroups(Base):
     """The parent of episodes or events: a show (series library) or a league (sports library)."""
-    __tablename__ = 'table_source_groups'
+
+    __tablename__ = "table_source_groups"
     __table_args__ = (
-        CheckConstraint("kind IN ('show', 'league')", name='ck_source_groups_kind'),
-        CheckConstraint("identity_source IN ('filename', 'tmdb', 'media_server', 'user')",
-                        name='ck_source_groups_identity_source'),
-        CheckConstraint("identity_state IN ('identified', 'parsed', 'ambiguous', 'unmatched')",
-                        name='ck_source_groups_identity_state'),
-        CheckConstraint('monitored IN (0, 1)', name='ck_source_groups_monitored'),
-        CheckConstraint('identify_pending IN (0, 1)', name='ck_source_groups_identify_pending'),
-        Index('ux_source_groups_key', 'library_id', 'group_key', unique=True),
-        Index('ix_source_groups_source_id', 'source_id'),
+        CheckConstraint("kind IN ('show', 'league')", name="ck_source_groups_kind"),
+        CheckConstraint(
+            "identity_source IN ('filename', 'tmdb', 'media_server', 'user')",
+            name="ck_source_groups_identity_source",
+        ),
+        CheckConstraint(
+            "identity_state IN ('identified', 'parsed', 'ambiguous', 'unmatched')",
+            name="ck_source_groups_identity_state",
+        ),
+        CheckConstraint("monitored IN (0, 1)", name="ck_source_groups_monitored"),
+        CheckConstraint(
+            "identify_pending IN (0, 1)", name="ck_source_groups_identify_pending"
+        ),
+        Index("ux_source_groups_key", "library_id", "group_key", unique=True),
+        Index("ix_source_groups_source_id", "source_id"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    source_id = mapped_column(Integer, ForeignKey('media_sources.id', ondelete='CASCADE'), nullable=False)
-    library_id = mapped_column(Integer, ForeignKey('media_source_libraries.id', ondelete='CASCADE'),
-                               nullable=False)
+    source_id = mapped_column(
+        Integer, ForeignKey("media_sources.id", ondelete="CASCADE"), nullable=False
+    )
+    library_id = mapped_column(
+        Integer,
+        ForeignKey("media_source_libraries.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     kind = mapped_column(Text, nullable=False)
     # The show or league directory path, or the server's series id.
     group_key = mapped_column(Text, nullable=False)
@@ -1055,53 +1358,90 @@ class TableSourceGroups(Base):
     identity_source = mapped_column(Text, nullable=False)
     identity_state = mapped_column(Text, nullable=False)
     identity_candidates = mapped_column(Text)
-    profile_id = mapped_column(Integer, ForeignKey('table_languages_profiles.profileId', ondelete='SET NULL'),
-                               index=True)
-    monitored = mapped_column(Integer, nullable=False, default=1, server_default='1')
-    identify_pending = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    profile_id = mapped_column(
+        Integer,
+        ForeignKey("table_languages_profiles.profileId", ondelete="SET NULL"),
+        index=True,
+    )
+    monitored = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    identify_pending = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 
 class TableSourceItems(Base):
     """One video file a source supplies: a movie, an episode or a sports event."""
-    __tablename__ = 'table_source_items'
+
+    __tablename__ = "table_source_items"
     __table_args__ = (
-        CheckConstraint("kind IN ('movie', 'episode', 'sports_event')", name='ck_source_items_kind'),
-        CheckConstraint("(kind = 'movie' AND group_id IS NULL) "
-                        "OR (kind IN ('episode', 'sports_event') AND group_id IS NOT NULL)",
-                        name='ck_source_items_parent'),
-        CheckConstraint("identity_source IN ('filename', 'tmdb', 'media_server', 'user')",
-                        name='ck_source_items_identity_source'),
-        CheckConstraint("identity_state IN ('identified', 'parsed', 'ambiguous', 'unmatched')",
-                        name='ck_source_items_identity_state'),
-        CheckConstraint('monitored IN (0, 1)', name='ck_source_items_monitored'),
-        CheckConstraint('arr_shadow IN (0, 1)', name='ck_source_items_arr_shadow'),
-        CheckConstraint('server_missing IN (0, 1)', name='ck_source_items_server_missing'),
-        CheckConstraint('identify_pending IN (0, 1)', name='ck_source_items_identify_pending'),
-        CheckConstraint("shadow_arr_table IN ('movie', 'episode', 'sports_event')",
-                        name='ck_source_items_shadow_arr_table'),
-        CheckConstraint("shadow_rung IN ('path', 'inode', 'attributes')", name='ck_source_items_shadow_rung'),
-        Index('ux_source_items_path', 'path', unique=True),
+        CheckConstraint(
+            "kind IN ('movie', 'episode', 'sports_event')", name="ck_source_items_kind"
+        ),
+        CheckConstraint(
+            "(kind = 'movie' AND group_id IS NULL) "
+            "OR (kind IN ('episode', 'sports_event') AND group_id IS NOT NULL)",
+            name="ck_source_items_parent",
+        ),
+        CheckConstraint(
+            "identity_source IN ('filename', 'tmdb', 'media_server', 'user')",
+            name="ck_source_items_identity_source",
+        ),
+        CheckConstraint(
+            "identity_state IN ('identified', 'parsed', 'ambiguous', 'unmatched')",
+            name="ck_source_items_identity_state",
+        ),
+        CheckConstraint("monitored IN (0, 1)", name="ck_source_items_monitored"),
+        CheckConstraint("arr_shadow IN (0, 1)", name="ck_source_items_arr_shadow"),
+        CheckConstraint(
+            "server_missing IN (0, 1)", name="ck_source_items_server_missing"
+        ),
+        CheckConstraint(
+            "identify_pending IN (0, 1)", name="ck_source_items_identify_pending"
+        ),
+        CheckConstraint(
+            "shadow_arr_table IN ('movie', 'episode', 'sports_event')",
+            name="ck_source_items_shadow_arr_table",
+        ),
+        CheckConstraint(
+            "shadow_rung IN ('path', 'inode', 'attributes')",
+            name="ck_source_items_shadow_rung",
+        ),
+        Index("ux_source_items_path", "path", unique=True),
         # Not unique: device numbers of network mounts can change across remounts. The inode leads because a
         # lookup after a device change compares it alone.
-        Index('ix_source_items_file_identity', 'file_ino', 'file_dev'),
-        Index('ix_source_items_source_id', 'source_id'),
-        Index('ix_source_items_library_id', 'library_id'),
-        Index('ix_source_items_group_id', 'group_id'),
-        Index('ix_source_items_kind', 'kind'),
-        Index('ix_source_items_file_size', 'file_size'),
+        Index("ix_source_items_file_identity", "file_ino", "file_dev"),
+        Index("ix_source_items_source_id", "source_id"),
+        Index("ix_source_items_library_id", "library_id"),
+        Index("ix_source_items_group_id", "group_id"),
+        Index("ix_source_items_kind", "kind"),
+        Index("ix_source_items_file_size", "file_size"),
         # Same shape as ix_table_movies_wanted: the wanted job walks it.
-        Index('ix_source_items_wanted', 'id',
-              sqlite_where=text("missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"),
-              postgresql_where=text("missing_subtitles IS NOT NULL AND missing_subtitles != '[]'")),
+        Index(
+            "ix_source_items_wanted",
+            "id",
+            sqlite_where=text(
+                "missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"
+            ),
+            postgresql_where=text(
+                "missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"
+            ),
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    source_id = mapped_column(Integer, ForeignKey('media_sources.id', ondelete='CASCADE'), nullable=False)
-    library_id = mapped_column(Integer, ForeignKey('media_source_libraries.id', ondelete='CASCADE'),
-                               nullable=False)
-    group_id = mapped_column(Integer, ForeignKey('table_source_groups.id', ondelete='CASCADE'))
+    source_id = mapped_column(
+        Integer, ForeignKey("media_sources.id", ondelete="CASCADE"), nullable=False
+    )
+    library_id = mapped_column(
+        Integer,
+        ForeignKey("media_source_libraries.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    group_id = mapped_column(
+        Integer, ForeignKey("table_source_groups.id", ondelete="CASCADE")
+    )
     kind = mapped_column(Text, nullable=False)
     # Bazarr-visible, as found. A floor: one item per physical file is decided by the same-file rules.
     path = mapped_column(Text, nullable=False)
@@ -1111,8 +1451,12 @@ class TableSourceItems(Base):
     file_dev = mapped_column(Text)
     file_ino = mapped_column(Text)
     last_seen_at = mapped_column(DateTime)
-    missing_scans = mapped_column(Integer, nullable=False, default=0, server_default='0')
-    server_missing = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    missing_scans = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    server_missing = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     title = mapped_column(Text, nullable=False)
     sort_title = mapped_column(Text, nullable=False)
     parsed_title = mapped_column(Text)
@@ -1122,7 +1466,7 @@ class TableSourceItems(Base):
     # Episode: season and episode number. Sports: season and round.
     season = mapped_column(Integer)
     episode = mapped_column(Integer)
-    part_number = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    part_number = mapped_column(Integer, nullable=False, default=0, server_default="0")
     part_name = mapped_column(Text)
     # Sports only, ISO YYYY-MM-DD.
     event_date = mapped_column(Text)
@@ -1148,12 +1492,17 @@ class TableSourceItems(Base):
     subtitles = mapped_column(Text)
     missing_subtitles = mapped_column(Text)
     failed_attempts = mapped_column(Text)
-    profile_id = mapped_column(Integer, ForeignKey('table_languages_profiles.profileId', ondelete='SET NULL'),
-                               index=True)
-    monitored = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    profile_id = mapped_column(
+        Integer,
+        ForeignKey("table_languages_profiles.profileId", ondelete="SET NULL"),
+        index=True,
+    )
+    monitored = mapped_column(Integer, nullable=False, default=1, server_default="1")
     # An arr row of an enabled owner holds the same file; the arr side manages it.
-    arr_shadow = mapped_column(Integer, nullable=False, default=0, server_default='0')
-    shadow_instance_id = mapped_column(Integer, ForeignKey('arr_instances.id', ondelete='SET NULL'))
+    arr_shadow = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    shadow_instance_id = mapped_column(
+        Integer, ForeignKey("arr_instances.id", ondelete="SET NULL")
+    )
     shadow_owner = mapped_column(Text)
     # The arr row that set the shadow. No foreign key: it points into one of three tables.
     shadow_arr_table = mapped_column(Text)
@@ -1162,7 +1511,9 @@ class TableSourceItems(Base):
     shadow_arr_path = mapped_column(Text)
     shadow_arr_file_id = mapped_column(Integer)
     shadow_rung = mapped_column(Text)
-    identify_pending = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    identify_pending = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     indexed_at = mapped_column(DateTime)
@@ -1171,23 +1522,41 @@ class TableSourceItems(Base):
 class TableSourceHistory(Base):
     """The history of a source item. The snapshots keep the row meaningful after its item or its source is
     gone, which sets the two links to NULL."""
-    __tablename__ = 'table_source_history'
+
+    __tablename__ = "table_source_history"
     __table_args__ = (
-        CheckConstraint("item_kind IN ('movie', 'episode', 'sports_event')",
-                        name='ck_table_source_history_item_kind'),
-        CheckConstraint('ai_translated IN (0, 1)', name='ck_table_source_history_ai_translated'),
-        Index('ix_table_source_history_video_path_language_timestamp', 'video_path', 'language', 'timestamp'),
-        Index('ix_table_source_history_timestamp', 'timestamp'),
-        Index('ix_table_source_history_events', 'timestamp',
-              sqlite_where=text('action != 7'), postgresql_where=text('action != 7')),
-        Index('ix_table_source_history_upgraded_from_id', 'upgradedFromId'),
-        Index('ix_table_source_history_item_id', 'item_id'),
-        Index('ix_table_source_history_kind_timestamp', 'item_kind', 'timestamp'),
+        CheckConstraint(
+            "item_kind IN ('movie', 'episode', 'sports_event')",
+            name="ck_table_source_history_item_kind",
+        ),
+        CheckConstraint(
+            "ai_translated IN (0, 1)", name="ck_table_source_history_ai_translated"
+        ),
+        Index(
+            "ix_table_source_history_video_path_language_timestamp",
+            "video_path",
+            "language",
+            "timestamp",
+        ),
+        Index("ix_table_source_history_timestamp", "timestamp"),
+        Index(
+            "ix_table_source_history_events",
+            "timestamp",
+            sqlite_where=text("action != 7"),
+            postgresql_where=text("action != 7"),
+        ),
+        Index("ix_table_source_history_upgraded_from_id", "upgradedFromId"),
+        Index("ix_table_source_history_item_id", "item_id"),
+        Index("ix_table_source_history_kind_timestamp", "item_kind", "timestamp"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    item_id = mapped_column(Integer, ForeignKey('table_source_items.id', ondelete='SET NULL'))
-    source_id = mapped_column(Integer, ForeignKey('media_sources.id', ondelete='SET NULL'))
+    item_id = mapped_column(
+        Integer, ForeignKey("table_source_items.id", ondelete="SET NULL")
+    )
+    source_id = mapped_column(
+        Integer, ForeignKey("media_sources.id", ondelete="SET NULL")
+    )
     item_kind = mapped_column(Text, nullable=False)
     item_title = mapped_column(Text)
     group_title = mapped_column(Text)
@@ -1206,24 +1575,31 @@ class TableSourceHistory(Base):
     video_path = mapped_column(Text)
     matched = mapped_column(Text)
     not_matched = mapped_column(Text)
-    upgradedFromId = mapped_column(Integer, ForeignKey('table_source_history.id'))
+    upgradedFromId = mapped_column(Integer, ForeignKey("table_source_history.id"))
 
 
 class TableSourceBlacklist(Base):
     """A subtitle release excluded for a source item. SET NULL for the same reason as the history: the source
     pool loads every pair of its kind, so a moved file keeps its exclusions."""
-    __tablename__ = 'table_source_blacklist'
+
+    __tablename__ = "table_source_blacklist"
     __table_args__ = (
-        CheckConstraint("item_kind IN ('movie', 'episode', 'sports_event')",
-                        name='ck_table_source_blacklist_item_kind'),
-        Index('ix_table_source_blacklist_item_id', 'item_id'),
-        Index('ix_table_source_blacklist_subs_id', 'subs_id'),
+        CheckConstraint(
+            "item_kind IN ('movie', 'episode', 'sports_event')",
+            name="ck_table_source_blacklist_item_kind",
+        ),
+        Index("ix_table_source_blacklist_item_id", "item_id"),
+        Index("ix_table_source_blacklist_subs_id", "subs_id"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
     removal_key = mapped_column(Text, nullable=False, default=lambda: uuid.uuid4().hex)
-    item_id = mapped_column(Integer, ForeignKey('table_source_items.id', ondelete='SET NULL'))
-    source_id = mapped_column(Integer, ForeignKey('media_sources.id', ondelete='SET NULL'))
+    item_id = mapped_column(
+        Integer, ForeignKey("table_source_items.id", ondelete="SET NULL")
+    )
+    source_id = mapped_column(
+        Integer, ForeignKey("media_sources.id", ondelete="SET NULL")
+    )
     item_kind = mapped_column(Text, nullable=False)
     video_path = mapped_column(Text)
     item_title = mapped_column(Text)
@@ -1241,8 +1617,11 @@ class TableProviderHubState(Base):
     A single row (id is always 1). ``revision`` is the compare-and-swap token
     every write checks, ``schema_version`` the shape of ``document``.
     """
-    __tablename__ = 'provider_hub_state'
-    __table_args__ = (CheckConstraint('id = 1', name='ck_provider_hub_state_single_row'),)
+
+    __tablename__ = "provider_hub_state"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_provider_hub_state_single_row"),
+    )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=False)
     schema_version = mapped_column(Integer, nullable=False, default=1)
@@ -1259,14 +1638,22 @@ class TableProviderHubRelease(Base):
     activate (``failed``). ``plugin_id`` names an installation in the state document, which is not a table, so it
     is not a foreign key. Timestamps are the ISO 8601 text the Hub writes everywhere else.
     """
-    __tablename__ = 'provider_hub_releases'
+
+    __tablename__ = "provider_hub_releases"
     __table_args__ = (
-        CheckConstraint("state IN ('staged', 'active', 'draining', 'retired', 'failed')",
-                        name='ck_provider_hub_releases_state'),
-        Index('ix_provider_hub_releases_plugin_id', 'plugin_id'),
-        Index('ux_provider_hub_releases_slot', 'plugin_id', 'state', unique=True,
-              sqlite_where=text("state IN ('staged', 'active')"),
-              postgresql_where=text("state IN ('staged', 'active')")),
+        CheckConstraint(
+            "state IN ('staged', 'active', 'draining', 'retired', 'failed')",
+            name="ck_provider_hub_releases_state",
+        ),
+        Index("ix_provider_hub_releases_plugin_id", "plugin_id"),
+        Index(
+            "ux_provider_hub_releases_slot",
+            "plugin_id",
+            "state",
+            unique=True,
+            sqlite_where=text("state IN ('staged', 'active')"),
+            postgresql_where=text("state IN ('staged', 'active')"),
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -1290,10 +1677,14 @@ class TableProviderHubRelease(Base):
 
 class TableProviderHubReleaseBinding(Base):
     """Which plugin supplies a capability a release needs, recorded with the release."""
-    __tablename__ = 'provider_hub_release_bindings'
 
-    release_id = mapped_column(Integer, ForeignKey('provider_hub_releases.id', ondelete='CASCADE'),
-                               primary_key=True)
+    __tablename__ = "provider_hub_release_bindings"
+
+    release_id = mapped_column(
+        Integer,
+        ForeignKey("provider_hub_releases.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
     capability = mapped_column(Text, primary_key=True)
     supplier_id = mapped_column(Text, nullable=False)
 
@@ -1308,24 +1699,33 @@ class TableTranslatorEngineInstance(Base):
     version of the plugin that declares these settings.
     """
 
-    __tablename__ = 'translator_engine_instances'
+    __tablename__ = "translator_engine_instances"
     __table_args__ = (
         # An engine Bazarr+ serves itself has one instance, however many requests first list it at once. The
         # runtime tables are created by their migration, which declares this same index. The runtime's own check
         # inside its write transaction is the main guard; the index holds across processes.
-        Index('ux_translator_engine_instances_legacy', 'plugin_id', unique=True,
-              sqlite_where=text("plugin_id IN ('lingarr')"), postgresql_where=text("plugin_id IN ('lingarr')")),
+        Index(
+            "ux_translator_engine_instances_legacy",
+            "plugin_id",
+            unique=True,
+            sqlite_where=text("plugin_id IN ('lingarr')"),
+            postgresql_where=text("plugin_id IN ('lingarr')"),
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
     plugin_id = mapped_column(Text, nullable=False, index=True)
-    name = mapped_column(Text, nullable=False, default='', server_default='')
-    enabled = mapped_column(Integer, nullable=False, default=1, server_default='1')
-    settings_json = mapped_column(Text, nullable=False, default='{}', server_default='{}')
+    name = mapped_column(Text, nullable=False, default="", server_default="")
+    enabled = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    settings_json = mapped_column(
+        Text, nullable=False, default="{}", server_default="{}"
+    )
     settings_version = mapped_column(Integer)
     plugin_version = mapped_column(Text)
-    revision = mapped_column(Integer, nullable=False, default=1, server_default='1')
-    awaiting_secrets = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    revision = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    awaiting_secrets = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
@@ -1338,30 +1738,44 @@ class TableTranslatorConnection(Base):
     serves the type. Prices are per million tokens, and 0 means free.
     """
 
-    __tablename__ = 'translator_connections'
+    __tablename__ = "translator_connections"
     __table_args__ = (
-        UniqueConstraint('instance_id', 'position', name='ux_translator_connections_position'),
+        UniqueConstraint(
+            "instance_id", "position", name="ux_translator_connections_position"
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    instance_id = mapped_column(Integer, ForeignKey('translator_engine_instances.id', ondelete='CASCADE'),
-                                nullable=False, index=True)
+    instance_id = mapped_column(
+        Integer,
+        ForeignKey("translator_engine_instances.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     position = mapped_column(Integer, nullable=False)
-    plugin_id = mapped_column(Text, nullable=False, default='', server_default='')
+    plugin_id = mapped_column(Text, nullable=False, default="", server_default="")
     backend_type = mapped_column(Text, nullable=False)
-    model = mapped_column(Text, nullable=False, default='', server_default='')
-    settings_json = mapped_column(Text, nullable=False, default='{}', server_default='{}')
+    model = mapped_column(Text, nullable=False, default="", server_default="")
+    settings_json = mapped_column(
+        Text, nullable=False, default="{}", server_default="{}"
+    )
     settings_version = mapped_column(Integer)
     plugin_version = mapped_column(Text)
     # Display prices per million tokens, for a cost estimate a person reads. A float is fine for that.
     # Money that is reserved, summed or compared against a budget must not be computed from these as
     # floats: convert to integer micro-units or Decimal first.
-    price_input_per_million = mapped_column(Float, nullable=False, default=0, server_default='0')
-    price_output_per_million = mapped_column(Float, nullable=False, default=0, server_default='0')
-    enabled = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    price_input_per_million = mapped_column(
+        Float, nullable=False, default=0, server_default="0"
+    )
+    price_output_per_million = mapped_column(
+        Float, nullable=False, default=0, server_default="0"
+    )
+    enabled = mapped_column(Integer, nullable=False, default=1, server_default="1")
     # Goes up on every change to the connection, so two saves that read the same state cannot both win.
-    revision = mapped_column(Integer, nullable=False, default=1, server_default='1')
-    awaiting_secrets = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    revision = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    awaiting_secrets = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
@@ -1374,10 +1788,15 @@ class TableTranslatorSecret(Base):
     it cannot be a foreign key; the store deletes a row's secrets with it.
     """
 
-    __tablename__ = 'translator_secrets'
+    __tablename__ = "translator_secrets"
     __table_args__ = (
-        UniqueConstraint('owner_kind', 'owner_id', 'field', name='ux_translator_secrets_owner_field'),
-        CheckConstraint("owner_kind IN ('instance', 'connection')", name='ck_translator_secrets_owner_kind'),
+        UniqueConstraint(
+            "owner_kind", "owner_id", "field", name="ux_translator_secrets_owner_field"
+        ),
+        CheckConstraint(
+            "owner_kind IN ('instance', 'connection')",
+            name="ck_translator_secrets_owner_kind",
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -1385,14 +1804,16 @@ class TableTranslatorSecret(Base):
     owner_id = mapped_column(Integer, nullable=False)
     field = mapped_column(Text, nullable=False)
     encrypted_value = mapped_column(Text, nullable=False)
-    destinations_json = mapped_column(Text, nullable=False, default='[]', server_default='[]')
+    destinations_json = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 
 class TableTranslatorLegacyMigration(Base):
     """Receipts for the legacy settings import and the sidecar drain."""
 
-    __tablename__ = 'translator_legacy_migration'
+    __tablename__ = "translator_legacy_migration"
 
     id = mapped_column(Integer, primary_key=True, autoincrement=False)
     receipt = mapped_column(Text, nullable=False)
@@ -1409,22 +1830,32 @@ class TableTranslatorJob(Base):
     at dispatch.
     """
 
-    __tablename__ = 'translator_jobs'
+    __tablename__ = "translator_jobs"
     __table_args__ = (
-        CheckConstraint("state IN ('queued', 'running', 'awaiting_retry', 'completed', 'failed', 'cancelled', "
-                        "'superseded')", name='ck_translator_jobs_state'),
-        Index('ux_translator_jobs_active', 'source_path', 'target', unique=True,
-              sqlite_where=text("state IN ('queued', 'running', 'awaiting_retry')"),
-              postgresql_where=text("state IN ('queued', 'running', 'awaiting_retry')")),
-        Index('ix_translator_jobs_state', 'state'),
+        CheckConstraint(
+            "state IN ('queued', 'running', 'awaiting_retry', 'completed', 'failed', 'cancelled', "
+            "'superseded')",
+            name="ck_translator_jobs_state",
+        ),
+        Index(
+            "ux_translator_jobs_active",
+            "source_path",
+            "target",
+            unique=True,
+            sqlite_where=text("state IN ('queued', 'running', 'awaiting_retry')"),
+            postgresql_where=text("state IN ('queued', 'running', 'awaiting_retry')"),
+        ),
+        Index("ix_translator_jobs_state", "state"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
     source_path = mapped_column(Text, nullable=False)
     target = mapped_column(Text, nullable=False)
-    state = mapped_column(Text, nullable=False, default='queued', server_default='queued')
+    state = mapped_column(
+        Text, nullable=False, default="queued", server_default="queued"
+    )
     queue_job_id = mapped_column(Integer)
-    manual = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    manual = mapped_column(Integer, nullable=False, default=0, server_default="0")
     pinned_connection_id = mapped_column(Integer)
     engine_instance_id = mapped_column(Integer)
     settings_revision = mapped_column(Integer)
@@ -1449,12 +1880,19 @@ class TableTranslatorCheckpoint(Base):
     for a retry.
     """
 
-    __tablename__ = 'translator_checkpoints'
+    __tablename__ = "translator_checkpoints"
     __table_args__ = (
-        UniqueConstraint('source_path', 'source_digest', 'target', 'engine_instance_id', 'settings_revision',
-                         'release_digest', name='ux_translator_checkpoints_key'),
-        Index('ix_translator_checkpoints_source', 'source_path', 'target'),
-        Index('ix_translator_checkpoints_expires_at', 'expires_at'),
+        UniqueConstraint(
+            "source_path",
+            "source_digest",
+            "target",
+            "engine_instance_id",
+            "settings_revision",
+            "release_digest",
+            name="ux_translator_checkpoints_key",
+        ),
+        Index("ix_translator_checkpoints_source", "source_path", "target"),
+        Index("ix_translator_checkpoints_expires_at", "expires_at"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -1463,8 +1901,10 @@ class TableTranslatorCheckpoint(Base):
     target = mapped_column(Text, nullable=False)
     engine_instance_id = mapped_column(Integer, nullable=False)
     settings_revision = mapped_column(Integer, nullable=False)
-    release_digest = mapped_column(Text, nullable=False, default='', server_default='')
-    batches_json = mapped_column(Text, nullable=False, default='{}', server_default='{}')
+    release_digest = mapped_column(Text, nullable=False, default="", server_default="")
+    batches_json = mapped_column(
+        Text, nullable=False, default="{}", server_default="{}"
+    )
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     expires_at = mapped_column(DateTime)
@@ -1482,10 +1922,10 @@ class TableTranslationHistory(Base):
     so they are plain integers and not foreign keys.
     """
 
-    __tablename__ = 'translation_history'
+    __tablename__ = "translation_history"
     __table_args__ = (
-        UniqueConstraint('job_id', name='ux_translation_history_job_id'),
-        Index('ix_translation_history_created_at', 'created_at'),
+        UniqueConstraint("job_id", name="ux_translation_history_job_id"),
+        Index("ix_translation_history_created_at", "created_at"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -1499,13 +1939,19 @@ class TableTranslationHistory(Base):
     plugin_id = mapped_column(Text)
     plugin_version = mapped_column(Text)
     engine_instance_id = mapped_column(Integer)
-    status = mapped_column(Text, nullable=False, default='running', server_default='running', index=True)
-    input_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
-    output_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
-    cost_micros = mapped_column(BigInteger, nullable=False, default=0, server_default='0')
+    status = mapped_column(
+        Text, nullable=False, default="running", server_default="running", index=True
+    )
+    input_tokens = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    output_tokens = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    cost_micros = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
     error_class = mapped_column(Text)
     error_detail = mapped_column(Text)
-    failovers = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    failovers = mapped_column(Integer, nullable=False, default=0, server_default="0")
     declined_by_instance_id = mapped_column(Integer)
     declined_reason = mapped_column(Text)
     taken_over_by_instance_id = mapped_column(Integer)
@@ -1524,23 +1970,33 @@ class TableTranslationHistoryConnection(Base):
     readable on its own.
     """
 
-    __tablename__ = 'translation_history_connections'
+    __tablename__ = "translation_history_connections"
     __table_args__ = (
-        UniqueConstraint('history_id', 'connection_id', name='ux_translation_history_connections_job'),
+        UniqueConstraint(
+            "history_id", "connection_id", name="ux_translation_history_connections_job"
+        ),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
-    history_id = mapped_column(Integer, ForeignKey('translation_history.id', ondelete='CASCADE'),
-                               nullable=False, index=True)
+    history_id = mapped_column(
+        Integer,
+        ForeignKey("translation_history.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     connection_id = mapped_column(Integer, nullable=False)
-    backend_type = mapped_column(Text, nullable=False, default='', server_default='')
-    models_json = mapped_column(Text, nullable=False, default='[]', server_default='[]')
-    attempts = mapped_column(Integer, nullable=False, default=0, server_default='0')
-    batches = mapped_column(Integer, nullable=False, default=0, server_default='0')
-    input_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
-    output_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
-    cost_micros = mapped_column(BigInteger, nullable=False, default=0, server_default='0')
-    failed_over = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    backend_type = mapped_column(Text, nullable=False, default="", server_default="")
+    models_json = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    attempts = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    batches = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    input_tokens = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    output_tokens = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    cost_micros = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    failed_over = mapped_column(Integer, nullable=False, default=0, server_default="0")
     last_error_class = mapped_column(Text)
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
@@ -1555,24 +2011,30 @@ class TableTranslationUsage(Base):
     ``connection_id`` is empty for an engine that has no connections.
     """
 
-    __tablename__ = 'translation_usage'
+    __tablename__ = "translation_usage"
     __table_args__ = (
-        UniqueConstraint('job_id', 'call_id', name='ux_translation_usage_call'),
-        Index('ix_translation_usage_month', 'month'),
+        UniqueConstraint("job_id", "call_id", name="ux_translation_usage_call"),
+        Index("ix_translation_usage_month", "month"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
     job_id = mapped_column(Text, nullable=False, index=True)
     call_id = mapped_column(Text, nullable=False)
     connection_id = mapped_column(Integer)
-    backend_type = mapped_column(Text, nullable=False, default='', server_default='')
-    model = mapped_column(Text, nullable=False, default='', server_default='')
+    backend_type = mapped_column(Text, nullable=False, default="", server_default="")
+    model = mapped_column(Text, nullable=False, default="", server_default="")
     month = mapped_column(Text, nullable=False)
-    worst_case_micros = mapped_column(BigInteger, nullable=False, default=0, server_default='0')
-    input_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
-    output_tokens = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    worst_case_micros = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    input_tokens = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    output_tokens = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     actual_micros = mapped_column(BigInteger)
-    state = mapped_column(Text, nullable=False, default='reserved', server_default='reserved')
+    state = mapped_column(
+        Text, nullable=False, default="reserved", server_default="reserved"
+    )
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     settled_at = mapped_column(DateTime)
 
@@ -1585,17 +2047,19 @@ class TableTranslationBudget(Base):
     that hold is taken from.
     """
 
-    __tablename__ = 'translation_budgets'
+    __tablename__ = "translation_budgets"
     __table_args__ = (
-        UniqueConstraint('job_id', name='ux_translation_budgets_job_id'),
-        Index('ix_translation_budgets_month_state', 'month', 'state'),
+        UniqueConstraint("job_id", name="ux_translation_budgets_job_id"),
+        Index("ix_translation_budgets_month_state", "month", "state"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
     job_id = mapped_column(Text, nullable=False)
     month = mapped_column(Text, nullable=False)
     budget_micros = mapped_column(BigInteger)
-    state = mapped_column(Text, nullable=False, default='active', server_default='active')
+    state = mapped_column(
+        Text, nullable=False, default="active", server_default="active"
+    )
     created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
@@ -1603,18 +2067,20 @@ class TableTranslationBudget(Base):
 # Tables that only a migration creates: init_db() leaves them out of create_all, and the migration that
 # builds them runs on every install, whether or not the translation runtime is switched on, so a boot reaches the same
 # tables however it started. The runtime reads and writes them only with its switch on.
-MIGRATION_ONLY_TABLES = frozenset({
-    TableTranslatorEngineInstance.__tablename__,
-    TableTranslatorConnection.__tablename__,
-    TableTranslatorSecret.__tablename__,
-    TableTranslatorLegacyMigration.__tablename__,
-    TableTranslatorJob.__tablename__,
-    TableTranslatorCheckpoint.__tablename__,
-    TableTranslationHistory.__tablename__,
-    TableTranslationHistoryConnection.__tablename__,
-    TableTranslationUsage.__tablename__,
-    TableTranslationBudget.__tablename__,
-})
+MIGRATION_ONLY_TABLES = frozenset(
+    {
+        TableTranslatorEngineInstance.__tablename__,
+        TableTranslatorConnection.__tablename__,
+        TableTranslatorSecret.__tablename__,
+        TableTranslatorLegacyMigration.__tablename__,
+        TableTranslatorJob.__tablename__,
+        TableTranslatorCheckpoint.__tablename__,
+        TableTranslationHistory.__tablename__,
+        TableTranslationHistoryConnection.__tablename__,
+        TableTranslationUsage.__tablename__,
+        TableTranslationBudget.__tablename__,
+    }
+)
 
 
 # Database triggers include direct SQL and bulk native imports in publication checks.
@@ -1632,6 +2098,7 @@ def init_db():
     # this Session". scoped_session proxies don't expose in_transaction
     # so we catch sqlalchemy's own signal directly.
     from sqlalchemy.exc import InvalidRequestError
+
     try:
         database.begin()
     except InvalidRequestError:
@@ -1647,8 +2114,14 @@ def init_db():
     # a created-then-verified history table aborted every fresh install. The
     # guard is a subset test now, so this can create every table like any
     # other and the special case is gone.
-    metadata.create_all(engine, tables=[table for table in metadata.sorted_tables
-                                        if table.name not in MIGRATION_ONLY_TABLES])
+    metadata.create_all(
+        engine,
+        tables=[
+            table
+            for table in metadata.sorted_tables
+            if table.name not in MIGRATION_ONLY_TABLES
+        ],
+    )
 
     # Resolve the DB engine/version and current migration revision once, at startup, and
     # stash them in env vars for /system/status to read. The status endpoint used to open a
@@ -1663,7 +2136,9 @@ def init_db():
         database_engine = ""
 
     try:
-        database_version = ".".join(str(x) for x in (engine.dialect.server_version_info or ()))
+        database_version = ".".join(
+            str(x) for x in (engine.dialect.server_version_info or ())
+        )
     except Exception:
         logger.exception("Failed to determine database engine version")
         database_version = ""
@@ -1672,7 +2147,9 @@ def init_db():
 
     try:
         with engine.connect() as connection:
-            migration_revision = MigrationContext.configure(connection).get_current_revision()
+            migration_revision = MigrationContext.configure(
+                connection
+            ).get_current_revision()
     except Exception:
         logger.exception("Failed to determine database migration revision")
         migration_revision = "unknown"
@@ -1696,7 +2173,9 @@ def migrate_db(app):
     db = SQLAlchemy(app, metadata=metadata)
 
     insp = inspect(engine)
-    alembic_temp_tables_list = [x for x in insp.get_table_names() if x.startswith('_alembic_tmp_')]
+    alembic_temp_tables_list = [
+        x for x in insp.get_table_names() if x.startswith("_alembic_tmp_")
+    ]
     for table in alembic_temp_tables_list:
         database.execute(text(f"DROP TABLE IF EXISTS {table}"))
 
@@ -1708,7 +2187,9 @@ def migrate_db(app):
         with engine.begin() as connection:
             adopted_from = adopt_upstream_database(connection)
     except Exception:
-        logging.exception("Upstream database adoption failed; continuing to the normal upgrade")
+        logging.exception(
+            "Upstream database adoption failed; continuing to the normal upgrade"
+        )
 
     if adopted_from is None:
         # Nothing was adopted. If the stamp is still one this codebase does not
@@ -1721,7 +2202,9 @@ def migrate_db(app):
             if pending and pending not in known_revisions(migrations_directory):
                 logging.error(explain_unknown_revision(pending))
         except Exception:
-            logging.exception("Could not check the database migration revision before upgrading")
+            logging.exception(
+                "Could not check the database migration revision before upgrading"
+            )
 
     with app.app_context():
         flask_migrate.Migrate(app, db, render_as_batch=True)
@@ -1753,16 +2236,13 @@ def migrate_db(app):
         logging.exception("Post-upgrade index repair failed; continuing startup")
 
     # add the system table single row if it's not existing
-    if not database.execute(
-            select(System)) \
-            .first():
-        database.execute(
-            insert(System)
-            .values(configured='0', updated='0'))
+    if not database.execute(select(System)).first():
+        database.execute(insert(System).values(configured="0", updated="0"))
 
     # Native destinations retain one-time scalar import markers independently
     # of destination lifetime. A failed kind remains unavailable to workers.
     from media_servers.backfill import backfill_instances
+
     backfill_instances(database, settings)
 
     # Multiple Sonarr/Radarr instances (#156): represent the existing scalar
@@ -1771,6 +2251,7 @@ def migrate_db(app):
     # guarded so a backfill hiccup never blocks startup.
     try:
         from arr_instances.backfill import backfill_default_instances
+
         backfill_default_instances(database, settings)
         database.commit()
     except Exception:
@@ -1781,6 +2262,7 @@ def migrate_db(app):
     # Radarr keys are mirrored into the settings, so the log scrubber learns the
     # rest here. A short key is masked only once it is registered.
     from secret_store.scrub import refresh_database_secret_values
+
     refresh_database_secret_values(database)
 
     # A library row can name an instance that is gone: deleting an instance
@@ -1793,6 +2275,7 @@ def migrate_db(app):
     # hiccup never blocks startup.
     try:
         from arr_instances.service import reconcile_dangling_library_owners
+
         reconcile_dangling_library_owners(database)
         database.commit()
     except Exception:
@@ -1809,10 +2292,13 @@ def migrate_db(app):
     # never blocks startup.
     try:
         from arr_instances.service import mirror_scalar_config_from_default
+
         for _kind in ("sonarr", "radarr"):
             mirror_scalar_config_from_default(database, _kind)
     except Exception:
-        logging.exception("Scalar-config reconcile from default instances failed; continuing startup")
+        logging.exception(
+            "Scalar-config reconcile from default instances failed; continuing startup"
+        )
 
     # Sportarr's master toggle is new: before it, the Sports pages were derived
     # from "any enabled Sportarr instance exists". Turn it on once for an
@@ -1820,6 +2306,7 @@ def migrate_db(app):
     # silently vanish on upgrade. Guarded so a hiccup never blocks startup.
     try:
         from arr_instances.service import reconcile_sportarr_enable_flag
+
         reconcile_sportarr_enable_flag(database)
     except Exception:
         logging.exception("Sportarr enable-flag reconcile failed; continuing startup")
@@ -1830,9 +2317,12 @@ def migrate_db(app):
     # unrelated profile the moment the editor reuses the id.
     try:
         from arr_instances.resolution import forget_dangling_language_profile_references
+
         forget_dangling_language_profile_references(database)
     except Exception:
-        logging.exception("Language profile reference reconcile failed; continuing startup")
+        logging.exception(
+            "Language profile reference reconcile failed; continuing startup"
+        )
 
     # Batch migrations can rebuild tables and discard their triggers. Guarded
     # the way every reconcile above it is: sportarr_in_use raises rather than
@@ -1843,7 +2333,9 @@ def migrate_db(app):
         with engine.begin() as connection:
             install_ownership_revision(connection)
     except Exception:
-        logging.exception("Subtitle ownership trigger install failed; continuing startup")
+        logging.exception(
+            "Subtitle ownership trigger install failed; continuing startup"
+        )
 
     optimize_sqlite_database(engine)
 
@@ -1854,7 +2346,8 @@ def migrate_db(app):
     try:
         with engine.connect() as connection:
             os.environ["BAZARR_DB_MIGRATION_VERSION"] = (
-                MigrationContext.configure(connection).get_current_revision() or "unknown"
+                MigrationContext.configure(connection).get_current_revision()
+                or "unknown"
             )
     except Exception:
         logger.exception("Failed to refresh database migration revision after upgrade")
@@ -1862,26 +2355,26 @@ def migrate_db(app):
 
 def get_exclusion_clause(exclusion_type):
     where_clause = []
-    if exclusion_type == 'series':
+    if exclusion_type == "series":
         tagsList = settings.sonarr.excluded_tags
         for tag in tagsList:
-            where_clause.append(~(TableShows.tags.contains(f"\'{tag}\'")))  # noqa: PERF401
+            where_clause.append(~(TableShows.tags.contains(f"'{tag}'")))  # noqa: PERF401
     else:
         tagsList = settings.radarr.excluded_tags
         for tag in tagsList:
-            where_clause.append(~(TableMovies.tags.contains(f"\'{tag}\'")))  # noqa: PERF401
+            where_clause.append(~(TableMovies.tags.contains(f"'{tag}'")))  # noqa: PERF401
 
-    if exclusion_type == 'series':
+    if exclusion_type == "series":
         monitoredOnly = settings.sonarr.only_monitored
         if monitoredOnly:
-            where_clause.append((TableEpisodes.monitored == 'True'))
-            where_clause.append((TableShows.monitored == 'True'))
+            where_clause.append((TableEpisodes.monitored == "True"))
+            where_clause.append((TableShows.monitored == "True"))
     else:
         monitoredOnly = settings.radarr.only_monitored
         if monitoredOnly:
-            where_clause.append((TableMovies.monitored == 'True'))
+            where_clause.append((TableMovies.monitored == "True"))
 
-    if exclusion_type == 'series':
+    if exclusion_type == "series":
         typesList = settings.sonarr.excluded_series_types
         for item in typesList:
             where_clause.append((TableShows.seriesType != item))  # noqa: PERF401
@@ -1895,36 +2388,44 @@ def get_exclusion_clause(exclusion_type):
 
 @region.cache_on_arguments()
 def update_profile_id_list():
-    return [{
-        'profileId': x.profileId,
-        'name': x.name,
-        'cutoff': x.cutoff,
-        'items': json.loads(x.items),
-        'mustContain': ast.literal_eval(x.mustContain) if x.mustContain else [],
-        'mustNotContain': ast.literal_eval(x.mustNotContain) if x.mustNotContain else [],
-        'originalFormat': x.originalFormat,
-        'tag': x.tag,
-        'combine': json.loads(x.combine) if x.combine else None,
-    } for x in database.execute(
-        select(TableLanguagesProfiles.profileId,
-               TableLanguagesProfiles.name,
-               TableLanguagesProfiles.cutoff,
-               TableLanguagesProfiles.items,
-               TableLanguagesProfiles.mustContain,
-               TableLanguagesProfiles.mustNotContain,
-               TableLanguagesProfiles.originalFormat,
-               TableLanguagesProfiles.tag,
-               TableLanguagesProfiles.combine))
-        .all()
+    return [
+        {
+            "profileId": x.profileId,
+            "name": x.name,
+            "cutoff": x.cutoff,
+            "items": normalize_profile_items(json.loads(x.items)),
+            "mustContain": ast.literal_eval(x.mustContain) if x.mustContain else [],
+            "mustNotContain": ast.literal_eval(x.mustNotContain)
+            if x.mustNotContain
+            else [],
+            "originalFormat": x.originalFormat,
+            "tag": x.tag,
+            "combine": json.loads(x.combine) if x.combine else None,
+        }
+        for x in database.execute(
+            select(
+                TableLanguagesProfiles.profileId,
+                TableLanguagesProfiles.name,
+                TableLanguagesProfiles.cutoff,
+                TableLanguagesProfiles.items,
+                TableLanguagesProfiles.mustContain,
+                TableLanguagesProfiles.mustNotContain,
+                TableLanguagesProfiles.originalFormat,
+                TableLanguagesProfiles.tag,
+                TableLanguagesProfiles.combine,
+            )
+        ).all()
     ]
 
 
 def get_profiles_list(profile_id=None):
     profile_id_list = update_profile_id_list()
+    for profile in profile_id_list:
+        normalize_profile_items(profile.get("items"))
 
-    if profile_id and profile_id != 'null':
+    if profile_id and profile_id != "null":
         for profile in profile_id_list:
-            if profile['profileId'] == profile_id:
+            if profile["profileId"] == profile_id:
                 return profile
     else:
         return profile_id_list
@@ -1932,33 +2433,33 @@ def get_profiles_list(profile_id=None):
 
 def get_desired_languages(profile_id):
     for profile in update_profile_id_list():
-        if profile['profileId'] == profile_id:
-            return [x['language'] for x in profile['items']]
+        if profile["profileId"] == profile_id:
+            return [x["language"] for x in profile["items"]]
 
 
 def get_profile_id_name(profile_id):
     for profile in update_profile_id_list():
-        if profile['profileId'] == profile_id:
-            return profile['name']
+        if profile["profileId"] == profile_id:
+            return profile["name"]
 
 
 def get_profile_cutoff(profile_id):
     cutoff_language = None
     profile_id_list = update_profile_id_list()
 
-    if profile_id and profile_id != 'null':
+    if profile_id and profile_id != "null":
         cutoff_language = []
         for profile in profile_id_list:
             # Access by key, not positional .values() unpacking: the profile
             # dict can grow new keys (e.g. 'combine') and a fixed-arity unpack
             # would raise ValueError for every profile during indexing.
-            profileId = profile['profileId']
-            cutoff = profile['cutoff']
-            items = profile['items']
+            profileId = profile["profileId"]
+            cutoff = profile["cutoff"]
+            items = profile["items"]
             if cutoff:
                 if profileId == int(profile_id):
                     for item in items:
-                        if item['id'] == cutoff:
+                        if item["id"] == cutoff:
                             return [item]
                         elif cutoff == 65535:
                             cutoff_language.append(item)
@@ -1970,30 +2471,41 @@ def get_profile_cutoff(profile_id):
 
 
 def get_audio_profile_languages(audio_languages_list_str):
-    from languages.get_languages import alpha2_from_language, alpha3_from_language, language_from_alpha2
+    from languages.get_languages import (
+        alpha2_from_language,
+        alpha3_from_language,
+        language_from_alpha2,
+    )
+
     audio_languages = []
 
     und_default_language = language_from_alpha2(settings.general.default_und_audio_lang)
 
     try:
-        audio_languages_list = ast.literal_eval(audio_languages_list_str or '[]')
+        audio_languages_list = ast.literal_eval(audio_languages_list_str or "[]")
     except ValueError:
         pass
     else:
         for language in audio_languages_list:
             if language:
                 audio_languages.append(
-                    {"name": language,
-                     "code2": alpha2_from_language(language) or None,
-                     "code3": alpha3_from_language(language) or None}
+                    {
+                        "name": language,
+                        "code2": alpha2_from_language(language) or None,
+                        "code3": alpha3_from_language(language) or None,
+                    }
                 )
             else:
                 if und_default_language:
-                    logging.debug(f"Undefined language audio track treated as {und_default_language}")  # noqa: G004
+                    logging.debug(
+                        f"Undefined language audio track treated as {und_default_language}"  # noqa: G004
+                    )
                     audio_languages.append(
-                        {"name": und_default_language,
-                         "code2": alpha2_from_language(und_default_language) or None,
-                         "code3": alpha3_from_language(und_default_language) or None}
+                        {
+                            "name": und_default_language,
+                            "code2": alpha2_from_language(und_default_language) or None,
+                            "code3": alpha3_from_language(und_default_language) or None,
+                        }
                     )
 
     return audio_languages
@@ -2002,9 +2514,8 @@ def get_audio_profile_languages(audio_languages_list_str):
 def get_profile_id(series_id=None, episode_id=None, movie_id=None):
     if series_id:
         data = database.execute(
-            select(TableShows.profileId)
-            .where(TableShows.sonarrSeriesId == series_id))\
-            .first()
+            select(TableShows.profileId).where(TableShows.sonarrSeriesId == series_id)
+        ).first()
         if data:
             return data.profileId
     elif episode_id:
@@ -2012,16 +2523,15 @@ def get_profile_id(series_id=None, episode_id=None, movie_id=None):
             select(TableShows.profileId)
             .select_from(TableShows)
             .join(TableEpisodes)
-            .where(TableEpisodes.sonarrEpisodeId == episode_id)) \
-            .first()
+            .where(TableEpisodes.sonarrEpisodeId == episode_id)
+        ).first()
         if data:
             return data.profileId
 
     elif movie_id:
         data = database.execute(
-            select(TableMovies.profileId)
-            .where(TableMovies.radarrId == movie_id))\
-            .first()
+            select(TableMovies.profileId).where(TableMovies.radarrId == movie_id)
+        ).first()
         if data:
             return data.profileId
 
@@ -2040,10 +2550,23 @@ def convert_list_to_clause(arr: list):
 # payload from a client that predates them, carries none of them. Absent means
 # "no restriction / not set", which is what the readers assume.
 PROFILE_ITEM_DEFAULTS = {
-    'audio_exclude': "False",
-    'audio_only_include': "False",
-    'translate_from': None,
+    "audio_exclude": "False",
+    "audio_only_include": "False",
+    "translate_from": None,
 }
+
+
+def normalize_profile_hi_value(value):
+    """Normalize legacy/boolean HI values to canonical 'True' or 'False'."""
+    if isinstance(value, bool):
+        return "True" if value else "False"
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "only"}:
+            return "True"
+        if normalized in {"false", "excluded", "never", "also"}:
+            return "False"
+    return "False"
 
 
 def normalize_profile_items(items):
@@ -2057,11 +2580,13 @@ def normalize_profile_items(items):
     for language in items or []:
         for key, default in PROFILE_ITEM_DEFAULTS.items():
             language.setdefault(key, default)
+        language["hi"] = normalize_profile_hi_value(language.get("hi"))
     return items
 
 
 def upgrade_languages_profile_values():
-    for languages_profile in (database.execute(
+    for languages_profile in (
+        database.execute(
             select(
                 TableLanguagesProfiles.profileId,
                 TableLanguagesProfiles.name,
@@ -2070,16 +2595,11 @@ def upgrade_languages_profile_values():
                 TableLanguagesProfiles.mustContain,
                 TableLanguagesProfiles.mustNotContain,
                 TableLanguagesProfiles.originalFormat,
-                TableLanguagesProfiles.tag)
-            ))\
-            .all():
+                TableLanguagesProfiles.tag,
+            )
+        )
+    ).all():
         items = json.loads(languages_profile.items)
-        for language in items:
-            if language['hi'] == "only":
-                language['hi'] = "True"
-            elif language['hi'] in ["also", "never"]:
-                language['hi'] = "False"
-
         normalize_profile_items(items)
         database.execute(
             update(TableLanguagesProfiles)
@@ -2090,7 +2610,12 @@ def upgrade_languages_profile_values():
 
 def fix_languages_profiles_with_duplicate_ids():
     languages_profiles = database.execute(
-        select(TableLanguagesProfiles.profileId, TableLanguagesProfiles.items, TableLanguagesProfiles.cutoff)).all()
+        select(
+            TableLanguagesProfiles.profileId,
+            TableLanguagesProfiles.items,
+            TableLanguagesProfiles.cutoff,
+        )
+    ).all()
     for languages_profile in languages_profiles:
         if languages_profile.cutoff:
             # ignore profiles that have a cutoff set
@@ -2099,17 +2624,17 @@ def fix_languages_profiles_with_duplicate_ids():
         languages_profile_has_duplicate = False
         languages_profile_items = json.loads(languages_profile.items)
         for items in languages_profile_items:
-            if items['id'] in languages_profile_ids:
+            if items["id"] in languages_profile_ids:
                 languages_profile_has_duplicate = True
                 break
             else:
-                languages_profile_ids.append(items['id'])
+                languages_profile_ids.append(items["id"])
 
         if languages_profile_has_duplicate:
             item_id = 0
             for items in languages_profile_items:
                 item_id += 1
-                items['id'] = item_id
+                items["id"] = item_id
             database.execute(
                 update(TableLanguagesProfiles)
                 .values({"items": json.dumps(languages_profile_items)})

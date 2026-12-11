@@ -25,7 +25,9 @@ def test_srt_sibling_two_languages():
     assert "Szia." in text
     assert text.count("-->") == 3
     cue1 = text.split("\n\n")[0]
-    lines = [ln for ln in cue1.split("\n") if ln and "-->" not in ln and not ln.isdigit()]
+    lines = [
+        ln for ln in cue1.split("\n") if ln and "-->" not in ln and not ln.isdigit()
+    ]
     assert lines == ["Hello there.", "Szia."]
 
 
@@ -39,7 +41,9 @@ def test_srt_offset_alignment():
     assert "Hello there." in text
     assert "Szia." in text
     cue1 = text.split("\n\n")[0]
-    lines = [ln for ln in cue1.split("\n") if ln and "-->" not in ln and not ln.isdigit()]
+    lines = [
+        ln for ln in cue1.split("\n") if ln and "-->" not in ln and not ln.isdigit()
+    ]
     assert "Hello there." in lines
     assert "Szia." in lines
 
@@ -64,7 +68,9 @@ def test_srt_trio_sibling():
     )
     text = out.decode("utf-8")
     cue1 = text.split("\n\n")[0]
-    lines = [ln for ln in cue1.split("\n") if ln and "-->" not in ln and not ln.isdigit()]
+    lines = [
+        ln for ln in cue1.split("\n") if ln and "-->" not in ln and not ln.isdigit()
+    ]
     assert lines == ["Hello there.", "Szia.", "你好。"]
 
 
@@ -82,15 +88,20 @@ def write_subtitle(path, text, format, encoding="utf-8", bom=b""):
 
 @pytest.mark.parametrize("input_format", ["srt", "ass"])
 @pytest.mark.parametrize("output_format", ["srt", "ass"])
-@pytest.mark.parametrize("encoding,bom", [
-    ("utf-8", b""),
-    ("utf-8-sig", b""),
-    ("utf-16-le", b"\xff\xfe"),
-    ("utf-16-be", b"\xfe\xff"),
-    ("utf-32-le", b"\xff\xfe\x00\x00"),
-    ("utf-32-be", b"\x00\x00\xfe\xff"),
-])
-def test_unicode_punctuation_survives_combine(tmp_path, input_format, output_format, encoding, bom):
+@pytest.mark.parametrize(
+    "encoding,bom",
+    [
+        ("utf-8", b""),
+        ("utf-8-sig", b""),
+        ("utf-16-le", b"\xff\xfe"),
+        ("utf-16-be", b"\xfe\xff"),
+        ("utf-32-le", b"\xff\xfe\x00\x00"),
+        ("utf-32-be", b"\x00\x00\xfe\xff"),
+    ],
+)
+def test_unicode_punctuation_survives_combine(
+    tmp_path, input_format, output_format, encoding, bom
+):
     english = "\u200eWait… I’ll be there."
     korean = "잠시만요… 곧 갈게요."
     primary = tmp_path / f"english.{input_format}"
@@ -109,12 +120,20 @@ def test_unicode_punctuation_survives_combine(tmp_path, input_format, output_for
 
 
 @pytest.mark.parametrize("output_format", ["srt", "ass"])
-@pytest.mark.parametrize("encoding,text", [
-    ("cp1250", "Árvíztűrő tükörfúrógép, ő és ű. A szép magyar nyelv a miénk."),
-    ("cp1252", "“Wait…” she said. It’s a lovely café, costs €5, and feels très français."),
-    ("cp1251", "Привет, мир! Сегодня прекрасный день для прогулки по городу."),
-])
-def test_legacy_windows_encoding_survives_combine(tmp_path, output_format, encoding, text):
+@pytest.mark.parametrize(
+    "encoding,text",
+    [
+        ("cp1250", "Árvíztűrő tükörfúrógép, ő és ű. A szép magyar nyelv a miénk."),
+        (
+            "cp1252",
+            "“Wait…” she said. It’s a lovely café, costs €5, and feels très français.",
+        ),
+        ("cp1251", "Привет, мир! Сегодня прекрасный день для прогулки по городу."),
+    ],
+)
+def test_legacy_windows_encoding_survives_combine(
+    tmp_path, output_format, encoding, text
+):
     primary = tmp_path / "legacy.srt"
     secondary = tmp_path / "english.srt"
     write_subtitle(primary, text, "srt", encoding)
@@ -124,12 +143,16 @@ def test_legacy_windows_encoding_survives_combine(tmp_path, output_format, encod
     output = compose(primary, [secondary], output_format)
 
     events = pysubs2.SSAFile.from_string(output.decode("utf-8")).events
-    expected = [f"{text}\nHello there."] if output_format == "srt" else [text, "Hello there."]
+    expected = (
+        [f"{text}\nHello there."] if output_format == "srt" else [text, "Hello there."]
+    )
     assert [event.plaintext for event in events] == expected
     assert [path.read_bytes() for path in (primary, secondary)] == originals
 
 
-@pytest.mark.parametrize("source", [b"\xef\xbb\xbf\xff", b"\xff\xfe\x00", b"\xff\xfe\x00\x00\x00"])
+@pytest.mark.parametrize(
+    "source", [b"\xef\xbb\xbf\xff", b"\xff\xfe\x00", b"\xff\xfe\x00\x00\x00"]
+)
 def test_malformed_bom_encoding_is_not_reinterpreted(tmp_path, source):
     primary = tmp_path / "malformed.srt"
     primary.write_bytes(source)
@@ -140,7 +163,9 @@ def test_malformed_bom_encoding_is_not_reinterpreted(tmp_path, source):
 
 def test_invalid_subtitle_format_propagates(tmp_path):
     primary = tmp_path / "invalid.srt"
-    primary.write_text("This is ordinary text without subtitle timings.", encoding="utf-8")
+    primary.write_text(
+        "This is ordinary text without subtitle timings.", encoding="utf-8"
+    )
 
     with pytest.raises(pysubs2.FormatAutodetectionError):
         compose(primary, [fixture("en_hu_sibling_hu.srt")], "srt")
@@ -159,12 +184,18 @@ def test_subtitle_filesystem_error_propagates(tmp_path):
 @pytest.mark.parametrize("newline", ["\r", "\r\n"])
 def test_source_line_endings_are_normalized(tmp_path, newline):
     primary = tmp_path / "english.srt"
-    primary.write_bytes(newline.join(["1", "00:00:01,000 --> 00:00:03,000", "Hello there.", "", ""]).encode())
+    primary.write_bytes(
+        newline.join(
+            ["1", "00:00:01,000 --> 00:00:03,000", "Hello there.", "", ""]
+        ).encode()
+    )
 
     output = compose(primary, [fixture("en_hu_sibling_hu.srt")], "srt")
 
     assert b"\r" not in output
-    assert output == "1\n00:00:01,000 --> 00:00:03,000\nHello there.\nSzia.\n\n".encode("utf-8")
+    assert output == "1\n00:00:01,000 --> 00:00:03,000\nHello there.\nSzia.\n\n".encode(
+        "utf-8"
+    )
 
 
 class TestAssOutput:

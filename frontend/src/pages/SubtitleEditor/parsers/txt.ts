@@ -50,16 +50,29 @@ export const txtParser: SubtitleParser = {
       }
     } else {
       // Try simple numbered format: N HH:MM:SS text
-      const numberedPattern = /^(\d+)\s+(\d+):(\d+):(\d+)\s+(.+)$/;
+      const numberedHeaderPattern = /^(\d+)\s+(\d+):(\d+):(\d+)(\s+)/;
 
       for (const line of lines) {
-        const match = line.match(numberedPattern);
+        const match = line.match(numberedHeaderPattern);
         if (!match) {
           if (strict) throw new Error("Invalid timed TXT cue");
           continue;
         }
 
-        const [, , h, m, s, cueText] = match;
+        const [, , h, m, s, ws] = match;
+        let cueText = line.slice(match[0].length);
+        // Preserve trailing-space-only edge case of the original regex (\s+(.+)$)
+        if (!cueText) {
+          if (ws.length > 1) {
+            cueText = ws.slice(-1);
+          } else {
+            if (strict) throw new Error("Invalid timed TXT cue");
+            continue;
+          }
+        } else if (cueText.includes("\r")) {
+          if (strict) throw new Error("Invalid timed TXT cue");
+          continue;
+        }
         const startMs = parseTimestampToMs(h, m, s);
 
         cues.push({

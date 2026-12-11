@@ -8,11 +8,27 @@ from flask_restx import Resource, Namespace
 from dynaconf.validator import ValidationError
 
 from api.utils import None_Keys
-from app.database import TableLanguagesProfiles, TableSettingsLanguages, TableSettingsNotifier, \
-    normalize_profile_items, update_profile_id_list, database, insert, update, delete, select
+from app.database import (
+    TableLanguagesProfiles,
+    TableSettingsLanguages,
+    TableSettingsNotifier,
+    normalize_profile_items,
+    update_profile_id_list,
+    database,
+    insert,
+    update,
+    delete,
+    select,
+)
 from app.event_handler import event_stream
-from app.config import (save_settings, get_settings, validate_metadata_settings,
-                        MetadataPersistenceError, MetadataFollowupError, SettingsFollowupError)
+from app.config import (
+    save_settings,
+    get_settings,
+    validate_metadata_settings,
+    MetadataPersistenceError,
+    MetadataFollowupError,
+    SettingsFollowupError,
+)
 from app.scheduler import scheduler  # noqa: F401
 from subtitles.indexer.missing_refresh import queue_missing_subtitles_recalculation
 from subtitles.language_profiles import validate_combine_rule, CombineRuleError
@@ -22,7 +38,9 @@ from arr_instances.resolution import forget_deleted_language_profiles
 from ..password_confirm import password_confirm_refusal, password_confirmation_live
 from ..utils import authenticate
 
-api_ns_system_settings = Namespace('systemSettings', description='System settings API endpoint')
+api_ns_system_settings = Namespace(
+    "systemSettings", description="System settings API endpoint"
+)
 
 # The keys a save may not carry on the API key alone: the post-processing keys
 # run a shell command after the next subtitle download, and the login keys
@@ -30,14 +48,16 @@ api_ns_system_settings = Namespace('systemSettings', description='System setting
 # leaked key that could switch login off would switch the gate off with it.
 # The trusted proxy decides whose forwarded address the login throttle counts,
 # so a key holder who could change it could pick the address that is counted.
-GATED_SETTINGS_KEYS = frozenset({
-    'settings-general-postprocessing_cmd',
-    'settings-general-use_postprocessing',
-    'settings-auth-type',
-    'settings-auth-username',
-    'settings-auth-password',
-    'settings-general-trusted_proxy',
-})
+GATED_SETTINGS_KEYS = frozenset(
+    {
+        "settings-general-postprocessing_cmd",
+        "settings-general-use_postprocessing",
+        "settings-auth-type",
+        "settings-auth-username",
+        "settings-auth-password",
+        "settings-general-trusted_proxy",
+    }
+)
 
 
 def _settings_key_is_malformed(key):
@@ -51,13 +71,15 @@ def _settings_key_is_malformed(key):
     underscore is legal (a plugin's config field may carry one), so only the
     section is held to that; no segment may be empty, padded or dotted.
     """
-    segments = str(key).split('-')
-    if segments[0].strip().lower() != 'settings':
+    segments = str(key).split("-")
+    if segments[0].strip().lower() != "settings":
         return False
-    if len(segments) > 1 and '__' in segments[1]:
+    if len(segments) > 1 and "__" in segments[1]:
         return True
-    return any(not segment or segment != segment.strip() or '.' in segment
-               for segment in segments[1:])
+    return any(
+        not segment or segment != segment.strip() or "." in segment
+        for segment in segments[1:]
+    )
 
 
 def _save_needs_password_confirmation(form_keys):
@@ -65,7 +87,10 @@ def _save_needs_password_confirmation(form_keys):
 
     A longer key under a gated setting counts as that setting.
     """
-    return any('-'.join(str(key).lower().split('-')[:3]) in GATED_SETTINGS_KEYS for key in form_keys)
+    return any(
+        "-".join(str(key).lower().split("-")[:3]) in GATED_SETTINGS_KEYS
+        for key in form_keys
+    )
 
 
 def _write_settings_rows(enabled_languages, profiles, notifications):
@@ -76,67 +101,73 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
     rows after it.
     """
     if len(enabled_languages) != 0:
-        database.execute(
-            update(TableSettingsLanguages)
-            .values(enabled=0))
+        database.execute(update(TableSettingsLanguages).values(enabled=0))
         for code in enabled_languages:
             database.execute(
                 update(TableSettingsLanguages)
                 .values(enabled=1)
-                .where(TableSettingsLanguages.code2 == code))
+                .where(TableSettingsLanguages.code2 == code)
+            )
 
     deleted_profile_ids = []
     if profiles is not None:
-        existing_ids = database.execute(
-            select(TableLanguagesProfiles.profileId))\
-            .all()
+        existing_ids = database.execute(select(TableLanguagesProfiles.profileId)).all()
         existing = [x.profileId for x in existing_ids]
         for item in profiles:
-            combine_rule = item.get('combine')
+            combine_rule = item.get("combine")
             combine_value = json.dumps(combine_rule) if combine_rule else None
             # A client may omit the optional per-language keys, and the
             # migration that adds them runs at startup only. Storing the
             # item as sent left every indexing pass raising KeyError on it
             # until the next restart, so fill them in here instead.
-            normalize_profile_items(item['items'])
-            if item['profileId'] in existing:
+            normalize_profile_items(item["items"])
+            if item["profileId"] in existing:
                 # Update existing profiles
                 database.execute(
                     update(TableLanguagesProfiles)
                     .values(
-                        name=item['name'],
-                        cutoff=item['cutoff'] if item['cutoff'] not in None_Keys else None,
-                        items=json.dumps(item['items']),
-                        mustContain=str(item['mustContain']),
-                        mustNotContain=str(item['mustNotContain']),
-                        originalFormat=int(item['originalFormat']) if item['originalFormat'] not in None_Keys else
-                        None,
-                        tag=item['tag'] if 'tag' in item else None,
+                        name=item["name"],
+                        cutoff=item["cutoff"]
+                        if item["cutoff"] not in None_Keys
+                        else None,
+                        items=json.dumps(item["items"]),
+                        mustContain=str(item["mustContain"]),
+                        mustNotContain=str(item["mustNotContain"]),
+                        originalFormat=int(item["originalFormat"])
+                        if item["originalFormat"] not in None_Keys
+                        else None,
+                        tag=item["tag"] if "tag" in item else None,
                         combine=combine_value,
                     )
-                    .where(TableLanguagesProfiles.profileId == item['profileId']))
-                existing.remove(item['profileId'])
+                    .where(TableLanguagesProfiles.profileId == item["profileId"])
+                )
+                existing.remove(item["profileId"])
             else:
                 # Add new profiles
                 database.execute(
-                    insert(TableLanguagesProfiles)
-                    .values(
-                        profileId=item['profileId'],
-                        name=item['name'],
-                        cutoff=item['cutoff'] if item['cutoff'] not in None_Keys else None,
-                        items=json.dumps(item['items']),
-                        mustContain=str(item['mustContain']),
-                        mustNotContain=str(item['mustNotContain']),
-                        originalFormat=int(item['originalFormat']) if item['originalFormat'] not in None_Keys else
-                        None,
-                        tag=item['tag'] if 'tag' in item else None,
+                    insert(TableLanguagesProfiles).values(
+                        profileId=item["profileId"],
+                        name=item["name"],
+                        cutoff=item["cutoff"]
+                        if item["cutoff"] not in None_Keys
+                        else None,
+                        items=json.dumps(item["items"]),
+                        mustContain=str(item["mustContain"]),
+                        mustNotContain=str(item["mustNotContain"]),
+                        originalFormat=int(item["originalFormat"])
+                        if item["originalFormat"] not in None_Keys
+                        else None,
+                        tag=item["tag"] if "tag" in item else None,
                         combine=combine_value,
-                    ))
+                    )
+                )
         for profileId in existing:
             # Remove deleted profiles
             database.execute(
-                delete(TableLanguagesProfiles)
-                .where(TableLanguagesProfiles.profileId == profileId))
+                delete(TableLanguagesProfiles).where(
+                    TableLanguagesProfiles.profileId == profileId
+                )
+            )
         deleted_profile_ids = list(existing)
 
         # invalidate cache
@@ -150,10 +181,10 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
     # Update Notification
     for item in notifications:
         database.execute(
-            update(TableSettingsNotifier).values(
-                enabled=int(item['enabled'] is True),
-                url=item['url'])
-            .where(TableSettingsNotifier.name == item['name']))
+            update(TableSettingsNotifier)
+            .values(enabled=int(item["enabled"] is True), url=item["url"])
+            .where(TableSettingsNotifier.name == item["name"])
+        )
 
     # Every stored reference to a profile that was just deleted. The
     # editor allocates a new id as max(existing) + 1, so deleting the
@@ -213,22 +244,22 @@ def _after_settings_rows(enabled_languages, profiles):
 
 
 @api_ns_system_settings.hide
-@api_ns_system_settings.route('system/settings')
+@api_ns_system_settings.route("system/settings")
 class SystemSettings(Resource):
     @authenticate
     def get(self):
         data = get_settings()
-        data['notifications'] = dict()
-        data['notifications']['providers'] = [{
-            'name': x.name,
-            'enabled': x.enabled == 1,
-            'url': x.url
-        } for x in database.execute(
-            select(TableSettingsNotifier.name,
-                   TableSettingsNotifier.enabled,
-                   TableSettingsNotifier.url)
-            .order_by(TableSettingsNotifier.name))
-            .all()]
+        data["notifications"] = dict()
+        data["notifications"]["providers"] = [
+            {"name": x.name, "enabled": x.enabled == 1, "url": x.url}
+            for x in database.execute(
+                select(
+                    TableSettingsNotifier.name,
+                    TableSettingsNotifier.enabled,
+                    TableSettingsNotifier.url,
+                ).order_by(TableSettingsNotifier.name)
+            ).all()
+        ]
 
         return jsonify(data)
 
@@ -237,11 +268,16 @@ class SystemSettings(Resource):
         # Before any validation and before any save: a refused request must
         # leave the settings, and above all the login settings, untouched.
         if any(_settings_key_is_malformed(key) for key in request.form.keys()):
-            return 'Invalid settings key', 400
-        if _save_needs_password_confirmation(request.form.keys()) and not password_confirmation_live():
+            return "Invalid settings key", 400
+        if (
+            _save_needs_password_confirmation(request.form.keys())
+            and not password_confirmation_live()
+        ):
             return password_confirm_refusal()
         try:
-            validate_metadata_settings(list(zip(request.form.keys(), request.form.listvalues())))
+            validate_metadata_settings(
+                list(zip(request.form.keys(), request.form.listvalues()))
+            )
         except ValidationError as error:
             return error.message, 406
         # Everything the request writes to the database is read and checked
@@ -249,21 +285,26 @@ class SystemSettings(Resource):
         # used to go first, and they are not in any transaction the save can
         # undo, so a save refused for its configuration still kept its
         # languages, profiles and notifiers while the user was told it failed.
-        enabled_languages = request.form.getlist('languages-enabled')
-        languages_profiles = request.form.get('languages-profiles')
+        enabled_languages = request.form.getlist("languages-enabled")
+        languages_profiles = request.form.get("languages-profiles")
         profiles = json.loads(languages_profiles) if languages_profiles else None
         for item in profiles or []:
             # Validate the combine rule at save time and reject it, instead of
             # storing an invalid rule that get_combine_rule then silently drops
             # (returns None), leaving the profile looking configured while
             # auto-combine never runs.
-            combine_rule = item.get('combine')
+            combine_rule = item.get("combine")
             if combine_rule:
                 try:
-                    validate_combine_rule(combine_rule, item.get('items') or [])
+                    validate_combine_rule(combine_rule, item.get("items") or [])
                 except CombineRuleError as error:
-                    return f"Invalid combine rule for profile '{item.get('name')}': {error}", 400
-        notifications = [json.loads(item) for item in request.form.getlist('notifications-providers')]
+                    return (
+                        f"Invalid combine rule for profile '{item.get('name')}': {error}",
+                        400,
+                    )
+        notifications = [
+            json.loads(item) for item in request.form.getlist("notifications-providers")
+        ]
 
         try:
             save_settings(zip(request.form.keys(), request.form.listvalues()))
@@ -286,35 +327,34 @@ class SystemSettings(Resource):
         _write_settings_rows(enabled_languages, profiles, notifications)
         applied = _after_settings_rows(enabled_languages, profiles)
         if isinstance(refresh_error, MetadataFollowupError):
-            return {"code": "discover_settings_refresh_failed",
-                    "message": "Metadata settings were saved, but application refresh failed. Reload settings before retrying."}, 503
+            return {
+                "code": "discover_settings_refresh_failed",
+                "message": "Metadata settings were saved, but application refresh failed. Reload settings before retrying.",
+            }, 503
         if refresh_error is not None or not applied:
-            return {"code": "settings_refresh_failed",
-                    "message": "Settings were saved, but applying them failed. Reload settings before retrying."}, 503
-        return '', 204
+            return {
+                "code": "settings_refresh_failed",
+                "message": "Settings were saved, but applying them failed. Reload settings before retrying.",
+            }, 503
+        return "", 204
 
 
-@api_ns_system_settings.route('system/webhooks/test')
+@api_ns_system_settings.route("system/webhooks/test")
 class SystemWebhookTest(Resource):
     @authenticate
     def post(self):
         """Test external webhook connection."""
         try:
             from utilities.autopulse_webhook import test_external_webhook_connection
-            
+
             success, message = test_external_webhook_connection()
-            
-            return {
-                'data': {
-                    'success': success,
-                    'message': message
-                }
-            }
-            
+
+            return {"data": {"success": success, "message": message}}
+
         except Exception as e:
             return {
-                'data': {
-                    'success': False,
-                    'message': f'Failed to test webhook: {str(e)}'
+                "data": {
+                    "success": False,
+                    "message": f"Failed to test webhook: {str(e)}",
                 }
             }, 400

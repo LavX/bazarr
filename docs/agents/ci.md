@@ -33,7 +33,7 @@ Plan decides three things:
   master, runs the backend on the version the Docker image ships. A push to
   development or master, the release pull request into master, the weekly
   schedule (which GitHub runs on master, the default branch) and a manual run
-  use 3.12, 3.13 and 3.14, with the same jobs and steps on each.
+  use 3.13, 3.14 and 3.15, with the same jobs and steps on each.
 - **The Docs job** runs when a pull request touches documentation, or one of
   the documents a test reads, and checks those as well.
 
@@ -65,7 +65,7 @@ and why, including the one condition it allows on a job: Plan's `code` output.
 scripts/ci/run-local.sh                  # everything a pull request runs
 scripts/ci/run-local.sh --backend-only   # ruff, pytest and the startup check
 scripts/ci/run-local.sh --frontend-only  # build, checks, tests and coverage
-scripts/ci/run-local.sh --python 3.12    # the backend on another version
+scripts/ci/run-local.sh --python 3.13    # the backend on another version
 scripts/ci/run-local.sh --jobs 8         # fewer processes at a time
 ```
 

@@ -4,6 +4,7 @@
  * the instance that another spec could trip over.
  */
 import { expect, test } from "@e2e/fixtures";
+import { expectAccessible } from "@e2e/lib/a11y";
 import { appPath } from "@e2e/lib/base";
 import {
   chooseLanguage,
@@ -67,6 +68,7 @@ test.describe(
       await expect(
         page.getByRole("heading", { name: "Find the subtitles you need" }),
       ).toBeVisible();
+      await expectAccessible(page, { label: "Discover title details" });
     });
 
     // One search, watched from start to end: a second one for the same film

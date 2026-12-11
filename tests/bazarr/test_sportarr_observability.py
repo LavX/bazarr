@@ -7,7 +7,9 @@ checks when something looks wrong.
 """
 
 
-def test_health_refreshes_enabled_sports_roots_and_preserves_disabled_owner(schema_session, monkeypatch, tmp_path):
+def test_health_refreshes_enabled_sports_roots_and_preserves_disabled_owner(
+    schema_session, monkeypatch, tmp_path
+):
     import json
     from types import SimpleNamespace
     from app import database as app_database
@@ -16,44 +18,67 @@ def test_health_refreshes_enabled_sports_roots_and_preserves_disabled_owner(sche
     from utilities import backup, health
 
     for owner in (1, 2, 3):
-        schema_session.add(TableArrInstances(id=owner, kind='sportarr', name=str(owner),
-                                             stable_key=str(owner), port=1867, enabled=int(owner != 2),
-                                             path_mappings=json.dumps([['/sports', str(tmp_path / str(owner))]])))
+        schema_session.add(
+            TableArrInstances(
+                id=owner,
+                kind="sportarr",
+                name=str(owner),
+                stable_key=str(owner),
+                port=1867,
+                enabled=int(owner != 2),
+                path_mappings=json.dumps([["/sports", str(tmp_path / str(owner))]]),
+            )
+        )
     schema_session.flush()
     for owner in (1, 2, 3):
-        schema_session.add(TableSportsLeaguesRootfolder(arr_instance_id=owner, rootfolder_id=7,
-                                                       path='/sports', accessible=int(owner == 3), error='stale'))
+        schema_session.add(
+            TableSportsLeaguesRootfolder(
+                arr_instance_id=owner,
+                rootfolder_id=7,
+                path="/sports",
+                accessible=int(owner == 3),
+                error="stale",
+            )
+        )
     schema_session.commit()
-    (tmp_path / '1').mkdir()
+    (tmp_path / "1").mkdir()
     for module in (health, rootfolder, app_database):
-        monkeypatch.setattr(module, 'database', schema_session)
-    monkeypatch.setattr(health.settings.general, 'use_sportarr', True)
-    monkeypatch.setattr(health.settings.general, 'use_sonarr', False)
-    monkeypatch.setattr(health.settings.general, 'use_radarr', False)
-    monkeypatch.setattr(health, 'event_stream', lambda **kwargs: None)
-    monkeypatch.setattr(rootfolder, 'notify', lambda *args: None)
-    monkeypatch.setattr(backup, 'backup_rotation', lambda: None)
-    monkeypatch.setattr(health.jobs_queue, 'update_job_name', lambda **kwargs: None)
+        monkeypatch.setattr(module, "database", schema_session)
+    monkeypatch.setattr(health.settings.general, "use_sportarr", True)
+    monkeypatch.setattr(health.settings.general, "use_sonarr", False)
+    monkeypatch.setattr(health.settings.general, "use_radarr", False)
+    monkeypatch.setattr(health, "event_stream", lambda **kwargs: None)
+    monkeypatch.setattr(rootfolder, "notify", lambda *args: None)
+    monkeypatch.setattr(backup, "backup_rotation", lambda: None)
+    monkeypatch.setattr(health.jobs_queue, "update_job_name", lambda **kwargs: None)
     fetched = []
 
     def from_row(self, row):
         fetched.append(row.id)
-        return SimpleNamespace(get=lambda path: SimpleNamespace(
-            status_code=200, json=lambda: [{'id': 7, 'path': '/sports'}]))
+        return SimpleNamespace(
+            get=lambda path: SimpleNamespace(
+                status_code=200, json=lambda: [{"id": 7, "path": "/sports"}]
+            )
+        )
 
-    monkeypatch.setattr(rootfolder.ArrClientFactory, 'from_row', from_row)
+    monkeypatch.setattr(rootfolder.ArrClientFactory, "from_row", from_row)
     health.check_health(job_id=7)
     assert fetched == [1, 3]
     schema_session.expire_all()
-    roots = {row.arr_instance_id: row for row in schema_session.query(TableSportsLeaguesRootfolder)}
-    assert roots[1].accessible == 1 and roots[1].error == ''
-    assert roots[2].accessible == 0 and roots[2].error == 'stale'
-    assert roots[3].accessible == 0 and 'not accessible' in roots[3].error
+    roots = {
+        row.arr_instance_id: row
+        for row in schema_session.query(TableSportsLeaguesRootfolder)
+    }
+    assert roots[1].accessible == 1 and roots[1].error == ""
+    assert roots[2].accessible == 0 and roots[2].error == "stale"
+    assert roots[3].accessible == 0 and "not accessible" in roots[3].error
     issues = health.get_health_issues()
-    assert any(item['object'] == str(tmp_path / '3') for item in issues)
-    assert not any(item['object'] in (str(tmp_path / '1'), str(tmp_path / '2')) for item in issues)
+    assert any(item["object"] == str(tmp_path / "3") for item in issues)
+    assert not any(
+        item["object"] in (str(tmp_path / "1"), str(tmp_path / "2")) for item in issues
+    )
     fetched.clear()
-    monkeypatch.setattr(health.settings.general, 'use_sportarr', False)
+    monkeypatch.setattr(health.settings.general, "use_sportarr", False)
     health.check_health(job_id=7)
     assert fetched == []
 
@@ -80,7 +105,7 @@ def test_the_root_folder_path_is_shown_through_the_instance_mapping():
 
     source = inspect.getsource(health.get_health_issues)
     assert "path_replace_instance(" in source
-    assert "'sports'" in source
+    assert '"sports"' in source
 
 
 def test_sports_stream_health_is_exposed_as_a_badge():
@@ -142,7 +167,7 @@ def test_history_statistics_counts_sports():
 
     source = inspect.getsource(stats)
     assert "TableHistorySports" in source
-    assert "'sports': sorted_data_sports" in source
+    assert '"sports": sorted_data_sports' in source
 
 
 def test_global_search_finds_sports_leagues():
@@ -165,7 +190,7 @@ def test_a_league_has_a_sport_not_a_year():
     from api.system import searches
 
     source = inspect.getsource(searches)
-    assert "getattr(x, 'year', None)" in source
+    assert 'getattr(x, "year", None)' in source
 
 
 def test_the_sportarr_version_reaches_system_status():
@@ -185,7 +210,7 @@ def test_the_version_comes_from_the_default_instance_not_a_scalar():
     from sportarr import info
 
     source = inspect.getsource(info.GetSportarrInfo.version)
-    assert "get_default('sportarr')" in source
+    assert 'get_default("sportarr")' in source
     assert "settings.sportarr.apikey" not in source
 
 
@@ -200,19 +225,27 @@ def test_a_failed_sportarr_version_probe_is_cached_until_it_expires(monkeypatch)
     from arr_instances import resolution
     from sportarr import info
 
-    region = make_region().configure('dogpile.cache.memory')
-    monkeypatch.setattr(info, 'region', region)
-    monkeypatch.setattr(info.settings.general, 'use_sportarr', True)
-    monkeypatch.setattr(info.ArrInstanceRepository, 'get_default',
-                        lambda self, kind: SimpleNamespace(id=1))
+    region = make_region().configure("dogpile.cache.memory")
+    monkeypatch.setattr(info, "region", region)
+    monkeypatch.setattr(info.settings.general, "use_sportarr", True)
+    monkeypatch.setattr(
+        info.ArrInstanceRepository,
+        "get_default",
+        lambda self, kind: SimpleNamespace(id=1),
+    )
     probes = []
-    monkeypatch.setattr(resolution, 'client_for_instance', lambda *args, **kwargs: SimpleNamespace(
-        test_connection=lambda: probes.append(True) or {'ok': False}))
+    monkeypatch.setattr(
+        resolution,
+        "client_for_instance",
+        lambda *args, **kwargs: SimpleNamespace(
+            test_connection=lambda: probes.append(True) or {"ok": False}
+        ),
+    )
 
-    assert info.get_sportarr_info.version() == 'unknown'
+    assert info.get_sportarr_info.version() == "unknown"
     writes = []
-    monkeypatch.setattr(region, 'set', lambda *args, **kwargs: writes.append(args))
-    assert info.get_sportarr_info.version() == 'unknown'
+    monkeypatch.setattr(region, "set", lambda *args, **kwargs: writes.append(args))
+    assert info.get_sportarr_info.version() == "unknown"
 
     assert len(probes) == 1
     assert writes == []

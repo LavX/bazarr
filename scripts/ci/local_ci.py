@@ -43,6 +43,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 PLANNER = ROOT / ".github" / "scripts" / "ci_plan.py"
+ISOLATION_RUNNER = ROOT / ".github" / "scripts" / "run_isolation_shard.py"
 HERO_JOB = "release-hero"
 HERO_DIR = ROOT / "scripts" / "release" / "hero"
 HERO_STAMP = HERO_DIR / "node_modules" / ".bazarr-ci-stamp"
@@ -56,6 +57,158 @@ HERO_RENDER_WEIGHT = 1
 DEFAULT_ESTIMATES = {"loop": 30.0, "step": 120.0, "vitest": 300.0}
 # The step every backend task waits for, as CI's backend jobs wait for the job.
 UI_BUILD = "Frontend build: Build"
+_PROXY_AND_CA_VARS = (
+    "http_proxy",
+    "https_proxy",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "all_proxy",
+    "ALL_PROXY",
+    "no_proxy",
+    "NO_PROXY",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+)
+_HEAVY_ISOLATION_WEIGHT = {
+    "tests/bazarr/test_provider_hub_worker_pool.py": 2,
+}
+_PYTEST_VALUE_OPTS = frozenset(
+    {
+        "-p",
+        "-k",
+        "-m",
+        "-n",
+        "--dist",
+        "-W",
+        "-r",
+        "--tb",
+        "--rootdir",
+        "--basetemp",
+        "--color",
+        "--durations",
+        "--maxfail",
+        "--log-level",
+        "--junitxml",
+        "--cov",
+        "--cov-report",
+        "--cov-config",
+        "--ignore",
+        "--deselect",
+    }
+)
+
+
+def _needs_ui_build(script: str) -> bool:
+    """Whether a backend step mounts or inspects frontend/build."""
+    lines = _logical_lines(script)
+    if not lines:
+        return True
+    static_prefixes = (
+        "ruff ",
+        "basedpyright",
+        "python3 .github/scripts/run_deptry.py",
+        "git ls-files",
+        "python3 packaging/",
+    )
+    if all(line.startswith(static_prefixes) for line in lines):
+        return False
+    if any("tests/compat/" in line for line in lines) and not any(
+        "tests/bazarr/" in line for line in lines
+    ):
+        return False
+    return True
+
+
+def _split_pytest_step(
+    script: str, py_exe: str, max_chunks: int
+) -> tuple[list[tuple[str, list[str]]], int] | None:
+    """Split a large single-command multi-file pytest step into balanced chunks.
+
+    Returns ``(chunks, weight)`` or ``None`` if the step is not a plain single
+    pytest command. For large file lists (> 8 files), strips ``-n``/``--dist``
+    so ``local_ci.py`` schedules balanced chunks directly without xdist CPU
+    oversubscription. For smaller xdist commands, caps ``-n auto`` to match the
+    local scheduler's worker budget.
+    """
+    lines = _logical_lines(script)
+    # Ignore a leading `pip install ...` when the venv already provides it.
+    run_lines = [line for line in lines if not line.startswith("pip install ")]
+    if len(run_lines) != 1:
+        return None
+    line = run_lines[0]
+    if any(op in line for op in ("&&", "||", ";", "|")):
+        return None
+    tokens = shlex.split(line)
+    if not tokens or tokens[0] != "pytest":
+        return None
+
+    flags: list[str] = []
+    files: list[str] = []
+    has_xdist_auto = False
+    i = 1
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in {"-n", "--dist"} and i + 1 < len(tokens):
+            if tok == "-n" and tokens[i + 1] == "auto":
+                has_xdist_auto = True
+            i += 2
+            continue
+        if tok.startswith(("-n=", "--dist=")):
+            if tok == "-n=auto":
+                has_xdist_auto = True
+            i += 1
+            continue
+        if tok in _PYTEST_VALUE_OPTS and i + 1 < len(tokens):
+            flags.extend([tok, tokens[i + 1]])
+            i += 2
+            continue
+        if tok.startswith("-"):
+            flags.append(tok)
+            i += 1
+            continue
+        files.append(tok)
+        i += 1
+
+    if not files:
+        return None
+
+    if len(files) > 8 and all(
+        path.startswith("tests/") and path.endswith(".py") for path in files
+    ):
+
+        def _size(rel: str) -> int:
+            try:
+                return (ROOT / rel).stat().st_size
+            except OSError:
+                return 1
+
+        num_chunks = min(max(2, max_chunks), max(2, len(files) // 14))
+        ordered = sorted(files, key=lambda rel: (-_size(rel), rel))
+        buckets: list[list[str]] = [[] for _ in range(num_chunks)]
+        sizes = [0] * num_chunks
+        for rel in ordered:
+            idx = min(range(num_chunks), key=lambda k: (sizes[k], len(buckets[k]), k))
+            buckets[idx].append(rel)
+            sizes[idx] += _size(rel)
+        chunks = [
+            (
+                f"shard {idx + 1}/{num_chunks}",
+                [py_exe, "-m", "pytest", *flags, *bucket],
+            )
+            for idx, bucket in enumerate(buckets)
+            if bucket
+        ]
+        return chunks, 1
+
+    if has_xdist_auto:
+        workers = min(2, max(1, max_chunks // 3))
+        xdist_flags = ["-n", str(workers), "--dist", "loadfile"] if workers > 1 else []
+        return [("", [py_exe, "-m", "pytest", *xdist_flags, *flags, *files])], workers
+
+    return [("", [py_exe, "-m", "pytest", *flags, *files])], 1
 
 
 @dataclass
@@ -85,8 +238,15 @@ class Task:
 
 def _job_name(job_id: str, job: dict, python: str) -> str:
     name = str(job.get("name") or job_id)
-    name = name.replace("${{ matrix.python-version }}", python)
-    return re.sub(r"\s*\(Python [^)]*\)$", "", name).strip()
+    if "${{" in name:
+        name = name.replace("${{ matrix.python-version }}", python)
+        name = re.sub(r"\$\{\{\s*matrix\.shard\s*\}\}(?:/\d+)?", "", name)
+        name = " ".join(name.split())
+    if name.endswith(")"):
+        idx = name.rfind("(Python ")
+        if idx != -1 and ")" not in name[idx + len("(Python ") : -1]:
+            return name[:idx].strip()
+    return name.strip()
 
 
 def _logical_lines(script: str) -> list:
@@ -164,17 +324,24 @@ def frontend_test_tasks(args, jobs: dict, frontend_dir: Path, work: Path) -> lis
     download = _step(coverage, _uses("actions/download-artifact"))
     reports = _ui_path(upload["with"]["path"], frontend_dir)
     if reports != _ui_path(download["with"]["path"], frontend_dir):
-        raise SystemExit("Frontend tests uploads its blob reports from a different folder "
-                         "than Frontend coverage downloads them to")
+        raise SystemExit(
+            "Frontend tests uploads its blob reports from a different folder "
+            "than Frontend coverage downloads them to"
+        )
     # Reports left by an earlier run must not stand in for a shard that fails
     # to write one.
     shutil.rmtree(reports, ignore_errors=True)
 
     shard_step = _step(tests, _runs_vitest)
     shards = [str(shard) for shard in tests["strategy"]["matrix"]["shard"]]
-    group = re.sub(r"\s*\$\{\{ matrix\.shard \}\}.*$", "", _job_name("frontend-tests", tests, args.python))
-    uploaded = (f'test -n "$(ls -A {shlex.quote(str(reports))} 2>/dev/null)" || '
-                f'{{ echo "No files were found with the provided path: {reports}"; exit 1; }}')
+    job_name = _job_name("frontend-tests", tests, args.python)
+    marker = "${{ matrix.shard }}"
+    marker_idx = job_name.find(marker)
+    group = job_name[:marker_idx].rstrip() if marker_idx != -1 else job_name
+    uploaded = (
+        f'test -n "$(ls -A {shlex.quote(str(reports))} 2>/dev/null)" || '
+        f'{{ echo "No files were found with the provided path: {reports}"; exit 1; }}'
+    )
     # The shards share the workers that one vitest run is given, so the tests
     # load the machine no more than a single run would; three shards at full
     # width each starved the slower tests past their timeouts. The first shards
@@ -187,18 +354,37 @@ def frontend_test_tasks(args, jobs: dict, frontend_dir: Path, work: Path) -> lis
         name = shard_step.get("name", "step").replace("${{ matrix.shard }}", shard)
         # A coverage folder of its own for each shard, because vitest empties
         # that folder when it starts and the shards run side by side here.
-        script = (shard_step["run"].replace("${{ matrix.shard }}", shard)
-                  + f" --coverage.reportsDirectory={shlex.quote(str(work / f'coverage-{shard}'))}"
-                  + f" --maxWorkers={workers}\n" + uploaded)
-        tasks.append(Task(group, name, ["bash", "-e", "-c", script], cwd=frontend_dir,
-                          weight=workers, kind="vitest", key=f"{group}: {name}"))
+        script = (
+            shard_step["run"].replace("${{ matrix.shard }}", shard)
+            + f" --coverage.reportsDirectory={shlex.quote(str(work / f'coverage-{shard}'))}"
+            + f" --maxWorkers={workers}\n"
+            + uploaded
+        )
+        tasks.append(
+            Task(
+                group,
+                name,
+                ["bash", "-e", "-c", script],
+                cwd=frontend_dir,
+                weight=workers,
+                kind="vitest",
+                key=f"{group}: {name}",
+            )
+        )
 
     merge_step = _step(coverage, _runs_vitest)
     merge_group = _job_name("frontend-coverage", coverage, args.python)
     name = merge_step.get("name", "step")
-    tasks.append(Task(merge_group, name, ["bash", "-e", "-c", merge_step["run"]],
-                      cwd=frontend_dir, after=tuple(task.key for task in tasks),
-                      key=f"{merge_group}: {name}"))
+    tasks.append(
+        Task(
+            merge_group,
+            name,
+            ["bash", "-e", "-c", merge_step["run"]],
+            cwd=frontend_dir,
+            after=tuple(task.key for task in tasks),
+            key=f"{merge_group}: {name}",
+        )
+    )
     return tasks
 
 
@@ -225,19 +411,31 @@ def _free_port() -> int:
 def hero_changed(base: str) -> bool:
     """Whether the working tree touches what Release hero builds from, against
     base's merge base. A change list git cannot give counts as touching it."""
-    def git(*command):
-        result = subprocess.run(["git", *command], cwd=ROOT, capture_output=True, text=True)
+    if not isinstance(base, str) or not re.fullmatch(
+        r"[A-Za-z0-9._/@~^][A-Za-z0-9._/@~^-]*", base
+    ):
+        return True
+
+    def git(*command: str):
+        result = subprocess.run(
+            ["git", *command], cwd=ROOT, capture_output=True, text=True
+        )
         return result.stdout if result.returncode == 0 else None
 
     merge_base = git("merge-base", base, "HEAD")
-    listing = git("diff", "--name-only", "--no-renames", merge_base.strip()) if merge_base else None
+    commit = merge_base.strip() if merge_base else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return True
+    listing = git("diff", "--name-only", "--no-renames", commit, "--")
     untracked = git("ls-files", "--others", "--exclude-standard")
     if listing is None or untracked is None:
         return True
     spec = importlib.util.spec_from_file_location("_ci_plan", PLANNER)
     planner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(planner)
-    return any(planner.touches_hero(path) for path in (listing + untracked).splitlines())
+    return any(
+        planner.touches_hero(path) for path in (listing + untracked).splitlines()
+    )
 
 
 def _hero_stamp() -> str:
@@ -270,6 +468,8 @@ def hero_tasks(jobs: dict, work: Path) -> list:
         if installed and _is_setup(script):
             continue
         name = step.get("name") or "step"
+        if script.strip() == "corepack enable":
+            script = "command -v pnpm >/dev/null 2>&1 || corepack enable"
         if _installs_node_modules(script):
             script += f'\nprintf %s "{stamp}" > {shlex.quote(str(HERO_STAMP))}\n'
         tasks.append(
@@ -303,10 +503,19 @@ def build_tasks(args, workflow: dict, work: Path) -> list:
             if not isinstance(script, str) or _is_setup(script):
                 continue
             name = step.get("name") or "step"
-            tasks.append(Task(group, name, ["bash", "-e", "-c", script],
-                              cwd=frontend_dir, key=f"{group}: {name}"))
+            tasks.append(
+                Task(
+                    group,
+                    name,
+                    ["bash", "-e", "-c", script],
+                    cwd=frontend_dir,
+                    key=f"{group}: {name}",
+                )
+            )
     if not any(task.key == ui for task in tasks):
-        raise SystemExit(f"ci.yml has no step called {ui!r} any more; update {__file__}")
+        raise SystemExit(
+            f"ci.yml has no step called {ui!r} any more; update {__file__}"
+        )
 
     if args.mode != "backend":
         tasks.extend(frontend_test_tasks(args, jobs, frontend_dir, work))
@@ -335,17 +544,96 @@ def build_tasks(args, workflow: dict, work: Path) -> list:
                 if "build_test.sh" in script:
                     env["BAZARR_SMOKE_PORT"] = str(_free_port())
                     env["BAZARR_SMOKE_CONFIG"] = str(work / "startup-config")
-                    tasks.append(Task(group, name, ["bash", str(ROOT / ".github/scripts/build_test.sh")],
-                                      env=env, after=(ui,), key=f"{group}: {name}"))
+                    tasks.append(
+                        Task(
+                            group,
+                            name,
+                            ["bash", str(ROOT / ".github/scripts/build_test.sh")],
+                            env=env,
+                            after=(ui,),
+                            key=f"{group}: {name}",
+                        )
+                    )
+                elif "run_isolation_shard.py" in script:
+                    spec = importlib.util.spec_from_file_location(
+                        "_isolation_runner", ISOLATION_RUNNER
+                    )
+                    runner = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(runner)
+                    py_exe = str(Path(args.venv) / "bin" / "python")
+                    tasks.extend(
+                        Task(
+                            group,
+                            path,
+                            [
+                                py_exe,
+                                "-m",
+                                "pytest",
+                                path,
+                                "-p",
+                                "no:cacheprovider",
+                                "-q",
+                            ],
+                            env=env,
+                            weight=_HEAVY_ISOLATION_WEIGHT.get(path, 1),
+                            needs_db=needs_db,
+                            after=(ui,),
+                            kind="loop",
+                            key=path,
+                        )
+                        for path in runner.discover_isolation_files(ROOT, WORKFLOW)
+                    )
                 elif re.search(r"^\s*for\s", script, flags=re.MULTILINE):
                     files, template, reference = _unroll_loop(script)
                     for path in files:
-                        argv = [path if token == reference else token for token in template]
-                        tasks.append(Task(group, path, argv, env=env, needs_db=needs_db,
-                                          after=(ui,), kind="loop", key=path))
+                        argv = [
+                            path if token == reference else token for token in template
+                        ]
+                        tasks.append(
+                            Task(
+                                group,
+                                path,
+                                argv,
+                                env=env,
+                                weight=_HEAVY_ISOLATION_WEIGHT.get(path, 1),
+                                needs_db=needs_db,
+                                after=(ui,),
+                                kind="loop",
+                                key=path,
+                            )
+                        )
                 else:
-                    tasks.append(Task(group, name, ["bash", "-e", "-c", script], env=env,
-                                      needs_db=needs_db, after=(ui,), key=f"{group}: {name}"))
+                    py_exe = str(Path(args.venv) / "bin" / "python")
+                    deps = (ui,) if _needs_ui_build(script) else ()
+                    split = _split_pytest_step(script, py_exe, args.jobs)
+                    if split is not None:
+                        chunks, weight = split
+                        for suffix, argv in chunks:
+                            label = f"{name} ({suffix})" if suffix else name
+                            tasks.append(
+                                Task(
+                                    group,
+                                    label,
+                                    argv,
+                                    env=env,
+                                    weight=weight,
+                                    needs_db=needs_db,
+                                    after=deps,
+                                    key=f"{group}: {label}",
+                                )
+                            )
+                    else:
+                        tasks.append(
+                            Task(
+                                group,
+                                name,
+                                ["bash", "-e", "-c", script],
+                                env=env,
+                                needs_db=needs_db,
+                                after=deps,
+                                key=f"{group}: {name}",
+                            )
+                        )
 
     if args.hero or hero_changed(args.docs_base):
         tasks.extend(hero_tasks(jobs, work))
@@ -353,16 +641,34 @@ def build_tasks(args, workflow: dict, work: Path) -> list:
     if args.mode == "all":
         docs_env = {"PATH": os.environ.get("PATH", "")}
         base = args.docs_base
-        tasks.append(Task("Docs", "docs_check.py",
-                          [sys.executable, str(ROOT / ".github/scripts/docs_check.py"), "--base", base],
-                          env=docs_env, key="docs"))
+        tasks.append(
+            Task(
+                "Docs",
+                "docs_check.py",
+                [
+                    sys.executable,
+                    str(ROOT / ".github/scripts/docs_check.py"),
+                    "--base",
+                    base,
+                ],
+                env=docs_env,
+                key="docs",
+            )
+        )
     return tasks
 
 
 def _estimate(task: Task, history: dict) -> float:
     if task.key == UI_BUILD:
         return float("inf")  # everything in the backend waits for it
-    return history.get(task.key, DEFAULT_ESTIMATES.get(task.kind, 60.0))
+    if task.key in history:
+        return history[task.key]
+    if task.kind == "loop":
+        try:
+            return max(15.0, (ROOT / task.key).stat().st_size / 1500.0)
+        except OSError:
+            pass
+    return DEFAULT_ESTIMATES.get(task.kind, 60.0)
 
 
 def run(tasks: list, args, logs: Path, history: dict) -> None:
@@ -373,11 +679,16 @@ def run(tasks: list, args, logs: Path, history: dict) -> None:
     done = set()
     failed_prerequisite = set()
     counter = 0
+    finished_count = 0
+    total_tasks = len(tasks)
 
     def launch(task):
         nonlocal counter
         counter += 1
         env = dict(os.environ)
+        if env.get("BAZARR_CI_KEEP_PROXY") != "1":
+            for var in _PROXY_AND_CA_VARS:
+                env.pop(var, None)
         env.update(task.env)
         if task.needs_db:
             task.database = databases.pop()
@@ -391,8 +702,13 @@ def run(tasks: list, args, logs: Path, history: dict) -> None:
         handle.flush()
         task.started = time.monotonic()
         task.process = subprocess.Popen(
-            task.argv, cwd=task.cwd, env=env, stdout=handle, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, start_new_session=True,
+            task.argv,
+            cwd=task.cwd,
+            env=env,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
         )
         task.process._log_handle = handle
         running.append(task)
@@ -440,9 +756,13 @@ def run(tasks: list, args, logs: Path, history: dict) -> None:
                     done.add(task.key)
                 else:
                     failed_prerequisite.add(task.key)
+                finished_count += 1
                 mark = "ok  " if code == 0 else "FAIL"
-                print(f"  {mark} {task.finished - task.started:6.1f}s  {task.group}: {task.label}",
-                      flush=True)
+                print(
+                    f"  {mark} [{finished_count:3d}/{total_tasks:3d}] "
+                    f"{task.finished - task.started:6.1f}s  {task.group}: {task.label}",
+                    flush=True,
+                )
     except KeyboardInterrupt:
         for task in running:
             try:
@@ -464,8 +784,10 @@ def summarise(tasks: list, total: float) -> bool:
         failed = [task for task in members if not task.passed]
         detail = f"{len(members)} {'files' if members[0].kind == 'loop' else 'steps'}"
         if failed:
-            names = ", ".join(task.label if task.log else task.label + " (not started)"
-                              for task in failed)
+            names = ", ".join(
+                task.label if task.log else task.label + " (not started)"
+                for task in failed
+            )
             detail += f", failed: {names}"
         rows.append((group, "FAIL" if failed else "pass", f"{wall:6.1f}s", detail))
     width = max(len(row[0]) for row in rows)
@@ -476,7 +798,9 @@ def summarise(tasks: list, total: float) -> bool:
     minutes, seconds = divmod(int(round(total)), 60)
     print("-" * (width + 40))
     ok = all(task.passed for task in tasks)
-    print(f"{'PASS' if ok else 'FAIL'}: {len(tasks)} tasks in {minutes}m {seconds:02d}s wall time")
+    print(
+        f"{'PASS' if ok else 'FAIL'}: {len(tasks)} tasks in {minutes}m {seconds:02d}s wall time"
+    )
     return ok
 
 
@@ -488,14 +812,19 @@ def main() -> int:
     parser.add_argument("--pg-port", default="")
     parser.add_argument("--databases", type=int, default=0)
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
-    parser.add_argument("--vitest-workers", type=int, default=max(2, (os.cpu_count() or 4) // 3))
+    parser.add_argument(
+        "--vitest-workers", type=int, default=max(2, (os.cpu_count() or 4) // 3)
+    )
     parser.add_argument("--timeout", type=float, default=1800.0)
     parser.add_argument("--logs", required=True)
     parser.add_argument("--work", required=True)
     parser.add_argument("--history", default="")
     parser.add_argument("--docs-base", default="origin/development")
-    parser.add_argument("--hero", action="store_true",
-                        help="run Release hero even when nothing it builds from changed")
+    parser.add_argument(
+        "--hero",
+        action="store_true",
+        help="run Release hero even when nothing it builds from changed",
+    )
     args = parser.parse_args()
 
     workflow = yaml.safe_load(WORKFLOW.read_text())
@@ -511,8 +840,11 @@ def main() -> int:
     tasks = build_tasks(args, workflow, Path(args.work))
     if args.mode != "frontend" and args.databases < 1:
         raise SystemExit("the backend needs --databases and --pg-port")
-    print(f"Running {len(tasks)} tasks, {args.jobs} at a time, Python {args.python}. "
-          f"Logs: {logs}", flush=True)
+    print(
+        f"Running {len(tasks)} tasks, {args.jobs} at a time, Python {args.python}. "
+        f"Logs: {logs}",
+        flush=True,
+    )
     began = time.monotonic()
     try:
         run(tasks, args, logs, history)
@@ -533,7 +865,9 @@ def main() -> int:
     ok = summarise(tasks, total)
     for task in tasks:
         if not task.passed and task.log:
-            print(f"\n==== {task.group}: {task.label} (exit {task.returncode}), {task.log}")
+            print(
+                f"\n==== {task.group}: {task.label} (exit {task.returncode}), {task.log}"
+            )
             lines = task.log.read_text(errors="replace").splitlines()
             print("\n".join(lines[-40:]))
     return 0 if ok else 1

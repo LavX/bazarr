@@ -9,6 +9,7 @@ chain, and keeps the resources to thin parse/commit glue.
 The session is flushed but NOT committed here; the HTTP boundary owns the
 transaction and commits on success.
 """
+
 import ast
 import json
 import logging
@@ -27,16 +28,32 @@ from app.database import (
 )
 from utilities.sql_limits import in_chunks
 
-from .media_defaults import (instance_default_profile, merge_media_defaults_into_options,
-                             read_media_defaults, validate_media_defaults)
-from .repository import VALID_KINDS, ArrInstanceRepository, InstanceOwnsRows, to_safe_dict
-from .subtitle_settings import merge_subtitle_settings_into_options, validate_subtitle_settings
+from .media_defaults import (
+    instance_default_profile,
+    merge_media_defaults_into_options,
+    read_media_defaults,
+    validate_media_defaults,
+)
+from .repository import (
+    VALID_KINDS,
+    ArrInstanceRepository,
+    InstanceOwnsRows,
+    to_safe_dict,
+)
+from .subtitle_settings import (
+    merge_subtitle_settings_into_options,
+    validate_subtitle_settings,
+)
 
 _CONFLICT_MESSAGE = "An instance with these connection properties already exists."
 
 # Per-kind sync-job id prefix used by the scheduler fan-out (scheduler.py
 # __sonarr_update_task / __radarr_update_task register update_<noun>_<id>).
-_SYNC_JOB_PREFIX = {"sonarr": "update_series", "radarr": "update_movies", "sportarr": "update_sports"}
+_SYNC_JOB_PREFIX = {
+    "sonarr": "update_series",
+    "radarr": "update_movies",
+    "sportarr": "update_sports",
+}
 
 
 def event_stream(*args, **kwargs):
@@ -47,6 +64,7 @@ def event_stream(*args, **kwargs):
     in, while tests can still monkeypatch ``service.event_stream``.
     """
     from app.event_handler import event_stream as _event_stream
+
     _event_stream(*args, **kwargs)
 
 
@@ -78,9 +96,17 @@ def mirror_scalar_config_from_default(session, kind):
     if default is None:
         return
     from app.config import settings, write_config
+
     section = getattr(settings, kind)
-    before = (section.ip, section.port, section.base_url, bool(section.ssl),
-              bool(section.verify_ssl), int(section.http_timeout or 60), section.apikey)
+    before = (
+        section.ip,
+        section.port,
+        section.base_url,
+        bool(section.ssl),
+        bool(section.verify_ssl),
+        int(section.http_timeout or 60),
+        section.apikey,
+    )
     section.ip = default.ip or "127.0.0.1"
     if default.port:
         section.port = int(default.port)
@@ -91,15 +117,25 @@ def mirror_scalar_config_from_default(session, kind):
     api_key = repo.get_decrypted_api_key(default.id)
     if api_key is not None:
         section.apikey = api_key
-    after = (section.ip, section.port, section.base_url, bool(section.ssl),
-             bool(section.verify_ssl), int(section.http_timeout or 60), section.apikey)
+    after = (
+        section.ip,
+        section.port,
+        section.base_url,
+        bool(section.ssl),
+        bool(section.verify_ssl),
+        int(section.http_timeout or 60),
+        section.apikey,
+    )
     # Only persist when something actually changed: on the steady-state boot the
     # scalar config already matches the default instance, and an unconditional
     # write_config() would rewrite config.yaml on every startup for nothing.
     if before != after:
         logging.info(
             "Mirrored default %s instance (%s:%s) into the scalar config (#276)",
-            kind, section.ip, section.port)
+            kind,
+            section.ip,
+            section.port,
+        )
         write_config()
 
 
@@ -130,6 +166,7 @@ def refresh_runtime(kind, instance_id=None, removed=False):
     # so the next read reflects the edit (#227). Cheap and kind-agnostic, so do
     # it before the kind guard returns.
     from .resolution import clear_media_defaults_cache, clear_subtitle_settings_cache
+
     _queue_shadow_refresh(kind)
     clear_subtitle_settings_cache()
     # Same for the per-instance default language profile: an edited override
@@ -139,13 +176,18 @@ def refresh_runtime(kind, instance_id=None, removed=False):
     if kind == "sportarr":
         try:
             from sportarr.scheduler import refresh_sports_runtime
+
             refresh_sports_runtime()
         except Exception:
-            logging.exception("BAZARR failed to refresh Sportarr runtime after instance change")
+            logging.exception(
+                "BAZARR failed to refresh Sportarr runtime after instance change"
+            )
         try:
             event_stream(type="sports")
         except Exception:
-            logging.exception("BAZARR failed to notify Sportarr clients after instance change")
+            logging.exception(
+                "BAZARR failed to notify Sportarr clients after instance change"
+            )
         return
     if kind not in ("sonarr", "radarr"):
         return
@@ -156,9 +198,12 @@ def refresh_runtime(kind, instance_id=None, removed=False):
     # 127.0.0.1:8989 / :7878 (#276). Best-effort, like the SignalR restart below.
     try:
         from app.database import database
+
         mirror_scalar_config_from_default(database, kind)
     except Exception:
-        logging.exception("Failed to mirror scalar config from default %s instance", kind)
+        logging.exception(
+            "Failed to mirror scalar config from default %s instance", kind
+        )
 
     try:
         from app.scheduler import scheduler
@@ -167,6 +212,7 @@ def refresh_runtime(kind, instance_id=None, removed=False):
         # adds/replaces jobs, so a deleted/disabled instance's job would survive.
         if removed and instance_id is not None:
             from apscheduler.jobstores.base import JobLookupError
+
             job_id = f"{_SYNC_JOB_PREFIX[kind]}_{instance_id}"
             try:
                 scheduler.aps_scheduler.remove_job(job_id)
@@ -180,6 +226,7 @@ def refresh_runtime(kind, instance_id=None, removed=False):
         # connection failure during the restart cannot fail the committed CRUD
         # request (mirrors config.save_settings ~1227-1230).
         from app import signalr_client
+
         try:
             if kind == "sonarr":
                 signalr_client.restart_sonarr_signalr()
@@ -187,14 +234,16 @@ def refresh_runtime(kind, instance_id=None, removed=False):
                 signalr_client.restart_radarr_signalr()
         except Exception:
             logging.exception(
-                "BAZARR failed to restart %s SignalR after instance change", kind)
+                "BAZARR failed to restart %s SignalR after instance change", kind
+            )
 
         event_stream(type="task")
     except Exception:
         # Belt-and-suspenders: the row is committed; never let a refresh error
         # surface as a failed CRUD response.
         logging.exception(
-            "BAZARR failed to refresh runtime after %s instance change", kind)
+            "BAZARR failed to refresh runtime after %s instance change", kind
+        )
 
 
 def whole_number(value):
@@ -261,8 +310,9 @@ def _destination_changed(args, row, *, probe=False):
         # The client sends the path with its leading slash added and its
         # trailing one dropped, so a stored spelling that only differs in
         # those reaches the same endpoint: not a move.
-        if (_normalized_base_url(effective_base_url)
-                != _normalized_base_url(row.base_url or "/")):
+        if _normalized_base_url(effective_base_url) != _normalized_base_url(
+            row.base_url or "/"
+        ):
             return True
     ssl = args.get("ssl")
     if ssl is not None and bool(ssl) != bool(row.ssl):
@@ -373,8 +423,7 @@ def test_connection_for_instance(session, instance_id, args=None, http_get=None)
         # The stored key never follows an address the caller just typed. This
         # route carries no key by design, so a test of a moved address is
         # refused outright and the caller tests again with the key typed in.
-        return {"ok": False, "error": "reenter_key",
-                "message": REENTER_KEY}, 200
+        return {"ok": False, "error": "reenter_key", "message": REENTER_KEY}, 200
 
     def pick(key, fallback):
         value = args.get(key)
@@ -385,9 +434,12 @@ def test_connection_for_instance(session, instance_id, args=None, http_get=None)
     except ValueError:
         # Master key rotated/changed: surface a clean structured error instead of
         # a 500. The user must re-enter the key.
-        return {"ok": False, "error": "decrypt_failed",
-                "message": "Stored API key could not be decrypted (the master key "
-                           "changed). Re-enter the API key and save."}, 200
+        return {
+            "ok": False,
+            "error": "decrypt_failed",
+            "message": "Stored API key could not be decrypted (the master key "
+            "changed). Re-enter the API key and save.",
+        }, 200
 
     client = ArrClientFactory().from_params(
         kind=row.kind,
@@ -419,6 +471,7 @@ def get_instance(session, instance_id):
 def _stored_key(row):
     """The row's stored API key as plaintext, or None when there is none or it cannot be read."""
     from secret_store import decrypt_secret
+
     try:
         return decrypt_secret(row.api_key or "") or None
     except ValueError:
@@ -435,12 +488,14 @@ def _new_key_refusal(kind, submitted, stored):
     token.
     """
     from secret_store.scrub import mask_credential_refusal
+
     return mask_credential_refusal(f"{kind}.api_key", submitted or None, stored)
 
 
 def create_instance(session, args):
-    if args.get('kind') == 'sportarr':
+    if args.get("kind") == "sportarr":
         from sportarr.db import needs_sports_transaction, sports_transaction
+
         if needs_sports_transaction(session):
             with sports_transaction(session) as transaction:
                 result = create_instance(transaction, args)
@@ -460,26 +515,29 @@ def create_instance(session, args):
         return {"error": "invalid", "message": str(exc)}, 400
     try:
         md_blob = validate_media_defaults(
-            args.get("media_defaults"), known_profile_ids=_known_profile_ids(session))
+            args.get("media_defaults"), known_profile_ids=_known_profile_ids(session)
+        )
     except ValueError as exc:
         return {"error": "invalid", "message": str(exc)}, 400
     from sportarr.settings import merge_sports_settings, validate_sports_settings
     from utilities.path_mappings import validate_sports_mappings
+
     try:
         mappings = None
-        if 'path_mappings' in args:
-            if args.get('kind') != 'sportarr':
-                raise ValueError('path_mappings require a Sportarr instance')
-            validated_mappings = validate_sports_mappings(args['path_mappings'])
+        if "path_mappings" in args:
+            if args.get("kind") != "sportarr":
+                raise ValueError("path_mappings require a Sportarr instance")
+            validated_mappings = validate_sports_mappings(args["path_mappings"])
             mappings = json.dumps(validated_mappings) if validated_mappings else None
-        sports = validate_sports_settings(args.get('sports_settings'))
-        if sports and args.get('kind') != 'sportarr':
-            raise ValueError('sports_settings require a Sportarr instance')
+        sports = validate_sports_settings(args.get("sports_settings"))
+        if sports and args.get("kind") != "sportarr":
+            raise ValueError("sports_settings require a Sportarr instance")
     except ValueError as exc:
-        return {'error': 'invalid', 'message': str(exc)}, 400
+        return {"error": "invalid", "message": str(exc)}, 400
     options = merge_media_defaults_into_options(
-        merge_subtitle_settings_into_options(None, ss_blob), md_blob)
-    if args.get('kind') == 'sportarr':
+        merge_subtitle_settings_into_options(None, ss_blob), md_blob
+    )
+    if args.get("kind") == "sportarr":
         options = merge_sports_settings(options, sports)
     repo = ArrInstanceRepository(session)
     try:
@@ -518,13 +576,15 @@ def update_instance(session, instance_id, args):
     # names the same re-enter message the sequential path returns.
     from discover.metadata import CONFIG_LOCK
     from media_servers.plex_account import ACCOUNT_LOCK
+
     with ACCOUNT_LOCK, CONFIG_LOCK:
         repo = ArrInstanceRepository(session)
         existing = repo.get(instance_id)
         if existing is None:
             return {"error": "not_found"}, 404
-        if existing.kind == 'sportarr':
+        if existing.kind == "sportarr":
             from sportarr.db import needs_sports_transaction, sports_transaction
+
             if needs_sports_transaction(session):
                 with sports_transaction(session) as transaction:
                     result = update_instance(transaction, instance_id, args)
@@ -534,24 +594,36 @@ def update_instance(session, instance_id, args):
                 return result
 
         kwargs = {}
-        if 'path_mappings' in args:
+        if "path_mappings" in args:
             from utilities.path_mappings import validate_sports_mappings
+
             try:
-                if existing.kind != 'sportarr':
-                    raise ValueError('path_mappings require a Sportarr instance')
-                mappings = validate_sports_mappings(args['path_mappings'])
-                kwargs['path_mappings'] = json.dumps(mappings) if mappings else None
+                if existing.kind != "sportarr":
+                    raise ValueError("path_mappings require a Sportarr instance")
+                mappings = validate_sports_mappings(args["path_mappings"])
+                kwargs["path_mappings"] = json.dumps(mappings) if mappings else None
             except ValueError as exc:
-                return {'error': 'invalid', 'message': str(exc)}, 400
-        for field in ("name", "ip", "port", "base_url", "ssl", "verify_ssl",
-                      "http_timeout", "enabled", "is_default"):
+                return {"error": "invalid", "message": str(exc)}, 400
+        for field in (
+            "name",
+            "ip",
+            "port",
+            "base_url",
+            "ssl",
+            "verify_ssl",
+            "http_timeout",
+            "enabled",
+            "is_default",
+        ):
             if args.get(field) is not None:
                 kwargs[field] = args[field]
         if args.get("clear_api_key"):
             kwargs["clear_api_key"] = True
         elif args.get("api_key") is not None:
             kwargs["api_key"] = args["api_key"]
-            key_refusal = _new_key_refusal(existing.kind, args["api_key"], _stored_key(existing))
+            key_refusal = _new_key_refusal(
+                existing.kind, args["api_key"], _stored_key(existing)
+            )
             if key_refusal:
                 return {"error": "invalid", "message": key_refusal}, 400
 
@@ -560,28 +632,35 @@ def update_instance(session, instance_id, args):
                 ss_blob = validate_subtitle_settings(args.get("subtitle_settings"))
             except ValueError as exc:
                 return {"error": "invalid", "message": str(exc)}, 400
-            kwargs["options"] = merge_subtitle_settings_into_options(existing.options, ss_blob)
+            kwargs["options"] = merge_subtitle_settings_into_options(
+                existing.options, ss_blob
+            )
 
         if args.get("media_defaults") is not None:
             try:
                 md_blob = validate_media_defaults(
-                    args.get("media_defaults"), known_profile_ids=_known_profile_ids(session))
+                    args.get("media_defaults"),
+                    known_profile_ids=_known_profile_ids(session),
+                )
             except ValueError as exc:
                 return {"error": "invalid", "message": str(exc)}, 400
             # Merge onto whatever the subtitle_settings edit above already produced,
             # so a request carrying both blobs does not drop one of them.
             kwargs["options"] = merge_media_defaults_into_options(
-                kwargs.get("options", existing.options), md_blob)
+                kwargs.get("options", existing.options), md_blob
+            )
 
-        if args.get('sports_settings') is not None:
+        if args.get("sports_settings") is not None:
             from sportarr.settings import merge_sports_settings
+
             try:
-                if existing.kind != 'sportarr':
-                    raise ValueError('sports_settings require a Sportarr instance')
-                kwargs['options'] = merge_sports_settings(
-                    kwargs.get('options', existing.options), args['sports_settings'])
+                if existing.kind != "sportarr":
+                    raise ValueError("sports_settings require a Sportarr instance")
+                kwargs["options"] = merge_sports_settings(
+                    kwargs.get("options", existing.options), args["sports_settings"]
+                )
             except ValueError as exc:
-                return {'error': 'invalid', 'message': str(exc)}, 400
+                return {"error": "invalid", "message": str(exc)}, 400
 
         # A save follows the same rule as a test: the stored key never follows an
         # address the request changed, so moving the instance needs the key typed
@@ -591,8 +670,11 @@ def update_instance(session, instance_id, args):
         # while an omitted or empty key keeps the stored one and is refused. It
         # runs after the validations, so a body that cannot be saved anyway is
         # answered as invalid rather than as a destination refusal.
-        if (existing.api_key and _destination_changed(args, existing)
-                and not (args.get("clear_api_key") or args.get("api_key"))):
+        if (
+            existing.api_key
+            and _destination_changed(args, existing)
+            and not (args.get("clear_api_key") or args.get("api_key"))
+        ):
             return {"error": "reenter_key", "message": REENTER_KEY}, 400
 
         try:
@@ -665,13 +747,17 @@ def delete_instance(session, instance_id, remove_library=False):
     with jobs_queue._queue_lock:
         row = repo.get(instance_id)
         if row is not None and _library_sync_active(row):
-            return {"error": "sync_in_progress",
-                    "message": "A library sync of this instance is running or queued. "
-                               "Wait for it to finish, then delete the instance again."}, 409
+            return {
+                "error": "sync_in_progress",
+                "message": "A library sync of this instance is running or queued. "
+                "Wait for it to finish, then delete the instance again.",
+            }, 409
         if row is not None and _subtitle_job_running(row):
-            return {"error": "job_in_progress",
-                    "message": "A subtitle job for this instance is running. "
-                               "Wait for it to finish, then delete the instance again."}, 409
+            return {
+                "error": "job_in_progress",
+                "message": "A subtitle job for this instance is running. "
+                "Wait for it to finish, then delete the instance again.",
+            }, 409
         body, status = _delete(repo, instance_id, remove_library=remove_library)
         if status < 400:
             session.commit()
@@ -683,9 +769,13 @@ def _delete(repo, instance_id, remove_library):
         ok = repo.delete(instance_id, remove_library=remove_library)
     except InstanceOwnsRows as exc:
         row = repo.get(instance_id)
-        return {"error": "conflict", "message": str(exc), "can_remove_library": True,
-                "library": repo.owned_row_counts(instance_id),
-                "last_of_kind": row is not None and repo.last_of_kind(row)}, 409
+        return {
+            "error": "conflict",
+            "message": str(exc),
+            "can_remove_library": True,
+            "library": repo.owned_row_counts(instance_id),
+            "last_of_kind": row is not None and repo.last_of_kind(row),
+        }, 409
     except ValueError as exc:
         return {"error": "conflict", "message": str(exc)}, 409
     if not ok:
@@ -714,15 +804,21 @@ def _library_sync_active(row):
     module, funcs = _LIBRARY_SYNC_JOBS[row.kind]
     targets = {row.id, None}
     jobs = list(jobs_queue.jobs_pending_queue) + list(jobs_queue.jobs_running_queue)
-    return any(job.module == module and job.func in funcs
-               and (job.kwargs or {}).get("arr_instance_id") in targets for job in jobs)
+    return any(
+        job.module == module
+        and job.func in funcs
+        and (job.kwargs or {}).get("arr_instance_id") in targets
+        for job in jobs
+    )
 
 
 # Subtitle searches that look their item up by its upstream id, in every
 # instance of the kind when they name none.
 _SUBTITLE_SEARCH_JOBS = {
-    "sonarr": ("subtitles.mass_download.series",
-               ("series_download_subtitles", "episode_download_subtitles")),
+    "sonarr": (
+        "subtitles.mass_download.series",
+        ("series_download_subtitles", "episode_download_subtitles"),
+    ),
     "radarr": ("subtitles.mass_download.movies", ("movies_download_subtitles",)),
 }
 
@@ -745,7 +841,9 @@ def _subtitle_job_running(row):
     module, funcs = _SUBTITLE_SEARCH_JOBS[row.kind]
     for job in list(jobs_queue.jobs_running_queue):
         owner = (job.kwargs or {}).get("arr_instance_id")
-        if owner == row.id or (owner is None and job.module == module and job.func in funcs):
+        if owner == row.id or (
+            owner is None and job.module == module and job.func in funcs
+        ):
             return True
     return False
 
@@ -755,9 +853,13 @@ def _queue_shadow_refresh(kind):
     after the change committed: nothing here may fail the request."""
     try:
         from media_sources.shadows import queue_shadow_refresh
+
         queue_shadow_refresh(kind)
     except Exception:
-        logging.exception("BAZARR failed to queue a media source shadow refresh after a %s instance change", kind)
+        logging.exception(
+            "BAZARR failed to queue a media source shadow refresh after a %s instance change",
+            kind,
+        )
 
 
 def after_instance_deleted(session, kind, removed_library=False):
@@ -769,14 +871,20 @@ def after_instance_deleted(session, kind, removed_library=False):
         return
     if removed_library:
         try:
-            event_stream(type="series" if kind == "sonarr" else "movie", action="delete")
+            event_stream(
+                type="series" if kind == "sonarr" else "movie", action="delete"
+            )
             event_stream(type="badges")
         except Exception:
-            logging.exception("BAZARR failed to notify clients after removing a %s library", kind)
+            logging.exception(
+                "BAZARR failed to notify clients after removing a %s library", kind
+            )
     try:
         switch_off_kind_without_instances(session, kind)
     except Exception:
-        logging.exception("BAZARR failed to switch %s off after deleting its last instance", kind)
+        logging.exception(
+            "BAZARR failed to switch %s off after deleting its last instance", kind
+        )
 
 
 def switch_off_kind_without_instances(session, kind):
@@ -809,8 +917,10 @@ def _known_profile_ids(session):
     ``profileId`` is never persisted in the first place. The sync still guards
     against a profile deleted AFTER the override was saved.
     """
-    return {row.profileId for row in session.execute(
-        select(TableLanguagesProfiles.profileId)).all()}
+    return {
+        row.profileId
+        for row in session.execute(select(TableLanguagesProfiles.profileId)).all()
+    }
 
 
 def _excluded_profile_tags(kind):
@@ -861,8 +971,9 @@ def reindex_after_default_profile(kind, upstream_ids, arr_instance_id, job_id=No
     Failures are logged, not raised: the profiles are already committed, and the
     scheduled indexer picks up anything missed here.
     """
-    if kind == 'sportarr':
+    if kind == "sportarr":
         from sportarr.library import refresh_league_profiles
+
         refresh_league_profiles(upstream_ids, arr_instance_id)
         return
     if not upstream_ids or kind not in ("sonarr", "radarr"):
@@ -870,9 +981,11 @@ def reindex_after_default_profile(kind, upstream_ids, arr_instance_id, job_id=No
 
     if kind == "sonarr":
         from subtitles.indexer.series import list_missing_subtitles as index_one
+
         event_type = "series"
     else:
         from subtitles.indexer.movies import list_missing_subtitles_movies as index_one
+
         event_type = "movie"
 
     for upstream_id in upstream_ids:
@@ -882,7 +995,10 @@ def reindex_after_default_profile(kind, upstream_ids, arr_instance_id, job_id=No
         except Exception:
             logging.exception(
                 "BAZARR failed to refresh missing subtitles for %s %s on instance %s",
-                kind, upstream_id, arr_instance_id)
+                kind,
+                upstream_id,
+                arr_instance_id,
+            )
 
     event_stream(type="badges")
 
@@ -905,43 +1021,53 @@ def apply_default_profile(session, instance_id):
     if row is None:
         return {"error": "not_found"}, 404
 
-    if row.kind == 'sportarr':
+    if row.kind == "sportarr":
         from sportarr.library import apply_instance_default_profile
+
         try:
             return apply_instance_default_profile(session, instance_id), 200
         except ValueError as exc:
-            return {'error': 'invalid', 'message': str(exc)}, 400
+            return {"error": "invalid", "message": str(exc)}, 400
 
     if row.kind not in ("sonarr", "radarr"):
-        return {"error": "unsupported",
-                "message": "Applying default profiles is not supported for this instance kind yet."}, 400
+        return {
+            "error": "unsupported",
+            "message": "Applying default profiles is not supported for this instance kind yet.",
+        }, 400
 
     has_override, profile = instance_default_profile(read_media_defaults(row.options))
     if not has_override or profile is None:
-        return {"error": "invalid",
-                "message": "This instance has no default language profile to apply."}, 400
+        return {
+            "error": "invalid",
+            "message": "This instance has no default language profile to apply.",
+        }, 400
     if profile not in _known_profile_ids(session):
-        return {"error": "invalid",
-                "message": f"Language profile {profile} no longer exists."}, 400
+        return {
+            "error": "invalid",
+            "message": f"Language profile {profile} no longer exists.",
+        }, 400
 
     table, upstream_column = {
-        'sonarr': (TableShows, TableShows.sonarrSeriesId),
-        'radarr': (TableMovies, TableMovies.radarrId),
+        "sonarr": (TableShows, TableShows.sonarrSeriesId),
+        "radarr": (TableMovies, TableMovies.radarrId),
     }[row.kind]
 
     # Collect the targets before the write: the UPDATE's own WHERE stops
     # matching them once profileId is set, and the caller needs the ids.
     targets = session.execute(
-        select(upstream_column, table.tags)
-        .where(table.arr_instance_id == instance_id, table.profileId.is_(None))).all()
+        select(upstream_column, table.tags).where(
+            table.arr_instance_id == instance_id, table.profileId.is_(None)
+        )
+    ).all()
 
     # A row a tag rule deliberately excluded is not "unset yet", it is "kept
     # out": the sync parsers set profileId to None on purpose when the item
     # carries one of remove_profile_tags. Filling those in here would silently
     # undo the rule the user configured, on their whole library at once.
     excluded_tags = _excluded_profile_tags(row.kind)
-    upstream_ids = [t[0] for t in targets
-                    if not _tags_exclude_a_profile(t[1], excluded_tags)]
+    upstream_ids = [
+        t[0] for t in targets if not _tags_exclude_a_profile(t[1], excluded_tags)
+    ]
     # One statement per chunk: this binds a variable per item, and SQLite built
     # with the legacy limit rejects more than 999 in a statement. A library with
     # that many unprofiled items is ordinary, and the failure would be the Apply
@@ -950,14 +1076,26 @@ def apply_default_profile(session, instance_id):
         session.execute(
             update(table)
             .values(profileId=profile)
-            .where(table.arr_instance_id == instance_id,
-                   table.profileId.is_(None),
-                   upstream_column.in_(chunk)))
+            .where(
+                table.arr_instance_id == instance_id,
+                table.profileId.is_(None),
+                upstream_column.in_(chunk),
+            )
+        )
 
-    logging.info("Assigned language profile %s to %s unprofiled %s items on instance %s",
-                 profile, len(upstream_ids), row.kind, instance_id)
-    return {"updated": len(upstream_ids), "profileId": profile, "kind": row.kind,
-            "upstream_ids": upstream_ids}, 200
+    logging.info(
+        "Assigned language profile %s to %s unprofiled %s items on instance %s",
+        profile,
+        len(upstream_ids),
+        row.kind,
+        instance_id,
+    )
+    return {
+        "updated": len(upstream_ids),
+        "profileId": profile,
+        "kind": row.kind,
+        "upstream_ids": upstream_ids,
+    }, 200
 
 
 def reconcile_sportarr_enable_flag(session):
@@ -981,7 +1119,9 @@ def reconcile_sportarr_enable_flag(session):
 
     if config.settings.sportarr.enable_reconciled:
         return False
-    enabled_any = bool(ArrInstanceRepository(session).list('sportarr', enabled_only=True))
+    enabled_any = bool(
+        ArrInstanceRepository(session).list("sportarr", enabled_only=True)
+    )
     if enabled_any:
         config.settings.general.use_sportarr = True
     config.settings.sportarr.enable_reconciled = True
@@ -995,9 +1135,12 @@ def reconcile_sportarr_enable_flag(session):
         # already committed, so a refresh hiccup only defers the jobs.
         try:
             from sportarr.scheduler import refresh_sports_runtime
+
             refresh_sports_runtime()
         except Exception:
-            logging.exception("Refresh after Sportarr enable reconcile failed; continuing startup")
+            logging.exception(
+                "Refresh after Sportarr enable reconcile failed; continuing startup"
+            )
     return enabled_any
 
 
@@ -1010,17 +1153,29 @@ def reconcile_sportarr_enable_flag(session):
 # reconcile never writes them; the ones pointing at a row that merges follow
 # the foreign key cascade, the rule a library removal already relies on.
 _LIBRARY_OWNER_TABLES = (
-    ("sonarr", (
-        (TableShows, TableShows.id, TableShows.sonarrSeriesId),
-        (TableEpisodes, TableEpisodes.id, TableEpisodes.sonarrEpisodeId),
-        (TableShowsRootfolder, TableShowsRootfolder.local_rootfolder_id,
-         TableShowsRootfolder.upstream_rootfolder_id),
-    )),
-    ("radarr", (
-        (TableMovies, TableMovies.id, TableMovies.tmdbId),
-        (TableMoviesRootfolder, TableMoviesRootfolder.local_rootfolder_id,
-         TableMoviesRootfolder.upstream_rootfolder_id),
-    )),
+    (
+        "sonarr",
+        (
+            (TableShows, TableShows.id, TableShows.sonarrSeriesId),
+            (TableEpisodes, TableEpisodes.id, TableEpisodes.sonarrEpisodeId),
+            (
+                TableShowsRootfolder,
+                TableShowsRootfolder.local_rootfolder_id,
+                TableShowsRootfolder.upstream_rootfolder_id,
+            ),
+        ),
+    ),
+    (
+        "radarr",
+        (
+            (TableMovies, TableMovies.id, TableMovies.tmdbId),
+            (
+                TableMoviesRootfolder,
+                TableMoviesRootfolder.local_rootfolder_id,
+                TableMoviesRootfolder.upstream_rootfolder_id,
+            ),
+        ),
+    ),
 )
 
 
@@ -1045,8 +1200,9 @@ _LIBRARY_OWNER_PARENTS = {
 }
 
 
-def _default_row_for_external_id(session, table, primary_key, identity, default_id,
-                                 external_id):
+def _default_row_for_external_id(
+    session, table, primary_key, identity, default_id, external_id
+):
     """The default instance's row for this external id, if it owns one.
 
     The per-instance unique index on the identity column makes one such row
@@ -1057,13 +1213,16 @@ def _default_row_for_external_id(session, table, primary_key, identity, default_
     """
     if default_id is None or external_id is None:
         return None
-    return session.execute(select(primary_key).where(
-        table.arr_instance_id == default_id,
-        identity == external_id)).scalar()
+    return session.execute(
+        select(primary_key).where(
+            table.arr_instance_id == default_id, identity == external_id
+        )
+    ).scalar()
 
 
-def _parent_has_destination_owner(session, parent_table, parent_key, destination_id,
-                                  parent_row_id):
+def _parent_has_destination_owner(
+    session, parent_table, parent_key, destination_id, parent_row_id
+):
     """Whether the child's parent row already carries the destination owner.
 
     A child whose parent stayed behind keeps its deleted owner too: moved
@@ -1073,8 +1232,12 @@ def _parent_has_destination_owner(session, parent_table, parent_key, destination
     """
     if parent_row_id is None:
         return True
-    return session.execute(select(parent_table.arr_instance_id)
-                           .where(parent_key == parent_row_id)).scalar() == destination_id
+    return (
+        session.execute(
+            select(parent_table.arr_instance_id).where(parent_key == parent_row_id)
+        ).scalar()
+        == destination_id
+    )
 
 
 def reconcile_dangling_library_owners(session):
@@ -1116,10 +1279,12 @@ def reconcile_dangling_library_owners(session):
     for kind, tables in _LIBRARY_OWNER_TABLES:
         dangling = []
         for table, primary_key, identity in tables:
-            owners = set(session.execute(
-                select(table.arr_instance_id).distinct()).scalars())
-            missing = sorted(owner for owner in owners
-                             if owner is not None and owner not in known)
+            owners = set(
+                session.execute(select(table.arr_instance_id).distinct()).scalars()
+            )
+            missing = sorted(
+                owner for owner in owners if owner is not None and owner not in known
+            )
             if missing:
                 dangling.append((table, primary_key, identity, missing))
         if not dangling:
@@ -1144,14 +1309,20 @@ def reconcile_dangling_library_owners(session):
                 if parent_table is not None:
                     columns.append(parent_link)
                 rows = session.execute(
-                    select(*columns)
-                    .where(table.arr_instance_id.in_(chunk))).all()
+                    select(*columns).where(table.arr_instance_id.in_(chunk))
+                ).all()
                 for row in rows:
                     row_id, external_id = row[0], row[1]
                     parent_row_id = row[2] if parent_table is not None else None
                     try:
                         winner_id = _default_row_for_external_id(
-                            session, table, primary_key, identity, default_id, external_id)
+                            session,
+                            table,
+                            primary_key,
+                            identity,
+                            default_id,
+                            external_id,
+                        )
                         if winner_id is not None:
                             if child is not None:
                                 # The foreign key cascade would otherwise
@@ -1163,21 +1334,23 @@ def reconcile_dangling_library_owners(session):
                                     update(child)
                                     .values({child_link.name: winner_id})
                                     .where(child_link == row_id)
-                                    .execution_options(synchronize_session=False))
-                            session.execute(
-                                delete(table).where(primary_key == row_id))
+                                    .execution_options(synchronize_session=False)
+                                )
+                            session.execute(delete(table).where(primary_key == row_id))
                             merged += 1
-                        elif (parent_table is None or _parent_has_destination_owner(
-                                session, parent_table, parent_key, default_id,
-                                parent_row_id)):
+                        elif parent_table is None or _parent_has_destination_owner(
+                            session, parent_table, parent_key, default_id, parent_row_id
+                        ):
                             # The ORM-enabled update would also synchronize
                             # any loaded library rows: none are loaded at
                             # boot, and the fallback strategy SELECTs every
                             # row this writes, so skip the sync.
                             session.execute(
-                                update(table).values(arr_instance_id=default_id)
+                                update(table)
+                                .values(arr_instance_id=default_id)
                                 .where(primary_key == row_id)
-                                .execution_options(synchronize_session=False))
+                                .execution_options(synchronize_session=False)
+                            )
                             moved += 1
                         else:
                             held += 1
@@ -1189,7 +1362,9 @@ def reconcile_dangling_library_owners(session):
                         logging.exception(
                             "Reconciling one dangling row on %s (id=%s) failed; "
                             "the row keeps its deleted owner",
-                            table.__tablename__, row_id)
+                            table.__tablename__,
+                            row_id,
+                        )
             if not moved and not merged and not held:
                 continue
             if moved:
@@ -1197,19 +1372,32 @@ def reconcile_dangling_library_owners(session):
                     logging.info(
                         "Reassigned %s rows on %s from a deleted instance to the "
                         "default %s instance (id=%s)",
-                        moved, table.__tablename__, kind, default_id)
+                        moved,
+                        table.__tablename__,
+                        kind,
+                        default_id,
+                    )
                 else:
                     logging.info(
                         "Cleared the deleted instance from %s rows on %s: "
                         "%s has no default instance",
-                        moved, table.__tablename__, kind)
+                        moved,
+                        table.__tablename__,
+                        kind,
+                    )
             if merged:
                 logging.info(
                     "Merged %s rows on %s into the row the default %s "
                     "instance already owned (id=%s)",
-                    merged, table.__tablename__, kind, default_id)
+                    merged,
+                    table.__tablename__,
+                    kind,
+                    default_id,
+                )
             if held:
                 logging.info(
                     "Held %s rows on %s back: their parent does not carry the "
                     "destination owner yet",
-                    held, table.__tablename__)
+                    held,
+                    table.__tablename__,
+                )

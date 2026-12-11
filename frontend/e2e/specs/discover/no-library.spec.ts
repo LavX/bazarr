@@ -4,6 +4,7 @@
  * one, such as a real one the suite is pointed at, skips these tests.
  */
 import { expect, test } from "@e2e/fixtures";
+import { expectAccessible } from "@e2e/lib/a11y";
 import { appPath } from "@e2e/lib/base";
 import { openDiscover } from "@e2e/lib/discover";
 
@@ -31,6 +32,7 @@ test.describe("Discover without a library", { tag: ["@discover"] }, () => {
     await expect(
       page.getByRole("heading", { name: "Still missing" }),
     ).toHaveCount(0);
+    await expectAccessible(page, { label: "Discover without a library" });
   });
 
   test("the sidebar has no library pages", async ({ page }) => {

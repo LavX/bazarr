@@ -86,7 +86,9 @@ class SessionLimits:
     handshake_timeout: float = 10.0
     heartbeat_interval: float = frames.DEFAULT_HEARTBEAT_INTERVAL
     # The worker is dead if no frame arrives within this long.
-    heartbeat_timeout: float = frames.DEFAULT_HEARTBEAT_INTERVAL * frames.DEFAULT_HEARTBEAT_MISSES
+    heartbeat_timeout: float = (
+        frames.DEFAULT_HEARTBEAT_INTERVAL * frames.DEFAULT_HEARTBEAT_MISSES
+    )
     # How long a worker has to answer a cancel before it is killed. The SDK's own cleanup after a
     # cancel (SHUTDOWN_TIMEOUT plus CLEANUP_SLACK in its runner) must finish well inside this, so
     # a healthy worker's answer never races the kill. Change one only with the other; a test in
@@ -215,7 +217,9 @@ def _run_callbacks(callbacks):
             callback()
         except Exception as error:
             # The type only: a message or traceback may carry a request's secret.
-            logger.warning("a request completion callback failed (%s)", type(error).__name__)
+            logger.warning(
+                "a request completion callback failed (%s)", type(error).__name__
+            )
 
 
 _REASON_LIMIT = 200
@@ -490,7 +494,11 @@ class WorkerSession:
 
     @property
     def alive(self):
-        return self.process is not None and not self._closed and not self._exited(self.process)
+        return (
+            self.process is not None
+            and not self._closed
+            and not self._exited(self.process)
+        )
 
     @property
     def in_flight(self):
@@ -536,7 +544,9 @@ class WorkerSession:
             raise
 
     def _run_handshake(self, process, started):
-        self._reader = frames.FrameReader(process.stdout, {frames.FRAME_CONTROL: frames.HANDSHAKE_CONTROL_BYTES})
+        self._reader = frames.FrameReader(
+            process.stdout, {frames.FRAME_CONTROL: frames.HANDSHAKE_CONTROL_BYTES}
+        )
         self.last_frame_at = time.monotonic()
         for target, label in (
             (self._read_loop, "reader"),
@@ -548,7 +558,9 @@ class WorkerSession:
         if self._hello.wait(self.limits.handshake_timeout):
             error = self._handshake_error
         else:
-            late = HandshakeError("worker sent no hello within %.1fs" % self.limits.handshake_timeout)
+            late = HandshakeError(
+                "worker sent no hello within %.1fs" % self.limits.handshake_timeout
+            )
             # The hello may land between the timeout and here: end the session
             # only if it still has not, under the lock.
             self._fail(late, kill=True, still=lambda: not self._hello.is_set())
@@ -565,7 +577,9 @@ class WorkerSession:
         return self.welcome
 
     def _start_thread(self, target, label, started):
-        thread = threading.Thread(target=target, name="%s-%s" % (self.name, label), daemon=True)
+        thread = threading.Thread(
+            target=target, name="%s-%s" % (self.name, label), daemon=True
+        )
         thread.start()
         started.append(label)
         with self._lock:
@@ -574,14 +588,22 @@ class WorkerSession:
     def _abort_start(self, process, started, error):
         """Undo a start() that failed after the spawn. Never raises."""
         try:
-            self._fail(error if isinstance(error, SessionError) else SessionClosed("session could not start"),
-                       kill=True)
+            self._fail(
+                error
+                if isinstance(error, SessionError)
+                else SessionClosed("session could not start"),
+                kill=True,
+            )
         except Exception:
             pass
         self._stop.set()
         # Every stream is closed by the thread that reads or writes it; one whose
         # thread never started has no owner, so it is closed here.
-        owners = (("reader", process.stdout), ("stderr", process.stderr), ("writer", process.stdin))
+        owners = (
+            ("reader", process.stdout),
+            ("stderr", process.stderr),
+            ("writer", process.stdin),
+        )
         for label, stream in owners:
             if label not in started:
                 self._close_stream(stream)
@@ -600,40 +622,78 @@ class WorkerSession:
 
     # --------------------------------------------------------------- requests
 
-    def submit(self, op, params=None, *, timeout=None, max_result_bytes=None, secrets=None, on_progress=None):
+    def submit(
+        self,
+        op,
+        params=None,
+        *,
+        timeout=None,
+        max_result_bytes=None,
+        secrets=None,
+        on_progress=None,
+    ):
         """Send a request and return its handle. Raises ``SessionBusy`` at the limit."""
-        cap = self.limits.max_result_bytes if max_result_bytes is None else min(
-            int(max_result_bytes), self.limits.max_result_bytes)
+        cap = (
+            self.limits.max_result_bytes
+            if max_result_bytes is None
+            else min(int(max_result_bytes), self.limits.max_result_bytes)
+        )
         # Encoded before anything is registered: params that cannot be sent
         # (not JSON, NaN, too big) must not cost an in-flight slot.
         if timeout is not None:
             timeout = float(timeout)
             if not math.isfinite(timeout) or timeout < 0:
-                raise ValueError("timeout must be a finite number of seconds, not negative")
+                raise ValueError(
+                    "timeout must be a finite number of seconds, not negative"
+                )
         if secrets is not None and not frames.is_secrets(secrets):
-            raise ValueError("secrets must be a flat mapping of text names to non-empty text values")
-        frames.pack_control({"t": frames.REQ, "id": 0, "op": op, "params": params or {},
-                             "max_result_bytes": cap, "secrets": secrets or {}}, sender="host")
+            raise ValueError(
+                "secrets must be a flat mapping of text names to non-empty text values"
+            )
+        frames.pack_control(
+            {
+                "t": frames.REQ,
+                "id": 0,
+                "op": op,
+                "params": params or {},
+                "max_result_bytes": cap,
+                "secrets": secrets or {},
+            },
+            sender="host",
+        )
         with self._lock:
             if self._closed or self.welcome is None:
                 raise self._failure or SessionClosed("session is not running")
             limit = min(self.limits.max_in_flight, self.welcome.max_in_flight)
             if len(self._requests) >= limit:
-                raise SessionBusy("worker has %d requests in flight" % len(self._requests))
+                raise SessionBusy(
+                    "worker has %d requests in flight" % len(self._requests)
+                )
             req_id = self._next_id
             deadline = time.monotonic() + timeout if timeout is not None else None
             request = _Request(req_id, op, deadline, cap, on_progress, secrets)
-            fresh = [value for value in _with_line_parts(request.secrets) if value not in self._secret_values]
-            if len(self._secret_values) + len(set(fresh)) > self.limits.max_secret_values:
+            fresh = [
+                value
+                for value in _with_line_parts(request.secrets)
+                if value not in self._secret_values
+            ]
+            if (
+                len(self._secret_values) + len(set(fresh))
+                > self.limits.max_secret_values
+            ):
                 self.recycle_needed = True
                 raise SessionError(
-                    "worker has been sent %d distinct secrets; start a new one" % len(self._secret_values),
-                    code=Codes.RECYCLE_REQUIRED)
+                    "worker has been sent %d distinct secrets; start a new one"
+                    % len(self._secret_values),
+                    code=Codes.RECYCLE_REQUIRED,
+                )
             if fresh:
                 self._secret_values.update(fresh)
                 for value in fresh:
                     self._secret_forms.update(frames.secret_forms(value))
-                self._secrets_by_length = tuple(sorted(self._secret_forms, key=len, reverse=True))
+                self._secrets_by_length = tuple(
+                    sorted(self._secret_forms, key=len, reverse=True)
+                )
             self._next_id += 1
             message = {
                 "t": frames.REQ,
@@ -672,10 +732,15 @@ class WorkerSession:
         # there is a valid frame to send, so a bad reason cannot make the
         # watchdog wait on a cancel that was never sent.
         reason = self._clean_reason(reason)
-        data = frames.pack_control({"t": frames.CANCEL, "id": request.id, "reason": reason}, sender="host")
+        data = frames.pack_control(
+            {"t": frames.CANCEL, "id": request.id, "reason": reason}, sender="host"
+        )
         with self._lock:
-            if (request.done.is_set() or request.cancel_sent_at is not None
-                    or self._requests.get(request.id) is not request):
+            if (
+                request.done.is_set()
+                or request.cancel_sent_at is not None
+                or self._requests.get(request.id) is not request
+            ):
                 return
             request.cancel_sent_at = time.monotonic()
             request.cancel_reason = reason
@@ -745,15 +810,21 @@ class WorkerSession:
             if not welcomed and getattr(error, "type_byte", None) is not None:
                 code = error.code
                 failure = HandshakeError(
-                    "worker spoke an unknown protocol (%s)" % self._public(error), code=code)
+                    "worker spoke an unknown protocol (%s)" % self._public(error),
+                    code=code,
+                )
                 self._handshake_error = failure
                 self._hello.set()
                 return
             if not welcomed:
-                self._handshake_error = HandshakeError(self._public(error), code=error.code)
+                self._handshake_error = HandshakeError(
+                    self._public(error), code=error.code
+                )
                 self._hello.set()
                 return
-            self._fail(ProtocolViolation(self._public(error), code=error.code), kill=True)
+            self._fail(
+                ProtocolViolation(self._public(error), code=error.code), kill=True
+            )
             return
         except (OSError, ValueError):
             pass
@@ -770,7 +841,9 @@ class WorkerSession:
         # End of stream, or the pipe broke.
         exit_code = self._reap_exit_code()
         if not welcomed:
-            self._handshake_error = HandshakeError(self._public("worker exited before hello (exit code %s)" % exit_code))
+            self._handshake_error = HandshakeError(
+                self._public("worker exited before hello (exit code %s)" % exit_code)
+            )
             self._hello.set()
             return
         if self._bye.is_set() or self._closed:
@@ -778,8 +851,13 @@ class WorkerSession:
             # the stream closed, and anything it forked has to go with it.
             self._fail(SessionClosed("worker exited"), kill=True)
         else:
-            self._fail(WorkerExited(self._public("worker exited (exit code %s)" % exit_code), exit_code=exit_code),
-                       kill=True)
+            self._fail(
+                WorkerExited(
+                    self._public("worker exited (exit code %s)" % exit_code),
+                    exit_code=exit_code,
+                ),
+                kill=True,
+            )
 
     def _on_hello(self, hello):
         """Answer a hello. True only when the welcome was queued and the session is negotiated."""
@@ -791,7 +869,10 @@ class WorkerSession:
         if self.kind is not None:
             kind = frames.negotiate_kind(hello["kinds"], self.kind, self._kind_versions)
             if kind is None:
-                self._reject(Codes.VERSION_MISMATCH, "worker does not serve a usable %s API" % self.kind)
+                self._reject(
+                    Codes.VERSION_MISMATCH,
+                    "worker does not serve a usable %s API" % self.kind,
+                )
                 return False
         limits = {
             "heartbeat_interval_ms": int(self.limits.heartbeat_interval * 1000),
@@ -884,7 +965,10 @@ class WorkerSession:
         if request is None or request.overflow:
             return False
         request.received += len(chunk)
-        if request.received > request.max_result_bytes or len(request.chunks) >= self.limits.max_result_chunks:
+        if (
+            request.received > request.max_result_bytes
+            or len(request.chunks) >= self.limits.max_result_chunks
+        ):
             request.overflow = True
             request.chunks = []
             self._cancel(request, Codes.RESULT_TOO_LARGE)
@@ -898,8 +982,11 @@ class WorkerSession:
             request = self._requests.get(req_id)
         if request is None:
             # The id is worker-supplied and may echo a secret: name only its type.
-            logger.debug("%s: result for an unknown request ignored (id is %s)",
-                         self.name, type(message["id"]).__name__)
+            logger.debug(
+                "%s: result for an unknown request ignored (id is %s)",
+                self.name,
+                type(message["id"]).__name__,
+            )
             return
         # The reply is judged while the request is still registered, so anything
         # that goes wrong here still reaches the session's failure path, which
@@ -913,10 +1000,16 @@ class WorkerSession:
             # Checked at the point of acceptance, against the clock: the
             # watchdog only sets timed_out on its next tick.
             expired = request.timed_out or (
-                request.deadline is not None and time.monotonic() >= request.deadline)
+                request.deadline is not None and time.monotonic() >= request.deadline
+            )
             if cancelled:
-                error = (RequestTimeout("request exceeded its deadline") if expired
-                         else RequestCancelled(self._public(request.cancel_reason or "cancelled")))
+                error = (
+                    RequestTimeout("request exceeded its deadline")
+                    if expired
+                    else RequestCancelled(
+                        self._public(request.cancel_reason or "cancelled")
+                    )
+                )
             elif error is None and expired:
                 outcome = None
                 error = RequestTimeout("request exceeded its deadline")
@@ -925,7 +1018,11 @@ class WorkerSession:
     def _judge_result(self, request, message):
         """What a reply means: ``(outcome, error, cancelled)``. Changes no session state."""
         if request.overflow:
-            return None, ResultTooLarge("result exceeded %d bytes" % request.max_result_bytes), False
+            return (
+                None,
+                ResultTooLarge("result exceeded %d bytes" % request.max_result_bytes),
+                False,
+            )
         if not message["ok"]:
             error = message["error"]
             code = self._safe_code(error.get("code"))
@@ -936,15 +1033,27 @@ class WorkerSession:
         # part and every data byte. A worker that does not keep to it is not trusted to.
         inline = len(frames.encode_control(message.get("result") or {}))
         if request.received + inline > request.max_result_bytes:
-            return None, ResultTooLarge("result exceeded %d bytes" % request.max_result_bytes), False
+            return (
+                None,
+                ResultTooLarge("result exceeded %d bytes" % request.max_result_bytes),
+                False,
+            )
         data = b"".join(request.chunks)
         declared = message.get("bytes")
         problem = None
         if declared is not None and declared != len(data):
             problem = "result declared %d bytes and sent %d" % (declared, len(data))
-        elif message.get("chunks") is not None and message["chunks"] != len(request.chunks):
-            problem = "result declared %d chunks and sent %d" % (message["chunks"], len(request.chunks))
-        elif message.get("sha256") is not None and message["sha256"] != hashlib.sha256(data).hexdigest():
+        elif message.get("chunks") is not None and message["chunks"] != len(
+            request.chunks
+        ):
+            problem = "result declared %d chunks and sent %d" % (
+                message["chunks"],
+                len(request.chunks),
+            )
+        elif (
+            message.get("sha256") is not None
+            and message["sha256"] != hashlib.sha256(data).hexdigest()
+        ):
             problem = "result checksum does not match its data"
         elif request.chunks and message.get("chunks") is None:
             problem = "chunked result without a chunk count"
@@ -966,8 +1075,11 @@ class WorkerSession:
             return text[-limit:] if tail else text[:limit]
 
         retry_after = self._redact_obj(error.get("retry_after"))
-        if (not isinstance(retry_after, (int, float)) or isinstance(retry_after, bool)
-                or retry_after != retry_after or retry_after in (float("inf"), float("-inf"))):
+        if (
+            not isinstance(retry_after, (int, float))
+            or isinstance(retry_after, bool)
+            or not math.isfinite(retry_after)
+        ):
             retry_after = None
         errno = self._redact_obj(error.get("errno"))
         return RequestFailed(
@@ -977,7 +1089,9 @@ class WorkerSession:
             retry_after=retry_after,
             class_name=clean(error.get("class_name"), _CLASS_NAME_LIMIT),
             traceback=clean(error.get("traceback"), _TRACEBACK_LIMIT, tail=True),
-            errno=errno if isinstance(errno, int) and not isinstance(errno, bool) else None,
+            errno=errno
+            if isinstance(errno, int) and not isinstance(errno, bool)
+            else None,
         )
 
     def _finish(self, request, outcome=None, error=None):
@@ -990,8 +1104,12 @@ class WorkerSession:
         if callbacks:
             # Not on this thread: it may hold session locks, and a callback is
             # free to call back into whatever owns the session.
-            threading.Thread(target=_run_callbacks, args=(callbacks,), name="%s-done" % self.name,
-                             daemon=True).start()
+            threading.Thread(
+                target=_run_callbacks,
+                args=(callbacks,),
+                name="%s-done" % self.name,
+                daemon=True,
+            ).start()
 
     # ------------------------------------------------------------ host calls
     #
@@ -1010,7 +1128,9 @@ class WorkerSession:
             if self._closed:
                 return
             if key is not None and key not in self._requests:
-                refused = frames.error_object(Codes.INVALID_REQUEST, "call for a request that is not running")
+                refused = frames.error_object(
+                    Codes.INVALID_REQUEST, "call for a request that is not running"
+                )
             elif self._call_pending >= self.limits.max_pending_calls:
                 refused = False
             else:
@@ -1021,23 +1141,43 @@ class WorkerSession:
                     start = True
                 pending.append(message)
         if refused is False:
-            self._fail(ProtocolViolation("worker has %d host calls pending" % self.limits.max_pending_calls), kill=True)
+            self._fail(
+                ProtocolViolation(
+                    "worker has %d host calls pending" % self.limits.max_pending_calls
+                ),
+                kill=True,
+            )
         elif refused is not None:
-            self._send_quietly({"t": frames.ACK, "cid": message["cid"], "ok": False, "error": refused})
+            self._send_quietly(
+                {"t": frames.ACK, "cid": message["cid"], "ok": False, "error": refused}
+            )
         elif start:
             try:
-                threading.Thread(target=self._call_worker, args=(key,), daemon=True,
-                                 name="%s-calls-%s" % (self.name, key)).start()
+                threading.Thread(
+                    target=self._call_worker,
+                    args=(key,),
+                    daemon=True,
+                    name="%s-calls-%s" % (self.name, key),
+                ).start()
             except Exception:
                 # No thread, so nothing will ever answer: give back the slot and
                 # the queue, and tell the worker now.
                 with self._lock:
                     dropped = self._call_queues.pop(key, None)
                     if not self._stop.is_set():
-                        self._call_pending = max(0, self._call_pending - len(dropped or ()))
-                self._send_quietly({"t": frames.ACK, "cid": message["cid"], "ok": False,
-                                    "error": frames.error_object(Codes.HOST_CALL_FAILED,
-                                                                 "the host could not start the call")})
+                        self._call_pending = max(
+                            0, self._call_pending - len(dropped or ())
+                        )
+                self._send_quietly(
+                    {
+                        "t": frames.ACK,
+                        "cid": message["cid"],
+                        "ok": False,
+                        "error": frames.error_object(
+                            Codes.HOST_CALL_FAILED, "the host could not start the call"
+                        ),
+                    }
+                )
 
     def _call_worker(self, key):
         clean = False
@@ -1061,9 +1201,17 @@ class WorkerSession:
                     if ended and not self._stop.is_set():
                         self._call_pending = max(0, self._call_pending - 1)
                 if ended:
-                    self._send_quietly({"t": frames.ACK, "cid": message["cid"], "ok": False,
-                                        "error": frames.error_object(Codes.INVALID_REQUEST,
-                                                                     "call for a request that is not running")})
+                    self._send_quietly(
+                        {
+                            "t": frames.ACK,
+                            "cid": message["cid"],
+                            "ok": False,
+                            "error": frames.error_object(
+                                Codes.INVALID_REQUEST,
+                                "call for a request that is not running",
+                            ),
+                        }
+                    )
                     continue
                 answer = self._answer_call(message)
                 # Counted until the handler is done: a handler that blocks keeps its
@@ -1080,7 +1228,9 @@ class WorkerSession:
                 with self._lock:
                     dropped = self._call_queues.pop(key, None)
                     if not self._stop.is_set():
-                        self._call_pending = max(0, self._call_pending - 1 - len(dropped or ()))
+                        self._call_pending = max(
+                            0, self._call_pending - 1 - len(dropped or ())
+                        )
 
     def _answer_call(self, message):
         name = message["name"]
@@ -1088,14 +1238,23 @@ class WorkerSession:
         with self._lock:
             handler = self._host_calls.get(name)
         if handler is None:
-            return {"t": frames.ACK, "cid": cid, "ok": False,
-                    "error": frames.error_object(Codes.UNKNOWN_CALL, "no host call with that name")}
+            return {
+                "t": frames.ACK,
+                "cid": cid,
+                "ok": False,
+                "error": frames.error_object(
+                    Codes.UNKNOWN_CALL, "no host call with that name"
+                ),
+            }
         try:
             result = handler(HostCall(name, message["params"], message.get("id"), self))
             if result is None:
                 result = {}
             if not isinstance(result, dict):
-                raise TypeError("host call %s returned %s, not a dict" % (name, type(result).__name__))
+                raise TypeError(
+                    "host call %s returned %s, not a dict"
+                    % (name, type(result).__name__)
+                )
             ack = {"t": frames.ACK, "cid": cid, "ok": True, "result": result}
             # Encoded here, inside the boundary: a result that is too big, holds a
             # NaN or is not JSON must become a small failure ack, not a dead thread.
@@ -1103,17 +1262,30 @@ class WorkerSession:
             return ack
         except HostCallError as error:
             text = self._describe(error.message)
-            return {"t": frames.ACK, "cid": cid, "ok": False,
-                    "error": frames.error_object(self._safe_code(error.code), text,
-                                                 retryable=error.retryable)}
+            return {
+                "t": frames.ACK,
+                "cid": cid,
+                "ok": False,
+                "error": frames.error_object(
+                    self._safe_code(error.code), text, retryable=error.retryable
+                ),
+            }
         except BaseException as error:
             # Logged redacted and without the raw exception, which may carry a
             # secret. SystemExit from a handler is a failed call like any other.
             text = self._describe(error)
-            logger.warning("%s: host call %s failed: %s", self.name, name,
-                           "%s: %s" % (type(error).__name__, text))
-            return {"t": frames.ACK, "cid": cid, "ok": False,
-                    "error": frames.error_object(Codes.HOST_CALL_FAILED, text)}
+            logger.warning(
+                "%s: host call %s failed: %s",
+                self.name,
+                name,
+                "%s: %s" % (type(error).__name__, text),
+            )
+            return {
+                "t": frames.ACK,
+                "cid": cid,
+                "ok": False,
+                "error": frames.error_object(Codes.HOST_CALL_FAILED, text),
+            }
 
     def _sendable(self, ack):
         """The ack itself if it can be sent, else a plain failure for the same call.
@@ -1125,8 +1297,14 @@ class WorkerSession:
             frames.pack_control(ack, sender="host")
             return ack
         except Exception:
-            return {"t": frames.ACK, "cid": ack["cid"], "ok": False,
-                    "error": frames.error_object(Codes.HOST_CALL_FAILED, "host handler failed")}
+            return {
+                "t": frames.ACK,
+                "cid": ack["cid"],
+                "ok": False,
+                "error": frames.error_object(
+                    Codes.HOST_CALL_FAILED, "host handler failed"
+                ),
+            }
 
     def _describe(self, value):
         """Redacted, bounded text for a host-side error, or a fixed phrase if it cannot be formatted."""
@@ -1144,7 +1322,10 @@ class WorkerSession:
             except BaseException as error:
                 # A dead watchdog would leave every deadline and heartbeat unenforced.
                 logger.error("%s: watchdog failed: %s", self.name, type(error).__name__)
-                self._fail(SessionError("watchdog failed (%s)" % type(error).__name__), kill=True)
+                self._fail(
+                    SessionError("watchdog failed (%s)" % type(error).__name__),
+                    kill=True,
+                )
             if self._closed:
                 return
 
@@ -1152,16 +1333,26 @@ class WorkerSession:
         limits = self.limits
         now = time.monotonic()
         if now - self.last_frame_at > limits.heartbeat_timeout:
-            self._fail(HeartbeatTimeout(
-                "no frame from the worker for %.1fs" % (now - self.last_frame_at)), kill=True,
-                still=lambda: time.monotonic() - self.last_frame_at > limits.heartbeat_timeout)
+            self._fail(
+                HeartbeatTimeout(
+                    "no frame from the worker for %.1fs" % (now - self.last_frame_at)
+                ),
+                kill=True,
+                still=lambda: (
+                    time.monotonic() - self.last_frame_at > limits.heartbeat_timeout
+                ),
+            )
             return
         started = self._write_started
         if started is not None and now - started > limits.write_timeout:
-            self._fail(SessionError(
-                "worker has not read its input for %.1fs" % (now - started),
-                code=Codes.WRITE_TIMEOUT), kill=True,
-                still=lambda: self._write_started == started)
+            self._fail(
+                SessionError(
+                    "worker has not read its input for %.1fs" % (now - started),
+                    code=Codes.WRITE_TIMEOUT,
+                ),
+                kill=True,
+                still=lambda: self._write_started == started,
+            )
             return
         with self._lock:
             pending = list(self._requests.values())
@@ -1172,11 +1363,15 @@ class WorkerSession:
                 if now - request.cancel_sent_at > limits.cancel_grace:
                     # The worker ignored the cancel. Only ending it ends the work.
                     if request.overflow:
-                        error = ResultTooLarge("result exceeded %d bytes" % request.max_result_bytes)
+                        error = ResultTooLarge(
+                            "result exceeded %d bytes" % request.max_result_bytes
+                        )
                     elif request.timed_out:
                         error = RequestTimeout("request exceeded its deadline")
                     else:
-                        error = RequestCancelled(self._public(request.cancel_reason or "cancelled"))
+                        error = RequestCancelled(
+                            self._public(request.cancel_reason or "cancelled")
+                        )
                     self._fail(error, kill=True, only=request)
                     if self._closed:
                         return
@@ -1290,9 +1485,15 @@ class WorkerSession:
                 with self._group_lock:
                     # A process that says it could not end the group (its leader was
                     # reaped first) has not done the teardown, however cleanly it returned.
-                    self._teardown_ok = getattr(process, "group_cleaned", None) is not False
+                    self._teardown_ok = (
+                        getattr(process, "group_cleaned", None) is not False
+                    )
             except Exception as error:
-                logger.warning("%s: stopping the worker failed: %s", self.name, type(error).__name__)
+                logger.warning(
+                    "%s: stopping the worker failed: %s",
+                    self.name,
+                    type(error).__name__,
+                )
             finally:
                 self._handover_done.set()
         else:
@@ -1410,17 +1611,25 @@ class WorkerSession:
             if self._closed:
                 return False
         # Judged full three times in a row: the worker is not reading.
-        self._fail(SessionError("worker is not reading its input", code=Codes.WRITE_TIMEOUT), kill=True)
+        self._fail(
+            SessionError("worker is not reading its input", code=Codes.WRITE_TIMEOUT),
+            kill=True,
+        )
         return False
 
     def _outbox_full(self, size):
-        return (self._outbox.qsize() >= self.limits.max_queued_frames
-                or self._outbox_bytes + size > self.limits.max_queued_bytes)
+        return (
+            self._outbox.qsize() >= self.limits.max_queued_frames
+            or self._outbox_bytes + size > self.limits.max_queued_bytes
+        )
 
     def _end_if_still_full(self, size):
         """End the session for a full outbox, unless the writer drained it since it was judged full."""
-        self._fail(SessionError("worker is not reading its input", code=Codes.WRITE_TIMEOUT), kill=True,
-                   still=lambda: self._outbox_full(size))
+        self._fail(
+            SessionError("worker is not reading its input", code=Codes.WRITE_TIMEOUT),
+            kill=True,
+            still=lambda: self._outbox_full(size),
+        )
 
     def _put(self, data):
         """Put one packed frame in the outbox. Never blocks, never ends the session.
@@ -1460,14 +1669,22 @@ class WorkerSession:
                     stream.flush()
                 except (OSError, ValueError) as error:
                     self._write_started = None
-                    self._fail(WorkerExited("worker pipe closed: %s" % self._describe(error), exit_code=self._poll()),
-                               kill=True)
+                    self._fail(
+                        WorkerExited(
+                            "worker pipe closed: %s" % self._describe(error),
+                            exit_code=self._poll(),
+                        ),
+                        kill=True,
+                    )
                     return
                 except BaseException as error:
                     # SystemExit from an odd stream included: a writer that dies
                     # quietly leaves every request waiting on a frame never sent.
                     self._write_started = None
-                    self._fail(SessionError("writer failed (%s)" % type(error).__name__), kill=True)
+                    self._fail(
+                        SessionError("writer failed (%s)" % type(error).__name__),
+                        kill=True,
+                    )
                     return
                 self._write_started = None
                 with self._written:
@@ -1487,8 +1704,13 @@ class WorkerSession:
 
     def _log_callback_failure(self, what, error):
         # Redacted and without the raw exception: its text or traceback may carry a secret.
-        logger.debug("%s: %s callback failed: %s: %s", self.name, what, type(error).__name__,
-                     self._describe(error))
+        logger.debug(
+            "%s: %s callback failed: %s: %s",
+            self.name,
+            what,
+            type(error).__name__,
+            self._describe(error),
+        )
 
     def _fail(self, error, kill, only=None, still=None):
         """End the session with ``error``; ``only`` names the request that caused it.
@@ -1505,12 +1727,16 @@ class WorkerSession:
         with self._lock:
             if self._closed:
                 return
-            if only is not None and (only.done.is_set() or self._requests.get(only.id) is not only):
+            if only is not None and (
+                only.done.is_set() or self._requests.get(only.id) is not only
+            ):
                 return
             if still is not None and not still():
                 return
             self._closed = True
-            self._failure = error if isinstance(error, SessionError) else _as_session_error(error)
+            self._failure = (
+                error if isinstance(error, SessionError) else _as_session_error(error)
+            )
             pending = list(self._requests.values())
             self._requests.clear()
         self._stop.set()
@@ -1589,8 +1815,20 @@ class WorkerSession:
         # Before the welcome the worker is not in the conversation yet, and a
         # shutdown frame ahead of the welcome would be a frame it cannot place:
         # that worker is simply ended below.
-        if not already and process is not None and handshaken and not self._exited(process):
-            self._send_quietly({"t": frames.SHUTDOWN, "grace_ms": min(max(int(grace * 1000), 0), frames.MAX_SHUTDOWN_GRACE_MS)})
+        if (
+            not already
+            and process is not None
+            and handshaken
+            and not self._exited(process)
+        ):
+            self._send_quietly(
+                {
+                    "t": frames.SHUTDOWN,
+                    "grace_ms": min(
+                        max(int(grace * 1000), 0), frames.MAX_SHUTDOWN_GRACE_MS
+                    ),
+                }
+            )
             if not self._wait_exit(process, grace):
                 if not self._signal_leader_group(process, _SIGTERM):
                     try:
@@ -1625,10 +1863,14 @@ class WorkerSession:
                             break
                 if not self._stderr_allowed():
                     continue
-                text = raw[:_STDERR_READ_LIMIT].decode("utf-8", "replace").rstrip("\r\n")
+                text = (
+                    raw[:_STDERR_READ_LIMIT].decode("utf-8", "replace").rstrip("\r\n")
+                )
                 if cut:
                     # The cut may have split a secret; drop a secret's length of tail.
-                    text = text[:-max([len(v) for v in self._secrets_snapshot()] or [0])]
+                    text = text[
+                        : -max([len(v) for v in self._secrets_snapshot()] or [0])
+                    ]
                 # Scrub first, truncate second: a secret that straddles the
                 # display limit must be replaced whole, not cut into a prefix.
                 line = self._redact(text)[:_STDERR_LINE_LIMIT]
@@ -1712,9 +1954,15 @@ class WorkerSession:
             if depth >= _DEPTH_LIMIT:
                 return None
             if isinstance(value, list):
-                return [self._redact_obj(item, depth + 1) for item in value[:_ITEM_LIMIT]]
-            return {(self._redact(key)[:_FIELD_LIMIT] if isinstance(key, str) else key): self._redact_obj(item, depth + 1)
-                    for key, item in list(value.items())[:_ITEM_LIMIT]}
+                return [
+                    self._redact_obj(item, depth + 1) for item in value[:_ITEM_LIMIT]
+                ]
+            return {
+                (
+                    self._redact(key)[:_FIELD_LIMIT] if isinstance(key, str) else key
+                ): self._redact_obj(item, depth + 1)
+                for key, item in list(value.items())[:_ITEM_LIMIT]
+            }
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             text = str(value)
             if any(secret in text for secret in self._secrets_snapshot()):

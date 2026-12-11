@@ -14,27 +14,29 @@ Fresh installs already have the column from the ORM create_all() that runs
 before migrations, so the add is guarded by an existence check and no-ops
 there. Existing installs stamped at d15706c70b01 get the column added here.
 """
+
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = 'd15706c70b02'
-down_revision = 'd15706c70b01'
+revision = "d15706c70b02"
+down_revision = "d15706c70b01"
 branch_labels = None
 depends_on = None
 
 
 def _column_exists(insp, table, column):
-    return column in {c['name'] for c in insp.get_columns(table)}
+    return column in {c["name"] for c in insp.get_columns(table)}
 
 
 def upgrade():
     insp = sa.inspect(op.get_context().bind)
-    if 'compat_api_keys' not in insp.get_table_names():
+    if "compat_api_keys" not in insp.get_table_names():
         return  # down_revision creates it; defensive no-op if it somehow isn't there
-    if not _column_exists(insp, 'compat_api_keys', 'allowed_providers'):
-        op.add_column('compat_api_keys',
-                      sa.Column('allowed_providers', sa.Text(), nullable=True))
+    if not _column_exists(insp, "compat_api_keys", "allowed_providers"):
+        op.add_column(
+            "compat_api_keys", sa.Column("allowed_providers", sa.Text(), nullable=True)
+        )
 
 
 def downgrade():

@@ -17,8 +17,7 @@ _TABLES = ("table_history", "table_history_movie", "table_history_sports")
 
 def _has_ai_translated_column(table):
     return "ai_translated" in {
-        column["name"]
-        for column in sa.inspect(op.get_bind()).get_columns(table)
+        column["name"] for column in sa.inspect(op.get_bind()).get_columns(table)
     }
 
 

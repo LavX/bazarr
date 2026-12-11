@@ -12,6 +12,7 @@ import pytest
 
 def _make_job(progress_max=0, progress_value=0):
     from app.jobs_queue import Job
+
     job = Job(job_id=1, job_name="x", module="m", func="f", progress_max=progress_max)
     job.progress_value = progress_value
     return job
@@ -20,7 +21,11 @@ def _make_job(progress_max=0, progress_value=0):
 @pytest.fixture
 def scrub_registry():
     """The live scrub value set saved, replaced and restored around one test."""
-    from secret_store.scrub import clear_secret_values, register_secret_values, registered_secret_values
+    from secret_store.scrub import (
+        clear_secret_values,
+        register_secret_values,
+        registered_secret_values,
+    )
 
     previous = registered_secret_values()
     clear_secret_values()
@@ -33,8 +38,11 @@ class TestBuildProgressPayload:
         # A sub-step that resets progress_value to 0 must actually reset it,
         # even when a prior phase left a large value behind.
         from app.jobs_queue import JobsQueue
+
         job = _make_job(progress_max=58, progress_value=30)
-        payload = JobsQueue._build_progress_payload(job, 0, 3, "Preparing synchronization")
+        payload = JobsQueue._build_progress_payload(
+            job, 0, 3, "Preparing synchronization"
+        )
         assert job.progress_value == 0
         assert job.progress_max == 3
         assert payload["progress_value"] == 0
@@ -42,6 +50,7 @@ class TestBuildProgressPayload:
 
     def test_max_sentinel_completes_job(self):
         from app.jobs_queue import JobsQueue
+
         job = _make_job(progress_max=5, progress_value=2)
         payload = JobsQueue._build_progress_payload(job, "max", None, "Done")
         assert job.progress_value == 5
@@ -50,6 +59,7 @@ class TestBuildProgressPayload:
 
     def test_normal_value_update(self):
         from app.jobs_queue import JobsQueue
+
         job = _make_job(progress_max=10, progress_value=0)
         payload = JobsQueue._build_progress_payload(job, 4, 10, "Working")
         assert job.progress_value == 4
@@ -57,21 +67,29 @@ class TestBuildProgressPayload:
 
     def test_message_only_preserves_value_and_max(self):
         from app.jobs_queue import JobsQueue
+
         job = _make_job(progress_max=58, progress_value=30)
-        payload = JobsQueue._build_progress_payload(job, None, None, "Searching opensubtitles (2/58)")
+        payload = JobsQueue._build_progress_payload(
+            job, None, None, "Searching opensubtitles (2/58)"
+        )
         assert job.progress_value == 30
         assert job.progress_max == 58
         assert payload["progress_message"] == "Searching opensubtitles (2/58)"
 
-    def test_a_progress_message_is_scrubbed_before_the_socket_and_the_api(self, scrub_registry):
+    def test_a_progress_message_is_scrubbed_before_the_socket_and_the_api(
+        self, scrub_registry
+    ):
         """A progress message is built by app code out of a provider's own
         words. It goes to the drawer over the socket and to the API on the
         next read, so the value is masked where the message is stored."""
         from app.jobs_queue import JobsQueue
+
         key = "sk-fake-provider-key-0123456789"  # pragma: allowlist secret
         scrub_registry([key])
         job = _make_job(progress_max=10, progress_value=0)
-        payload = JobsQueue._build_progress_payload(job, 1, 10, f"Logging in with {key}")
+        payload = JobsQueue._build_progress_payload(
+            job, 1, 10, f"Logging in with {key}"
+        )
         assert payload["progress_message"] == "Logging in with ***"
         assert job.progress_message == "Logging in with ***"
         assert key not in str(payload)
@@ -91,8 +109,12 @@ def test_cancelled_jobs_stop_by_default_but_can_report_committed_results():
         with pytest.raises(JobCancelled):
             queue.update_job_progress(job.job_id, progress_message="Must not continue")
         assert job.progress_message == ""
-        assert queue.update_job_progress(job.job_id, progress_value="max",
-            progress_message="Subtitle published; remaining work cancelled", allow_cancelled=True)
+        assert queue.update_job_progress(
+            job.job_id,
+            progress_value="max",
+            progress_message="Subtitle published; remaining work cancelled",
+            allow_cancelled=True,
+        )
         assert job.cancelled is True and job.progress_value == 1
         assert "published" in job.progress_message
         with pytest.raises(JobCancelled):
@@ -103,6 +125,7 @@ def test_cancelled_jobs_stop_by_default_but_can_report_committed_results():
 # module and name exactly as it does any production job.
 def named_failure(job_id=None):
     from app.jobs_queue import JobFailed
+
     raise JobFailed("The provider took too long to answer.", reason="timeout")
 
 
@@ -124,11 +147,15 @@ def test_a_job_outcome_carries_its_error_or_action_to_the_user(caplog):
     with MonkeyPatch.context() as monkeypatch:
         queue = private_queue(monkeypatch)
         events = []
-        monkeypatch.setattr(module, "event_stream", lambda **kwargs: events.append(kwargs["payload"]))
+        monkeypatch.setattr(
+            module, "event_stream", lambda **kwargs: events.append(kwargs["payload"])
+        )
         monkeypatch.setattr(module.activity, "finish", lambda *args, **kwargs: None)
 
         def run(func, **kwargs):
-            job_id = queue.feed_jobs_pending_queue("Example", __name__, func, kwargs=kwargs, retryable=True)
+            job_id = queue.feed_jobs_pending_queue(
+                "Example", __name__, func, kwargs=kwargs, retryable=True
+            )
             job = queue.jobs_pending_queue.popleft()
             queue.jobs_running_queue.append(job)
             with caplog.at_level(logging.DEBUG):
@@ -137,7 +164,10 @@ def test_a_job_outcome_carries_its_error_or_action_to_the_user(caplog):
 
         _, named = run("named_failure")
         assert named.status == "failed"
-        assert named.error == {"reason": "timeout", "message": "The provider took too long to answer."}
+        assert named.error == {
+            "reason": "timeout",
+            "message": "The provider took too long to answer.",
+        }
         assert events[-1]["error"] == named.error and events[-1]["status"] == "failed"
         # A named failure is logged by the job itself, so the queue adds no traceback.
         assert not any(record.levelno >= logging.ERROR for record in caplog.records)
@@ -159,11 +189,16 @@ def test_a_job_outcome_carries_its_error_or_action_to_the_user(caplog):
 
 def secret_failure(job_id=None):
     from app.jobs_queue import JobFailed
-    raise JobFailed("Provider login failed for key sk-fake-provider-key-0123456789",  # pragma: allowlist secret
-                    reason="provider_error")
+
+    raise JobFailed(
+        "Provider login failed for key sk-fake-provider-key-0123456789",  # pragma: allowlist secret
+        reason="provider_error",
+    )
 
 
-def test_a_failed_jobs_message_is_scrubbed_before_the_socket_and_the_api(scrub_registry):
+def test_a_failed_jobs_message_is_scrubbed_before_the_socket_and_the_api(
+    scrub_registry,
+):
     """A JobFailed message is often built from a provider's own error body,
     which can name the credential it rejected. It goes to the drawer over the
     socket and to the API on the next read, so the queue masks it once, where
@@ -177,16 +212,23 @@ def test_a_failed_jobs_message_is_scrubbed_before_the_socket_and_the_api(scrub_r
     with MonkeyPatch.context() as monkeypatch:
         queue = private_queue(monkeypatch)
         events = []
-        monkeypatch.setattr(module, "event_stream", lambda **kwargs: events.append(kwargs["payload"]))
+        monkeypatch.setattr(
+            module, "event_stream", lambda **kwargs: events.append(kwargs["payload"])
+        )
         monkeypatch.setattr(module.activity, "finish", lambda *args, **kwargs: None)
 
-        queue.feed_jobs_pending_queue("Example", __name__, "secret_failure", retryable=True)
+        queue.feed_jobs_pending_queue(
+            "Example", __name__, "secret_failure", retryable=True
+        )
         job = queue.jobs_pending_queue.popleft()
         queue.jobs_running_queue.append(job)
         queue._run_job(job)
 
         assert job.status == "failed"
-        assert job.error == {"reason": "provider_error", "message": "Provider login failed for key ***"}
+        assert job.error == {
+            "reason": "provider_error",
+            "message": "Provider login failed for key ***",
+        }
         assert events[-1]["status"] == "failed"
         assert events[-1]["error"] == job.error
         assert key not in str(job.error)
@@ -194,10 +236,13 @@ def test_a_failed_jobs_message_is_scrubbed_before_the_socket_and_the_api(scrub_r
 
 def short_secret_failure(job_id=None):
     from app.jobs_queue import JobFailed
+
     raise JobFailed("pw12", reason="provider_error")
 
 
-def test_a_failed_jobs_message_that_is_a_short_credential_is_masked_whole(scrub_registry):
+def test_a_failed_jobs_message_that_is_a_short_credential_is_masked_whole(
+    scrub_registry,
+):
     from pytest import MonkeyPatch
     import app.jobs_queue as module
     from test_sportarr_workflows import private_queue
@@ -206,10 +251,14 @@ def test_a_failed_jobs_message_that_is_a_short_credential_is_masked_whole(scrub_
     with MonkeyPatch.context() as monkeypatch:
         queue = private_queue(monkeypatch)
         events = []
-        monkeypatch.setattr(module, "event_stream", lambda **kwargs: events.append(kwargs["payload"]))
+        monkeypatch.setattr(
+            module, "event_stream", lambda **kwargs: events.append(kwargs["payload"])
+        )
         monkeypatch.setattr(module.activity, "finish", lambda *args, **kwargs: None)
 
-        queue.feed_jobs_pending_queue("Example", __name__, "short_secret_failure", retryable=True)
+        queue.feed_jobs_pending_queue(
+            "Example", __name__, "short_secret_failure", retryable=True
+        )
         job = queue.jobs_pending_queue.popleft()
         queue.jobs_running_queue.append(job)
         queue._run_job(job)
@@ -233,12 +282,18 @@ def test_a_job_action_is_scrubbed_before_the_socket_and_the_api(scrub_registry):
         job = queue.jobs_pending_queue.popleft()
         queue.jobs_running_queue.append(job)
 
-        assert queue.set_job_action(job.job_id, {
-            "kind": "discover.save",
-            "label": "Save",
-            "ticket": job.job_id,
-            "filename": f"Show.S01E01.{key}.srt",
-        }) is True
+        assert (
+            queue.set_job_action(
+                job.job_id,
+                {
+                    "kind": "discover.save",
+                    "label": "Save",
+                    "ticket": job.job_id,
+                    "filename": f"Show.S01E01.{key}.srt",
+                },
+            )
+            is True
+        )
 
     assert job.action["filename"] == "Show.S01E01.***.srt"
     assert job.action["kind"] == "discover.save"
@@ -268,7 +323,9 @@ def test_a_job_name_is_scrubbed_at_creation_and_when_renamed(scrub_registry):
         assert key not in str(queue.list_jobs_from_queue())
 
 
-def test_a_job_action_keeps_its_handler_name_when_a_credential_matches_it(scrub_registry):
+def test_a_job_action_keeps_its_handler_name_when_a_credential_matches_it(
+    scrub_registry,
+):
     """``kind`` is dispatch: a credential that happens to equal a handler name
     must not stop the frontend finding that handler."""
     from pytest import MonkeyPatch
@@ -281,9 +338,17 @@ def test_a_job_action_keeps_its_handler_name_when_a_credential_matches_it(scrub_
         job = queue.jobs_pending_queue.popleft()
         queue.jobs_running_queue.append(job)
 
-        assert queue.set_job_action(job.job_id, {
-            "kind": "discover.save", "label": "Save", "ticket": job.job_id,
-        }) is True
+        assert (
+            queue.set_job_action(
+                job.job_id,
+                {
+                    "kind": "discover.save",
+                    "label": "Save",
+                    "ticket": job.job_id,
+                },
+            )
+            is True
+        )
 
     assert job.action["kind"] == "discover.save"
     # The label is text and stays; nothing else in this row carried the value.
@@ -303,9 +368,18 @@ def test_a_job_action_leaf_equal_to_a_short_credential_is_masked(scrub_registry)
         job = queue.jobs_pending_queue.popleft()
         queue.jobs_running_queue.append(job)
 
-        assert queue.set_job_action(job.job_id, {
-            "kind": "discover.save", "label": "Save", "ticket": "7", "file": "movie.srt password=7",
-        }) is True
+        assert (
+            queue.set_job_action(
+                job.job_id,
+                {
+                    "kind": "discover.save",
+                    "label": "Save",
+                    "ticket": "7",
+                    "file": "movie.srt password=7",
+                },
+            )
+            is True
+        )
 
     assert job.action["kind"] == "discover.save"
     assert job.action["label"] == "Save"
@@ -332,7 +406,9 @@ def test_the_jobs_list_sends_last_run_time_as_utc():
     naive = datetime(2026, 9, 23, 12, 0, 0)
     job.last_run_time = naive
     sent = marshal([vars(job)], SystemJobs.get_response_model)[0]["last_run_time"]
-    assert datetime.fromisoformat(sent.replace("Z", "+00:00")) == naive.astimezone(timezone.utc)
+    assert datetime.fromisoformat(sent.replace("Z", "+00:00")) == naive.astimezone(
+        timezone.utc
+    )
 
 
 def test_a_duplicate_is_refused_and_can_name_the_job_it_matched():
@@ -344,7 +420,9 @@ def test_a_duplicate_is_refused_and_can_name_the_job_it_matched():
     from test_sportarr_workflows import private_queue
 
     def feed(**options):
-        return queue.feed_jobs_pending_queue("Example", "tests.fake", "work", kwargs={"index": 0}, **options)
+        return queue.feed_jobs_pending_queue(
+            "Example", "tests.fake", "work", kwargs={"index": 0}, **options
+        )
 
     with MonkeyPatch.context() as monkeypatch:
         queue = private_queue(monkeypatch)
@@ -369,7 +447,9 @@ def test_a_caller_asking_to_follow_a_job_is_never_handed_one_that_was_stopped():
     from test_sportarr_workflows import private_queue
 
     def feed(**options):
-        return queue.feed_jobs_pending_queue("Example", "tests.fake", "work", kwargs={"index": 0}, **options)
+        return queue.feed_jobs_pending_queue(
+            "Example", "tests.fake", "work", kwargs={"index": 0}, **options
+        )
 
     with MonkeyPatch.context() as monkeypatch:
         queue = private_queue(monkeypatch)
@@ -414,8 +494,12 @@ def test_starting_a_job_never_formats_or_logs_its_arguments(caplog):
         payload = _CountsItsRepr()
 
         def run(level):
-            queue.feed_jobs_pending_queue("Example", __name__, "argument_heavy_job",
-                                          kwargs={"payload": payload, "apikey": "sk-fixture-key"})
+            queue.feed_jobs_pending_queue(
+                "Example",
+                __name__,
+                "argument_heavy_job",
+                kwargs={"payload": payload, "apikey": "sk-fixture-key"},
+            )
             job = queue.jobs_pending_queue.popleft()
             queue.jobs_running_queue.append(job)
             with caplog.at_level(level):
@@ -423,14 +507,19 @@ def test_starting_a_job_never_formats_or_logs_its_arguments(caplog):
             return job
 
         assert run(logging.INFO).status == "completed"
-        assert payload.formatted == 0, "the arguments were formatted with debug logging off"
+        assert payload.formatted == 0, (
+            "the arguments were formatted with debug logging off"
+        )
 
         caplog.clear()
         job = run(logging.DEBUG)
         assert job.status == "completed"
         assert payload.formatted == 0
         assert "sk-fixture-key" not in caplog.text
-        assert f"Running job Example (id {job.job_id}): {__name__}.argument_heavy_job" in caplog.text
+        assert (
+            f"Running job Example (id {job.job_id}): {__name__}.argument_heavy_job"
+            in caplog.text
+        )
 
 
 # Fixture job bodies for the cancelled-status tests. _run_job resolves them by
@@ -438,8 +527,9 @@ def test_starting_a_job_never_formats_or_logs_its_arguments(caplog):
 def cancelled_job(job_id=None, queue=None):
     queue.cancel_running_job(job_id)
     # The next checkpoint is where a stop is honoured.
-    queue.update_job_progress(job_id, progress_value=1, progress_max=2,
-                              progress_message="Working")
+    queue.update_job_progress(
+        job_id, progress_value=1, progress_max=2, progress_message="Working"
+    )
     return "finished anyway"
 
 
@@ -460,10 +550,14 @@ def test_a_stopped_job_reports_a_cancelled_status_the_event_carries_too():
     with MonkeyPatch.context() as monkeypatch:
         queue = private_queue(monkeypatch)
         events = []
-        monkeypatch.setattr(module, "event_stream", lambda **kwargs: events.append(kwargs["payload"]))
+        monkeypatch.setattr(
+            module, "event_stream", lambda **kwargs: events.append(kwargs["payload"])
+        )
         monkeypatch.setattr(module.activity, "finish", lambda *args, **kwargs: None)
 
-        job_id = queue.feed_jobs_pending_queue("Example", __name__, "cancelled_job", kwargs={"queue": queue})
+        job_id = queue.feed_jobs_pending_queue(
+            "Example", __name__, "cancelled_job", kwargs={"queue": queue}
+        )
         job = queue.jobs_pending_queue.popleft()
         queue.jobs_running_queue.append(job)
 
@@ -472,8 +566,10 @@ def test_a_stopped_job_reports_a_cancelled_status_the_event_carries_too():
         assert job.status == "cancelled" and job.stopped is True
         assert job.progress_message == "Cancelled by user"
         assert events[-1]["status"] == "cancelled"
-        assert [(row["job_id"], row["status"]) for row in queue.list_jobs_from_queue(status="cancelled")] \
-            == [(job_id, "cancelled")]
+        assert [
+            (row["job_id"], row["status"])
+            for row in queue.list_jobs_from_queue(status="cancelled")
+        ] == [(job_id, "cancelled")]
         # The two terminal statuses share a deque, so 'completed' does not
         # answer the stopped row.
         assert queue.list_jobs_from_queue(status="completed") == []
@@ -491,7 +587,9 @@ def test_a_stop_after_the_job_finished_neither_rewrites_nor_resurrects_it():
         monkeypatch.setattr(module, "event_stream", lambda **kwargs: None)
         monkeypatch.setattr(module.activity, "finish", lambda *args, **kwargs: None)
 
-        job_id = queue.feed_jobs_pending_queue("Example", __name__, "finished_quietly", kwargs={})
+        job_id = queue.feed_jobs_pending_queue(
+            "Example", __name__, "finished_quietly", kwargs={}
+        )
         job = queue.jobs_pending_queue.popleft()
         queue.jobs_running_queue.append(job)
 
@@ -508,13 +606,16 @@ def test_a_stop_after_the_job_finished_neither_rewrites_nor_resurrects_it():
 def test_the_jobs_api_offers_the_cancelled_status():
     from api.system.jobs import SystemJobs
 
-    status_arg = next(arg for arg in SystemJobs.get_request_parser.args if arg.name == 'status')
-    assert 'cancelled' in status_arg.choices
+    status_arg = next(
+        arg for arg in SystemJobs.get_request_parser.args if arg.name == "status"
+    )
+    assert "cancelled" in status_arg.choices
 
     job = _make_job()
     job.status = "cancelled"
     job.stopped = True
     from flask_restx import marshal
+
     sent = marshal([vars(job)], SystemJobs.get_response_model)[0]
     assert sent["status"] == "cancelled" and sent["stopped"] is True
 
@@ -530,22 +631,57 @@ def test_job_link_and_live_progress_helpers(scrub_registry):
     with MonkeyPatch.context() as monkeypatch:
         queue = private_queue(monkeypatch)
         events = []
-        monkeypatch.setattr(module, "event_stream", lambda **kwargs: events.append(kwargs["payload"]))
+        monkeypatch.setattr(
+            module, "event_stream", lambda **kwargs: events.append(kwargs["payload"])
+        )
 
-        job_id = queue.feed_jobs_pending_queue("Translating Movie (HU to EN)", __name__, "finished_quietly", kwargs={})
+        job_id = queue.feed_jobs_pending_queue(
+            "Translating Movie (HU to EN)", __name__, "finished_quietly", kwargs={}
+        )
         job = queue.jobs_pending_queue.popleft()
         queue.jobs_running_queue.append(job)
         job.status = "running"
 
-        assert queue.set_job_link(job_id, {"path": "/translation?tab=activity&job=4", "label": "View secret-token-value"}) is True
-        assert job.link == {"path": "/translation?tab=activity&job=4", "label": "View ***"}
+        assert (
+            queue.set_job_link(
+                job_id,
+                {
+                    "path": "/translation?tab=activity&job=4",
+                    "label": "View secret-token-value",
+                },
+            )
+            is True
+        )
+        assert job.link == {
+            "path": "/translation?tab=activity&job=4",
+            "label": "View ***",
+        }
         assert events[-1]["job_id"] == job_id
 
-        assert queue.set_job_link(job_id, {"path": "https://evil.example", "label": "External"}) is True
+        assert (
+            queue.set_job_link(
+                job_id, {"path": "https://evil.example", "label": "External"}
+            )
+            is True
+        )
         assert job.link is None
 
-        assert queue.set_job_link(job_id, {"path": "/translation?tab=activity&job=4", "label": "View translation"}) is True
-        queue.update_job_progress(job_id=job_id, progress_value=42, progress_max=100, progress_message="OpenCode (m): 42 of 100 lines")
+        assert (
+            queue.set_job_link(
+                job_id,
+                {
+                    "path": "/translation?tab=activity&job=4",
+                    "label": "View translation",
+                },
+            )
+            is True
+        )
+        queue.update_job_progress(
+            job_id=job_id,
+            progress_value=42,
+            progress_max=100,
+            progress_message="OpenCode (m): 42 of 100 lines",
+        )
         assert queue.get_job_progress(job_id) == {
             "queue_job_id": job_id,
             "status": "running",
@@ -554,4 +690,7 @@ def test_job_link_and_live_progress_helpers(scrub_registry):
             "progress_message": "OpenCode (m): 42 of 100 lines",
         }
         sent = marshal([vars(job)], SystemJobs.get_response_model)[0]
-        assert sent["link"] == {"path": "/translation?tab=activity&job=4", "label": "View translation"}
+        assert sent["link"] == {
+            "path": "/translation?tab=activity&job=4",
+            "label": "View translation",
+        }

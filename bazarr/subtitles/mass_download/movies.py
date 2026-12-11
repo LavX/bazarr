@@ -17,8 +17,10 @@ from app.get_providers import get_providers
 from app.database import get_exclusion_clause, get_audio_profile_languages, TableMovies, database, select
 from app.jobs_queue import jobs_queue
 from app.event_handler import event_stream
+from app.config import settings
 
 from ..download import generate_subtitles
+from ..whisper import resolve_whisper_fallback, whisper_fallback_available_for
 
 
 def movies_download_subtitles(no, job_id=None, job_sub_function=False, arr_instance_id=None):
@@ -46,7 +48,8 @@ def movies_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
                   TableMovies.monitored,
                   TableMovies.profileId,
                   TableMovies.arr_instance_id,
-                  TableMovies.subtitles)
+                  TableMovies.subtitles,
+                  TableMovies.whisper_fallback)
         .where(reduce(operator.and_, conditions)),
         TableMovies.arr_instance_id, arr_instance_id)
     movie = database.execute(stmt).first()
@@ -91,9 +94,21 @@ def movies_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
         jobs_queue.update_job_progress(job_id=job_id, progress_max=count_movie, progress_message=movie.title)
 
     providers_list = get_providers()
+    fallback_allowed = resolve_whisper_fallback(
+        'movie',
+        item_override=getattr(movie, 'whisper_fallback', None),
+        default_global=False,
+        settings_obj=settings,
+    )
+    whisper_ok = whisper_fallback_available_for(
+        'movie',
+        item_override=getattr(movie, 'whisper_fallback', None),
+        default_global=False,
+        settings_obj=settings,
+    )
 
     downloaded_count = 0
-    if providers_list:
+    if providers_list or whisper_ok:
         for language in ast.literal_eval(movie.missing_subtitles):
             if language is not None:
                 hi_ = "True" if language.endswith(':hi') else "False"
@@ -110,6 +125,7 @@ def movies_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
                                              movie.profileId,
                                              check_if_still_required=True,
                                              job_id=job_id,
+                                             fallback_allowed=fallback_allowed,
                                              arr_instance_id=arr_instance_id):
                 if result:
                     store_subtitles_movie(movie.path, moviePath, arr_instance_id=arr_instance_id)
@@ -143,7 +159,8 @@ def movie_download_specific_subtitles(radarr_id, language, hi, forced, job_id=No
                 TableMovies.sceneName,
                 TableMovies.arr_instance_id,
                 TableMovies.profileId,
-                TableMovies.audio_language)
+                TableMovies.audio_language,
+                TableMovies.whisper_fallback)
             .where(TableMovies.radarrId == radarr_id),
             TableMovies.arr_instance_id, arr_instance_id)) \
         .first()
@@ -178,9 +195,16 @@ def movie_download_specific_subtitles(radarr_id, language, hi, forced, job_id=No
         audio_language = None
 
     try:
+        fallback_allowed = resolve_whisper_fallback(
+            'movie',
+            item_override=getattr(movieInfo, 'whisper_fallback', None),
+            default_global=False,
+            settings_obj=settings,
+        )
         result = list(generate_subtitles(moviePath, [(language, hi, forced)], audio_language,
                                          sceneName, title, 'movie', profile_id=movieInfo.profileId,
-                                         job_id=job_id, arr_instance_id=arr_instance_id))
+                                         job_id=job_id, fallback_allowed=fallback_allowed,
+                                         arr_instance_id=arr_instance_id))
         if isinstance(result, list) and len(result):
             result = result[0]
             history_log_movie(1, radarr_id, result, arr_instance_id=arr_instance_id)

@@ -49,6 +49,7 @@ Plugin ids carry no stability promise beyond what each plugin does today, so a
 catalog update can change a format. The tests pin each written rule to the
 shape the host gives a worker id.
 """
+
 from __future__ import annotations
 
 import re
@@ -70,6 +71,7 @@ LEGACY_ID_CLASS: dict[str, str] = {
     # id, which only the site's feed can give back.
     "animetosho": LOST,
     "assrt": DERIVABLE,  # needs the site's own language code
+    "autotranslate": PREFIX,
     "avistaz": DERIVABLE,
     "betaseries": DERIVED,
     "bsplayer": DERIVED,
@@ -179,12 +181,24 @@ _BAZARR_CODES = {"pb": "por", "zt": "zho", "ea": "spa"}
 
 # Derived rules whose plugin id ends in the row's language as an ISO 639-3
 # code, in the form ``<provider>-<old id>-<alpha3>``.
-_WITH_ALPHA3 = frozenset({
-    "betaseries", "opensubtitlescom", "titlovi", "titulky", "tvsubtitles",
-})
+_WITH_ALPHA3 = frozenset(
+    {
+        "betaseries",
+        "opensubtitlescom",
+        "titlovi",
+        "titulky",
+        "tvsubtitles",
+    }
+)
 
 _DIGITS = re.compile(r"[0-9]+")
-_DECIMAL_IDS = _WITH_ALPHA3 | {"bsplayer", "subsource", "subsro", "supersubtitles", "wizdom"}
+_DECIMAL_IDS = _WITH_ALPHA3 | {
+    "bsplayer",
+    "subsource",
+    "subsro",
+    "supersubtitles",
+    "wizdom",
+}
 
 
 def _confirmed_shape(provider_id: str, subs_id: str, language: str | None) -> bool:
@@ -227,7 +241,11 @@ def _row_language(language: str | None) -> tuple[str, bool] | None:
 
 
 def rewrite_legacy_subs_id(
-    provider_id: str, subs_id: str, language: str | None = None, *, confirmed_only: bool = False,
+    provider_id: str,
+    subs_id: str,
+    language: str | None = None,
+    *,
+    confirmed_only: bool = False,
 ) -> str | None:
     """The id the catalog plugin of ``provider_id`` gives the subtitle that the
     built-in stored as ``subs_id``, or None when the row cannot be followed.
@@ -249,13 +267,18 @@ def rewrite_legacy_subs_id(
     if provider_id == "hdbits":
         # The built-in wrote ``hdbits_<n>``; the plugin writes ``hdbits-<n>``.
         match = re.fullmatch(r"hdbits_([0-9]+)", subs_id)
-        return host_subtitle_id(provider_id, f"hdbits-{match.group(1)}") if match else None
+        return (
+            host_subtitle_id(provider_id, f"hdbits-{match.group(1)}") if match else None
+        )
     if provider_id in ("wizdom", "bsplayer", "greeksubs"):
         return host_subtitle_id(provider_id, f"{provider_id}-{subs_id}")
     if provider_id == "subsro" and not _DIGITS.fullmatch(subs_id):
         # A built-in row can hold the page link in place of the site id.
         return None
-    if provider_id not in _WITH_ALPHA3 and provider_id not in ("subsro", "supersubtitles"):
+    if provider_id not in _WITH_ALPHA3 and provider_id not in (
+        "subsro",
+        "supersubtitles",
+    ):
         return None
 
     parsed = _row_language(language)
@@ -274,7 +297,9 @@ def blacklist_from_rows(rows):
     aliases = set()
     for provider, subs_id, language in rows:
         pairs.append((provider, subs_id))
-        catalog_id = rewrite_legacy_subs_id(provider, subs_id, language, confirmed_only=True)
+        catalog_id = rewrite_legacy_subs_id(
+            provider, subs_id, language, confirmed_only=True
+        )
         if catalog_id is not None:
             aliases.add((provider, catalog_id))
     return _Blacklist(pairs, catalog_aliases=aliases)

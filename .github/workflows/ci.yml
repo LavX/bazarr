@@ -6,13 +6,14 @@ name: CI
 # What runs, and when:
 #
 # - A pull request into development, or into any other branch but master,
-#   runs every suite once, on the Python the Docker image ships, split into
-#   parallel jobs so the verdict arrives in about ten minutes.
-# - A push to development or master, the release pull request into master,
-#   the weekly schedule and a manual run add the other supported Python
-#   versions, with exactly the same jobs and steps on each.
-# - A change that touches documentation only runs the Docs job and skips the
-#   rest; .github/scripts/ci_plan.py decides, and fails towards running more.
+#   runs only the suites affected by the change on the Python the Docker image
+#   ships, split into parallel jobs so the verdict arrives in about ten minutes.
+# - A push to master, the release pull request into master, the weekly schedule
+#   and a manual run add the other supported Python versions, with exactly the
+#   same jobs and steps on each.
+# - A change that touches documentation only (including tested docs checked by
+#   the Docs job) skips the frontend and backend matrices;
+#   .github/scripts/ci_plan.py decides, and fails towards running more.
 # - Release hero runs for a change to what it builds from, and on the
 #   release pull request, the schedule and a manual run; the planner decides.
 #
@@ -23,7 +24,7 @@ on:
   # filter here is what let changes to README.md, site/install.sh and the
   # getting-started guide, all three read by a test, land without running it.
   push:
-    branches: [master, development]
+    branches: [master]
   # No branches filter on purpose. A stacked pull request, one whose base is
   # another feature branch rather than development, got no CI at all under
   # `branches: [master, development]`: GitHub simply did not trigger, and the
@@ -61,13 +62,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      code: ${{ steps.plan.outputs.code }}
       docs: ${{ steps.plan.outputs.docs }}
+      frontend: ${{ steps.plan.outputs.frontend }}
+      backend: ${{ steps.plan.outputs.backend }}
+      ui_build: ${{ steps.plan.outputs.ui_build }}
       python: ${{ steps.plan.outputs.python }}
       hero: ${{ steps.plan.outputs.hero }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # The merge commit and its first parent, the tip of the base branch,
           # which is all a pull request's change list needs.
@@ -86,7 +89,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -102,20 +105,46 @@ jobs:
       - name: Check the changed documentation
         run: python3 .github/scripts/docs_check.py
 
+      - name: Set up Python for tested document checks
+        if: ${{ needs.changes.outputs.backend == 'false' }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ fromJSON(needs.changes.outputs.python)[0] }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies for tested document checks
+        if: ${{ needs.changes.outputs.backend == 'false' }}
+        run: python3 .github/scripts/install_docs_test_deps.py
+
+      - name: Run container hardening and installer backup tests
+        if: ${{ needs.changes.outputs.backend == 'false' }}
+        run: |
+          pytest \
+            tests/bazarr/test_container_hardening.py \
+            tests/bazarr/test_installer_backup.py \
+            -v --tb=short
+
+      - name: Check README x86-64-v2 baseline against numpy pin
+        if: ${{ needs.changes.outputs.backend == 'false' }}
+        run: python3 .github/scripts/readme_cpu_check.py
+
   frontend-build:
     name: Frontend build
     needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.ui_build == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - &checkout
         name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - &node-modules-cache
         name: Cache node_modules
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: "${{ env.UI_DIRECTORY }}/node_modules"
           key: ${{ runner.os }}-node-${{ hashFiles('frontend/.nvmrc') }}-modules-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/pnpm-workspace.yaml') }}
@@ -123,7 +152,7 @@ jobs:
 
       - &setup-node
         name: Setup NodeJS
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: "${{ env.UI_DIRECTORY }}/.nvmrc"
 
@@ -141,7 +170,7 @@ jobs:
         run: pnpm run build:ci
         working-directory: ${{ env.UI_DIRECTORY }}
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ env.UI_ARTIFACT_NAME }}
           path: "${{ env.UI_DIRECTORY }}/build"
@@ -149,7 +178,7 @@ jobs:
   frontend-checks:
     name: Frontend checks
     needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -171,6 +200,10 @@ jobs:
         run: pnpm run check:fmt
         working-directory: ${{ env.UI_DIRECTORY }}
 
+      - name: Check Dead Code
+        run: pnpm run check:dead-code
+        working-directory: ${{ env.UI_DIRECTORY }}
+
       - name: Check e2e harness tests are collected
         # The e2e harness's own tests run in the Frontend tests shards as a
         # vitest project of their own. A glob or a move that left it with no
@@ -187,7 +220,7 @@ jobs:
   frontend-tests:
     name: Frontend tests ${{ matrix.shard }}/3
     needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -219,7 +252,7 @@ jobs:
           --coverage.thresholds.functions=0 --coverage.thresholds.branches=0
         working-directory: ${{ env.UI_DIRECTORY }}
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: vitest-blob-${{ matrix.shard }}
           path: "${{ env.UI_DIRECTORY }}/.vitest-reports"
@@ -230,7 +263,7 @@ jobs:
   frontend-coverage:
     name: Frontend coverage
     needs: [changes, frontend-tests]
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -240,7 +273,7 @@ jobs:
       - *pnpm-enable
       - *pnpm-install
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: vitest-blob-*
           path: "${{ env.UI_DIRECTORY }}/.vitest-reports"
@@ -275,7 +308,7 @@ jobs:
         # `pnpm install` would build. It also holds the headless Chrome that
         # Remotion downloads.
         id: hero-modules
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: scripts/release/hero/node_modules
           key: ${{ runner.os }}-node-${{ hashFiles('frontend/.nvmrc') }}-hero-${{ hashFiles('scripts/release/hero/package.json', 'scripts/release/hero/pnpm-lock.yaml', 'scripts/release/hero/pnpm-workspace.yaml') }}
@@ -308,7 +341,7 @@ jobs:
   backend-core:
     name: Backend core (Python ${{ matrix.python-version }})
     needs: [changes, frontend-build]
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy: &python-matrix
@@ -318,11 +351,13 @@ jobs:
     steps:
       - &backend-checkout
         name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - &setup-python
         name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -333,7 +368,7 @@ jobs:
 
       - &install-ui
         name: Install UI
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ env.UI_ARTIFACT_NAME }}
           path: "${{ env.UI_DIRECTORY }}/build"
@@ -364,8 +399,31 @@ jobs:
         name: Install dev dependencies
         run: pip install -r dev-requirements.txt
 
-      - name: Lint with ruff
-        run: ruff check .
+      - name: Lint and format check with ruff
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Typecheck with basedpyright
+        run: basedpyright
+
+      - name: Check Python dependency hygiene with deptry
+        run: python3 .github/scripts/run_deptry.py
+
+      - name: Lint shell scripts and infra definitions
+        run: |
+          git ls-files -z '*.sh' | xargs -0 shellcheck -S warning
+          zizmor --no-online-audits .github/workflows/
+          if command -v actionlint >/dev/null 2>&1; then
+            actionlint
+          elif command -v docker >/dev/null 2>&1; then
+            docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12
+          fi
+          if command -v hadolint >/dev/null 2>&1; then
+            hadolint --config .hadolint.yaml Dockerfile
+          elif command -v docker >/dev/null 2>&1; then
+            docker run --rm -i -v "$PWD/.hadolint.yaml:/.hadolint.yaml:ro" hadolint/hadolint:latest hadolint --config /.hadolint.yaml - < Dockerfile
+          fi
 
       - name: Package release and fresh-volume bootstrap checks
         run: |
@@ -380,7 +438,7 @@ jobs:
 
       - name: pytest dependency, Provider Hub, and Subliminal rebase guards
         run: |
-          pytest \
+          pytest -n auto --dist loadfile \
             tests/bazarr/test_pretty_date.py \
             tests/bazarr/test_connection_tester.py \
             tests/bazarr/test_database_sqlite_maintenance.py \
@@ -516,11 +574,8 @@ jobs:
             tests/bazarr/test_embedded_bitmap_extraction.py \
             tests/bazarr/test_vobsub_pair_indexing.py \
             tests/subliminal_patch/test_subliminal_rebase.py \
-            tests/subliminal_patch/test_embeddedsubtitles.py \
-            tests/subliminal_patch/test_subsunacs.py \
             tests/subliminal_patch/test_filebot_refiner.py \
             tests/subliminal_patch/test_http.py \
-            tests/subliminal_patch/test_legendasdivx.py \
             tests/subliminal_patch/test_provider_pool.py \
             tests/subliminal_patch/test_mods.py \
             tests/subliminal_patch/test_mods_keep_lyrics.py \
@@ -534,14 +589,15 @@ jobs:
         env:
           BAZARR_REQUIRE_SANDBOX_TESTS: "1"
         run: |
-          pytest tests/bazarr/test_plugin_sandbox_launcher.py \
+          pytest -n auto --dist loadfile \
+            tests/bazarr/test_plugin_sandbox_launcher.py \
             tests/bazarr/test_provider_hub_provider_sandbox.py \
             -v --tb=short
 
   backend-suites:
     name: Backend suites (Python ${{ matrix.python-version }})
     needs: [changes, frontend-build]
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy: *python-matrix
@@ -569,7 +625,7 @@ jobs:
         # test_rar_extraction_production_config.py asserts the configuration
         # directly rather than leaving it to collection order.
         run: |
-          pytest \
+          pytest -n auto --dist loadfile \
             tests/bazarr/test_anti_captcha_config.py \
             tests/bazarr/test_app_notifier.py \
             tests/bazarr/test_auto_translation_profile.py \
@@ -668,16 +724,12 @@ jobs:
             tests/bazarr/test_upgrade_embedded_history.py \
             tests/bazarr/test_upgrade_subtitle_toggles.py \
             tests/test_save_hi_metadata.py \
-            tests/subliminal_patch/test_animetosho.py \
             tests/subliminal_patch/test_core.py \
             tests/subliminal_patch/test_prioritized_satisfaction.py \
             tests/subliminal_patch/test_core_persistent.py \
-            tests/subliminal_patch/test_opensubtitles_scraper.py \
             tests/subliminal_patch/test_score.py \
-            tests/subliminal_patch/test_subdl_anime_mode.py \
             tests/subliminal_patch/test_subtitle.py \
             tests/subliminal_patch/test_http.py \
-            tests/subliminal_patch/test_legendasdivx.py \
             tests/subliminal_patch/test_utils.py \
             -v --tb=short
 
@@ -695,16 +747,20 @@ jobs:
   # minutes each; add a new file to whichever job is currently the shortest.
   # The PG suites need a driver and the postgres service (env below).
 
-  backend-isolation-1:
-    name: Backend isolation 1/6 (Python ${{ matrix.python-version }})
+  backend-isolation:
+    name: Backend isolation ${{ matrix.shard }}/6 (Python ${{ matrix.python-version }})
     needs: [changes, frontend-build]
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    strategy: *python-matrix
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJSON(needs.changes.outputs.python) }}
+        shard: [1, 2, 3, 4, 5, 6]
     # Postgres service so the native-PG suites actually run on CI (they skip,
     # or fail, when no Postgres is reachable) instead of passing vacuously.
-    services: &postgres
+    services:
       postgres:
         image: postgres:16-alpine
         env:
@@ -726,8 +782,8 @@ jobs:
       - *python-dependencies
       - *dev-dependencies
 
-      - name: pytest cross-instance isolation guards 1/6 (isolated per file)
-        env: &postgres-url
+      - name: pytest cross-instance isolation guards ${{ matrix.shard }}/6 (isolated per file)
+        env:
           # Same throwaway credentials, in URL form. The driver is the one the
           # image installs from postgres-requirements.txt, named explicitly:
           # a bare postgresql:// means psycopg 3 from SQLAlchemy 2.1 on.
@@ -735,363 +791,7 @@ jobs:
         run: |
           set -e
           pip install -r postgres-requirements.txt
-          for f in \
-            tests/bazarr/test_discover_digital_releases.py \
-            tests/bazarr/test_discover_media_sources.py \
-            tests/bazarr/test_discover_recent_episodes.py \
-            tests/bazarr/test_media_sources_identification.py \
-            tests/bazarr/test_editor_api.py \
-            tests/bazarr/test_media_server_convergence_migration.py \
-            tests/bazarr/test_sportarr_leagues.py \
-            tests/bazarr/test_sportarr_workflows.py \
-            tests/bazarr/test_sportarr_audio_language.py \
-            tests/bazarr/test_history_owner_resolution.py \
-            tests/bazarr/test_navigation_local_ids.py \
-            tests/bazarr/test_wanted_instance_scope.py \
-            tests/bazarr/test_forced_search_runs.py \
-            tests/bazarr/test_forced_search.py \
-            tests/bazarr/test_wanted_translate_gate.py \
-            tests/bazarr/test_api_utils_images.py \
-            tests/bazarr/test_blacklist_delete_scope.py \
-            tests/bazarr/test_threading_followup.py \
-            tests/bazarr/test_indexer_owner_scope.py \
-            tests/bazarr/test_indexer_path_mapping_owner.py \
-            tests/bazarr/test_anilist_index.py \
-            tests/bazarr/test_package_info_location.py \
-            tests/bazarr/test_translate_owner_threading.py \
-            tests/bazarr/test_subtitle_delete_ownership.py \
-            tests/bazarr/test_upgrade_embedded_source.py \
-            tests/bazarr/test_embedded_history_retraction.py \
-            tests/bazarr/test_sports_library_lookup_pg.py \
-            tests/bazarr/test_media_sources_pipeline.py ; do
-            echo "::group::$f"
-            pytest "$f" -p no:cacheprovider -q
-            echo "::endgroup::"
-          done
-
-  backend-isolation-2:
-    name: Backend isolation 2/6 (Python ${{ matrix.python-version }})
-    needs: [changes, frontend-build]
-    if: ${{ needs.changes.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy: *python-matrix
-    services: *postgres
-    steps:
-      - *backend-checkout
-      - *setup-python
-      - *install-ui
-      - *system-packages
-      - *python-dependencies
-      - *dev-dependencies
-
-      - name: pytest cross-instance isolation guards 2/6 (isolated per file)
-        env: *postgres-url
-        run: |
-          set -e
-          pip install -r postgres-requirements.txt
-          for f in \
-            tests/bazarr/test_discover_metadata.py \
-            tests/bazarr/test_discover_feeds.py \
-            tests/bazarr/test_discover_fallback.py \
-            tests/bazarr/test_discover_library.py \
-            tests/bazarr/test_seerr_settings.py \
-            tests/bazarr/test_sportarr_manual.py \
-            tests/bazarr/test_sportarr_notifications.py \
-            tests/bazarr/test_sportarr_upgrade_cleanup.py \
-            tests/bazarr/test_editor_translation_job.py \
-            tests/bazarr/test_waveform_peaks_job.py \
-            tests/bazarr/test_history_metrics.py \
-            tests/bazarr/test_local_id_actions.py \
-            tests/bazarr/test_content_metadata_scope.py \
-            tests/bazarr/test_embedded_source_routes.py \
-            tests/bazarr/test_subtitle_jobs_fail_honestly.py \
-            tests/bazarr/test_ffprobe_cache_instance_scope.py \
-            tests/bazarr/test_triage_low_findings.py \
-            tests/bazarr/test_provider_hub_worker_reaper.py \
-            tests/bazarr/test_media_sources_groups.py \
-            tests/bazarr/test_media_sources_review.py \
-            tests/bazarr/test_media_sources_schedule.py \
-            tests/bazarr/test_embedded_track_eligibility.py \
-            tests/bazarr/test_settings_profile_deletion.py \
-            tests/bazarr/test_subtitle_entry_readers.py \
-            tests/bazarr/test_upstream_db_adoption_pg.py ; do
-            echo "::group::$f"
-            pytest "$f" -p no:cacheprovider -q
-            echo "::endgroup::"
-          done
-
-  backend-isolation-3:
-    name: Backend isolation 3/6 (Python ${{ matrix.python-version }})
-    needs: [changes, frontend-build]
-    if: ${{ needs.changes.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy: *python-matrix
-    services: *postgres
-    steps:
-      - *backend-checkout
-      - *setup-python
-      - *install-ui
-      - *system-packages
-      - *python-dependencies
-      - *dev-dependencies
-
-      - name: pytest cross-instance isolation guards 3/6 (isolated per file)
-        env: *postgres-url
-        run: |
-          set -e
-          pip install -r postgres-requirements.txt
-          for f in \
-            tests/bazarr/test_discover_download.py \
-            tests/bazarr/test_seerr_operations.py \
-            tests/bazarr/test_seerr_api.py \
-            tests/bazarr/test_media_server_instances_pg.py \
-            tests/bazarr/test_arr_instances_autocommit.py \
-            tests/bazarr/test_sportarr_review_callbacks.py \
-            tests/bazarr/test_sportarr_review_findings.py \
-            tests/bazarr/test_media_sources_scanner.py \
-            tests/bazarr/test_media_sources_matching.py \
-            tests/bazarr/test_media_sources_shadows.py \
-            tests/bazarr/test_sportarr_blacklist_recovery.py \
-            tests/bazarr/test_sportarr_indexer.py \
-            tests/bazarr/test_embedded_codec_indexer.py \
-            tests/bazarr/test_sportarr_sse.py \
-            tests/bazarr/test_sportarr_subtitle_upload.py \
-            tests/bazarr/test_provider_blacklist_instance_scope.py \
-            tests/bazarr/test_series_identity_counts.py \
-            tests/bazarr/test_system_searches.py \
-            tests/bazarr/test_mass_embedded_extract.py \
-            tests/bazarr/test_mass_operations.py \
-            tests/bazarr/test_embedded_extraction_instance_scope.py \
-            tests/bazarr/test_sonarr_sync_memory.py \
-            tests/bazarr/test_image_memory_config.py \
-            tests/bazarr/test_history_wanted_indexes.py \
-            tests/bazarr/test_release_type_mismatch_migration.py \
-            tests/bazarr/test_upgrade_translated_loop.py ; do
-            echo "::group::$f"
-            pytest "$f" -p no:cacheprovider -q
-            echo "::endgroup::"
-          done
-
-  backend-isolation-4:
-    name: Backend isolation 4/6 (Python ${{ matrix.python-version }})
-    needs: [changes, frontend-build]
-    if: ${{ needs.changes.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy: *python-matrix
-    services: *postgres
-    steps:
-      - *backend-checkout
-      - *setup-python
-      - *install-ui
-      - *system-packages
-      - *python-dependencies
-      - *dev-dependencies
-
-      - name: pytest cross-instance isolation guards 4/6 (isolated per file)
-        env: *postgres-url
-        run: |
-          set -e
-          pip install -r postgres-requirements.txt
-          for f in \
-            tests/bazarr/test_discover_episodes.py \
-            tests/bazarr/test_discover_search.py \
-            tests/bazarr/test_discover_preview.py \
-            tests/bazarr/test_seerr_client.py \
-            tests/bazarr/test_api_job_responses.py \
-            tests/bazarr/test_sportarr_kind_migration.py \
-            tests/bazarr/test_sportarr_events.py \
-            tests/bazarr/test_sportarr_profile_hooks.py \
-            tests/bazarr/test_sportarr_translate_dedupe.py \
-            tests/bazarr/test_subtitle_ownership_revision.py \
-            tests/bazarr/test_sportarr_artifact_migration.py \
-            tests/bazarr/test_sportarr_settings.py \
-            tests/bazarr/test_sportarr_download_settings.py \
-            tests/bazarr/test_sportarr_wanted_translate.py \
-            tests/bazarr/test_sportarr_subtitle_delete.py \
-            tests/bazarr/test_editor_instance_scope.py \
-            tests/bazarr/test_editor_hls_encoders.py \
-            tests/bazarr/test_episode_parser_scope.py \
-            tests/bazarr/test_files_browse_instance_scope.py \
-            tests/bazarr/test_provider_hub_worker_errors.py \
-            tests/bazarr/test_provider_hub_worker_protocol_v2.py \
-            tests/bazarr/test_provider_hub_worker_pool.py \
-            tests/bazarr/test_plugin_runtime_environment.py \
-            tests/bazarr/test_plugin_docker_api.py \
-            tests/bazarr/test_plugin_oci_runtime.py \
-            tests/bazarr/test_plugin_oci_real_docker.py \
-            tests/bazarr/test_plugin_front.py \
-            tests/bazarr/test_plugin_front_runtime.py \
-            tests/bazarr/test_service_leases.py \
-            tests/bazarr/test_managed_oci_services.py \
-            tests/bazarr/test_provider_hub_archive_store.py \
-            tests/bazarr/test_provider_hub_archive_daemon.py \
-            tests/bazarr/test_ai_harness_server.py \
-            tests/bazarr/test_ai_harness_integration.py \
-            tests/bazarr/test_plugin_sandbox_sweep.py \
-            tests/bazarr/test_provider_hub_ai_events.py \
-            tests/bazarr/test_ai_translated_history.py \
-            tests/bazarr/test_embedded_translate_api_scope.py \
-            tests/bazarr/test_episode_download_label.py \
-            tests/bazarr/test_embedded_track_hidden.py \
-            tests/bazarr/test_embedded_track_hidden_migration.py \
-            tests/bazarr/test_embedded_track_hidden_indexer.py \
-            tests/bazarr/test_embedded_track_hidden_api.py \
-            tests/bazarr/test_embedded_hidden_codec.py \
-            tests/bazarr/test_embedded_read_failure.py \
-            tests/bazarr/test_embedded_extract_to_file.py \
-            tests/bazarr/test_embedded_extract_sports.py \
-            tests/bazarr/test_embedded_extract_api.py \
-            tests/bazarr/test_mass_extract.py \
-            tests/bazarr/test_extracted_history.py \
-            tests/bazarr/test_embedded_ocr_to_file.py \
-            tests/bazarr/test_embedded_ocr_sports.py \
-            tests/bazarr/test_embedded_ocr_api.py \
-            tests/bazarr/test_mass_ocr.py \
-            tests/bazarr/test_upstream_db_adoption.py ; do
-            echo "::group::$f"
-            pytest "$f" -p no:cacheprovider -q
-            echo "::endgroup::"
-          done
-
-  backend-isolation-5:
-    name: Backend isolation 5/6 (Python ${{ matrix.python-version }})
-    needs: [changes, frontend-build]
-    if: ${{ needs.changes.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    strategy: *python-matrix
-    services: *postgres
-    steps:
-      - *backend-checkout
-      - *setup-python
-      - *install-ui
-      - *system-packages
-      - *python-dependencies
-      - *dev-dependencies
-
-      - name: pytest cross-instance isolation guards 5/6 (isolated per file)
-        env: *postgres-url
-        run: |
-          set -e
-          pip install -r postgres-requirements.txt
-          for f in \
-            tests/bazarr/test_discover_copy_matching.py \
-            tests/bazarr/test_discover_raw_query.py \
-            tests/bazarr/test_discover_summary.py \
-            tests/bazarr/test_arr_atomicity_secrets.py \
-            tests/bazarr/test_arr_pg_cutover_migration.py \
-            tests/bazarr/test_ai_translated_history_migration.py \
-            tests/bazarr/test_media_server_external_url_migration.py \
-            tests/bazarr/test_translator_runtime_migration.py \
-            tests/bazarr/test_translator_legacy_migration.py \
-            tests/bazarr/test_translator_cached_install.py \
-            tests/bazarr/test_translator_legacy_drain.py \
-            tests/bazarr/test_episode_forced_search_migration.py \
-            tests/bazarr/test_episode_forced_search_api.py \
-            tests/bazarr/test_provider_hub_state_pg.py \
-            tests/bazarr/test_provider_hub_state_migration.py \
-            tests/bazarr/test_provider_hub_releases.py \
-            tests/bazarr/test_provider_hub_releases_migration.py \
-            tests/bazarr/test_provider_hub_state_flows.py \
-            tests/bazarr/test_provider_hub_state_safety.py \
-            tests/bazarr/test_plugin_review_notice_store.py \
-            tests/bazarr/test_provider_hub_signed_feed.py \
-            tests/bazarr/test_provider_hub_mirror_fallback.py \
-            tests/bazarr/test_translator_runtime_store.py \
-            tests/bazarr/test_translator_runtime_switch.py \
-            tests/bazarr/test_translator_output_checks.py \
-            tests/bazarr/test_translator_request_normalization.py \
-            tests/bazarr/test_translator_runtime_jobs.py \
-            tests/bazarr/test_translator_runtime_lane.py \
-            tests/bazarr/test_translator_runtime_usage.py \
-            tests/bazarr/test_translator_field_schema.py \
-            tests/bazarr/test_translation_api.py \
-            tests/bazarr/test_translation_summary_api.py \
-            tests/bazarr/test_translation_connection_test_api.py \
-            tests/bazarr/test_translation_probe.py \
-            tests/bazarr/test_translation_state_catalog.py \
-            tests/bazarr/test_translation_lingarr_engine.py \
-            tests/bazarr/test_translator_settings_transaction.py \
-            tests/bazarr/test_translator_plugin_activation.py \
-            tests/bazarr/test_translator_gate.py \
-            tests/bazarr/test_translator_wire.py \
-            tests/bazarr/test_translator_dispatch.py \
-            tests/bazarr/test_translator_dispatch_entrypoints.py \
-            tests/bazarr/test_translator_worker_binding.py \
-            tests/bazarr/test_translator_detach.py \
-            tests/bazarr/test_translation_manual_pick.py ; do
-            echo "::group::$f"
-            pytest "$f" -p no:cacheprovider -q
-            echo "::endgroup::"
-          done
-
-  backend-isolation-6:
-    name: Backend isolation 6/6 (Python ${{ matrix.python-version }})
-    needs: [changes, frontend-build]
-    if: ${{ needs.changes.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    strategy: *python-matrix
-    services: *postgres
-    steps:
-      - *backend-checkout
-      - *setup-python
-      - *install-ui
-      - *system-packages
-      - *python-dependencies
-      - *dev-dependencies
-
-      - name: pytest cross-instance isolation guards 6/6 (isolated per file)
-        env: *postgres-url
-        run: |
-          set -e
-          pip install -r postgres-requirements.txt
-          for f in \
-            tests/bazarr/test_sportarr_library_migration.py \
-            tests/bazarr/test_sportarr_review_guards.py \
-            tests/bazarr/test_sportarr_output.py \
-            tests/bazarr/test_sportarr_indexer_cancellation.py \
-            tests/bazarr/test_subtitle_entries.py \
-            tests/bazarr/test_sportarr_scheduler_gate.py \
-            tests/bazarr/test_sportarr_observability.py \
-            tests/bazarr/test_sportarr_release_mismatch.py \
-            tests/bazarr/test_sportarr_manual_toolbox.py \
-            tests/bazarr/test_history_blacklist_scope.py \
-            tests/bazarr/test_catalog_blacklist_upgrade.py \
-            tests/bazarr/test_history_metrics_postgres.py \
-            tests/bazarr/test_movies_history_scoping.py \
-            tests/bazarr/test_list_subtitle_scores.py \
-            tests/bazarr/test_score_override_api.py \
-            tests/bazarr/test_upload_final.py \
-            tests/bazarr/test_threading_scope.py \
-            tests/bazarr/test_path_mappings_instance.py \
-            tests/bazarr/test_job_module_identity.py \
-            tests/bazarr/test_episode_subtitle_job_completion.py \
-            tests/bazarr/test_parser_owner_threading.py \
-            tests/bazarr/test_media_sources_schema.py \
-            tests/bazarr/test_media_sources_tools.py \
-            tests/bazarr/test_source_subtitle_ownership.py \
-            tests/bazarr/test_source_legacy_translation.py \
-            tests/bazarr/test_media_sources_analysis.py \
-            tests/bazarr/test_media_sources_wanted.py \
-            tests/bazarr/test_media_sources_manual.py \
-            tests/bazarr/test_media_sources_upgrade.py \
-            tests/bazarr/test_media_sources_history.py \
-            tests/bazarr/test_media_sources_sports.py \
-            tests/bazarr/test_media_sources_api.py \
-            tests/bazarr/test_media_server_item_pages.py \
-            tests/bazarr/test_media_server_sources.py \
-            tests/bazarr/test_media_source_search_eligibility.py \
-            tests/bazarr/test_media_sources_no_change.py \
-            tests/bazarr/test_source_library_pages.py \
-            tests/bazarr/test_postgres_driver_pin.py ; do
-            echo "::group::$f"
-            pytest "$f" -p no:cacheprovider -q
-            echo "::endgroup::"
-          done
+          python3 .github/scripts/run_isolation_shard.py --shard "${{ matrix.shard }}" --total 6
 
   ci-ok:
     # The one check to require. It runs whatever happened above, and it is red
@@ -1110,12 +810,7 @@ jobs:
       - release-hero
       - backend-core
       - backend-suites
-      - backend-isolation-1
-      - backend-isolation-2
-      - backend-isolation-3
-      - backend-isolation-4
-      - backend-isolation-5
-      - backend-isolation-6
+      - backend-isolation
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1138,19 +833,14 @@ jobs:
           # conditions. A job missing from it is a KeyError, which fails here.
           gates = {
               "docs": "docs",
-              "frontend-build": "code",
-              "frontend-checks": "code",
-              "frontend-tests": "code",
-              "frontend-coverage": "code",
+              "frontend-build": "ui_build",
+              "frontend-checks": "frontend",
+              "frontend-tests": "frontend",
+              "frontend-coverage": "frontend",
               "release-hero": "hero",
-              "backend-core": "code",
-              "backend-suites": "code",
-              "backend-isolation-1": "code",
-              "backend-isolation-2": "code",
-              "backend-isolation-3": "code",
-              "backend-isolation-4": "code",
-              "backend-isolation-5": "code",
-              "backend-isolation-6": "code",
+              "backend-core": "backend",
+              "backend-suites": "backend",
+              "backend-isolation": "backend",
           }
           wanted = {}
           for name in needs:

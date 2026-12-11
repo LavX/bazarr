@@ -63,7 +63,9 @@ def render() -> bytes:
     for page in pages():
         entry = ET.SubElement(root, f"{{{SITEMAP_NAMESPACE}}}url")
         ET.SubElement(entry, f"{{{SITEMAP_NAMESPACE}}}loc").text = public_url(page)
-        ET.SubElement(entry, f"{{{SITEMAP_NAMESPACE}}}lastmod").text = last_modified(page)
+        ET.SubElement(entry, f"{{{SITEMAP_NAMESPACE}}}lastmod").text = last_modified(
+            page
+        )
     ET.indent(root, space="  ")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
 

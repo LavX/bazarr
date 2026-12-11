@@ -1,61 +1,59 @@
 name: Build Docker Image (Manual)
 
-# =============================================================================
-# Manual workflow for building Docker images from any branch
-# Supports flexible tagging strategies and build types
-# =============================================================================
+# Manual workflow for building Docker images from any branch.
+# Supports flexible tagging strategies and build types using native runners.
 
 on:
   workflow_dispatch:
     inputs:
       branch:
-        description: 'Branch to build from'
+        description: "Branch to build from"
         required: true
         type: choice
         options:
           - master
           - development
-        default: 'master'
-      
+        default: "master"
+
       build_type:
-        description: 'Build type (affects tagging strategy)'
+        description: "Build type (affects tagging strategy)"
         required: true
         type: choice
         options:
-          - release      # Tagged as: version, latest (if from master)
-          - nightly      # Tagged as: nightly, nightly-YYYYMMDD
-          - dev          # Tagged as: dev, dev-branch-sha
-          - custom       # Uses custom_tag input
-        default: 'dev'
-      
+          - release
+          - nightly
+          - dev
+          - custom
+        default: "dev"
+
       version_tag:
-        description: 'Version tag (e.g., v2.0.0) - used for release builds'
+        description: "Version tag (e.g., v2.0.0) - used for release builds"
         required: false
-        default: ''
+        default: ""
         type: string
-      
+
       custom_tag:
-        description: 'Custom tag - used when build_type is custom'
+        description: "Custom tag - used when build_type is custom"
         required: false
-        default: ''
+        default: ""
         type: string
-      
+
       push_latest:
-        description: 'Also tag as latest?'
+        description: "Also tag as latest?"
         required: false
         type: boolean
         default: false
-      
+
       platforms:
-        description: 'Target platforms'
+        description: "Target platforms"
         required: true
         type: choice
         options:
           - linux/amd64,linux/arm64
           - linux/amd64
           - linux/arm64
-        default: 'linux/amd64,linux/arm64'
-      
+        default: "linux/amd64,linux/arm64"
+
 permissions:
   contents: read
 
@@ -65,26 +63,23 @@ env:
   UI_DIRECTORY: ./frontend
 
 jobs:
-  # ==========================================================================
-  # Build Frontend
-  # ==========================================================================
   build-frontend:
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.branch }}
+          persist-credentials: false
 
       - name: Setup NodeJS
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: "${{ env.UI_DIRECTORY }}/.nvmrc"
 
       - name: Enable pnpm
-        # Node ships Corepack, which provides the pnpm version pinned in frontend/package.json.
         run: corepack enable
 
       - name: Install Dependencies
@@ -96,309 +91,448 @@ jobs:
         working-directory: ${{ env.UI_DIRECTORY }}
 
       - name: Upload Frontend Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: frontend-build-${{ github.run_id }}
           path: ${{ env.UI_DIRECTORY }}/build
           retention-days: 1
 
-  # ==========================================================================
-  # Build and Push Bazarr Image
-  # ==========================================================================
-  build-and-push:
-    needs: [build-frontend]
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      image_name: ${{ steps.version.outputs.image_name }}
+      is_release: ${{ steps.version.outputs.is_release }}
+      tags: ${{ steps.version.outputs.tags }}
+      fork_version: ${{ steps.version.outputs.fork_version }}
+      bazarr_version: ${{ steps.version.outputs.bazarr_version }}
+      short_sha: ${{ steps.version.outputs.short_sha }}
+      build_date: ${{ steps.version.outputs.build_date }}
+      platform_matrix: ${{ steps.version.outputs.platform_matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Determine version, tags, and platform matrix
+        id: version
+        env:
+          INPUT_BRANCH: ${{ inputs.branch }}
+          INPUT_BUILD_TYPE: ${{ inputs.build_type }}
+          INPUT_VERSION_TAG: ${{ inputs.version_tag }}
+          INPUT_CUSTOM_TAG: ${{ inputs.custom_tag }}
+          INPUT_PUSH_LATEST: ${{ inputs.push_latest }}
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          IMAGE_NAME="${GITHUB_REPOSITORY,,}"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          BUILD_DATE="$(date -u +%Y%m%d)"
+          BRANCH="${INPUT_BRANCH}"
+
+          if [[ "${INPUT_BUILD_TYPE}" == "release" ]]; then
+            IS_RELEASE="true"
+          else
+            IS_RELEASE="false"
+          fi
+
+          GHCR_TAGS=""
+          DOCKERHUB_TAGS=""
+
+          case "${INPUT_BUILD_TYPE}" in
+            release)
+              if [ -n "${INPUT_VERSION_TAG}" ]; then
+                VERSION="${INPUT_VERSION_TAG}"
+              else
+                DESCRIBE="$(git describe --tags --match 'v*' --abbrev=7 2>/dev/null || true)"
+                if [[ "${DESCRIBE}" =~ ^v([0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?)-([0-9]+)-g([0-9a-f]+)$ ]]; then
+                  VERSION="v${BASH_REMATCH[1]}-dev.${BASH_REMATCH[4]}.g${BASH_REMATCH[5]}"
+                elif [[ "${DESCRIBE}" =~ ^v([0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?)$ ]]; then
+                  VERSION="${DESCRIBE}"
+                else
+                  VERSION="v0.0.0-dev.${SHORT_SHA}"
+                fi
+              fi
+              VERSION="${VERSION#v}"
+              FORK_VERSION="${VERSION}"
+              if [[ "${FORK_VERSION}" =~ ^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?$ ]]; then
+                BAZARR_VERSION="${FORK_VERSION}"
+              else
+                BAZARR_VERSION="0.0.0-dev.${SHORT_SHA}"
+              fi
+
+              GHCR_TAGS="${REGISTRY}/${IMAGE_NAME}:${FORK_VERSION}"
+              GHCR_TAGS="${GHCR_TAGS},${REGISTRY}/${IMAGE_NAME}:v${VERSION}"
+              GHCR_TAGS="${GHCR_TAGS},${REGISTRY}/${IMAGE_NAME}:sha-${SHORT_SHA}"
+
+              DOCKERHUB_TAGS="${DOCKERHUB_IMAGE}:${FORK_VERSION}"
+              DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${DOCKERHUB_IMAGE}:v${VERSION}"
+              DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${DOCKERHUB_IMAGE}:sha-${SHORT_SHA}"
+
+              MAJOR_MINOR="$(echo "${VERSION}" | cut -d. -f1,2)"
+              if [ -n "${MAJOR_MINOR}" ]; then
+                GHCR_TAGS="${GHCR_TAGS},${REGISTRY}/${IMAGE_NAME}:${MAJOR_MINOR}"
+                DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${DOCKERHUB_IMAGE}:${MAJOR_MINOR}"
+              fi
+              ;;
+
+            nightly)
+              FORK_VERSION="nightly-${BUILD_DATE}"
+              BAZARR_VERSION="0.0.0-nightly.${BUILD_DATE}"
+
+              GHCR_TAGS="${REGISTRY}/${IMAGE_NAME}:nightly"
+              GHCR_TAGS="${GHCR_TAGS},${REGISTRY}/${IMAGE_NAME}:nightly-${BUILD_DATE}"
+              GHCR_TAGS="${GHCR_TAGS},${REGISTRY}/${IMAGE_NAME}:sha-${SHORT_SHA}"
+              ;;
+
+            dev)
+              SAFE_BRANCH="${BRANCH//[^a-zA-Z0-9]/-}"
+              FORK_VERSION="dev-${SAFE_BRANCH}-${SHORT_SHA}"
+              BAZARR_VERSION="0.0.0-dev.${SHORT_SHA}"
+
+              GHCR_TAGS="${REGISTRY}/${IMAGE_NAME}:dev"
+              GHCR_TAGS="${GHCR_TAGS},${REGISTRY}/${IMAGE_NAME}:dev-${SAFE_BRANCH}"
+              GHCR_TAGS="${GHCR_TAGS},${REGISTRY}/${IMAGE_NAME}:sha-${SHORT_SHA}"
+              ;;
+
+            custom)
+              CUSTOM_TAG="${INPUT_CUSTOM_TAG}"
+              if [ -z "${CUSTOM_TAG}" ]; then
+                CUSTOM_TAG="custom-${SHORT_SHA}"
+              fi
+              if [ -n "${INPUT_VERSION_TAG}" ]; then
+                FORK_VERSION="${INPUT_VERSION_TAG}"
+              else
+                FORK_VERSION="${CUSTOM_TAG}"
+              fi
+              if [[ "${FORK_VERSION#v}" =~ ^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?$ ]]; then
+                BAZARR_VERSION="${FORK_VERSION#v}"
+              else
+                BAZARR_VERSION="0.0.0-custom.${SHORT_SHA}"
+              fi
+
+              GHCR_TAGS="${REGISTRY}/${IMAGE_NAME}:${CUSTOM_TAG}"
+              GHCR_TAGS="${GHCR_TAGS},${REGISTRY}/${IMAGE_NAME}:sha-${SHORT_SHA}"
+              ;;
+          esac
+
+          if [ "${INPUT_PUSH_LATEST}" == "true" ]; then
+            GHCR_TAGS="${GHCR_TAGS},${REGISTRY}/${IMAGE_NAME}:latest"
+            if [[ "${INPUT_BUILD_TYPE}" == "release" ]]; then
+              DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${DOCKERHUB_IMAGE}:latest"
+            fi
+          fi
+
+          if [[ "${INPUT_BUILD_TYPE}" == "release" ]]; then
+            ALL_TAGS="${GHCR_TAGS},${DOCKERHUB_TAGS}"
+          else
+            ALL_TAGS="${GHCR_TAGS}"
+          fi
+
+          case "${INPUT_PLATFORMS}" in
+            "linux/amd64,linux/arm64")
+              PLATFORM_MATRIX='[{"platform":"linux/amd64","arch":"amd64","runner":"ubuntu-latest"},{"platform":"linux/arm64","arch":"arm64","runner":"ubuntu-24.04-arm"}]'
+              ;;
+            "linux/amd64")
+              PLATFORM_MATRIX='[{"platform":"linux/amd64","arch":"amd64","runner":"ubuntu-latest"}]'
+              ;;
+            "linux/arm64")
+              PLATFORM_MATRIX='[{"platform":"linux/arm64","arch":"arm64","runner":"ubuntu-24.04-arm"}]'
+              ;;
+          esac
+
+          {
+            echo "image_name=${IMAGE_NAME}"
+            echo "is_release=${IS_RELEASE}"
+            echo "tags=${ALL_TAGS}"
+            echo "fork_version=${FORK_VERSION}"
+            echo "bazarr_version=${BAZARR_VERSION}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "build_date=${BUILD_DATE}"
+            echo "platform_matrix=${PLATFORM_MATRIX}"
+          } >> "${GITHUB_OUTPUT}"
+
+          {
+            echo "## Version & Tags"
+            echo ""
+            echo "| Property | Value |"
+            echo "|----------|-------|"
+            echo "| **Build Type** | ${INPUT_BUILD_TYPE} |"
+            echo "| **Branch** | ${BRANCH} |"
+            echo "| **Version** | ${FORK_VERSION} |"
+            echo "| **Runtime BAZARR_VERSION** | ${BAZARR_VERSION} |"
+            echo "| **Short SHA** | ${SHORT_SHA} |"
+            echo "| **Build Date** | ${BUILD_DATE} |"
+            echo ""
+            echo "### Tags to be pushed:"
+            echo "\`\`\`"
+            echo "${ALL_TAGS}" | tr ',' '\n'
+            echo "\`\`\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  build-arch:
+    needs: [build-frontend, prepare]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.platform_matrix) }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.branch }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Download Frontend Build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: frontend-build-${{ github.run_id }}
+          path: ${{ env.UI_DIRECTORY }}/build
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Docker Hub
+        if: needs.prepare.outputs.is_release == 'true'
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build local image for native OCR smoke (${{ matrix.platform }})
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: bazarr-ocr-smoke:${{ matrix.arch }}
+          cache-from: |
+            type=gha,scope=bazarr-deps-${{ matrix.arch }}
+            type=gha,scope=bazarr-manual-${{ matrix.arch }}
+          build-args: |
+            BAZARR_VERSION=${{ needs.prepare.outputs.bazarr_version }}
+            BUILD_DATE=${{ needs.prepare.outputs.build_date }}
+            VCS_REF=${{ github.sha }}
+
+      - name: Native OCR smoke test (${{ matrix.platform }})
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: docker run --rm -i --entrypoint python "bazarr-ocr-smoke:${ARCH}" - < .github/scripts/ocr_image_smoke.py
+
+      - name: Build and push image by digest (${{ matrix.platform }})
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ needs.prepare.outputs.image_name }},push-by-digest=true,name-canonical=true
+          cache-from: |
+            type=gha,scope=bazarr-deps-${{ matrix.arch }}
+            type=gha,scope=bazarr-manual-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=bazarr-manual-${{ matrix.arch }}
+          build-args: |
+            BAZARR_VERSION=${{ needs.prepare.outputs.bazarr_version }}
+            BUILD_DATE=${{ needs.prepare.outputs.build_date }}
+            VCS_REF=${{ github.sha }}
+
+      - name: Push release digest to Docker Hub (${{ matrix.platform }})
+        if: needs.prepare.outputs.is_release == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=docker.io/${{ env.DOCKERHUB_IMAGE }},push-by-digest=true,name-canonical=true
+          cache-from: |
+            type=gha,scope=bazarr-deps-${{ matrix.arch }}
+            type=gha,scope=bazarr-manual-${{ matrix.arch }}
+          build-args: |
+            BAZARR_VERSION=${{ needs.prepare.outputs.bazarr_version }}
+            BUILD_DATE=${{ needs.prepare.outputs.build_date }}
+            VCS_REF=${{ github.sha }}
+
+      - name: Save image digest (${{ matrix.platform }})
+        env:
+          ARCH: ${{ matrix.arch }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: printf '%s\n' "${DIGEST}" > "digest-${ARCH}.txt"
+
+      - name: Upload image digest (${{ matrix.platform }})
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: digest-manual-${{ github.run_id }}-${{ matrix.arch }}
+          path: digest-${{ matrix.arch }}.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: [prepare, build-arch]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
       attestations: write
       id-token: write
-
     steps:
-      - name: Set lowercase image names
-        run: |
-          echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> $GITHUB_ENV
-
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.branch }}
-          submodules: recursive
-          fetch-depth: 0  # Full history for git describe
-
-      - name: Download Frontend Build
-        uses: actions/download-artifact@v8
-        with:
-          name: frontend-build-${{ github.run_id }}
-          path: ${{ env.UI_DIRECTORY }}/build
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Determine if release build
-        id: release
-        run: |
-          if [[ "${{ inputs.build_type }}" == "release" ]]; then
-            echo "is_release=true" >> $GITHUB_OUTPUT
-          else
-            echo "is_release=false" >> $GITHUB_OUTPUT
-          fi
-
       - name: Login to Docker Hub
-        if: steps.release.outputs.is_release == 'true'
-        uses: docker/login-action@v4
+        if: needs.prepare.outputs.is_release == 'true'
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Determine Version and Tags
-        id: version
+      - name: Download per-arch digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: digest-manual-${{ github.run_id }}-*
+          path: digests
+          merge-multiple: true
+
+      - name: Create and push manifest list
+        id: manifest
+        env:
+          IMAGE_NAME: ${{ needs.prepare.outputs.image_name }}
+          IS_RELEASE: ${{ needs.prepare.outputs.is_release }}
+          TAGS: ${{ needs.prepare.outputs.tags }}
+          FORK_VERSION: ${{ needs.prepare.outputs.fork_version }}
+          BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
         run: |
-          SHORT_SHA=$(git rev-parse --short HEAD)
-          BUILD_DATE=$(date -u +%Y%m%d)
-          BUILD_DATETIME=$(date -u +%Y%m%dT%H%M%S)
-          BRANCH="${{ inputs.branch }}"
-          
-          # Initialize tags array
-          GHCR_TAGS=""
-          DOCKERHUB_TAGS=""
-          
-          case "${{ inputs.build_type }}" in
-            release)
-              # Release build - use version tag or auto-detect
-              if [ -n "${{ inputs.version_tag }}" ]; then
-                VERSION="${{ inputs.version_tag }}"
-              else
-                VERSION=$(git describe --tags --always 2>/dev/null || echo "0.0.0")
-              fi
-              VERSION="${VERSION#v}"  # Remove 'v' prefix
-              FORK_VERSION="${VERSION}"
-              
-              GHCR_TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${FORK_VERSION}"
-              GHCR_TAGS="${GHCR_TAGS},${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:v${VERSION}"
-              GHCR_TAGS="${GHCR_TAGS},${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${SHORT_SHA}"
-              
-              DOCKERHUB_TAGS="${{ env.DOCKERHUB_IMAGE }}:${FORK_VERSION}"
-              DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${{ env.DOCKERHUB_IMAGE }}:v${VERSION}"
-              DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${{ env.DOCKERHUB_IMAGE }}:sha-${SHORT_SHA}"
-              
-              # Major.Minor tag (e.g., 1.5)
-              MAJOR_MINOR=$(echo "$VERSION" | cut -d. -f1,2)
-              if [ -n "$MAJOR_MINOR" ]; then
-                GHCR_TAGS="${GHCR_TAGS},${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${MAJOR_MINOR}"
-                DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${{ env.DOCKERHUB_IMAGE }}:${MAJOR_MINOR}"
-              fi
-              
-              echo "display_version=${FORK_VERSION}" >> $GITHUB_OUTPUT
-              ;;
-              
-            nightly)
-              # Nightly build - date-based versioning
-              FORK_VERSION="nightly-${BUILD_DATE}"
-              
-              GHCR_TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:nightly"
-              GHCR_TAGS="${GHCR_TAGS},${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:nightly-${BUILD_DATE}"
-              GHCR_TAGS="${GHCR_TAGS},${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${SHORT_SHA}"
-              
-              echo "display_version=${FORK_VERSION}" >> $GITHUB_OUTPUT
-              ;;
-              
-            dev)
-              # Development build - branch + sha based
-              SAFE_BRANCH=$(echo "$BRANCH" | sed 's/[^a-zA-Z0-9]/-/g')
-              FORK_VERSION="dev-${SAFE_BRANCH}-${SHORT_SHA}"
-              
-              GHCR_TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:dev"
-              GHCR_TAGS="${GHCR_TAGS},${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:dev-${SAFE_BRANCH}"
-              GHCR_TAGS="${GHCR_TAGS},${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${SHORT_SHA}"
-              
-              echo "display_version=${FORK_VERSION}" >> $GITHUB_OUTPUT
-              ;;
-              
-            custom)
-              # Custom tag - user specified
-              CUSTOM_TAG="${{ inputs.custom_tag }}"
-              if [ -z "$CUSTOM_TAG" ]; then
-                CUSTOM_TAG="custom-${SHORT_SHA}"
-              fi
-              # Use version_tag for display if provided, otherwise custom tag
-              if [ -n "${{ inputs.version_tag }}" ]; then
-                FORK_VERSION="${{ inputs.version_tag }}"
-              else
-                FORK_VERSION="${CUSTOM_TAG}"
-              fi
+          GHCR_REPO="${REGISTRY}/${IMAGE_NAME}"
+          GHCR_REFS=()
+          DOCKERHUB_REFS=()
+          for digest_file in digests/digest-*.txt; do
+            digest="$(tr -d '\r\n' < "${digest_file}")"
+            GHCR_REFS+=("${GHCR_REPO}@${digest}")
+            DOCKERHUB_REFS+=("docker.io/${DOCKERHUB_IMAGE}@${digest}")
+          done
 
-              GHCR_TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${CUSTOM_TAG}"
-              GHCR_TAGS="${GHCR_TAGS},${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${SHORT_SHA}"
-
-              echo "display_version=${FORK_VERSION}" >> $GITHUB_OUTPUT
-              ;;
-          esac
-          
-          # Add latest tag if requested
-          if [ "${{ inputs.push_latest }}" == "true" ]; then
-            GHCR_TAGS="${GHCR_TAGS},${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
-            if [[ "${{ inputs.build_type }}" == "release" ]]; then
-              DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${{ env.DOCKERHUB_IMAGE }}:latest"
+          GHCR_ARGS=()
+          DOCKERHUB_ARGS=()
+          FIRST_GHCR_TAG=""
+          FIRST_DOCKERHUB_TAG=""
+          IFS=',' read -ra ALL_TAGS <<< "${TAGS}"
+          for tag in "${ALL_TAGS[@]}"; do
+            [ -n "${tag}" ] || continue
+            if [[ "${tag}" == "${GHCR_REPO}:"* ]]; then
+              GHCR_ARGS+=(-t "${tag}")
+              [ -n "${FIRST_GHCR_TAG}" ] || FIRST_GHCR_TAG="${tag}"
+            else
+              DOCKERHUB_ARGS+=(-t "${tag}")
+              [ -n "${FIRST_DOCKERHUB_TAG}" ] || FIRST_DOCKERHUB_TAG="${tag}"
             fi
+          done
+
+          ANNOTATIONS=(
+            --annotation "index:org.opencontainers.image.title=Bazarr+"
+            --annotation "index:org.opencontainers.image.description=Self-hosted subtitles for movies, TV and sports, with or without Sonarr, Radarr or Sportarr. Search on demand, or automate downloads, sync and AI translation. No tracking."
+            --annotation "index:org.opencontainers.image.vendor=LavX"
+            --annotation "index:org.opencontainers.image.version=${FORK_VERSION}"
+            --annotation "index:org.opencontainers.image.revision=${SHA}"
+            --annotation "index:org.opencontainers.image.created=${BUILD_DATE}"
+            --annotation "index:org.opencontainers.image.source=https://github.com/${REPO}"
+            --annotation "index:org.opencontainers.image.documentation=https://lavx.github.io/bazarr/guides/getting-started.html"
+          )
+
+          docker buildx imagetools create \
+            "${GHCR_ARGS[@]}" \
+            "${ANNOTATIONS[@]}" \
+            "${GHCR_REFS[@]}"
+
+          GHCR_DIGEST="$(docker buildx imagetools inspect "${FIRST_GHCR_TAG}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          echo "ghcr_digest=${GHCR_DIGEST}" >> "${GITHUB_OUTPUT}"
+
+          if [[ "${IS_RELEASE}" == "true" && ${#DOCKERHUB_ARGS[@]} -gt 0 ]]; then
+            docker buildx imagetools create \
+              "${DOCKERHUB_ARGS[@]}" \
+              "${ANNOTATIONS[@]}" \
+              "${DOCKERHUB_REFS[@]}"
+            HUB_DIGEST="$(docker buildx imagetools inspect "${FIRST_DOCKERHUB_TAG}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+            echo "dockerhub_digest=${HUB_DIGEST}" >> "${GITHUB_OUTPUT}"
           fi
-          
-          # Combine tags based on build type
-          if [[ "${{ inputs.build_type }}" == "release" ]]; then
-            ALL_TAGS="${GHCR_TAGS},${DOCKERHUB_TAGS}"
-          else
-            ALL_TAGS="${GHCR_TAGS}"
-          fi
-          
-          echo "tags=${ALL_TAGS}" >> $GITHUB_OUTPUT
-          echo "fork_version=${FORK_VERSION}" >> $GITHUB_OUTPUT
-          echo "short_sha=${SHORT_SHA}" >> $GITHUB_OUTPUT
-          echo "build_date=${BUILD_DATE}" >> $GITHUB_OUTPUT
-          
-          # Summary
-          echo "## Version & Tags" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
-          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| **Build Type** | ${{ inputs.build_type }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Branch** | ${BRANCH} |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Version** | ${FORK_VERSION} |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Short SHA** | ${SHORT_SHA} |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Build Date** | ${BUILD_DATE} |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Tags to be pushed:" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "${ALL_TAGS}" | tr ',' '\n' >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-
-      # Same OCR smoke as the release build, for each platform this run builds.
-      - name: Build the OCR smoke image (linux/amd64)
-        if: contains(inputs.platforms, 'linux/amd64')
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64
-          load: true
-          tags: bazarr-ocr-smoke:amd64
-          cache-from: |
-            type=gha,scope=bazarr-deps
-            type=gha,scope=bazarr-manual
-          build-args: |
-            BAZARR_VERSION=${{ steps.version.outputs.fork_version }}
-            BUILD_DATE=${{ steps.version.outputs.build_date }}
-            VCS_REF=${{ github.sha }}
-
-      - name: OCR smoke test (linux/amd64)
-        if: contains(inputs.platforms, 'linux/amd64')
-        run: docker run --rm -i --platform linux/amd64 --entrypoint python bazarr-ocr-smoke:amd64 - < .github/scripts/ocr_image_smoke.py
-
-      - name: Build the OCR smoke image (linux/arm64)
-        if: contains(inputs.platforms, 'linux/arm64')
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/arm64
-          load: true
-          tags: bazarr-ocr-smoke:arm64
-          cache-from: |
-            type=gha,scope=bazarr-deps
-            type=gha,scope=bazarr-manual
-          build-args: |
-            BAZARR_VERSION=${{ steps.version.outputs.fork_version }}
-            BUILD_DATE=${{ steps.version.outputs.build_date }}
-            VCS_REF=${{ github.sha }}
-
-      - name: OCR smoke test (linux/arm64)
-        if: contains(inputs.platforms, 'linux/arm64')
-        run: docker run --rm -i --platform linux/arm64 --entrypoint python bazarr-ocr-smoke:arm64 - < .github/scripts/ocr_image_smoke.py
-
-      - name: Build and Push Docker Image
-        id: push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: ${{ inputs.platforms }}
-          push: true
-          tags: ${{ steps.version.outputs.tags }}
-          labels: |
-            org.opencontainers.image.title=Bazarr+
-            org.opencontainers.image.description=Self-hosted subtitles for movies, TV and sports, with or without Sonarr, Radarr or Sportarr. Search on demand, or automate downloads, sync and AI translation. No tracking.
-            org.opencontainers.image.vendor=LavX
-            org.opencontainers.image.version=${{ steps.version.outputs.fork_version }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.created=${{ steps.version.outputs.build_date }}
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.documentation=https://lavx.github.io/bazarr/guides/getting-started.html
-          annotations: |
-            index,manifest:org.opencontainers.image.description=Self-hosted subtitles for movies, TV and sports, with or without Sonarr, Radarr or Sportarr. Search on demand, or automate downloads, sync and AI translation. No tracking.
-            index,manifest:org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            index,manifest:org.opencontainers.image.documentation=https://lavx.github.io/bazarr/guides/getting-started.html
-          cache-from: |
-            type=gha,scope=bazarr-deps
-            type=gha,scope=bazarr-manual
-          cache-to: type=gha,mode=max,scope=bazarr-manual
-          build-args: |
-            BAZARR_VERSION=${{ steps.version.outputs.fork_version }}
-            BUILD_DATE=${{ steps.version.outputs.build_date }}
-            VCS_REF=${{ github.sha }}
 
       - name: Generate Artifact Attestation
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-name: ${{ env.REGISTRY }}/${{ needs.prepare.outputs.image_name }}
+          subject-digest: ${{ steps.manifest.outputs.ghcr_digest }}
           push-to-registry: true
 
       - name: Generate Docker Hub Attestation
-        if: steps.release.outputs.is_release == 'true'
-        uses: actions/attest-build-provenance@v4
+        if: needs.prepare.outputs.is_release == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-name: docker.io/${{ env.DOCKERHUB_IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-digest: ${{ steps.manifest.outputs.dockerhub_digest }}
           push-to-registry: true
 
       - name: Create Build Summary
+        env:
+          IMAGE_NAME: ${{ needs.prepare.outputs.image_name }}
+          FORK_VERSION: ${{ needs.prepare.outputs.fork_version }}
+          SHORT_SHA: ${{ needs.prepare.outputs.short_sha }}
+          GHCR_DIGEST: ${{ steps.manifest.outputs.ghcr_digest }}
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
+          INPUT_BUILD_TYPE: ${{ inputs.build_type }}
+          INPUT_BRANCH: ${{ inputs.branch }}
         run: |
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## Docker Image Published" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Pull Commands" >> $GITHUB_STEP_SUMMARY
-          echo '```bash' >> $GITHUB_STEP_SUMMARY
-          echo "# GitHub Container Registry" >> $GITHUB_STEP_SUMMARY
-          echo "docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.fork_version }}" >> $GITHUB_STEP_SUMMARY
-          if [[ "${{ inputs.build_type }}" == "release" ]]; then
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "# Docker Hub" >> $GITHUB_STEP_SUMMARY
-            echo "docker pull ${{ env.DOCKERHUB_IMAGE }}:${{ steps.version.outputs.fork_version }}" >> $GITHUB_STEP_SUMMARY
-          fi
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "# By SHA (immutable)" >> $GITHUB_STEP_SUMMARY
-          echo "docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ steps.version.outputs.short_sha }}" >> $GITHUB_STEP_SUMMARY
-          if [[ "${{ inputs.build_type }}" == "release" ]]; then
-            echo "docker pull ${{ env.DOCKERHUB_IMAGE }}:sha-${{ steps.version.outputs.short_sha }}" >> $GITHUB_STEP_SUMMARY
-          fi
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Image Details" >> $GITHUB_STEP_SUMMARY
-          echo "- **Digest:** \`${{ steps.push.outputs.digest }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- **Platforms:** ${{ inputs.platforms }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Build Type:** ${{ inputs.build_type }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Source Branch:** ${{ inputs.branch }}" >> $GITHUB_STEP_SUMMARY
-          if [[ "${{ inputs.build_type }}" == "release" ]]; then
-            echo "- **Docker Hub:** published" >> $GITHUB_STEP_SUMMARY
-          else
-            echo "- **Docker Hub:** skipped (not a release build)" >> $GITHUB_STEP_SUMMARY
-          fi
+          {
+            echo ""
+            echo "## Docker Image Published"
+            echo ""
+            echo "### Pull Commands"
+            echo "\`\`\`bash"
+            echo "# GitHub Container Registry"
+            echo "docker pull ${REGISTRY}/${IMAGE_NAME}:${FORK_VERSION}"
+            if [[ "${INPUT_BUILD_TYPE}" == "release" ]]; then
+              echo ""
+              echo "# Docker Hub"
+              echo "docker pull ${DOCKERHUB_IMAGE}:${FORK_VERSION}"
+            fi
+            echo ""
+            echo "# By SHA (immutable)"
+            echo "docker pull ${REGISTRY}/${IMAGE_NAME}:sha-${SHORT_SHA}"
+            if [[ "${INPUT_BUILD_TYPE}" == "release" ]]; then
+              echo "docker pull ${DOCKERHUB_IMAGE}:sha-${SHORT_SHA}"
+            fi
+            echo "\`\`\`"
+            echo ""
+            echo "### Image Details"
+            echo "- **Digest:** \`${GHCR_DIGEST}\`"
+            echo "- **Platforms:** ${INPUT_PLATFORMS}"
+            echo "- **Build Type:** ${INPUT_BUILD_TYPE}"
+            echo "- **Source Branch:** ${INPUT_BRANCH}"
+            if [[ "${INPUT_BUILD_TYPE}" == "release" ]]; then
+              echo "- **Docker Hub:** published"
+            else
+              echo "- **Docker Hub:** skipped (not a release build)"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"

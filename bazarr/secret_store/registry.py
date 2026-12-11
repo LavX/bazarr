@@ -40,129 +40,135 @@ before checking, so this stays simple.
 # write a value nothing reads. Plex is not here: its section still holds the
 # account, the recently-added dates and the webhook and Autopulse
 # configuration, none of which is a refresh.
-IMPORT_ONLY_SECTIONS = frozenset({'emby', 'jellyfin', 'silo'})
+IMPORT_ONLY_SECTIONS = frozenset({"emby", "jellyfin", "silo"})
 
-USER_VISIBLE_SECRETS = frozenset({
-    # Bazarr's own admin login (username + password) and the API key that
-    # the SPA uses on every authenticated request. Username is NOT
-    # universally treated as secret, but encrypting it alongside the
-    # password preserves account privacy in support bundles / leaked
-    # config.yaml uploads.
-    "auth.apikey",
-    "auth.username",
-    "auth.password",
-    # Compat endpoint token (user copies this into VLSub / Jellyfin plugin)
-    "compat_endpoint.token",
-    # External webhook
-    "general.external_webhook_password",
-    # *arr API keys
-    "sonarr.apikey",
-    "radarr.apikey",
-    # Plex (apikey + token; encryption_key stays in SYSTEM_SECRETS).
-    # plex.username / plex.email come from the OAuth flow and are user
-    # PII, encrypted at rest alongside the token.
-    "plex.apikey",
-    "plex.token",
-    "plex.username",
-    "plex.email",
-    # Media servers
-    "jellyfin.apikey",
-    "emby.apikey",
-    "silo.apikey",
-    # Seerr: the key is admin access to Seerr, encrypted at rest and shown
-    # only in the Connections form.
-    "seerr.apikey",
-    # Network proxy (full login pair).
-    "proxy.username",
-    "proxy.password",
-    # External Postgres (full login pair).
-    "postgresql.username",
-    "postgresql.password",
-    # AI Subtitle Translator. The "encryption_key" here is a USER-managed
-    # secret - the Translator settings page exposes it as a Password field
-    # ("Encryption Key (optional)") that the user enters and rotates. It
-    # is NOT a master key that signs other secrets, so it's user-visible
-    # at rest and decrypted before the API returns it.
-    "translator.openrouter_api_key",
-    "translator.openrouter_encryption_key",
-    "translator.lingarr_token",
-    # Subtitle providers - full login pairs (username + password) so a
-    # leaked config.yaml doesn't expose which provider accounts the
-    # operator owns even when the password is the only crackable bit.
-    "opensubtitles.username",
-    "opensubtitles.password",
-    "opensubtitlescom.username",
-    "opensubtitlescom.password",
-    "addic7ed.username",
-    "addic7ed.password",
-    "legendasdivx.username",
-    "legendasdivx.password",
-    "legendasnet.username",
-    "legendasnet.password",
-    "pipocas.username",
-    "pipocas.password",
-    "deathbycaptcha.username",
-    "deathbycaptcha.password",
-    # Anti-captcha vendors - bare API keys.
-    "anticaptcha.anti_captcha_key",
-    "captchaai.captchaai_key",
-    "twocaptcha.twocaptcha_key",
-    # Subtitle providers - full login pairs, continued.
-    "napisy24.username",
-    "napisy24.password",
-    "titlovi.username",
-    "titlovi.password",
-    "titulky.username",
-    "titulky.password",
-    "karagarga.username",
-    "karagarga.password",
-    # karagarga forum login is a separate credential pair (no f_username
-    # validator exists - the same `username` is reused).
-    "karagarga.f_password",
-    # ktuvit: separate field names but same pattern (login pair).
-    "ktuvit.email",
-    "ktuvit.hashed_password",
-    # Private-tracker passkey (single credential, no separate password).
-    "hdbits.username",
-    "hdbits.passkey",
-    # Session cookies - functionally equivalent to a long-lived auth
-    # token once the provider login has happened.
-    "addic7ed.cookies",
-    "avistaz.cookies",
-    "cinemaz.cookies",
-    "turkcealtyaziorg.cookies",
-    # Subtitle providers - tokens / keys
-    "assrt.token",
-    "betaseries.token",
-    "jimaku.api_key",
-    "subdl.api_key",
-    "subsource.apikey",
-    "subx.api_key",
-    "subsro.api_key",
-    "omdb.apikey",
-})
-
-
-USER_VISIBLE_SECRET_LISTS = frozenset({
-    # AI Subtitle Translator's pool of Gemini API keys
-    "translator.gemini_keys",
-})
+USER_VISIBLE_SECRETS = frozenset(
+    {
+        # Bazarr's own admin login (username + password) and the API key that
+        # the SPA uses on every authenticated request. Username is NOT
+        # universally treated as secret, but encrypting it alongside the
+        # password preserves account privacy in support bundles / leaked
+        # config.yaml uploads.
+        "auth.apikey",
+        "auth.username",
+        "auth.password",
+        # Compat endpoint token (user copies this into VLSub / Jellyfin plugin)
+        "compat_endpoint.token",
+        # External webhook
+        "general.external_webhook_password",
+        # *arr API keys
+        "sonarr.apikey",
+        "radarr.apikey",
+        # Plex (apikey + token; encryption_key stays in SYSTEM_SECRETS).
+        # plex.username / plex.email come from the OAuth flow and are user
+        # PII, encrypted at rest alongside the token.
+        "plex.apikey",
+        "plex.token",
+        "plex.username",
+        "plex.email",
+        # Media servers
+        "jellyfin.apikey",
+        "emby.apikey",
+        "silo.apikey",
+        # Seerr: the key is admin access to Seerr, encrypted at rest and shown
+        # only in the Connections form.
+        "seerr.apikey",
+        # Network proxy (full login pair).
+        "proxy.username",
+        "proxy.password",
+        # External Postgres (full login pair).
+        "postgresql.username",
+        "postgresql.password",
+        # AI Subtitle Translator. The "encryption_key" here is a USER-managed
+        # secret - the Translator settings page exposes it as a Password field
+        # ("Encryption Key (optional)") that the user enters and rotates. It
+        # is NOT a master key that signs other secrets, so it's user-visible
+        # at rest and decrypted before the API returns it.
+        "translator.openrouter_api_key",
+        "translator.openrouter_encryption_key",
+        "translator.lingarr_token",
+        # Subtitle providers - full login pairs (username + password) so a
+        # leaked config.yaml doesn't expose which provider accounts the
+        # operator owns even when the password is the only crackable bit.
+        "opensubtitles.username",
+        "opensubtitles.password",
+        "opensubtitlescom.username",
+        "opensubtitlescom.password",
+        "addic7ed.username",
+        "addic7ed.password",
+        "legendasdivx.username",
+        "legendasdivx.password",
+        "legendasnet.username",
+        "legendasnet.password",
+        "pipocas.username",
+        "pipocas.password",
+        "deathbycaptcha.username",
+        "deathbycaptcha.password",
+        # Anti-captcha vendors - bare API keys.
+        "anticaptcha.anti_captcha_key",
+        "captchaai.captchaai_key",
+        "twocaptcha.twocaptcha_key",
+        # Subtitle providers - full login pairs, continued.
+        "napisy24.username",
+        "napisy24.password",
+        "titlovi.username",
+        "titlovi.password",
+        "titulky.username",
+        "titulky.password",
+        "karagarga.username",
+        "karagarga.password",
+        # karagarga forum login is a separate credential pair (no f_username
+        # validator exists - the same `username` is reused).
+        "karagarga.f_password",
+        # ktuvit: separate field names but same pattern (login pair).
+        "ktuvit.email",
+        "ktuvit.hashed_password",
+        # Private-tracker passkey (single credential, no separate password).
+        "hdbits.username",
+        "hdbits.passkey",
+        # Session cookies - functionally equivalent to a long-lived auth
+        # token once the provider login has happened.
+        "addic7ed.cookies",
+        "avistaz.cookies",
+        "cinemaz.cookies",
+        "turkcealtyaziorg.cookies",
+        # Subtitle providers - tokens / keys
+        "assrt.token",
+        "betaseries.token",
+        "jimaku.api_key",
+        "subdl.api_key",
+        "subsource.apikey",
+        "subx.api_key",
+        "subsro.api_key",
+        "omdb.apikey",
+    }
+)
 
 
-SYSTEM_SECRETS = frozenset({
-    # Flask session signing
-    "general.flask_secret_key",
-    # Master encryption key - never round-trips through the API
-    "general.secrets_encryption_key",
-    # Compat endpoint signing keys (NOT the user-facing token)
-    "compat_endpoint.jwt_secret",
-    "compat_endpoint.file_id_secret",
-    # Plex legacy per-namespace key (commit 4 unifies under
-    # general.secrets_encryption_key; left here so the legacy read
-    # path still has it masked in API responses during the migration
-    # window)
-    "plex.encryption_key",
-})
+USER_VISIBLE_SECRET_LISTS = frozenset(
+    {
+        # AI Subtitle Translator's pool of Gemini API keys
+        "translator.gemini_keys",
+    }
+)
+
+
+SYSTEM_SECRETS = frozenset(
+    {
+        # Flask session signing
+        "general.flask_secret_key",
+        # Master encryption key - never round-trips through the API
+        "general.secrets_encryption_key",
+        # Compat endpoint signing keys (NOT the user-facing token)
+        "compat_endpoint.jwt_secret",
+        "compat_endpoint.file_id_secret",
+        # Plex legacy per-namespace key (commit 4 unifies under
+        # general.secrets_encryption_key; left here so the legacy read
+        # path still has it masked in API responses during the migration
+        # window)
+        "plex.encryption_key",
+    }
+)
 
 
 def is_user_visible_secret(key: str) -> bool:
@@ -184,7 +190,9 @@ def is_system_secret(key: str) -> bool:
 
 
 # Credentials encrypted at rest and omitted from all settings responses.
-WRITE_ONLY_SECRETS = frozenset({"discover.tmdb_access_token", "endpoints.ai_harness_v1_token"})
+WRITE_ONLY_SECRETS = frozenset(
+    {"discover.tmdb_access_token", "endpoints.ai_harness_v1_token"}
+)
 
 
 def is_write_only_secret(path: str) -> bool:
@@ -282,17 +290,24 @@ def _valid_persisted_paths(value) -> set[str]:
     if value is None:
         return set()
     if not isinstance(value, list):
-        logger.warning("The persisted plugin secret paths are malformed; "
-                       "they are skipped until the state is repaired")
+        logger.warning(
+            "The persisted plugin secret paths are malformed; "
+            "they are skipped until the state is repaired"
+        )
         return set()
     paths = set()
     for item in value:
         text = item.strip().lower() if isinstance(item, str) else None
         provider_id, separator, field = (text or "").partition(".")
-        if text is None or not separator \
-                or not _PERSISTED_ID_RE.match(provider_id) \
-                or not _PERSISTED_KEY_RE.match(field):
-            logger.warning("Skipping a malformed persisted plugin secret path: %r", item)
+        if (
+            text is None
+            or not separator
+            or not _PERSISTED_ID_RE.match(provider_id)
+            or not _PERSISTED_KEY_RE.match(field)
+        ):
+            logger.warning(
+                "Skipping a malformed persisted plugin secret path: %r", item
+            )
             continue
         paths.add(f"{provider_id}.{field}")
     return paths
@@ -323,8 +338,11 @@ def at_rest_secret_paths() -> frozenset[str]:
     plaintext detection all walk, so a registered plugin secret is encrypted
     at rest, decrypted at boot and detected as plaintext exactly like a
     built-in credential."""
-    return (USER_VISIBLE_SECRETS | WRITE_ONLY_SECRETS
-            | frozenset(_DYNAMIC_PLUGIN_SECRET_PATHS))
+    return (
+        USER_VISIBLE_SECRETS
+        | WRITE_ONLY_SECRETS
+        | frozenset(_DYNAMIC_PLUGIN_SECRET_PATHS)
+    )
 
 
 # The per-section key holding a write-only secret's descriptor in a settings
@@ -354,18 +372,29 @@ def manifest_secret_fields(manifest) -> set[str]:
     properties = schema.get("properties") if isinstance(schema, dict) else None
     if isinstance(properties, dict):
         for key, field in properties.items():
-            if isinstance(field, dict) and field.get("secret") is True and isinstance(key, str):
+            if (
+                isinstance(field, dict)
+                and field.get("secret") is True
+                and isinstance(key, str)
+            ):
                 names.add(key)
     settings = manifest.get("settings")
     if isinstance(settings, dict):
         groups = [settings.get("fields")]
         backend_types = settings.get("backend_types")
         if isinstance(backend_types, dict):
-            groups.extend(item.get("fields") for item in backend_types.values() if isinstance(item, dict))
+            groups.extend(
+                item.get("fields")
+                for item in backend_types.values()
+                if isinstance(item, dict)
+            )
         for fields in groups:
             for field in fields if isinstance(fields, list) else []:
-                if (isinstance(field, dict) and isinstance(field.get("key"), str)
-                        and (field.get("type") == "secret" or field.get("secret") is True)):
+                if (
+                    isinstance(field, dict)
+                    and isinstance(field.get("key"), str)
+                    and (field.get("type") == "secret" or field.get("secret") is True)
+                ):
                     names.add(field["key"])
     return names
 
@@ -373,7 +402,9 @@ def manifest_secret_fields(manifest) -> set[str]:
 _manifest_secret_fields = manifest_secret_fields
 
 
-def installation_secret_fields(provider_id, installation, persisted_paths=None) -> set[str]:
+def installation_secret_fields(
+    provider_id, installation, persisted_paths=None
+) -> set[str]:
     """The credential field names one installation holds: everything the
     current or staged schema declares secret, everything the live plugin
     registry names for this provider, and everything the persisted registry
@@ -392,23 +423,31 @@ def installation_secret_fields(provider_id, installation, persisted_paths=None) 
     prefix = f"{str(provider_id).lower()}."
     for path in plugin_secret_paths():
         text = str(path).strip().lower()
-        if text.startswith(prefix) and "." not in text[len(prefix):]:
-            fields.add(text[len(prefix):])
+        if text.startswith(prefix) and "." not in text[len(prefix) :]:
+            fields.add(text[len(prefix) :])
     for path in _valid_persisted_paths(persisted_paths):
-        if path.startswith(prefix) and "." not in path[len(prefix):]:
-            fields.add(path[len(prefix):])
+        if path.startswith(prefix) and "." not in path[len(prefix) :]:
+            fields.add(path[len(prefix) :])
     return fields
 
 
 def _manifest_field_names(manifest) -> set[str]:
-    """Every field name a manifest declares in its config_schema."""
+    """Every field name a manifest declares in config_schema or schema-2 settings."""
     if not isinstance(manifest, dict):
         return set()
+    names: set[str] = set()
     schema = manifest.get("config_schema")
     properties = schema.get("properties") if isinstance(schema, dict) else None
-    if not isinstance(properties, dict):
-        return set()
-    return {key for key in properties if isinstance(key, str)}
+    if isinstance(properties, dict):
+        names.update(key for key in properties if isinstance(key, str))
+    settings_block = manifest.get("settings")
+    if isinstance(settings_block, dict):
+        fields = settings_block.get("fields")
+        if isinstance(fields, list):
+            for field in fields:
+                if isinstance(field, dict) and isinstance(field.get("key"), str):
+                    names.add(field["key"])
+    return names
 
 
 def _installation_secret_paths(state) -> set[str]:
@@ -423,13 +462,18 @@ def _installation_secret_paths(state) -> set[str]:
     installations = state.get("installations") if isinstance(state, dict) else None
     if not isinstance(installations, dict):
         if installations not in (None, {}, []):
-            logger.warning("The Provider Hub installations are malformed; "
-                           "installation rows register no secret paths")
+            logger.warning(
+                "The Provider Hub installations are malformed; "
+                "installation rows register no secret paths"
+            )
         return paths
     for provider_id, installation in installations.items():
         if not isinstance(installation, dict):
             continue
-        for manifest in (installation.get("manifest"), installation.get("staged_manifest")):
+        for manifest in (
+            installation.get("manifest"),
+            installation.get("staged_manifest"),
+        ):
             for field in _manifest_secret_fields(manifest):
                 paths.add(f"{str(provider_id).lower()}.{field.lower()}")
     return paths
@@ -481,13 +525,18 @@ def manifest_boolean_secret_paths() -> frozenset[str]:
             manifest = installation.get("manifest")
             if not isinstance(manifest, dict):
                 manifest = installation.get("staged_manifest")
-            schema = manifest.get("config_schema") if isinstance(manifest, dict) else None
+            schema = (
+                manifest.get("config_schema") if isinstance(manifest, dict) else None
+            )
             properties = schema.get("properties") if isinstance(schema, dict) else None
             if not isinstance(properties, dict):
                 continue
             for field, definition in properties.items():
-                if (isinstance(field, str) and isinstance(definition, dict)
-                        and definition.get("type") == "boolean"):
+                if (
+                    isinstance(field, str)
+                    and isinstance(definition, dict)
+                    and definition.get("type") == "boolean"
+                ):
                     paths.add(f"{str(provider_id).lower()}.{field.lower()}")
     except Exception:
         return frozenset()
@@ -535,7 +584,8 @@ def _case_variants(config, field) -> list[str]:
     version persisted under a mixed-case spelling of `field` (API_KEY for
     api_key), sorted so a resolution never depends on iteration order."""
     return sorted(
-        key for key in config
+        key
+        for key in config
         if isinstance(key, str) and key != field and key.lower() == field
     )
 
@@ -553,17 +603,24 @@ def _held_manifests(state, provider_hub_dir, provider_id, installation):
     held.extend(
         entry["manifest"]
         for entry in (entries if isinstance(entries, dict) else {}).values()
-        if (isinstance(entry, dict)
+        if (
+            isinstance(entry, dict)
             and str(entry.get("provider_id") or "").lower() == provider_id
-            and isinstance(entry.get("manifest"), dict))
+            and isinstance(entry.get("manifest"), dict)
+        )
     )
     if isinstance(installation, dict):
         held.extend(
             manifest
-            for manifest in (installation.get("manifest"), installation.get("staged_manifest"))
+            for manifest in (
+                installation.get("manifest"),
+                installation.get("staged_manifest"),
+            )
             if isinstance(manifest, dict)
         )
-    held.extend(manifest for _path, manifest in _bundle_manifests(provider_hub_dir, provider_id))
+    held.extend(
+        manifest for _path, manifest in _bundle_manifests(provider_hub_dir, provider_id)
+    )
     return held
 
 
@@ -576,8 +633,10 @@ def _builtin_validator_paths():
     try:
         from app.config import validators
     except Exception as error:
-        logger.warning("Cannot read the settings validators for the plugin secret scan: %s",
-                       type(error).__name__)
+        logger.warning(
+            "Cannot read the settings validators for the plugin secret scan: %s",
+            type(error).__name__,
+        )
         return None
     paths = set()
     for validator in validators or ():
@@ -605,10 +664,8 @@ def _declared_fields(installation):
         return set()
     if installation.get("active_version"):
         manifests = (installation.get("manifest"),)
-    elif (installation.get("staged_version")
-            and installation.get("pending_restart")):
-        manifests = (installation.get("manifest"),
-                     installation.get("staged_manifest"))
+    elif installation.get("staged_version") and installation.get("pending_restart"):
+        manifests = (installation.get("manifest"), installation.get("staged_manifest"))
     else:
         return set()
     declared = set()
@@ -659,8 +716,10 @@ def _scan_leftover_plugin_keys(settings_obj, state, provider_hub_dir):
         return None
     validator_paths = _builtin_validator_paths()
     if validator_paths is None:
-        logger.warning("Skipping the leftover plugin secret scan: the settings "
-                       "validators are unavailable")
+        logger.warning(
+            "Skipping the leftover plugin secret scan: the settings "
+            "validators are unavailable"
+        )
         return None
 
     try:
@@ -670,7 +729,9 @@ def _scan_leftover_plugin_keys(settings_obj, state, provider_hub_dir):
             if isinstance(values, dict)
         }
     except Exception as error:
-        logger.warning("Skipping the leftover plugin secret scan: %s", type(error).__name__)
+        logger.warning(
+            "Skipping the leftover plugin secret scan: %s", type(error).__name__
+        )
         return None
 
     installations = state.get("installations") if isinstance(state, dict) else None
@@ -700,9 +761,14 @@ def _scan_leftover_plugin_keys(settings_obj, state, provider_hub_dir):
                 historical = list(protected_history(state, section))
                 if provider_hub_dir is not None:
                     historical.extend(archived_manifests(provider_hub_dir, section))
-                held = [*_held_manifests(state, provider_hub_dir, section, installation), *historical]
-            if any(key.lower() in {f.lower() for f in _manifest_secret_fields(manifest)}
-                   for manifest in held):
+                held = [
+                    *_held_manifests(state, provider_hub_dir, section, installation),
+                    *historical,
+                ]
+            if any(
+                key.lower() in {f.lower() for f in _manifest_secret_fields(manifest)}
+                for manifest in held
+            ):
                 # A held manifest declaring the field secret is authoritative
                 # whatever the value's shape: text, a coerced number, or a
                 # boolean this install once stored under a secret flag.
@@ -712,15 +778,20 @@ def _scan_leftover_plugin_keys(settings_obj, state, provider_hub_dir):
                 # No manifest knows this boolean as a secret: it stays a
                 # plain field rather than becoming write-only on a guess.
                 continue
-            active_path = (str(installation.get("active_path") or "").strip()
-                           if isinstance(installation, dict) else "")
+            active_path = (
+                str(installation.get("active_path") or "").strip()
+                if isinstance(installation, dict)
+                else ""
+            )
             ran_bundles = historical + [
-                manifest for path, manifest in _bundle_manifests(provider_hub_dir, section)
-                if active_path
-                and path.parent == Path(active_path)
+                manifest
+                for path, manifest in _bundle_manifests(provider_hub_dir, section)
+                if active_path and path.parent == Path(active_path)
             ]
-            if any(key.lower() in {f.lower() for f in _manifest_field_names(manifest)}
-                   for manifest in ran_bundles):
+            if any(
+                key.lower() in {f.lower() for f in _manifest_field_names(manifest)}
+                for manifest in ran_bundles
+            ):
                 # The bundle whose directory the row's active_path names is
                 # the one whose code this install actually runs, the only
                 # bundle whose plain declaration can keep a key clear. A
@@ -782,8 +853,11 @@ def _fallback_leftover_discovery(settings_obj, state):
             if isinstance(values, dict)
         }
     except Exception as error:
-        logger.error("Cannot read the settings sections to cover plaintext "
-                     "plugin leftovers after a failed scan: %s", type(error).__name__)
+        logger.error(
+            "Cannot read the settings sections to cover plaintext "
+            "plugin leftovers after a failed scan: %s",
+            type(error).__name__,
+        )
         raise HubSecretRegistrationError(
             "The leftover plugin secret scan could not run and the settings "
             "sections could not be read to cover the plaintext plugin "
@@ -792,10 +866,12 @@ def _fallback_leftover_discovery(settings_obj, state):
         ) from error
 
     if validator_paths is None and reserved is None:
-        logger.error("The leftover plugin secret scan could not run and neither "
-                     "the reserved sections nor the settings validators could "
-                     "be read; the boot cannot vouch for any covering of the "
-                     "plaintext plugin leftovers")
+        logger.error(
+            "The leftover plugin secret scan could not run and neither "
+            "the reserved sections nor the settings validators could "
+            "be read; the boot cannot vouch for any covering of the "
+            "plaintext plugin leftovers"
+        )
         raise HubSecretRegistrationError(
             "The leftover plugin secret scan could not run and neither the "
             "reserved sections nor the settings validators could be read, "
@@ -827,15 +903,20 @@ def _fallback_leftover_discovery(settings_obj, state):
 
     if validator_paths is not None and reserved is not None:
         if candidates:
-            logger.warning("The leftover plugin secret scan could not run; "
-                           "%d plaintext leftover key(s) are registered "
-                           "conservatively", len(candidates))
+            logger.warning(
+                "The leftover plugin secret scan could not run; "
+                "%d plaintext leftover key(s) are registered "
+                "conservatively",
+                len(candidates),
+            )
         return candidates, set()
     if candidates:
-        logger.warning("The leftover plugin secret scan could not run and its "
-                       "finds cannot be registered safely; %d candidate "
-                       "value(s) are withheld from the settings API this boot",
-                       len(candidates))
+        logger.warning(
+            "The leftover plugin secret scan could not run and its "
+            "finds cannot be registered safely; %d candidate "
+            "value(s) are withheld from the settings API this boot",
+            len(candidates),
+        )
     return set(), candidates
 
 
@@ -876,9 +957,14 @@ def _historical_config_secret_paths(state) -> set[str]:
             if isinstance(manifest, dict):
                 declared = {field.lower() for field in _manifest_field_names(manifest)}
         else:
-            for manifest in (installation.get("manifest"), installation.get("staged_manifest")):
+            for manifest in (
+                installation.get("manifest"),
+                installation.get("staged_manifest"),
+            ):
                 if isinstance(manifest, dict):
-                    declared |= {field.lower() for field in _manifest_field_names(manifest)}
+                    declared |= {
+                        field.lower() for field in _manifest_field_names(manifest)
+                    }
         for field, value in config.items():
             if not isinstance(field, str) or not _credential_shaped(value):
                 continue
@@ -934,8 +1020,10 @@ def _sync_state_file_copy() -> None:
         # fix: the file copy was left as it was and a copy of the damaged
         # document was kept, which pauses the environment cleanup. Starting up
         # on a damaged plugin state is better than not starting at all.
-        logger.error("The Provider Hub state document is damaged, so the state file was left as it is; "
-                     "a copy of the damaged document was kept beside it")
+        logger.error(
+            "The Provider Hub state document is damaged, so the state file was left as it is; "
+            "a copy of the damaged document was kept beside it"
+        )
         return
     except Exception as error:
         raise HubSecretMigrationError(
@@ -953,8 +1041,10 @@ def _flush_pending_persisted_paths() -> None:
     try:
         _persist_plugin_secret_paths(pending)
     except Exception as error:
-        logger.warning("Cannot persist the discovered plugin secret paths: %s",
-                       type(error).__name__)
+        logger.warning(
+            "Cannot persist the discovered plugin secret paths: %s",
+            type(error).__name__,
+        )
         return
     _PENDING_PERSISTED_PATHS.difference_update(pending)
 
@@ -980,9 +1070,11 @@ def _encrypted_leftover_keys(settings_obj) -> set[str]:
 
         reserved = reserved_settings_sections()
     except Exception as error:
-        logger.warning("The reserved section list is unavailable (%s); the "
-                       "encrypted-leftover backstop registers every marked key",
-                       type(error).__name__)
+        logger.warning(
+            "The reserved section list is unavailable (%s); the "
+            "encrypted-leftover backstop registers every marked key",
+            type(error).__name__,
+        )
         reserved = set()
     validator_paths = _builtin_validator_paths() or set()
     paths = set()
@@ -993,8 +1085,10 @@ def _encrypted_leftover_keys(settings_obj) -> set[str]:
             if isinstance(values, dict)
         }
     except Exception as error:
-        logger.warning("The encrypted-leftover backstop cannot read the "
-                       "settings sections: %s", type(error).__name__)
+        logger.warning(
+            "The encrypted-leftover backstop cannot read the settings sections: %s",
+            type(error).__name__,
+        )
         return set()
     for section, values in sections.items():
         if not section or section in reserved:
@@ -1049,9 +1143,11 @@ def migrate_installation_config_secrets(state=None) -> None:
     try:
         from provider_hub.state import load_state, mutate_state
     except Exception as error:
-        logger.error("Cannot import the Provider Hub state module to "
-                     "enumerate the installation credentials: %s",
-                     type(error).__name__)
+        logger.error(
+            "Cannot import the Provider Hub state module to "
+            "enumerate the installation credentials: %s",
+            type(error).__name__,
+        )
         raise HubSecretMigrationError(
             "The Provider Hub installation credentials could not be "
             "enumerated because the state module could not be imported; "
@@ -1064,8 +1160,11 @@ def migrate_installation_config_secrets(state=None) -> None:
         except ValueError as error:
             # A stored document that is not JSON: nothing in it can be
             # enumerated, and the file copy sync below reports the damage.
-            logger.error("The Provider Hub state document could not be read to enumerate the "
-                         "installation credentials: %s", type(error).__name__)
+            logger.error(
+                "The Provider Hub state document could not be read to enumerate the "
+                "installation credentials: %s",
+                type(error).__name__,
+            )
             state = {}
     if not isinstance(state, dict):
         state = {}
@@ -1082,8 +1181,9 @@ def migrate_installation_config_secrets(state=None) -> None:
                 config = installation.get("config")
                 if not isinstance(config, dict):
                     continue
-                for field in installation_secret_fields(provider_id, installation,
-                                                        state.get("plugin_secret_paths")):
+                for field in installation_secret_fields(
+                    provider_id, installation, state.get("plugin_secret_paths")
+                ):
                     variants = _case_variants(config, field)
                     if variants:
                         canonicalize.append((provider_id, field))
@@ -1111,9 +1211,11 @@ def migrate_installation_config_secrets(state=None) -> None:
                         if value:
                             uncovered_collections.append((provider_id, field))
                         continue
-                    if (isinstance(value, bool)
-                            and f"{str(provider_id).lower()}.{str(field).lower()}"
-                            in manifest_boolean_secret_paths()):
+                    if (
+                        isinstance(value, bool)
+                        and f"{str(provider_id).lower()}.{str(field).lower()}"
+                        in manifest_boolean_secret_paths()
+                    ):
                         # A boolean the active manifest declares is a stored
                         # toggle, not a credential, whether or not the
                         # field is a secret: stringifying its False would
@@ -1160,6 +1262,7 @@ def migrate_installation_config_secrets(state=None) -> None:
         # into ciphertext, so it needs no key to be durable first.
         try:
             from .crypto import persist_master_key
+
             persist_master_key()
         except Exception as error:
             raise HubSecretMigrationError(
@@ -1208,15 +1311,18 @@ def migrate_installation_config_secrets(state=None) -> None:
                 # write, so the toggle exception is checked here too: a
                 # boolean the active manifest declares keeps its value,
                 # whether or not the field is a secret.
-                if (isinstance(value, bool)
-                        and f"{str(provider_id).lower()}.{str(field).lower()}"
-                        in manifest_boolean_secret_paths()):
+                if (
+                    isinstance(value, bool)
+                    and f"{str(provider_id).lower()}.{str(field).lower()}"
+                    in manifest_boolean_secret_paths()
+                ):
                     continue
                 config[field] = encrypt_secret(_coerced_secret_text(value))
 
     try:
         from .crypto import encrypt_secret
         from .migration import _coerced_secret_text
+
         mutate_state(encrypt_values)
     except Exception as error:
         raise HubSecretMigrationError(
@@ -1225,8 +1331,11 @@ def migrate_installation_config_secrets(state=None) -> None:
             "the key works"
         ) from error
     _sync_state_file_copy()
-    logger.info("Encrypted %d Provider Hub plugin credential(s) left "
-                "in the clear by an earlier version", len(plaintext))
+    logger.info(
+        "Encrypted %d Provider Hub plugin credential(s) left "
+        "in the clear by an earlier version",
+        len(plaintext),
+    )
 
 
 def load_plugin_secret_paths(settings_obj) -> None:
@@ -1263,18 +1372,23 @@ def load_plugin_secret_paths(settings_obj) -> None:
     uncovered."""
     try:
         from provider_hub.state import load_state, provider_hub_dir
+
         state = load_state()
     except Exception as error:
-        logger.warning("Cannot load the Provider Hub state for the secret registry: %s",
-                       type(error).__name__)
+        logger.warning(
+            "Cannot load the Provider Hub state for the secret registry: %s",
+            type(error).__name__,
+        )
         state = {}
     if not isinstance(state, dict):
         state = {}
     try:
         hub_dir = provider_hub_dir()
     except Exception as error:
-        logger.warning("Cannot locate the Provider Hub directory for the secret registry: %s",
-                       type(error).__name__)
+        logger.warning(
+            "Cannot locate the Provider Hub directory for the secret registry: %s",
+            type(error).__name__,
+        )
         hub_dir = None
 
     persisted = _valid_persisted_paths(state.get("plugin_secret_paths"))
@@ -1289,9 +1403,12 @@ def load_plugin_secret_paths(settings_obj) -> None:
         try:
             scanned = _scan_leftover_plugin_keys(settings_obj, state, hub_dir)
         except Exception as error:
-            logger.warning("The leftover plugin secret scan failed (%s); the "
-                           "encrypted-leftover backstop still covers what it "
-                           "would have found", type(error).__name__)
+            logger.warning(
+                "The leftover plugin secret scan failed (%s); the "
+                "encrypted-leftover backstop still covers what it "
+                "would have found",
+                type(error).__name__,
+            )
     # The scan gave up, broke, or never ran because the Hub directory could
     # not be resolved: the fallback needs no bundle manifests, so the
     # directory does not spare it either. A scan that cannot decide leaves
@@ -1302,7 +1419,9 @@ def load_plugin_secret_paths(settings_obj) -> None:
     # have covered is handed out.
     fallback_discovered, fallback_hidden = (set(), set())
     if scanned is None:
-        fallback_discovered, fallback_hidden = _fallback_leftover_discovery(settings_obj, state)
+        fallback_discovered, fallback_hidden = _fallback_leftover_discovery(
+            settings_obj, state
+        )
     _HIDDEN_LEFTOVER_PATHS.clear()
     _HIDDEN_LEFTOVER_PATHS.update(fallback_hidden)
     # The backstop needs no state: whatever holds the encryption marker in
@@ -1314,8 +1433,11 @@ def load_plugin_secret_paths(settings_obj) -> None:
     try:
         backstop = _encrypted_leftover_keys(settings_obj)
     except Exception as error:
-        logger.warning("The encrypted-leftover backstop failed (%s); the "
-                       "durable registrations stand", type(error).__name__)
+        logger.warning(
+            "The encrypted-leftover backstop failed (%s); the "
+            "durable registrations stand",
+            type(error).__name__,
+        )
     register_plugin_secret_paths((scanned or set()) | fallback_discovered | backstop)
     # The scan's finds, the fallback's and the installation rows' paths join
     # the persisted set: an install from before this upgrade gets its paths
@@ -1324,8 +1446,15 @@ def load_plugin_secret_paths(settings_obj) -> None:
     # be written either, and the runtime registration above already covers
     # this boot.
     try:
-        _persist_plugin_secret_paths((scanned or set()) | fallback_discovered
-                                     | installation_paths | backstop | historical_paths)
+        _persist_plugin_secret_paths(
+            (scanned or set())
+            | fallback_discovered
+            | installation_paths
+            | backstop
+            | historical_paths
+        )
     except Exception as error:
-        logger.warning("Cannot persist the discovered plugin secret paths: %s",
-                       type(error).__name__)
+        logger.warning(
+            "Cannot persist the discovered plugin secret paths: %s",
+            type(error).__name__,
+        )

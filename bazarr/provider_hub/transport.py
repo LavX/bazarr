@@ -55,6 +55,7 @@ Open cases:
 * An ETag belongs to the origin that issued it. Callers keep one per origin
   (``FetchResult.origin`` names it) and pass them as a mapping.
 """
+
 from __future__ import annotations
 
 import copy
@@ -138,24 +139,28 @@ class FailureKind(str, Enum):
     UNKNOWN = "unknown"
 
 
-TRIGGER_KINDS = frozenset({
-    FailureKind.RATE_LIMITED,
-    FailureKind.REQUEST_TIMEOUT,
-    FailureKind.SERVER_ERROR,
-    FailureKind.TIMEOUT,
-    FailureKind.CONNECTION,
-    FailureKind.DNS,
-})
+TRIGGER_KINDS = frozenset(
+    {
+        FailureKind.RATE_LIMITED,
+        FailureKind.REQUEST_TIMEOUT,
+        FailureKind.SERVER_ERROR,
+        FailureKind.TIMEOUT,
+        FailureKind.CONNECTION,
+        FailureKind.DNS,
+    }
+)
 
 # Kinds that mean GitHub could not be reached at all, the one the refresh
 # message words as a network problem.
-UNREACHABLE_KINDS = frozenset({
-    FailureKind.TIMEOUT,
-    FailureKind.CONNECTION,
-    FailureKind.DNS,
-    FailureKind.NAME_NOT_FOUND,
-    FailureKind.TLS,
-})
+UNREACHABLE_KINDS = frozenset(
+    {
+        FailureKind.TIMEOUT,
+        FailureKind.CONNECTION,
+        FailureKind.DNS,
+        FailureKind.NAME_NOT_FOUND,
+        FailureKind.TLS,
+    }
+)
 
 
 class TransportError(Exception):
@@ -232,14 +237,23 @@ def _validate_key(key: FetchKey) -> None:
     """
     parts = key.repo.split("/")
     ok = (
-        len(parts) == 2 and all(_SEGMENT.fullmatch(part) and part not in (".", "..") for part in parts)
-        and (not key.channel or (_SEGMENT.fullmatch(key.channel) and ".." not in key.channel))
+        len(parts) == 2
+        and all(_SEGMENT.fullmatch(part) and part not in (".", "..") for part in parts)
+        and (
+            not key.channel
+            or (_SEGMENT.fullmatch(key.channel) and ".." not in key.channel)
+        )
         and _COMMIT.fullmatch(key.commit) is not None
         and bool(key.path)
-        and all(_PATH_SEGMENT.fullmatch(part) and part not in (".", "..") for part in key.path.split("/"))
+        and all(
+            _PATH_SEGMENT.fullmatch(part) and part not in (".", "..")
+            for part in key.path.split("/")
+        )
     )
     if not ok:
-        raise TransportError(FailureKind.MALFORMED, "the fetch key is not a catalog file")
+        raise TransportError(
+            FailureKind.MALFORMED, "the fetch key is not a catalog file"
+        )
 
 
 def _causes(error: BaseException) -> Iterable[BaseException]:
@@ -254,14 +268,19 @@ def _causes(error: BaseException) -> Iterable[BaseException]:
         yield current
         context = None if current.__suppress_context__ else current.__context__
         links = (
-            current.__cause__, context, getattr(current, "reason", None),
-            getattr(current, "_reason", None), current.args[0] if current.args else None,
+            current.__cause__,
+            context,
+            getattr(current, "reason", None),
+            getattr(current, "_reason", None),
+            current.args[0] if current.args else None,
         )
         pending.extend(link for link in links if isinstance(link, BaseException))
 
 
 def _gaierror(error: BaseException) -> socket.gaierror | None:
-    return next((cause for cause in _causes(error) if isinstance(cause, socket.gaierror)), None)
+    return next(
+        (cause for cause in _causes(error) if isinstance(cause, socket.gaierror)), None
+    )
 
 
 def _is_name_resolution_error(cause: BaseException) -> bool:
@@ -291,7 +310,10 @@ def _retry_at(headers: Any, now: float) -> float | None:
     try:
         if headers.get("retry-after") is not None:
             moment = now + max(0, int(headers["retry-after"]))
-        elif headers.get("x-ratelimit-remaining") == "0" and headers.get("x-ratelimit-reset") is not None:
+        elif (
+            headers.get("x-ratelimit-remaining") == "0"
+            and headers.get("x-ratelimit-reset") is not None
+        ):
             moment = int(headers["x-ratelimit-reset"])
         else:
             return None
@@ -312,7 +334,8 @@ def _is_secondary_limit(response: Any) -> bool:
         return False
     message = payload.get("message", "") if isinstance(payload, dict) else ""
     return isinstance(message, str) and message.lower().startswith(
-        "you have exceeded a secondary rate limit")
+        "you have exceeded a secondary rate limit"
+    )
 
 
 def _classify_http(error: requests.exceptions.HTTPError, now: float) -> Failure:
@@ -321,12 +344,15 @@ def _classify_http(error: requests.exceptions.HTTPError, now: float) -> Failure:
     headers = getattr(response, "headers", {}) or {}
     if status in (403, 429):
         limited = (
-            status == 429 or _is_secondary_limit(response)
+            status == 429
+            or _is_secondary_limit(response)
             or headers.get("x-ratelimit-remaining") == "0"
             or headers.get("retry-after") is not None
         )
         if limited:
-            return Failure(FailureKind.RATE_LIMITED, status, _retry_at(headers, now), http=True)
+            return Failure(
+                FailureKind.RATE_LIMITED, status, _retry_at(headers, now), http=True
+            )
         return Failure(FailureKind.FORBIDDEN, status, http=True)
     if not isinstance(status, int):
         return Failure(FailureKind.UNKNOWN, None, http=True)
@@ -344,7 +370,9 @@ def _classify_http(error: requests.exceptions.HTTPError, now: float) -> Failure:
 
 
 def classify_failure(
-    error: BaseException, *, cancel_types: tuple[type[BaseException], ...] = (),
+    error: BaseException,
+    *,
+    cancel_types: tuple[type[BaseException], ...] = (),
     now: float | None = None,
 ) -> Failure:
     """The typed failure behind ``error``.
@@ -357,7 +385,11 @@ def classify_failure(
     if cancel_types and isinstance(error, cancel_types):
         return Failure(FailureKind.CANCELLED)
     if isinstance(error, TransportError):
-        return Failure(error.kind, error.status, getattr(getattr(error, "failure", None), "retry_at", None))
+        return Failure(
+            error.kind,
+            error.status,
+            getattr(getattr(error, "failure", None), "retry_at", None),
+        )
     if isinstance(error, ssl.SSLError):
         # Ahead of ValueError: a certificate verification error is both.
         return Failure(FailureKind.TLS)
@@ -377,11 +409,17 @@ def classify_failure(
     if isinstance(error, (requests.exceptions.Timeout, TimeoutError)):
         return Failure(FailureKind.TIMEOUT)
     if _is_dns_failure(error):
-        return Failure(FailureKind.DNS if _dns_is_transient(error) else FailureKind.NAME_NOT_FOUND)
-    if isinstance(error, (
-        requests.exceptions.ConnectionError, requests.exceptions.ChunkedEncodingError,
-        ConnectionError,
-    )):
+        return Failure(
+            FailureKind.DNS if _dns_is_transient(error) else FailureKind.NAME_NOT_FOUND
+        )
+    if isinstance(
+        error,
+        (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.ChunkedEncodingError,
+            ConnectionError,
+        ),
+    ):
         return Failure(FailureKind.CONNECTION)
     return Failure(FailureKind.UNKNOWN)
 
@@ -389,15 +427,21 @@ def classify_failure(
 def _read_capped(response: Any, limit: int) -> bytes:
     """The body of ``response``, refusing more than ``limit`` bytes while it
     is read so an oversized body stops the download."""
-    declared = str((getattr(response, "headers", None) or {}).get("Content-Length", "")).strip()
+    declared = str(
+        (getattr(response, "headers", None) or {}).get("Content-Length", "")
+    ).strip()
     if declared.isdigit() and int(declared) > limit:
-        raise TransportError(FailureKind.OVERSIZED, "the response is larger than allowed")
+        raise TransportError(
+            FailureKind.OVERSIZED, "the response is larger than allowed"
+        )
     chunks: list[bytes] = []
     size = 0
     for chunk in response.iter_content(chunk_size=65536):
         size += len(chunk)
         if size > limit:
-            raise TransportError(FailureKind.OVERSIZED, "the response is larger than allowed")
+            raise TransportError(
+                FailureKind.OVERSIZED, "the response is larger than allowed"
+            )
         chunks.append(chunk)
     return b"".join(chunks)
 
@@ -411,19 +455,31 @@ class Origin:
         raise NotImplementedError
 
     def fetch(
-        self, key: FetchKey, etag: str | None = None, *, timeout: float = DEFAULT_TIMEOUT,
+        self,
+        key: FetchKey,
+        etag: str | None = None,
+        *,
+        timeout: float = DEFAULT_TIMEOUT,
         max_bytes: int = MAX_FETCH_BYTES,
     ) -> FetchResult:
         """One request, no redirects. ``etag`` must be one this origin issued."""
         return self._request(self.url(key), etag, timeout=timeout, max_bytes=max_bytes)
 
     def _request(
-        self, url: str, etag: str | None, *, timeout: float = DEFAULT_TIMEOUT,
+        self,
+        url: str,
+        etag: str | None,
+        *,
+        timeout: float = DEFAULT_TIMEOUT,
         max_bytes: int = MAX_FETCH_BYTES,
     ) -> FetchResult:
         headers = {"If-None-Match": etag} if etag else {}
         response = requests.get(
-            url, timeout=timeout, headers=headers, stream=True, allow_redirects=False,
+            url,
+            timeout=timeout,
+            headers=headers,
+            stream=True,
+            allow_redirects=False,
             hooks={"response": [_refuse_redirect]},
         )
         try:
@@ -431,10 +487,15 @@ class Origin:
             if status == 304:
                 if not etag:
                     raise TransportError(
-                        FailureKind.CLIENT_ERROR, "not modified, but no ETag was sent", status=status)
+                        FailureKind.CLIENT_ERROR,
+                        "not modified, but no ETag was sent",
+                        status=status,
+                    )
                 return FetchResult(b"", self.name, etag, not_modified=True)
             if 300 <= status < 400:
-                raise TransportError(FailureKind.REDIRECT, "the origin redirected", status=status)
+                raise TransportError(
+                    FailureKind.REDIRECT, "the origin redirected", status=status
+                )
             if status >= 400:
                 response._content = _read_error_body(response, ERROR_BODY_LIMIT)
                 response.raise_for_status()
@@ -442,9 +503,14 @@ class Origin:
                 # Only a 200 is a whole document. A 206 or 204 is a piece or
                 # nothing, and must never be taken for the file.
                 raise TransportError(
-                    FailureKind.CLIENT_ERROR, f"unexpected HTTP status {status}", status=status)
+                    FailureKind.CLIENT_ERROR,
+                    f"unexpected HTTP status {status}",
+                    status=status,
+                )
             return FetchResult(
-                _read_capped(response, max_bytes), self.name, (response.headers or {}).get("ETag"),
+                _read_capped(response, max_bytes),
+                self.name,
+                (response.headers or {}).get("ETag"),
             )
         finally:
             close = getattr(response, "close", None)
@@ -464,7 +530,9 @@ def _refuse_redirect(response: Any, **_kwargs: Any) -> Any:
         close = getattr(response, "close", None)
         if callable(close):
             close()
-        raise TransportError(FailureKind.REDIRECT, "the origin redirected", status=status)
+        raise TransportError(
+            FailureKind.REDIRECT, "the origin redirected", status=status
+        )
     return response
 
 
@@ -507,15 +575,21 @@ class PagesOrigin(Origin):
         if key.repo.lower() != self.repo.lower():
             # The mirror carries one repository, and a key for another one
             # would be served as if it were this one's.
-            raise TransportError(FailureKind.MALFORMED, "the mirror does not carry this repository")
+            raise TransportError(
+                FailureKind.MALFORMED, "the mirror does not carry this repository"
+            )
         if not key.channel:
-            raise TransportError(FailureKind.MALFORMED, "the mirror is addressed by channel")
+            raise TransportError(
+                FailureKind.MALFORMED, "the mirror is addressed by channel"
+            )
         return f"{self.base_url}/v1/{key.channel}/{key.commit}/{key.path}"
 
     def pointer_url(self, channel: str) -> str:
         """Where the mirror says which commit a channel is at."""
         if not _SEGMENT.fullmatch(channel) or ".." in channel:
-            raise TransportError(FailureKind.MALFORMED, "the mirror pointer is addressed by channel")
+            raise TransportError(
+                FailureKind.MALFORMED, "the mirror pointer is addressed by channel"
+            )
         return f"{self.base_url}/v1/{channel}/current"
 
 
@@ -639,13 +713,13 @@ def restore_state(saved: Any) -> None:
         _GENERATION += 1
         for name in ("cooldowns", "retry_after"):
             incoming = saved.get(name)
-            for key, value in (incoming.items() if isinstance(incoming, dict) else ()):
+            for key, value in incoming.items() if isinstance(incoming, dict) else ():
                 entry = _entry(value)
                 if entry is not None and entry["until"] > _until(_STATE[name].get(key)):
                     entry["gen"] = _GENERATION
                     _STATE[name][key] = entry
         incoming = saved.get("probes")
-        for key, value in (incoming.items() if isinstance(incoming, dict) else ()):
+        for key, value in incoming.items() if isinstance(incoming, dict) else ():
             mark = _number(value, "at")
             held = _STATE["probes"].get(key)
             if mark > 0 and mark > _number(held, "at"):
@@ -663,7 +737,11 @@ def _cooldown_key(origin: str, surface: str) -> str:
 
 
 def record_failure(
-    origin: str, surface: str, failure: Failure, now: float, admission: Admission | None = None,
+    origin: str,
+    surface: str,
+    failure: Failure,
+    now: float,
+    admission: Admission | None = None,
 ) -> None:
     """Park ``origin`` after a trigger failure, as of ``now``, a reading taken
     after the request ended.
@@ -684,25 +762,41 @@ def record_failure(
             stale = _STATE["retry_after"].get(origin)
             if stale is not None and _until(stale) <= now:
                 del _STATE["retry_after"][origin]
-        if failure.kind is FailureKind.RATE_LIMITED and failure.retry_at is not None and failure.retry_at > now:
+        if (
+            failure.kind is FailureKind.RATE_LIMITED
+            and failure.retry_at is not None
+            and failure.retry_at > now
+        ):
             until = min(failure.retry_at, now + MAX_COOLDOWN)
             if until > _until(_STATE["retry_after"].get(origin)):
-                _STATE["retry_after"][origin] = {"until": until, "at": now, "gen": _GENERATION}
+                _STATE["retry_after"][origin] = {
+                    "until": until,
+                    "at": now,
+                    "gen": _GENERATION,
+                }
             return
-        wait = RATE_LIMIT_COOLDOWN if failure.kind is FailureKind.RATE_LIMITED else DEFAULT_COOLDOWN
+        wait = (
+            RATE_LIMIT_COOLDOWN
+            if failure.kind is FailureKind.RATE_LIMITED
+            else DEFAULT_COOLDOWN
+        )
         key = _cooldown_key(origin, surface)
         until = now + wait
         if until > _until(_STATE["cooldowns"].get(key)):
             _STATE["cooldowns"][key] = {
-                "until": until, "kind": failure.kind.value, "status": failure.status,
-                "at": now, "gen": _GENERATION,
+                "until": until,
+                "kind": failure.kind.value,
+                "status": failure.status,
+                "at": now,
+                "gen": _GENERATION,
             }
 
 
 def _owns_probe(origin: str, admission: Admission) -> bool:
     held = _STATE["probes"].get(origin)
     return (
-        admission.probe_token is not None and isinstance(held, dict)
+        admission.probe_token is not None
+        and isinstance(held, dict)
         and held.get("token") == admission.probe_token
     )
 
@@ -719,7 +813,10 @@ def record_success(origin: str, surface: str, admission: Admission) -> None:
     """
     with _RESTRICTIONS_LOCK:
         key = _cooldown_key(origin, surface)
-        if key in _STATE["cooldowns"] and _number(_STATE["cooldowns"][key], "gen") <= admission.generation:
+        if (
+            key in _STATE["cooldowns"]
+            and _number(_STATE["cooldowns"][key], "gen") <= admission.generation
+        ):
             del _STATE["cooldowns"][key]
         if _owns_probe(origin, admission):
             del _STATE["probes"][origin]
@@ -792,6 +889,7 @@ def _admit(origin: str, surface: str, now: float) -> Admission | None:
 
 # -- fallback ---------------------------------------------------------------
 
+
 @dataclass
 class JobRoute:
     """The origin choice of one job. A job fails over at most once: after it
@@ -803,7 +901,11 @@ class JobRoute:
 
 
 def _admit_for_route(
-    route: JobRoute, origin: str, primary: str, surface: str, now: float,
+    route: JobRoute,
+    origin: str,
+    primary: str,
+    surface: str,
+    now: float,
 ) -> Admission | None:
     """Admission of a request to ``origin`` as part of the job on ``route``.
 
@@ -840,7 +942,11 @@ def parked_failure(origin: str, surface: str, now: float) -> "Failure | None":
     the failure that set it.
     """
     with _RESTRICTIONS_LOCK:
-        held = _clamped("retry_after", origin, now) if origin in _STATE["retry_after"] else 0.0
+        held = (
+            _clamped("retry_after", origin, now)
+            if origin in _STATE["retry_after"]
+            else 0.0
+        )
         if held > now:
             return Failure(FailureKind.RATE_LIMITED, None, held)
         key = _cooldown_key(origin, surface)
@@ -849,7 +955,11 @@ def parked_failure(origin: str, surface: str, now: float) -> "Failure | None":
             return None
         entry = _STATE["cooldowns"][key]
         try:
-            kind = FailureKind(entry.get("kind")) if isinstance(entry, dict) else FailureKind.UNKNOWN
+            kind = (
+                FailureKind(entry.get("kind"))
+                if isinstance(entry, dict)
+                else FailureKind.UNKNOWN
+            )
         except ValueError:
             kind = FailureKind.UNKNOWN
         status = entry.get("status") if isinstance(entry, dict) else None
@@ -868,10 +978,17 @@ def _parked_message(failure: "Failure | None") -> str:
 
 
 def fetch_with_fallback(
-    origins: list[Origin], key: FetchKey, *, surface: str, official: bool,
-    allow_fallback: bool = True, route: JobRoute | None = None,
-    etags: dict[str, str] | None = None, timeout: float = DEFAULT_TIMEOUT,
-    max_bytes: int = MAX_FETCH_BYTES, cancel_types: tuple[type[BaseException], ...] = (),
+    origins: list[Origin],
+    key: FetchKey,
+    *,
+    surface: str,
+    official: bool,
+    allow_fallback: bool = True,
+    route: JobRoute | None = None,
+    etags: dict[str, str] | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    max_bytes: int = MAX_FETCH_BYTES,
+    cancel_types: tuple[type[BaseException], ...] = (),
     clock: Callable[[], float] = time.time,
     observer: Callable[[str, str, Failure], None] | None = None,
 ) -> FetchResult:
@@ -889,7 +1006,9 @@ def fetch_with_fallback(
     """
     primary = origins[0]
     if not official or not allow_fallback or len(origins) == 1:
-        return primary.fetch(key, (etags or {}).get(primary.name), timeout=timeout, max_bytes=max_bytes)
+        return primary.fetch(
+            key, (etags or {}).get(primary.name), timeout=timeout, max_bytes=max_bytes
+        )
 
     route = route if route is not None else JobRoute()
     last_error: BaseException | None = None
@@ -909,7 +1028,11 @@ def fetch_with_fallback(
             continue
         try:
             result = origin.fetch(
-                key, (etags or {}).get(origin.name), timeout=timeout, max_bytes=max_bytes)
+                key,
+                (etags or {}).get(origin.name),
+                timeout=timeout,
+                max_bytes=max_bytes,
+            )
         except Exception as error:
             # The request took time: reset times and cooldowns count from now.
             finished = clock()
@@ -966,8 +1089,11 @@ def parse_pointer(content: bytes, channel: str) -> MirrorPointer:
     is anything else: not an object, another channel, a commit that is not 40
     lowercase hex digits, a history that does not start at the commit or
     repeats one, or a time that is not ``YYYY-MM-DDTHH:MM:SSZ``."""
+
     def refuse(reason: str) -> TransportError:
-        return TransportError(FailureKind.MALFORMED, f"the mirror pointer is not valid: {reason}")
+        return TransportError(
+            FailureKind.MALFORMED, f"the mirror pointer is not valid: {reason}"
+        )
 
     try:
         document = json.loads(content.decode("utf-8"))
@@ -975,7 +1101,11 @@ def parse_pointer(content: bytes, channel: str) -> MirrorPointer:
         raise refuse("not JSON") from error
     if not isinstance(document, dict):
         raise refuse("not an object")
-    commit, published_at, history = document.get("commit"), document.get("published_at"), document.get("history")
+    commit, published_at, history = (
+        document.get("commit"),
+        document.get("published_at"),
+        document.get("history"),
+    )
     if document.get("channel") != channel:
         raise refuse("another channel")
     if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
@@ -983,16 +1113,22 @@ def parse_pointer(content: bytes, channel: str) -> MirrorPointer:
     if not isinstance(published_at, str) or not _TIMESTAMP.fullmatch(published_at):
         raise refuse("published_at")
     if (
-        not isinstance(history, list) or not 1 <= len(history) <= POINTER_MAX_HISTORY
-        or history[0] != commit or len(set(history)) != len(history)
-        or not all(isinstance(item, str) and _COMMIT.fullmatch(item) for item in history)
+        not isinstance(history, list)
+        or not 1 <= len(history) <= POINTER_MAX_HISTORY
+        or history[0] != commit
+        or len(set(history)) != len(history)
+        or not all(
+            isinstance(item, str) and _COMMIT.fullmatch(item) for item in history
+        )
     ):
         raise refuse("history")
     return MirrorPointer(channel, commit, published_at, tuple(history))
 
 
 def check_pointer_advance(
-    pointer: MirrorPointer, stored_commit: str | None, accepted_at: str | None,
+    pointer: MirrorPointer,
+    stored_commit: str | None,
+    accepted_at: str | None,
 ) -> bool:
     """Whether ``pointer`` names the commit already stored.
 
@@ -1013,16 +1149,23 @@ def check_pointer_advance(
         if stored not in pointer.history[1:]:
             raise TransportError(
                 FailureKind.INTEGRITY,
-                "the mirror cannot prove that its catalog is newer than the one held")
+                "the mirror cannot prove that its catalog is newer than the one held",
+            )
     if accepted_at is not None and not pointer.published_at > accepted_at:
         raise TransportError(
-            FailureKind.INTEGRITY, "the mirror pointer is not newer than the last one accepted")
+            FailureKind.INTEGRITY,
+            "the mirror pointer is not newer than the last one accepted",
+        )
     return False
 
 
 def fetch_pointer(
-    channel: str, *, origin: PagesOrigin | None = None, timeout: float = DEFAULT_TIMEOUT,
-    cancel_types: tuple[type[BaseException], ...] = (), clock: Callable[[], float] = time.time,
+    channel: str,
+    *,
+    origin: PagesOrigin | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    cancel_types: tuple[type[BaseException], ...] = (),
+    clock: Callable[[], float] = time.time,
     observer: Callable[[str, str, Failure], None] | None = None,
 ) -> MirrorPointer:
     """Read and parse the mirror's pointer for ``channel``.
@@ -1037,7 +1180,9 @@ def fetch_pointer(
     if admission is None:
         raise NoOriginAvailable("the mirror is waiting out a failure")
     try:
-        result = origin._request(url, None, timeout=timeout, max_bytes=POINTER_MAX_BYTES)
+        result = origin._request(
+            url, None, timeout=timeout, max_bytes=POINTER_MAX_BYTES
+        )
         pointer = parse_pointer(result.content, channel)
     except Exception as error:
         finished = clock()

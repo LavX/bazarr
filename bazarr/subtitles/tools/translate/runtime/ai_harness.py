@@ -6,6 +6,7 @@ resolves either a user-configured external harness URL or a managed `ai_harness.
 lease behind `front.py`, syncs the encrypted credentials to the container when a lease opens,
 and wires managed harness back ends (`claude_code`, `codex_cli`, `opencode`) into `AI Subtitle Translator`.
 """
+
 from __future__ import annotations
 
 import http.client
@@ -34,7 +35,9 @@ HARNESS_BACKEND_TYPES: dict[str, str] = {
     "codex_cli": "codex",
     "opencode": "opencode",
 }
-HARNESS_TO_BACKEND_TYPE: dict[str, str] = {v: k for k, v in HARNESS_BACKEND_TYPES.items()}
+HARNESS_TO_BACKEND_TYPE: dict[str, str] = {
+    v: k for k, v in HARNESS_BACKEND_TYPES.items()
+}
 MANAGED_HARNESS_URL = "http://ai-harness.bazarr.internal:8080/v1"
 HARNESS_AUTH_FILENAME = "ai_harness_auth.json"
 
@@ -101,7 +104,11 @@ def _register_sensitive_values(payload: Any) -> None:
     def walk(node: Any) -> None:
         if isinstance(node, Mapping):
             for key, val in node.items():
-                if str(key).lower() in _SENSITIVE_CRED_KEYS and isinstance(val, str) and len(val) >= 8:
+                if (
+                    str(key).lower() in _SENSITIVE_CRED_KEYS
+                    and isinstance(val, str)
+                    and len(val) >= 8
+                ):
                     found.append(val)
                 else:
                     walk(val)
@@ -125,10 +132,14 @@ def _read_auth_doc(config_dir: Path | str | None = None) -> dict[str, Any]:
     if not isinstance(doc, dict):
         return {"harnesses": {}}
     raw_harnesses = doc.get("harnesses")
-    return {"harnesses": dict(raw_harnesses) if isinstance(raw_harnesses, Mapping) else {}}
+    return {
+        "harnesses": dict(raw_harnesses) if isinstance(raw_harnesses, Mapping) else {}
+    }
 
 
-def _write_auth_doc(doc: Mapping[str, Any], config_dir: Path | str | None = None) -> None:
+def _write_auth_doc(
+    doc: Mapping[str, Any], config_dir: Path | str | None = None
+) -> None:
     path = auth_store_path(config_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     raw = json.dumps(doc, indent=2, sort_keys=True)
@@ -146,7 +157,9 @@ def _write_auth_doc(doc: Mapping[str, Any], config_dir: Path | str | None = None
                 pass
 
 
-def load_harness_credentials(harness: str, *, config_dir: Path | str | None = None) -> dict[str, Any] | None:
+def load_harness_credentials(
+    harness: str, *, config_dir: Path | str | None = None
+) -> dict[str, Any] | None:
     if harness not in HARNESSES:
         raise ValueError(f"unknown harness: {harness}")
     with _STORE_LOCK:
@@ -161,7 +174,9 @@ def load_harness_credentials(harness: str, *, config_dir: Path | str | None = No
             plaintext = decrypt_secret(ciphertext)
             payload = json.loads(plaintext)
         except ValueError:
-            logger.warning("Stored AI Harness credentials for %s could not be decrypted", harness)
+            logger.warning(
+                "Stored AI Harness credentials for %s could not be decrypted", harness
+            )
             return None
         if not isinstance(payload, dict):
             return None
@@ -169,7 +184,9 @@ def load_harness_credentials(harness: str, *, config_dir: Path | str | None = No
         return payload
 
 
-def save_harness_credentials(harness: str, payload: Mapping[str, Any], *, config_dir: Path | str | None = None) -> None:
+def save_harness_credentials(
+    harness: str, payload: Mapping[str, Any], *, config_dir: Path | str | None = None
+) -> None:
     if harness not in HARNESSES:
         raise ValueError(f"unknown harness: {harness}")
     clean = dict(payload)
@@ -179,7 +196,9 @@ def save_harness_credentials(harness: str, payload: Mapping[str, Any], *, config
     try:
         persist_master_key()
     except ValueError:
-        raise HarnessNotReadyError("Could not persist the encryption master key. Try again.") from None
+        raise HarnessNotReadyError(
+            "Could not persist the encryption master key. Try again."
+        ) from None
     sealed = encrypt_secret(json.dumps(clean, sort_keys=True))
     with _STORE_LOCK:
         doc = _read_auth_doc(config_dir)
@@ -190,7 +209,9 @@ def save_harness_credentials(harness: str, payload: Mapping[str, Any], *, config
         _write_auth_doc(doc, config_dir)
 
 
-def clear_harness_credentials(harness: str, *, config_dir: Path | str | None = None) -> None:
+def clear_harness_credentials(
+    harness: str, *, config_dir: Path | str | None = None
+) -> None:
     if harness not in HARNESSES:
         raise ValueError(f"unknown harness: {harness}")
     with _STORE_LOCK:
@@ -224,7 +245,11 @@ def _http_json(
     path = parsed.path or "/"
     if parsed.query:
         path = f"{path}?{parsed.query}"
-    conn_cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    conn_cls = (
+        http.client.HTTPSConnection
+        if parsed.scheme == "https"
+        else http.client.HTTPConnection
+    )
     conn = conn_cls(host, port, timeout=timeout)
     try:
         headers = {"Connection": "close"}
@@ -239,7 +264,9 @@ def _http_json(
         resp = conn.getresponse()
         data = resp.read(2 * 1024 * 1024)
     except OSError as error:
-        raise HarnessNotReadyError(f"Could not reach AI Harness ({scrub_text(type(error).__name__)})") from None
+        raise HarnessNotReadyError(
+            f"Could not reach AI Harness ({scrub_text(type(error).__name__)})"
+        ) from None
     finally:
         conn.close()
     try:
@@ -268,7 +295,9 @@ def _sync_credentials_to_target(
         )
         if status >= 400:
             msg = str(((payload.get("error") or {}).get("message")) or f"HTTP {status}")
-            raise HarnessNotReadyError(f"AI Harness credential sync failed: {scrub_text(msg)}")
+            raise HarnessNotReadyError(
+                f"AI Harness credential sync failed: {scrub_text(msg)}"
+            )
 
 
 @contextmanager
@@ -282,14 +311,24 @@ def open_translation_lease(
     """Resolve an external URL or open a managed ``ai_harness.v1`` lease and sync credentials."""
     selected = None
     if harness_or_model:
-        selected = harness_or_model if harness_or_model in HARNESSES else harness_for_model(harness_or_model)
+        selected = (
+            harness_or_model
+            if harness_or_model in HARNESSES
+            else harness_for_model(harness_or_model)
+        )
     to_sync = HARNESSES if (sync_all or selected is None) else (selected,)
 
     ext_url, ext_source = endpoints.ai_harness_url_source(settings)
     if ext_url:
         root_url, v1_url = _strip_v1(ext_url)
         token = endpoints.ai_harness_token(settings)
-        target = HarnessLeaseTarget(root_url=root_url, v1_url=v1_url, api_key=token, external=True, source=ext_source)
+        target = HarnessLeaseTarget(
+            root_url=root_url,
+            v1_url=v1_url,
+            api_key=token,
+            external=True,
+            source=ext_source,
+        )
         _sync_credentials_to_target(target, to_sync, config_dir=config_dir)
         yield target
         return
@@ -302,7 +341,13 @@ def open_translation_lease(
         )
     try:
         root_url, v1_url = _strip_v1(lease.url())
-        target = HarnessLeaseTarget(root_url=root_url, v1_url=v1_url, api_key="", external=False, source="managed")
+        target = HarnessLeaseTarget(
+            root_url=root_url,
+            v1_url=v1_url,
+            api_key="",
+            external=False,
+            source="managed",
+        )
         _sync_credentials_to_target(target, to_sync, config_dir=config_dir)
         yield target
     finally:
@@ -329,7 +374,9 @@ def leased_connection(
         raw_url = conn_settings.get("base_url")
         if not raw_url or is_managed_harness_url(raw_url):
             harness_target = HARNESS_BACKEND_TYPES[conn_type]
-    elif conn_type == "openai_compatible" and is_managed_harness_url(conn_settings.get("base_url")):
+    elif conn_type == "openai_compatible" and is_managed_harness_url(
+        conn_settings.get("base_url")
+    ):
         harness_target = conn_settings.get("model")
 
     if harness_target is None:
@@ -345,7 +392,12 @@ def leased_connection(
         yield
 
 
-_LEGACY_HARNESS_STRIP_KEYS = ("preset", "max_tokens", "price_input_per_million", "price_output_per_million")
+_LEGACY_HARNESS_STRIP_KEYS = (
+    "preset",
+    "max_tokens",
+    "price_input_per_million",
+    "price_output_per_million",
+)
 
 
 def migrate_legacy_harness_connections(
@@ -379,7 +431,11 @@ def migrate_legacy_harness_connections(
         migrated += 1
     if migrated:
         store.session.commit()
-        logger.info("Migrated %d legacy AI harness connection(s) for instance %s", migrated, instance_id)
+        logger.info(
+            "Migrated %d legacy AI harness connection(s) for instance %s",
+            migrated,
+            instance_id,
+        )
     return migrated
 
 
@@ -402,7 +458,9 @@ def harness_ports(settings=None) -> frozenset[int]:
     return frozenset(ports)
 
 
-def save_external_config(url: Any, token: Any = None, *, clear_token: bool = False) -> dict[str, Any]:
+def save_external_config(
+    url: Any, token: Any = None, *, clear_token: bool = False
+) -> dict[str, Any]:
     from app.config import settings, write_config
 
     if url is None:
@@ -415,7 +473,9 @@ def save_external_config(url: Any, token: Any = None, *, clear_token: bool = Fal
     if raw_url:
         normalized = endpoints.normalize_endpoint_url(raw_url)
         if not normalized:
-            raise ValueError("External AI Harness URL must start with http:// or https://")
+            raise ValueError(
+                "External AI Harness URL must start with http:// or https://"
+            )
         clean_url = normalized.rstrip("/")
     else:
         clean_url = ""
@@ -446,7 +506,10 @@ def save_external_config(url: Any, token: Any = None, *, clear_token: bool = Fal
         setattr(section, endpoints.AI_HARNESS_TOKEN_SETTING_KEY, prev_token)
         raise RuntimeError("Could not save AI Harness settings to config.yaml.")
 
-    return {"external_url": clean_url, "has_token": bool(endpoints.ai_harness_token(settings))}
+    return {
+        "external_url": clean_url,
+        "has_token": bool(endpoints.ai_harness_token(settings)),
+    }
 
 
 def save_harness_token(
@@ -493,7 +556,9 @@ def save_harness_token(
     return {"harness": harness, "authenticated": True, "method": cred["method"]}
 
 
-def start_device_auth(harness: str, *, config_dir: Path | str | None = None) -> dict[str, Any]:
+def start_device_auth(
+    harness: str, *, config_dir: Path | str | None = None
+) -> dict[str, Any]:
     if harness not in HARNESSES:
         raise ValueError(f"unknown harness: {harness}")
     with open_translation_lease(harness, config_dir=config_dir) as target:
@@ -510,7 +575,9 @@ def start_device_auth(harness: str, *, config_dir: Path | str | None = None) -> 
     return payload
 
 
-def poll_device_auth(harness: str, session_id: str, *, config_dir: Path | str | None = None) -> dict[str, Any]:
+def poll_device_auth(
+    harness: str, session_id: str, *, config_dir: Path | str | None = None
+) -> dict[str, Any]:
     if harness not in HARNESSES:
         raise ValueError(f"unknown harness: {harness}")
     with open_translation_lease(harness, config_dir=config_dir) as target:
@@ -529,9 +596,13 @@ def poll_device_auth(harness: str, session_id: str, *, config_dir: Path | str | 
     return payload
 
 
-def submit_auth_code(harness: str, session_id: str, code: Any, *, config_dir: Path | str | None = None) -> dict[str, Any]:
+def submit_auth_code(
+    harness: str, session_id: str, code: Any, *, config_dir: Path | str | None = None
+) -> dict[str, Any]:
     if harness != "claude":
-        raise ValueError("Authorization code submission is used for Claude Code sign-in.")
+        raise ValueError(
+            "Authorization code submission is used for Claude Code sign-in."
+        )
     if not isinstance(code, str) or not code.strip():
         raise ValueError("Authorization code is required.")
     with open_translation_lease("claude", config_dir=config_dir) as target:
@@ -551,7 +622,9 @@ def submit_auth_code(harness: str, session_id: str, code: Any, *, config_dir: Pa
     return payload
 
 
-def clear_harness_auth(harness: str, *, config_dir: Path | str | None = None) -> dict[str, Any]:
+def clear_harness_auth(
+    harness: str, *, config_dir: Path | str | None = None
+) -> dict[str, Any]:
     clear_harness_credentials(harness, config_dir=config_dir)
     try:
         with open_translation_lease(harness, config_dir=config_dir) as target:
@@ -566,7 +639,9 @@ def clear_harness_auth(harness: str, *, config_dir: Path | str | None = None) ->
     return {"cleared": harness}
 
 
-def get_harness_status(*, settings=None, config_dir: Path | str | None = None) -> dict[str, Any]:
+def get_harness_status(
+    *, settings=None, config_dir: Path | str | None = None
+) -> dict[str, Any]:
     from provider_hub.state import load_state
 
     ext_url, ext_source = endpoints.ai_harness_url_source(settings)
@@ -579,8 +654,12 @@ def get_harness_status(*, settings=None, config_dir: Path | str | None = None) -
     for pid, row in installations.items():
         if not isinstance(row, Mapping):
             continue
-        manifest = row.get("manifest") if isinstance(row.get("manifest"), Mapping) else {}
-        if pid == "ai_harness" or capabilities.AI_HARNESS in (manifest.get("provides") or ()):
+        manifest = (
+            row.get("manifest") if isinstance(row.get("manifest"), Mapping) else {}
+        )
+        if pid == "ai_harness" or capabilities.AI_HARNESS in (
+            manifest.get("provides") or ()
+        ):
             harness_row = row
             break
 

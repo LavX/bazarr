@@ -10,8 +10,15 @@ from sqlalchemy import select
 
 from app.database import TableMediaServerInstances
 from .http import MediaServerError
-from .instances import (ConnectionSnapshot, TOGGLES, normalized_external_url, parse_options,
-                        validate_connection, validate_fields, validate_options)
+from .instances import (
+    ConnectionSnapshot,
+    TOGGLES,
+    normalized_external_url,
+    parse_options,
+    validate_connection,
+    validate_fields,
+    validate_options,
+)
 
 
 @contextmanager
@@ -24,23 +31,23 @@ def atomic(session, *, durable=False):
     """
     connection = session.connection()
     driver = connection.connection.driver_connection
-    if connection.dialect.name == 'sqlite':
+    if connection.dialect.name == "sqlite":
         active = driver.in_transaction
     else:
         active = driver.info.transaction_status != 0
     own = not active
     if own:
-        connection.exec_driver_sql('BEGIN')
+        connection.exec_driver_sql("BEGIN")
     try:
         with session.begin_nested():
             yield
         if own:
-            connection.exec_driver_sql('COMMIT')
+            connection.exec_driver_sql("COMMIT")
         elif durable:
             session.commit()
     except BaseException:
         if own:
-            connection.exec_driver_sql('ROLLBACK')
+            connection.exec_driver_sql("ROLLBACK")
         session.expire_all()
         raise
 
@@ -54,6 +61,7 @@ def _valid_id(value):
 
 def _encrypted(value):
     from secret_store import encrypt_secret, persist_master_key
+
     if value:
         persist_master_key()
     return encrypt_secret(value)
@@ -66,24 +74,34 @@ class MediaServerInstanceRepository:
     def get(self, instance_id):
         if not _valid_id(instance_id):
             return None
-        return self.session.get(TableMediaServerInstances, instance_id, populate_existing=True)
+        return self.session.get(
+            TableMediaServerInstances, instance_id, populate_existing=True
+        )
 
     def list(self, kind=None):
-        statement = select(TableMediaServerInstances).execution_options(populate_existing=True)
+        statement = select(TableMediaServerInstances).execution_options(
+            populate_existing=True
+        )
         if kind is not None:
             statement = statement.where(TableMediaServerInstances.kind == kind)
-        return list(self.session.execute(statement.order_by(TableMediaServerInstances.kind,
-                                                           TableMediaServerInstances.id)).scalars())
+        return list(
+            self.session.execute(
+                statement.order_by(
+                    TableMediaServerInstances.kind, TableMediaServerInstances.id
+                )
+            ).scalars()
+        )
 
     def get_decrypted_api_key(self, instance_id):
         from secret_store import decrypt_secret
+
         row = self.get(instance_id)
         if row is None:
             return None
         try:
             return decrypt_secret(row.api_key)
         except ValueError:
-            raise MediaServerError('missing_credentials') from None
+            raise MediaServerError("missing_credentials") from None
 
     def snapshot_api_key(self, row):
         """The row's own stored key as plaintext, read from the row itself.
@@ -94,10 +112,11 @@ class MediaServerInstanceRepository:
         new key with the address the request already had.
         """
         from secret_store import decrypt_secret
+
         try:
             return decrypt_secret(row.api_key)
         except ValueError:
-            raise MediaServerError('missing_credentials') from None
+            raise MediaServerError("missing_credentials") from None
 
     def retained_api_key(self, instance_id):
         """The saved key as plaintext, or nothing when it can no longer be read.
@@ -111,38 +130,62 @@ class MediaServerInstanceRepository:
         try:
             return self.get_decrypted_api_key(instance_id)
         except MediaServerError:
-            return ''
+            return ""
 
     def values(self, row, *, decrypt_key=True):
-        return dict(kind=row.kind, name=row.name, enabled=bool(row.enabled), url=row.url,
-                    verify_ssl=bool(row.verify_ssl), api_key=self.retained_api_key(row.id) if decrypt_key else '',
-                    path_mappings=json.loads(row.path_mappings),
-                    refresh_movies=bool(row.refresh_movies), refresh_episodes=bool(row.refresh_episodes),
-                    options=parse_options(row.options), external_url=row.external_url or '')
+        return dict(
+            kind=row.kind,
+            name=row.name,
+            enabled=bool(row.enabled),
+            url=row.url,
+            verify_ssl=bool(row.verify_ssl),
+            api_key=self.retained_api_key(row.id) if decrypt_key else "",
+            path_mappings=json.loads(row.path_mappings),
+            refresh_movies=bool(row.refresh_movies),
+            refresh_episodes=bool(row.refresh_episodes),
+            options=parse_options(row.options),
+            external_url=row.external_url or "",
+        )
 
     def create(self, kind, name, **fields):
-        values = dict(kind=kind, name=name, enabled=False, url='', verify_ssl=True, api_key='',
-                      path_mappings=[], refresh_movies=True, refresh_episodes=True, options={},
-                      external_url='')
+        values = dict(
+            kind=kind,
+            name=name,
+            enabled=False,
+            url="",
+            verify_ssl=True,
+            api_key="",
+            path_mappings=[],
+            refresh_movies=True,
+            refresh_episodes=True,
+            options={},
+            external_url="",
+        )
         values.update(fields)
         validate_fields(dict(kind=kind, name=name, **fields), create=True)
-        values.pop('clear_api_key', None)
+        values.pop("clear_api_key", None)
         validate_connection(values)
         return self.import_values(values)
 
     def import_values(self, values):
         """Legacy structurally valid drafts may be incomplete; keep every value."""
-        encrypted = _encrypted(values['api_key'])
+        encrypted = _encrypted(values["api_key"])
         with atomic(self.session):
-            row = TableMediaServerInstances(id=str(uuid4()), kind=values['kind'], name=values['name'],
-                                           enabled=int(values['enabled']), url=values['url'],
-                                           verify_ssl=int(values['verify_ssl']), api_key=encrypted,
-                                           path_mappings=json.dumps(values['path_mappings']),
-                                           refresh_movies=int(values.get('refresh_movies', True)),
-                                           refresh_episodes=int(values.get('refresh_episodes', True)),
-                                           options=json.dumps(values.get('options') or {}),
-                                           external_url=normalized_external_url(values.get('external_url')),
-                                           revision=1)
+            row = TableMediaServerInstances(
+                id=str(uuid4()),
+                kind=values["kind"],
+                name=values["name"],
+                enabled=int(values["enabled"]),
+                url=values["url"],
+                verify_ssl=int(values["verify_ssl"]),
+                api_key=encrypted,
+                path_mappings=json.dumps(values["path_mappings"]),
+                refresh_movies=int(values.get("refresh_movies", True)),
+                refresh_episodes=int(values.get("refresh_episodes", True)),
+                options=json.dumps(values.get("options") or {}),
+                external_url=normalized_external_url(values.get("external_url")),
+                revision=1,
+            )
             self.session.add(row)
             self.session.flush()
         return row
@@ -152,15 +195,22 @@ class MediaServerInstanceRepository:
         row = self.get(instance_id)
         if row is None:
             return None
-        values = self.values(row, decrypt_key=not (fields.get('api_key') or fields.get('clear_api_key')))
-        if fields.get('clear_api_key'):
-            values['api_key'] = ''
-        values.update({key: value for key, value in fields.items()
-                       if key != 'clear_api_key' and (key != 'api_key' or value)})
-        if 'options' in fields:
+        values = self.values(
+            row, decrypt_key=not (fields.get("api_key") or fields.get("clear_api_key"))
+        )
+        if fields.get("clear_api_key"):
+            values["api_key"] = ""
+        values.update(
+            {
+                key: value
+                for key, value in fields.items()
+                if key != "clear_api_key" and (key != "api_key" or value)
+            }
+        )
+        if "options" in fields:
             # An update carries no kind, so the closed key set is checked here,
             # against the kind the row already has.
-            validate_options(row.kind, fields['options'])
+            validate_options(row.kind, fields["options"])
         try:
             validate_connection(values)
         except MediaServerError:
@@ -169,22 +219,31 @@ class MediaServerInstanceRepository:
             # URL, would otherwise make the destination impossible to switch
             # off: every field this request actually submits was validated by
             # validate_fields above, so nothing new gets in this way.
-            if values['enabled']:
+            if values["enabled"]:
                 raise
-        encrypted = _encrypted(values['api_key']) if fields.get('api_key') else row.api_key
-        if fields.get('clear_api_key'):
-            encrypted = ''
+        encrypted = (
+            _encrypted(values["api_key"]) if fields.get("api_key") else row.api_key
+        )
+        if fields.get("clear_api_key"):
+            encrypted = ""
         with atomic(self.session):
-            for key in ('name', 'url', 'enabled', 'verify_ssl', *TOGGLES):
-                setattr(row, key, (int(values[key]) if key in {'enabled', 'verify_ssl', *TOGGLES}
-                                   else values[key]))
+            for key in ("name", "url", "enabled", "verify_ssl", *TOGGLES):
+                setattr(
+                    row,
+                    key,
+                    (
+                        int(values[key])
+                        if key in {"enabled", "verify_ssl", *TOGGLES}
+                        else values[key]
+                    ),
+                )
             row.api_key = encrypted
-            row.path_mappings = json.dumps(values['path_mappings'])
-            row.options = json.dumps(values.get('options') or {})
-            if 'external_url' in fields:
+            row.path_mappings = json.dumps(values["path_mappings"])
+            row.options = json.dumps(values.get("options") or {})
+            if "external_url" in fields:
                 # Only a submitted value is rewritten, so a stored one is never
                 # re-judged by an edit that did not touch it.
-                row.external_url = normalized_external_url(fields['external_url'])
+                row.external_url = normalized_external_url(fields["external_url"])
             row.revision += 1
             self.session.flush()
         return row
@@ -206,11 +265,20 @@ class MediaServerInstanceRepository:
         try:
             key = self.get_decrypted_api_key(row.id)
         except MediaServerError as exc:
-            key, error = '', exc.code
+            key, error = "", exc.code
         mappings = json.loads(row.path_mappings)
         try:
-            validate_connection(dict(kind=row.kind, name=row.name, enabled=bool(row.enabled), url=row.url,
-                                     api_key=key, path_mappings=mappings, options=parse_options(row.options)))
+            validate_connection(
+                dict(
+                    kind=row.kind,
+                    name=row.name,
+                    enabled=bool(row.enabled),
+                    url=row.url,
+                    api_key=key,
+                    path_mappings=mappings,
+                    options=parse_options(row.options),
+                )
+            )
         except MediaServerError as exc:
             error = error or exc.code
         # The refresh workers send the signed-in account's token to this row's
@@ -233,39 +301,75 @@ class MediaServerInstanceRepository:
         # waiting rather than refused, so it is not the warning's to say.
         sendable = True
         url = row.url
-        if row.kind == 'plex':
-            section = getattr(settings, 'plex', None)
+        if row.kind == "plex":
+            section = getattr(settings, "plex", None)
             if section is not None:
-                from .plex_account import account_credential, account_owned_row, account_row_uri
+                from .plex_account import (
+                    account_credential,
+                    account_owned_row,
+                    account_row_uri,
+                )
+
                 if account_owned_row(section, row, key or None):
                     settings_credential = account_credential(section)
-                    listed = (None if hold_account_row else
-                              account_row_uri(settings, row.url, credential=key or None))
-                    sendable = (bool(row.api_key) and bool(settings_credential)
-                                and (key or '') == settings_credential
-                                and listed is not None)
+                    listed = (
+                        None
+                        if hold_account_row
+                        else account_row_uri(settings, row.url, credential=key or None)
+                    )
+                    sendable = (
+                        bool(row.api_key)
+                        and bool(settings_credential)
+                        and (key or "") == settings_credential
+                        and listed is not None
+                    )
                     if sendable:
                         url = listed
                     if not sendable and not hold_account_row:
-                        logging.info('BAZARR is holding the Plex account refreshes while plex.tv '
-                                     'does not list the saved server address for the signed-in '
-                                     'account; choose the server again on the Plex card')
-        return ConnectionSnapshot(row.id, row.kind, row.name, bool(row.enabled),
-                                  getattr(settings.general, 'use_' + row.kind) is True,
-                                  url, key, bool(row.verify_ssl),
-                                  tuple(tuple(sorted(item.items())) for item in mappings),
-                                  bool(row.refresh_movies), bool(row.refresh_episodes),
-                                  json.dumps(parse_options(row.options)), row.revision, error,
-                                  sendable=sendable, external_url=row.external_url or '')
+                        logging.info(
+                            "BAZARR is holding the Plex account refreshes while plex.tv "
+                            "does not list the saved server address for the signed-in "
+                            "account; choose the server again on the Plex card"
+                        )
+        return ConnectionSnapshot(
+            row.id,
+            row.kind,
+            row.name,
+            bool(row.enabled),
+            getattr(settings.general, "use_" + row.kind) is True,
+            url,
+            key,
+            bool(row.verify_ssl),
+            tuple(tuple(sorted(item.items())) for item in mappings),
+            bool(row.refresh_movies),
+            bool(row.refresh_episodes),
+            json.dumps(parse_options(row.options)),
+            row.revision,
+            error,
+            sendable=sendable,
+            external_url=row.external_url or "",
+        )
 
     def snapshots(self, settings, *, kinds=None, hold_account_row=False):
-        return [self.snapshot(row.id, settings, hold_account_row=hold_account_row)
-                for row in self.list() if kinds is None or row.kind in kinds]
+        return [
+            self.snapshot(row.id, settings, hold_account_row=hold_account_row)
+            for row in self.list()
+            if kinds is None or row.kind in kinds
+        ]
 
 
 def to_safe_dict(row):
-    return dict(id=row.id, kind=row.kind, name=row.name, enabled=bool(row.enabled), url=row.url,
-                verify_ssl=bool(row.verify_ssl), api_key_set=bool(row.api_key),
-                path_mappings=json.loads(row.path_mappings),
-                refresh_movies=bool(row.refresh_movies), refresh_episodes=bool(row.refresh_episodes),
-                options=parse_options(row.options), external_url=row.external_url or '')
+    return dict(
+        id=row.id,
+        kind=row.kind,
+        name=row.name,
+        enabled=bool(row.enabled),
+        url=row.url,
+        verify_ssl=bool(row.verify_ssl),
+        api_key_set=bool(row.api_key),
+        path_mappings=json.loads(row.path_mappings),
+        refresh_movies=bool(row.refresh_movies),
+        refresh_episodes=bool(row.refresh_episodes),
+        options=parse_options(row.options),
+        external_url=row.external_url or "",
+    )

@@ -8,6 +8,7 @@ user's settings; they never enter the worker, and the answer is the token alone.
 Failures reach the plugin as short, fixed messages. What the vendor said, which can
 carry an account detail, goes to the host log only.
 """
+
 from __future__ import annotations
 
 import logging
@@ -53,14 +54,20 @@ def _settings(settings=None):
 
 def _section(settings, name: str):
     try:
-        section = settings.get(name) if hasattr(settings, "get") else getattr(settings, name, None)
+        section = (
+            settings.get(name)
+            if hasattr(settings, "get")
+            else getattr(settings, name, None)
+        )
     except Exception:
         section = None
     return section if section is not None else {}
 
 
 def _field(section, name: str) -> str:
-    value = section.get(name) if hasattr(section, "get") else getattr(section, name, None)
+    value = (
+        section.get(name) if hasattr(section, "get") else getattr(section, name, None)
+    )
     return value if isinstance(value, str) else ""
 
 
@@ -93,9 +100,19 @@ def configured_vendor(settings=None) -> str | None:
 
 def _checked_request(payload) -> tuple[str, str, bool]:
     if not isinstance(payload, dict) or payload.get("type") != "recaptcha":
-        raise CaptchaCallError("unsupported", "Only reCAPTCHA tokens can be solved here.")
-    site_key, site_url, invisible = payload.get("site_key"), payload.get("site_url"), payload.get("invisible", False)
-    if not isinstance(site_key, str) or not site_key.strip() or len(site_key) > MAX_SITE_KEY_CHARS:
+        raise CaptchaCallError(
+            "unsupported", "Only reCAPTCHA tokens can be solved here."
+        )
+    site_key, site_url, invisible = (
+        payload.get("site_key"),
+        payload.get("site_url"),
+        payload.get("invisible", False),
+    )
+    if (
+        not isinstance(site_key, str)
+        or not site_key.strip()
+        or len(site_key) > MAX_SITE_KEY_CHARS
+    ):
         raise CaptchaCallError("invalid", "site_key must be a short text.")
     if not isinstance(site_url, str) or len(site_url) > MAX_SITE_URL_CHARS:
         raise CaptchaCallError("invalid", "site_url must be an http or https address.")
@@ -117,13 +134,20 @@ def _take_slot(deadline: float, cancelled: threading.Event) -> None:
     while True:
         remaining = wait_until - time.monotonic()
         if remaining <= 0 or cancelled.is_set():
-            raise CaptchaCallError("busy", "The captcha service is busy. Try again later.")
+            raise CaptchaCallError(
+                "busy", "The captcha service is busy. Try again later."
+            )
         if _slots.acquire(timeout=min(0.1, remaining)):
             return
 
 
-def solve_call(payload, timeout: float, cancelled: threading.Event | None = None, settings=None,
-               allowed=None) -> dict:
+def solve_call(
+    payload,
+    timeout: float,
+    cancelled: threading.Event | None = None,
+    settings=None,
+    allowed=None,
+) -> dict:
     """Answer one worker call: the reCAPTCHA response token for a site, as ``{"response": token}``.
 
     ``timeout`` is what is left of the request, and ``cancelled`` is set when the request ends. The solve
@@ -138,15 +162,20 @@ def solve_call(payload, timeout: float, cancelled: threading.Event | None = None
     Raises CaptchaCallError, which the worker client reports to the plugin; anything else is reported as a
     plain failure.
     """
+
     def check_allowed():
         if allowed is not None and not allowed():
-            raise CaptchaCallError("denied", "This plugin may not use the captcha service.")
+            raise CaptchaCallError(
+                "denied", "This plugin may not use the captcha service."
+            )
 
     site_key, site_url, invisible = _checked_request(payload)
     check_allowed()
     pitcher_name, key = vendor_credentials(settings)
     if pitcher_name is None:
-        raise CaptchaCallError("unavailable", "No captcha service is set up in Bazarr+.")
+        raise CaptchaCallError(
+            "unavailable", "No captcha service is set up in Bazarr+."
+        )
     cancelled = cancelled if cancelled is not None else threading.Event()
     deadline = time.monotonic() + max(0.0, float(timeout))
     _take_slot(deadline, cancelled)
@@ -159,8 +188,14 @@ def solve_call(payload, timeout: float, cancelled: threading.Event | None = None
 
             check_allowed()
             pitcher = pitchers.get_pitcher(pitcher_name)(
-                "provider-hub", site_url, site_key, client_key=key, is_invisible=invisible,
-                deadline=deadline, cancel=cancelled)
+                "provider-hub",
+                site_url,
+                site_key,
+                client_key=key,
+                is_invisible=invisible,
+                deadline=deadline,
+                cancel=cancelled,
+            )
             outcome["token"] = pitcher.throw()
         except BaseException as error:  # reported below, never raised on this thread
             outcome["error"] = error
@@ -183,10 +218,16 @@ def solve_call(payload, timeout: float, cancelled: threading.Event | None = None
         if isinstance(error, CaptchaCallError):
             raise error
         if type(error).__name__ == "CaptchaCancelled":
-            raise CaptchaCallError("timeout", "The captcha service did not answer in time.")
+            raise CaptchaCallError(
+                "timeout", "The captcha service did not answer in time."
+            )
         # The vendor's own message can name the account, so it is logged here, where the log masks
         # secrets, and never sent on.
-        logger.warning("The captcha service failed a solve for %s", urlsplit(site_url).hostname, exc_info=error)
+        logger.warning(
+            "The captcha service failed a solve for %s",
+            urlsplit(site_url).hostname,
+            exc_info=error,
+        )
         raise CaptchaCallError("failed", "The captcha service could not solve it.")
     token = outcome.get("token")
     if not isinstance(token, str) or not token:

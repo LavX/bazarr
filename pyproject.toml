@@ -1,0 +1,130 @@
+[tool.deptry]
+extend_exclude = [
+    "custom_libs",
+    "libs",
+    "ai-subtitle-translator",
+    "bazarr/ai-subtitle-translator",
+    "bazarr-provider-catalog",
+    "bazarr-binaries",
+    "bazarr/provider_hub/sdk_dist",
+    "migrations",
+    "scripts",
+    "tests",
+    "packaging",
+    "docker",
+    "frontend",
+    ".worktrees",
+]
+requirements_files = ["requirements.txt"]
+requirements_files_dev = ["dev-requirements.txt", "postgres-requirements.txt"]
+known_first_party = [
+    "api",
+    "app",
+    "arr_instances",
+    "bazarr",
+    "compat",
+    "constants",
+    "custom_libs",
+    "discover",
+    "emby",
+    "frames",
+    "get_args",
+    "imghdr",
+    "init",
+    "jellyfin",
+    "languages",
+    "literals",
+    "main",
+    "media_servers",
+    "media_sources",
+    "pkg_resources",
+    "plex",
+    "provider_hub",
+    "radarr",
+    "secret_store",
+    "seerr",
+    "silo",
+    "sonarr",
+    "sportarr",
+    "subliminal_patch",
+    "subtitles",
+    "subzero",
+    "utilities",
+    "worker_channel",
+]
+
+[tool.deptry.package_module_name_map]
+Pillow = ["PIL"]
+PyJWT = ["jwt"]
+PyYAML = ["yaml"]
+beautifulsoup4 = ["bs4"]
+click-option-group = ["click_option_group"]
+deathbycaptcha-official = ["deathbycaptcha"]
+Flask-Compress = ["flask_compress"]
+Flask-SocketIO = ["flask_socketio"]
+guess_language-spirit = ["guess_language"]
+psycopg2-binary = ["psycopg2"]
+python-anticaptcha = ["python_anticaptcha"]
+python-dateutil = ["dateutil"]
+pywin32 = ["win32job", "pywintypes"]
+webrtcvad-wheels = ["webrtcvad"]
+
+[tool.deptry.per_rule_ignores]
+DEP001 = [
+    # Optional runtime fallbacks guarded by try/except.
+    "backports",
+    "psycopg",
+]
+DEP002 = [
+    # Used by excluded custom_libs/, runtime subprocesses, or security pins.
+    "certifi",
+    "chardet",
+    "click-option-group",
+    "cloudscraper",
+    "cysignals",
+    "deathbycaptcha-official",
+    "emoji",
+    "enzyme",
+    "fcache",
+    "fese",
+    "ffmpeg-python",
+    "filetype",
+    "ftfy",
+    "msgpack",
+    "numpy",
+    "pysrt",
+    "python-anticaptcha",
+    "setuptools",
+    "six",
+    "tld",
+    "tomlkit",
+    # Dev/optional/CI tools in dev-requirements.txt and postgres-requirements.txt.
+    "basedpyright",
+    "brotli",
+    "deptry",
+    "pip-audit",
+    "psycopg2-binary",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "pytest-mock",
+    "pytest-vcr",
+    "pytest-xdist",
+    "requests-mock",
+    "ruff",
+    "sympy",
+    "vcrpy",
+    "zizmor",
+]
+DEP003 = [
+    # Transitive dependency of Flask-SocketIO.
+    "engineio",
+    # Installed pip module invoked for dependency management and wheel inspection.
+    "pip",
+    # Installed with --no-deps to preserve the msgpack security pin.
+    "signalrcore",
+]
+DEP004 = [
+    # Declared in postgres-requirements.txt (optional runtime PostgreSQL driver).
+    "psycopg2",
+]

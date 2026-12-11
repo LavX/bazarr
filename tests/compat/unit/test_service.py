@@ -44,11 +44,16 @@ def test_pool_restoration_is_opt_in_lazy_and_preserves_discards(monkeypatch):
     # does in production where get_providers_sorted() is derived from it.
     monkeypatch.setattr(settings.general, "enabled_providers", available)
     monkeypatch.setattr(service, "get_providers_sorted", lambda: list(available))
-    monkeypatch.setattr(service, "get_providers_auth", lambda: {names[0]: {"fixture_setting": "current"}})
+    monkeypatch.setattr(
+        service,
+        "get_providers_auth",
+        lambda: {names[0]: {"fixture_setting": "current"}},
+    )
     monkeypatch.setattr(service, "get_provider_language_hook", lambda: None)
     pool = service._get_compat_pool()
     pool.discarded_providers.add(names[1])
     available.extend(names)
+    settings.general.enabled_providers = list(available)
     # Legacy Hub acquisition does not reconcile or initialize any providers.
     assert service._get_compat_pool() is pool
     assert pool.providers == []
@@ -99,9 +104,15 @@ def _fixture_provider(monkeypatch, name, error):
     def list_subtitles(self, video, languages):
         raise error
 
-    cls = type(f"{name}FixtureProvider", (HubProxyProvider,),
-               {"provider_name": name, "languages": {Language("eng")},
-                "list_subtitles": list_subtitles})
+    cls = type(
+        f"{name}FixtureProvider",
+        (HubProxyProvider,),
+        {
+            "provider_name": name,
+            "languages": {Language("eng")},
+            "list_subtitles": list_subtitles,
+        },
+    )
     monkeypatch.setitem(provider_registry, name, cls)
     return name
 
@@ -132,11 +143,18 @@ def _search(pool, name, on_outcome=lambda outcome, elapsed: None):
     from subliminal.video import Movie
     from subzero.language import Language
 
-    return service.search_title(Movie("", "The Matrix", imdb_id="tt0133093"),
-                                [Language("eng")], pool, [name], on_outcome)
+    return service.search_title(
+        Movie("", "The Matrix", imdb_id="tt0133093"),
+        [Language("eng")],
+        pool,
+        [name],
+        on_outcome,
+    )
 
 
-def test_compat_pool_records_a_hard_upstream_failure_in_the_throttle_table(monkeypatch, tmp_path):
+def test_compat_pool_records_a_hard_upstream_failure_in_the_throttle_table(
+    monkeypatch, tmp_path
+):
     """The compat pool was built without throttle_callback, so every
     per-exception cool-off in provider_throttle_map() was dead code on this
     path: throttled_providers.dat was never even created, and a site answering
@@ -149,7 +167,9 @@ def test_compat_pool_records_a_hard_upstream_failure_in_the_throttle_table(monke
     import json
     from app import get_providers
 
-    name = _fixture_provider(monkeypatch, "compat_throttle", RuntimeError("upstream returned 500"))
+    name = _fixture_provider(
+        monkeypatch, "compat_throttle", RuntimeError("upstream returned 500")
+    )
     pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
     outcomes = []
     _search(pool, name, lambda outcome, elapsed: outcomes.append(outcome))
@@ -165,17 +185,25 @@ def test_compat_pool_records_a_hard_upstream_failure_in_the_throttle_table(monke
     assert description == "10 minutes"
 
 
-def test_compat_pool_will_not_re_adopt_a_provider_serving_out_a_backoff(monkeypatch, tmp_path):
+def test_compat_pool_will_not_re_adopt_a_provider_serving_out_a_backoff(
+    monkeypatch, tmp_path
+):
     """The adoption gate the library pool has always carried. Without it the
     availability restore puts a throttled provider straight back into the pool
     and the backoff it just earned is never served."""
     import datetime as dt
     from app import get_providers
 
-    name = _fixture_provider(monkeypatch, "compat_gate", RuntimeError("upstream returned 500"))
+    name = _fixture_provider(
+        monkeypatch, "compat_gate", RuntimeError("upstream returned 500")
+    )
     pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
     pool.providers.remove(name)
-    get_providers.tp[name] = ("RuntimeError", dt.datetime.now() + dt.timedelta(minutes=10), "10 minutes")
+    get_providers.tp[name] = (
+        "RuntimeError",
+        dt.datetime.now() + dt.timedelta(minutes=10),
+        "10 minutes",
+    )
     assert service._get_compat_pool(restore_available=True) is pool
     assert pool.providers == []
 
@@ -185,9 +213,15 @@ def test_search_title_feeds_the_health_tracker_it_reads_from(monkeypatch, tmp_pa
     never called on this path while discover.search read currently_discarded()
     from the same tracker. Read side present, write side absent, so the
     escalating discard in provider_health could never engage."""
-    from subliminal_patch.provider_health import FAILURES_TO_DISCARD, get_tracker, reset_tracker
+    from subliminal_patch.provider_health import (
+        FAILURES_TO_DISCARD,
+        get_tracker,
+        reset_tracker,
+    )
 
-    name = _fixture_provider(monkeypatch, "compat_health", RuntimeError("upstream returned 500"))
+    name = _fixture_provider(
+        monkeypatch, "compat_health", RuntimeError("upstream returned 500")
+    )
     pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
     # The throttle table is the other half of the backoff and has its own test.
     # Left live it would gate this provider out of the pool after the first
@@ -203,7 +237,9 @@ def test_search_title_feeds_the_health_tracker_it_reads_from(monkeypatch, tmp_pa
         reset_tracker()
 
 
-def test_a_throttled_pool_member_is_not_searched_again_while_the_backoff_runs(monkeypatch, tmp_path):
+def test_a_throttled_pool_member_is_not_searched_again_while_the_backoff_runs(
+    monkeypatch, tmp_path
+):
     """The adoption gate only guards the way in, and a throttled provider is
     already inside: this pool lives for the process, so nothing ever takes it
     back out. Recording the backoff therefore removed the provider from the
@@ -220,27 +256,48 @@ def test_a_throttled_pool_member_is_not_searched_again_while_the_backoff_runs(mo
 
     asked = []
     name = "compat_still_asked"
-    cls = type("StillAskedFixtureProvider", (HubProxyProvider,),
-               {"provider_name": name, "languages": {Language("eng")},
-                "list_subtitles": lambda self, video, languages: asked.append(video) or []})
+    cls = type(
+        "StillAskedFixtureProvider",
+        (HubProxyProvider,),
+        {
+            "provider_name": name,
+            "languages": {Language("eng")},
+            "list_subtitles": lambda self, video, languages: asked.append(video) or [],
+        },
+    )
     monkeypatch.setitem(provider_registry, name, cls)
     pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
     monkeypatch.setattr(settings.compat_endpoint, "serve_local_subs", False)
-    monkeypatch.setattr(service, "_build_video",
-                        lambda *args, **kwargs: types.SimpleNamespace(name="/no/such/file.mkv"))
-    monkeypatch.setattr(service, "list_all_subtitles_parallel",
-                        lambda videos, languages, pool_instance, **kw: (
-                            searched.update(exclude=set(kw.get("exclude_providers") or ())),
-                            defaultdict(list))[1])
+    monkeypatch.setattr(
+        service,
+        "_build_video",
+        lambda *args, **kwargs: types.SimpleNamespace(name="/no/such/file.mkv"),
+    )
+    monkeypatch.setattr(
+        service,
+        "list_all_subtitles_parallel",
+        lambda videos, languages, pool_instance, **kw: (
+            searched.update(exclude=set(kw.get("exclude_providers") or ())),
+            defaultdict(list),
+        )[1],
+    )
     searched = {}
 
     service._do_fanout("tt0133093", None, None, [], "movie", timeout_seconds=8)
-    assert name not in searched["exclude"], "the provider was excluded before it was throttled"
+    assert name not in searched["exclude"], (
+        "the provider was excluded before it was throttled"
+    )
 
-    get_providers.tp[name] = ("RuntimeError", dt.datetime.now() + dt.timedelta(minutes=10), "10 minutes")
+    get_providers.tp[name] = (
+        "RuntimeError",
+        dt.datetime.now() + dt.timedelta(minutes=10),
+        "10 minutes",
+    )
     service._do_fanout("tt0133093", None, None, [], "movie", timeout_seconds=8)
     assert name in searched["exclude"]
-    assert pool.providers == [name], "the fanout must skip the member, not mutate the shared pool"
+    assert pool.providers == [name], (
+        "the fanout must skip the member, not mutate the shared pool"
+    )
 
 
 def test_the_throttled_provider_really_stops_receiving_requests(monkeypatch, tmp_path):
@@ -256,25 +313,45 @@ def test_the_throttled_provider_really_stops_receiving_requests(monkeypatch, tmp
 
     asked = []
     name = "compat_real_fanout"
-    cls = type("RealFanoutFixtureProvider", (HubProxyProvider,),
-               {"provider_name": name, "languages": {Language("eng")},
-                "list_subtitles": lambda self, video, languages: asked.append(video) or []})
+    cls = type(
+        "RealFanoutFixtureProvider",
+        (HubProxyProvider,),
+        {
+            "provider_name": name,
+            "languages": {Language("eng")},
+            "list_subtitles": lambda self, video, languages: asked.append(video) or [],
+        },
+    )
     monkeypatch.setitem(provider_registry, name, cls)
     _isolated_compat_pool(monkeypatch, tmp_path, [name])
     monkeypatch.setattr(settings.compat_endpoint, "serve_local_subs", False)
-    monkeypatch.setattr(service, "_build_video",
-                        lambda *args, **kwargs: Movie("/no/such/file.mkv", "The Matrix",
-                                                      imdb_id="tt0133093"))
+    monkeypatch.setattr(
+        service,
+        "_build_video",
+        lambda *args, **kwargs: Movie(
+            "/no/such/file.mkv", "The Matrix", imdb_id="tt0133093"
+        ),
+    )
 
-    service._do_fanout("tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8)
+    service._do_fanout(
+        "tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8
+    )
     assert len(asked) == 1
 
-    get_providers.tp[name] = ("RuntimeError", dt.datetime.now() + dt.timedelta(minutes=10), "10 minutes")
-    service._do_fanout("tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8)
+    get_providers.tp[name] = (
+        "RuntimeError",
+        dt.datetime.now() + dt.timedelta(minutes=10),
+        "10 minutes",
+    )
+    service._do_fanout(
+        "tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8
+    )
     assert len(asked) == 1, "a provider serving out its backoff was asked again"
 
 
-def test_a_search_in_flight_cannot_re_throttle_credentials_that_were_just_corrected(monkeypatch, tmp_path):
+def test_a_search_in_flight_cannot_re_throttle_credentials_that_were_just_corrected(
+    monkeypatch, tmp_path
+):
     """Dropping the pool does not cancel the searches running on it.
 
     Correcting a provider's credentials clears its twelve-hour backoff and
@@ -304,26 +381,44 @@ def test_a_search_in_flight_cannot_re_throttle_credentials_that_were_just_correc
             raise AuthenticationError("the password the user has just replaced")
         raise TooManyRequests("slow down")
 
-    cls = type("SupersededFixtureProvider", (HubProxyProvider,),
-               {"provider_name": name, "languages": {Language("eng")},
-                "list_subtitles": list_subtitles})
+    cls = type(
+        "SupersededFixtureProvider",
+        (HubProxyProvider,),
+        {
+            "provider_name": name,
+            "languages": {Language("eng")},
+            "list_subtitles": list_subtitles,
+        },
+    )
     monkeypatch.setitem(provider_registry, name, cls)
     _isolated_compat_pool(monkeypatch, tmp_path, [name])
     monkeypatch.setattr(settings.compat_endpoint, "serve_local_subs", False)
-    monkeypatch.setattr(service, "_build_video",
-                        lambda *args, **kwargs: Movie("/no/such/file.mkv", "The Matrix",
-                                                      imdb_id="tt0133093"))
+    monkeypatch.setattr(
+        service,
+        "_build_video",
+        lambda *args, **kwargs: Movie(
+            "/no/such/file.mkv", "The Matrix", imdb_id="tt0133093"
+        ),
+    )
 
     saves.append("saved")
-    service._do_fanout("tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8)
-    assert name not in get_providers.tp, "the superseded call re-throttled the corrected credentials"
+    service._do_fanout(
+        "tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8
+    )
+    assert name not in get_providers.tp, (
+        "the superseded call re-throttled the corrected credentials"
+    )
 
     saves.clear()
-    service._do_fanout("tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8)
+    service._do_fanout(
+        "tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8
+    )
     assert get_providers.tp[name][0] == "TooManyRequests"
 
 
-def test_a_pool_rebuilt_during_a_backoff_asks_the_provider_again_once_it_lifts(monkeypatch, tmp_path):
+def test_a_pool_rebuilt_during_a_backoff_asks_the_provider_again_once_it_lifts(
+    monkeypatch, tmp_path
+):
     """The way back into the pool, which only Discover used to ask for.
 
     A pool reset is served by the next fanout building a fresh pool from the
@@ -344,27 +439,48 @@ def test_a_pool_rebuilt_during_a_backoff_asks_the_provider_again_once_it_lifts(m
 
     asked = []
     name = "compat_cold_rebuild"
-    cls = type("ColdRebuildFixtureProvider", (HubProxyProvider,),
-               {"provider_name": name, "languages": {Language("eng")},
-                "list_subtitles": lambda self, video, languages: asked.append(video) or []})
+    cls = type(
+        "ColdRebuildFixtureProvider",
+        (HubProxyProvider,),
+        {
+            "provider_name": name,
+            "languages": {Language("eng")},
+            "list_subtitles": lambda self, video, languages: asked.append(video) or [],
+        },
+    )
     monkeypatch.setitem(provider_registry, name, cls)
     _isolated_compat_pool(monkeypatch, tmp_path, [name])
     # Production derives the constructor's provider list from the throttle
     # table, which is the whole reason a rebuilt pool can come up short.
-    monkeypatch.setattr(service, "get_providers_sorted",
-                        lambda: [item for item in [name] if get_providers.provider_is_usable(item)])
+    monkeypatch.setattr(
+        service,
+        "get_providers_sorted",
+        lambda: [item for item in [name] if get_providers.provider_is_usable(item)],
+    )
     monkeypatch.setattr(settings.compat_endpoint, "serve_local_subs", False)
-    monkeypatch.setattr(service, "_build_video",
-                        lambda *args, **kwargs: Movie("/no/such/file.mkv", "The Matrix",
-                                                      imdb_id="tt0133093"))
+    monkeypatch.setattr(
+        service,
+        "_build_video",
+        lambda *args, **kwargs: Movie(
+            "/no/such/file.mkv", "The Matrix", imdb_id="tt0133093"
+        ),
+    )
 
-    get_providers.tp[name] = ("RuntimeError", dt.datetime.now() + dt.timedelta(minutes=10), "10 minutes")
+    get_providers.tp[name] = (
+        "RuntimeError",
+        dt.datetime.now() + dt.timedelta(minutes=10),
+        "10 minutes",
+    )
     service.reset_compat_pool()
-    service._do_fanout("tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8)
+    service._do_fanout(
+        "tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8
+    )
     assert asked == [], "a provider serving out its backoff was asked anyway"
 
     get_providers.tp.pop(name)
-    service._do_fanout("tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8)
+    service._do_fanout(
+        "tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8
+    )
     assert len(asked) == 1, "the rebuilt pool never took the provider back"
 
 
@@ -380,7 +496,9 @@ def test_recording_a_rate_limit_does_not_sleep_inside_the_fanout(monkeypatch, tm
     from app import get_providers
     from subliminal_patch.exceptions import APIThrottled
 
-    name = _fixture_provider(monkeypatch, "compat_rate_limited", APIThrottled("slow down"))
+    name = _fixture_provider(
+        monkeypatch, "compat_rate_limited", APIThrottled("slow down")
+    )
     pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
     monkeypatch.setattr(get_providers, "throttle_count", {})
     outcomes = []
@@ -399,7 +517,9 @@ def test_recording_a_rate_limit_does_not_sleep_inside_the_fanout(monkeypatch, tm
     assert recorded == "APIThrottled" and description == "10 minutes"
 
 
-def test_a_recorder_call_that_omits_announce_still_writes_the_visible_line(monkeypatch, tmp_path, caplog):
+def test_a_recorder_call_that_omits_announce_still_writes_the_visible_line(
+    monkeypatch, tmp_path, caplog
+):
     """The recorder stand-ins default the way provider_throttle itself does:
     a caller that omits announce keeps the one WARNING line, instead of a
     default of None dropping the record below the default filter where a
@@ -407,6 +527,7 @@ def test_a_recorder_call_that_omits_announce_still_writes_the_visible_line(monke
     import logging
     from app import get_providers
     from subliminal_patch.exceptions import APIThrottled
+
     name = "compat_omitted_announce"
     _isolated_compat_pool(monkeypatch, tmp_path, [name])
     monkeypatch.setattr(get_providers, "throttle_count", {})
@@ -415,12 +536,16 @@ def test_a_recorder_call_that_omits_announce_still_writes_the_visible_line(monke
     with caplog.at_level(logging.WARNING):
         assert recorder(name, APIThrottled("slow down")) is True
 
-    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    warnings = [
+        record for record in caplog.records if record.levelno == logging.WARNING
+    ]
     assert len(warnings) == 1
     assert "Not using it for 10 minutes" in warnings[0].getMessage()
 
 
-def test_a_worker_that_blew_its_deadline_is_recorded_as_a_timeout(monkeypatch, tmp_path):
+def test_a_worker_that_blew_its_deadline_is_recorded_as_a_timeout(
+    monkeypatch, tmp_path
+):
     """The transport cannot carry the provider's exception class, only a code.
     provider_search_failure honours that code, the throttle table did not, so
     the outcome said "timeout" while the table said "WorkerError" with the
@@ -430,22 +555,30 @@ def test_a_worker_that_blew_its_deadline_is_recorded_as_a_timeout(monkeypatch, t
     from app import get_providers
     from provider_hub.worker import WorkerError
 
-    name = _fixture_provider(monkeypatch, "compat_worker_timeout",
-                             WorkerError("worker exceeded 30.0s deadline", code="timeout"))
+    name = _fixture_provider(
+        monkeypatch,
+        "compat_worker_timeout",
+        WorkerError("worker exceeded 30.0s deadline", code="timeout"),
+    )
     pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
     outcomes = []
     _search(pool, name, lambda outcome, elapsed: outcomes.append(outcome))
 
     assert [outcome.status for outcome in outcomes] == ["timeout"]
     recorded, until, description = get_providers.tp[name]
-    assert recorded == "Timeout", "the throttle table still disagrees with the reported outcome"
+    assert recorded == "Timeout", (
+        "the throttle table still disagrees with the reported outcome"
+    )
     assert description == "1 hour"
     # And that is a cause Discover can name rather than a bare cooldown.
     from discover.search import _THROTTLE_CAUSE
+
     assert _THROTTLE_CAUSE[recorded] == "timeout"
 
 
-def test_a_provider_raised_timeout_from_a_worker_is_recorded_as_a_timeout(monkeypatch, tmp_path):
+def test_a_provider_raised_timeout_from_a_worker_is_recorded_as_a_timeout(
+    monkeypatch, tmp_path
+):
     """The hard-deadline kill is not the only timeout the transport flattens.
     A provider that raises one itself comes back as code="provider" plus the
     remote class name, which the search outcome already reads. Classifying only
@@ -455,9 +588,13 @@ def test_a_provider_raised_timeout_from_a_worker_is_recorded_as_a_timeout(monkey
     from app import get_providers
     from provider_hub.worker import WorkerError
 
-    name = _fixture_provider(monkeypatch, "compat_remote_timeout",
-                             WorkerError("provider failed", code="provider",
-                                         remote_class_name="ReadTimeout"))
+    name = _fixture_provider(
+        monkeypatch,
+        "compat_remote_timeout",
+        WorkerError(
+            "provider failed", code="provider", remote_class_name="ReadTimeout"
+        ),
+    )
     pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
     outcomes = []
     _search(pool, name, lambda outcome, elapsed: outcomes.append(outcome))
@@ -467,15 +604,21 @@ def test_a_provider_raised_timeout_from_a_worker_is_recorded_as_a_timeout(monkey
     assert recorded == "ReadTimeout" and description == "1 hour"
 
 
-def test_a_provider_error_the_transport_cannot_name_keeps_its_own_class(monkeypatch, tmp_path):
+def test_a_provider_error_the_transport_cannot_name_keeps_its_own_class(
+    monkeypatch, tmp_path
+):
     """Only the timeout names are translated. Anything else stays what it was,
     so the envelope cannot quietly relabel unrelated provider failures."""
     from app import get_providers
     from provider_hub.worker import WorkerError
 
-    name = _fixture_provider(monkeypatch, "compat_remote_other",
-                             WorkerError("provider failed", code="provider",
-                                         remote_class_name="SomeProviderError"))
+    name = _fixture_provider(
+        monkeypatch,
+        "compat_remote_other",
+        WorkerError(
+            "provider failed", code="provider", remote_class_name="SomeProviderError"
+        ),
+    )
     pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
     _search(pool, name)
     assert get_providers.tp[name][0] == "WorkerError"

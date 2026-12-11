@@ -13,6 +13,7 @@ These are per-item, post-action lookups, never tight loops, so one SELECT is
 fine. ``arr_instance_id`` None is a no-op scope (the default/single-instance
 path), so the query stays byte-identical to the legacy behaviour.
 """
+
 import logging
 
 
@@ -27,12 +28,19 @@ def local_episode_id(sonarr_episode_id, arr_instance_id=None):
         from arr_instances.resolution import scoped
 
         row = database.execute(
-            scoped(select(TableEpisodes.id)
-                   .where(TableEpisodes.sonarrEpisodeId == sonarr_episode_id),
-                   TableEpisodes.arr_instance_id, arr_instance_id)).first()
+            scoped(
+                select(TableEpisodes.id).where(
+                    TableEpisodes.sonarrEpisodeId == sonarr_episode_id
+                ),
+                TableEpisodes.arr_instance_id,
+                arr_instance_id,
+            )
+        ).first()
     except Exception:
-        logging.debug('BAZARR could not resolve local episode id for upstream %s',
-                      sonarr_episode_id)
+        logging.debug(
+            "BAZARR could not resolve local episode id for upstream %s",
+            sonarr_episode_id,
+        )
         return sonarr_episode_id
     return row.id if row is not None else sonarr_episode_id
 
@@ -47,10 +55,15 @@ def local_movie_id(radarr_id, arr_instance_id=None):
         from arr_instances.resolution import scoped
 
         row = database.execute(
-            scoped(select(TableMovies.id)
-                   .where(TableMovies.radarrId == radarr_id),
-                   TableMovies.arr_instance_id, arr_instance_id)).first()
+            scoped(
+                select(TableMovies.id).where(TableMovies.radarrId == radarr_id),
+                TableMovies.arr_instance_id,
+                arr_instance_id,
+            )
+        ).first()
     except Exception:
-        logging.debug('BAZARR could not resolve local movie id for upstream %s', radarr_id)
+        logging.debug(
+            "BAZARR could not resolve local movie id for upstream %s", radarr_id
+        )
         return radarr_id
     return row.id if row is not None else radarr_id

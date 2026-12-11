@@ -21,6 +21,7 @@ from .services.encryption import validate_encryption_key
 
 class TranslationAvailability(NamedTuple):
     """One answer to whether a translation can run, and why when it cannot."""
+
     available: bool
     reason: str
 
@@ -28,13 +29,13 @@ class TranslationAvailability(NamedTuple):
 # "No translator" reaches storage under several spellings: the installer writes
 # the literal string 'none', a value cast from nothing at boot lands on 'None',
 # and an empty picker can leave an empty string. They all mean the same thing.
-NO_TRANSLATOR_SPELLINGS = (None, '', 'None', 'none')
+NO_TRANSLATOR_SPELLINGS = (None, "", "None", "none")
 
 
 # The engines that translate with an AI model. Google Translate (the shipped
 # default) and Lingarr are not on the list: the first needs no setup and the
 # second is a bridge to whatever its own service runs.
-AI_TRANSLATOR_TYPES = ('openrouter', 'gemini')
+AI_TRANSLATOR_TYPES = ("openrouter", "gemini")
 
 
 def runtime_active():
@@ -44,15 +45,18 @@ def runtime_active():
     the runtime package is not imported.
     """
     try:
-        if getattr(settings.translator, 'runtime_v2', False) is not True:
+        if getattr(settings.translator, "runtime_v2", False) is not True:
             return False
         from .runtime import runtime_v2_enabled
+
         return runtime_v2_enabled()
     except Exception:
         return False
 
 
-PICK_NEEDS_RUNTIME = 'Picking a back end needs the new translator, which is switched off'
+PICK_NEEDS_RUNTIME = (
+    "Picking a back end needs the new translator, which is switched off"
+)
 
 
 def translation_available(translator_type=None, pin=None):
@@ -77,30 +81,36 @@ def translation_available(translator_type=None, pin=None):
         if not runtime_active():
             return TranslationAvailability(False, PICK_NEEDS_RUNTIME)
         from .runtime.gate import pinned_gate
+
         picked = pinned_gate(pin)
         return TranslationAvailability(picked.available, picked.reason)
     if runtime_active():
         # The runtime answers for the selected engine. A named type is one of the old engines, which the
         # runtime does not have, so it is not asked about.
         from .runtime.gate import translation_gate
+
         return translation_gate()
     try:
         if translator_type is None:
             translator_type = settings.translator.translator_type
         if translator_type in NO_TRANSLATOR_SPELLINGS:
-            return TranslationAvailability(False, 'No translator is configured')
-        if translator_type == 'google_translate':
-            return TranslationAvailability(True, '')
-        if translator_type == 'gemini':
+            return TranslationAvailability(False, "No translator is configured")
+        if translator_type == "google_translate":
+            return TranslationAvailability(True, "")
+        if translator_type == "gemini":
             keys = settings.translator.gemini_keys
             if not any(isinstance(key, str) and key.strip() for key in (keys or [])):
-                return TranslationAvailability(False, 'The Gemini engine has no API key configured')
-            return TranslationAvailability(True, '')
-        if translator_type == 'lingarr':
-            if not str(settings.translator.lingarr_url or '').strip():
-                return TranslationAvailability(False, 'The Lingarr engine has no URL configured')
-            return TranslationAvailability(True, '')
-        if translator_type == 'openrouter':
+                return TranslationAvailability(
+                    False, "The Gemini engine has no API key configured"
+                )
+            return TranslationAvailability(True, "")
+        if translator_type == "lingarr":
+            if not str(settings.translator.lingarr_url or "").strip():
+                return TranslationAvailability(
+                    False, "The Lingarr engine has no URL configured"
+                )
+            return TranslationAvailability(True, "")
+        if translator_type == "openrouter":
             # The service URL is the one thing Bazarr cannot supply itself. The
             # OpenRouter API key is not: the sidecar can hold its own. An
             # encryption key that is not exactly 64 hexadecimal characters fails
@@ -110,19 +120,29 @@ def translation_available(translator_type=None, pin=None):
             # stays available; a well-formed key that does not match the
             # sidecar's is a runtime refusal for the failure record, not
             # something the gate can know.
-            if not str(settings.translator.openrouter_url or '').strip():
-                return TranslationAvailability(False, 'The AI Subtitle Translator service URL is not configured')
+            if not str(settings.translator.openrouter_url or "").strip():
+                return TranslationAvailability(
+                    False, "The AI Subtitle Translator service URL is not configured"
+                )
             encryption_key = settings.translator.openrouter_encryption_key
-            if encryption_key and (not isinstance(encryption_key, str)
-                                   or not validate_encryption_key(encryption_key)):
+            if encryption_key and (
+                not isinstance(encryption_key, str)
+                or not validate_encryption_key(encryption_key)
+            ):
                 return TranslationAvailability(
                     False,
-                    'The AI Subtitle Translator encryption key must be exactly 64 hexadecimal characters')
-            return TranslationAvailability(True, '')
-        return TranslationAvailability(False, 'Unknown translator type')
+                    "The AI Subtitle Translator encryption key must be exactly 64 hexadecimal characters",
+                )
+            return TranslationAvailability(True, "")
+        return TranslationAvailability(False, "Unknown translator type")
     except Exception as e:
-        logging.error('BAZARR cannot read the translator configuration, so nothing can be translated: %s', e)
-        return TranslationAvailability(False, f'The translator configuration cannot be read: {e}')
+        logging.error(
+            "BAZARR cannot read the translator configuration, so nothing can be translated: %s",
+            e,
+        )
+        return TranslationAvailability(
+            False, f"The translator configuration cannot be read: {e}"
+        )
 
 
 def ai_translator_configured():
@@ -138,6 +158,9 @@ def ai_translator_configured():
     try:
         translator_type = settings.translator.translator_type
     except Exception as e:
-        logging.error('BAZARR cannot read the translator configuration: %s', e)
+        logging.error("BAZARR cannot read the translator configuration: %s", e)
         return False
-    return translator_type in AI_TRANSLATOR_TYPES and translation_available(translator_type).available
+    return (
+        translator_type in AI_TRANSLATOR_TYPES
+        and translation_available(translator_type).available
+    )

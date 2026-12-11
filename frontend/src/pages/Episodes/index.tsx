@@ -29,6 +29,7 @@ import {
   faHardDrive,
   faHdd,
   faLayerGroup,
+  faMicrophone,
   faPlay,
   faSearch,
   faServer,
@@ -46,6 +47,7 @@ import {
   useSeriesAction,
   useSeriesById,
   useSeriesModification,
+  useSystemSettings,
 } from "@/apis/hooks";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
 import { useAppTitle } from "@/apis/hooks/site";
@@ -55,6 +57,10 @@ import { CombineModal } from "@/components/forms/CombineForm";
 import { ItemEditModal } from "@/components/forms/ItemEditForm";
 import { SeriesUploadModal } from "@/components/forms/SeriesUploadForm";
 import { SubtitleDownloadModal } from "@/components/forms/SubtitleDownloadForm";
+import {
+  getEffectiveWhisperRule,
+  getInheritedWhisperRule,
+} from "@/components/forms/WhisperOverrideForm";
 import { SubtitleToolsModal } from "@/components/modals";
 import PlayOnMenu from "@/components/PlayOnMenu";
 import { useModals } from "@/modules/modals";
@@ -83,8 +89,16 @@ const SeriesEpisodesView: FunctionComponent = () => {
 
   const mutation = useSeriesModification();
   const { mutateAsync: action } = useSeriesAction();
+  const { data: settings } = useSystemSettings();
 
   const available = episodes?.length !== 0;
+
+  const inheritedSeriesWhisper = getInheritedWhisperRule(settings, "series");
+  const effectiveSeriesWhisper = getEffectiveWhisperRule(
+    series?.whisper_fallback,
+    inheritedSeriesWhisper,
+    series?.effective_whisper_fallback,
+  );
 
   const details = useMemo(
     () => [
@@ -118,8 +132,18 @@ const SeriesEpisodesView: FunctionComponent = () => {
         icon: faAdjust,
         text: series?.seriesType ?? "",
       },
+      ...(series
+        ? [
+            {
+              icon: faMicrophone,
+              text: effectiveSeriesWhisper
+                ? "WhisperAI: Enabled"
+                : "WhisperAI: Disabled",
+            },
+          ]
+        : []),
     ],
-    [series, multiInstance, instanceNameById],
+    [series, multiInstance, instanceNameById, effectiveSeriesWhisper],
   );
 
   const modals = useModals();
@@ -155,7 +179,7 @@ const SeriesEpisodesView: FunctionComponent = () => {
         }
       }
     }
-    return Array.from(seen).sort();
+    return Array.from(seen).sort((a, b) => a.localeCompare(b));
   }, [episodes]);
 
   const languagesBySeason = useMemo(() => {
@@ -172,7 +196,7 @@ const SeriesEpisodesView: FunctionComponent = () => {
       }
     }
     for (const [season, codes] of seen) {
-      bySeason[season] = Array.from(codes).sort();
+      bySeason[season] = Array.from(codes).sort((a, b) => a.localeCompare(b));
     }
     return bySeason;
   }, [episodes]);
@@ -432,6 +456,7 @@ const SeriesEpisodesView: FunctionComponent = () => {
               episodes={episodes ?? null}
               history={episodesHistory}
               profile={profile}
+              seriesWhisperFallback={series?.whisper_fallback}
               disabled={hasTask || !series || series.profileId === null}
               onAllRowsExpandedChanged={setIsAllRowExpanded}
             ></Table>

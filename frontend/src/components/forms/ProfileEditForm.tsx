@@ -195,6 +195,16 @@ interface Props {
   profile: Language.Profile;
 }
 
+function normalizeProfileItems(
+  items: Language.ProfileItem[],
+): Language.ProfileItem[] {
+  return items.map((item) => ({
+    ...item,
+    hi: item.hi === "True" ? "True" : "False",
+    forced: item.forced === "True" ? "True" : "False",
+  }));
+}
+
 const ProfileEditForm: FunctionComponent<Props> = ({
   onComplete,
   languages,
@@ -203,8 +213,16 @@ const ProfileEditForm: FunctionComponent<Props> = ({
   const modals = useModals();
   const translation = useTranslationAvailability();
 
+  const normalizedInitialProfile = useMemo(
+    () => ({
+      ...profile,
+      items: normalizeProfileItems(profile.items),
+    }),
+    [profile],
+  );
+
   const form = useForm({
-    initialValues: profile,
+    initialValues: normalizedInitialProfile,
     validate: {
       name: FormUtils.validation(
         (value: string) => value.length > 0,
@@ -478,8 +496,12 @@ const ProfileEditForm: FunctionComponent<Props> = ({
   return (
     <form
       onSubmit={form.onSubmit((value) => {
-        LOG("info", "Submitting language profile", value);
-        onComplete?.(value);
+        const normalizedValue: Language.Profile = {
+          ...value,
+          items: normalizeProfileItems(value.items),
+        };
+        LOG("info", "Submitting language profile", normalizedValue);
+        onComplete?.(normalizedValue);
         modals.closeSelf();
       })}
     >

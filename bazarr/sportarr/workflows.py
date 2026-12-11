@@ -21,7 +21,12 @@ from sportarr.automatic import eligibility, search_event
 from sportarr.connection import check_cancelled
 from sportarr.history import blacklist_history
 from sportarr.identity import resolve_event_in_session
-from sportarr.library import _event_query, _serialize_event, get_league, parse_stored_list
+from sportarr.library import (
+    _event_query,
+    _serialize_event,
+    get_league,
+    parse_stored_list,
+)
 from sportarr.pagination import validate_page
 from sportarr.sync.leagues import require_sportarr
 from sportarr.errors import SportsNotFound
@@ -46,8 +51,10 @@ class SportsJobSignal:
 
     def _owner_is_enabled(self):
         now = time.monotonic()
-        if (self._owner_checked_at is not None
-                and now - self._owner_checked_at < self.OWNER_CACHE_SECONDS):
+        if (
+            self._owner_checked_at is not None
+            and now - self._owner_checked_at < self.OWNER_CACHE_SECONDS
+        ):
             return self._owner_enabled
         enabled = database.execute(
             select(TableArrInstances.enabled).where(
@@ -75,7 +82,9 @@ class SportsJobSignal:
         if self.job_id:
             jobs_queue.raise_if_cancelled(self.job_id)
         if self.parent is not None:
-            ask_parent = getattr(self.parent, "is_stop_requested", None) or self.parent.is_set
+            ask_parent = (
+                getattr(self.parent, "is_stop_requested", None) or self.parent.is_set
+            )
             if ask_parent():
                 return True
         return not self._owner_is_enabled()
@@ -98,7 +107,9 @@ def require_sports_enabled():
     for the searches and syncs the Sports pages queue.
     """
     if not settings.general.use_sportarr:
-        raise ValueError("Sportarr is turned off. Turn on Use Sportarr in Settings first.")
+        raise ValueError(
+            "Sportarr is turned off. Turn on Use Sportarr in Settings first."
+        )
 
 
 def wanted_query(session, arr_instance_id=None, league_id=None):
@@ -107,63 +118,108 @@ def wanted_query(session, arr_instance_id=None, league_id=None):
 
     if arr_instance_id is not None:
         require_sportarr(session, arr_instance_id)
-    if league_id is not None and get_league(session, league_id, arr_instance_id) is None:
+    if (
+        league_id is not None
+        and get_league(session, league_id, arr_instance_id) is None
+    ):
         raise SportsNotFound("Sports league not found for this owner")
-    owners_query = select(TableArrInstances).where(TableArrInstances.kind == "sportarr",
-                                                   TableArrInstances.enabled == 1)
+    owners_query = select(TableArrInstances).where(
+        TableArrInstances.kind == "sportarr", TableArrInstances.enabled == 1
+    )
     if arr_instance_id is not None:
         owners_query = owners_query.where(TableArrInstances.id == arr_instance_id)
-    owners = {row.id: get_sports_settings(row) for row in session.execute(
-        owners_query.execution_options(populate_existing=True)).scalars()}
+    owners = {
+        row.id: get_sports_settings(row)
+        for row in session.execute(
+            owners_query.execution_options(populate_existing=True)
+        ).scalars()
+    }
     # Tags are stored as Python list literals, including quote escaping. Parse
     # only the league dimension, never every missing file or substring matches.
     excluded = {owner: [] for owner in owners}
-    tag_owners = [owner for owner, options in owners.items() if options['excluded_tags']]
+    tag_owners = [
+        owner for owner, options in owners.items() if options["excluded_tags"]
+    ]
     if tag_owners:
-        for owner, local_id, tags in session.execute(select(
-                TableSportsLeagues.arr_instance_id, TableSportsLeagues.id, TableSportsLeagues.tags)
-                .where(TableSportsLeagues.arr_instance_id.in_(tag_owners))):
-            if set(str(tag) for tag in ast.literal_eval(tags or "[]")) & set(owners[owner]['excluded_tags']):
+        for owner, local_id, tags in session.execute(
+            select(
+                TableSportsLeagues.arr_instance_id,
+                TableSportsLeagues.id,
+                TableSportsLeagues.tags,
+            ).where(TableSportsLeagues.arr_instance_id.in_(tag_owners))
+        ):
+            if set(str(tag) for tag in ast.literal_eval(tags or "[]")) & set(
+                owners[owner]["excluded_tags"]
+            ):
                 excluded[owner].append(local_id)
     conditions = []
     for owner, options in owners.items():
         condition = TableSportsEvents.arr_instance_id == owner
-        if options['only_monitored']:
-            condition = and_(condition, TableSportsEvents.monitored == "True", TableSportsLeagues.monitored == "True")
-        if options['excluded_sports']:
-            condition = and_(condition, or_(TableSportsLeagues.sport.is_(None),
-                                            TableSportsLeagues.sport.not_in(options['excluded_sports'])))
+        if options["only_monitored"]:
+            condition = and_(
+                condition,
+                TableSportsEvents.monitored == "True",
+                TableSportsLeagues.monitored == "True",
+            )
+        if options["excluded_sports"]:
+            condition = and_(
+                condition,
+                or_(
+                    TableSportsLeagues.sport.is_(None),
+                    TableSportsLeagues.sport.not_in(options["excluded_sports"]),
+                ),
+            )
         if excluded[owner]:
             # IDs come from typed database columns. Literal integers avoid a
             # database parameter ceiling for owners with many excluded leagues.
-            condition = and_(condition, TableSportsLeagues.id.not_in(
-                [literal_column(str(int(local_id))) for local_id in excluded[owner]]))
+            condition = and_(
+                condition,
+                TableSportsLeagues.id.not_in(
+                    [literal_column(str(int(local_id))) for local_id in excluded[owner]]
+                ),
+            )
         conditions.append(condition)
     query = _event_query(arr_instance_id).where(
         or_(*conditions) if conditions else false(),
-        TableSportsEvents.missing_subtitles.is_not(None), TableSportsEvents.missing_subtitles != "[]",
+        TableSportsEvents.missing_subtitles.is_not(None),
+        TableSportsEvents.missing_subtitles != "[]",
         TableSportsLeagues.profileId != 0,
         TableSportsLeagues.profileId.in_(select(TableLanguagesProfiles.profileId)),
     )
-    return query.where(TableSportsEvents.league_id == league_id) if league_id is not None else query
+    return (
+        query.where(TableSportsEvents.league_id == league_id)
+        if league_id is not None
+        else query
+    )
 
 
 def wanted_rows(session, arr_instance_id=None, league_id=None):
     query = wanted_query(session, arr_instance_id, league_id)
-    return [_serialize_event(row) for row in session.execute(query.order_by(TableSportsEvents.id))]
+    return [
+        _serialize_event(row)
+        for row in session.execute(query.order_by(TableSportsEvents.id))
+    ]
 
 
-def list_wanted(session, arr_instance_id=None, start=0, length=100, *, owner_filter=None, query=None):
+def list_wanted(
+    session, arr_instance_id=None, start=0, length=100, *, owner_filter=None, query=None
+):
     limit = validate_page(start, length)
     if query is None:
         query = wanted_query(session, arr_instance_id)
     if owner_filter is not None:
         query = query.where(owner_filter)
-    total = session.execute(select(func.count()).select_from(query.subquery())).scalar_one()
+    total = session.execute(
+        select(func.count()).select_from(query.subquery())
+    ).scalar_one()
     from subtitles.mismatch import flagged_media_ids
 
-    page = [_serialize_event(row) for row in session.execute(
-        query.order_by(TableSportsEvents.id).offset(start).limit(limit))]
+    page = [
+        _serialize_event(row)
+        for row in session.execute(
+            query.order_by(TableSportsEvents.id).offset(start).limit(limit)
+        )
+    ]
     mismatched = flagged_media_ids(session, "sports", [row["id"] for row in page])
     for row in page:
         row["release_mismatch"] = row["id"] in mismatched
@@ -172,7 +228,9 @@ def list_wanted(session, arr_instance_id=None, start=0, length=100, *, owner_fil
 
 def wanted_badge(session):
     query = wanted_query(session).with_only_columns(TableSportsEvents.missing_subtitles)
-    return sum(len(parse_stored_list(missing)) for missing in session.execute(query).scalars())
+    return sum(
+        len(parse_stored_list(missing)) for missing in session.execute(query).scalars()
+    )
 
 
 def _run_events(rows, job_id, adaptive=False, language=None):
@@ -337,18 +395,25 @@ def _latest_history_rows(session, rows):
     if not keys:
         return {}
     candidates = session.execute(
-        select(TableHistorySports.id, TableHistorySports.arr_instance_id,
-               TableHistorySports.event_id, TableHistorySports.language,
-               TableHistorySports.timestamp)
-        .where(TableHistorySports.arr_instance_id.in_({key[0] for key in keys}),
-               TableHistorySports.event_id.in_({key[1] for key in keys}),
-               TableHistorySports.action.is_distinct_from(MANUAL_SCORE_ACTION))
+        select(
+            TableHistorySports.id,
+            TableHistorySports.arr_instance_id,
+            TableHistorySports.event_id,
+            TableHistorySports.language,
+            TableHistorySports.timestamp,
+        ).where(
+            TableHistorySports.arr_instance_id.in_({key[0] for key in keys}),
+            TableHistorySports.event_id.in_({key[1] for key in keys}),
+            TableHistorySports.action.is_distinct_from(MANUAL_SCORE_ACTION),
+        )
     ).all()
 
     def recency(candidate):
-        return (candidate.timestamp is None,
-                candidate.timestamp or datetime.datetime.min,
-                candidate.id)
+        return (
+            candidate.timestamp is None,
+            candidate.timestamp or datetime.datetime.min,
+            candidate.id,
+        )
 
     newest = {}
     for candidate in candidates:
@@ -385,11 +450,16 @@ def upgradable_history_ids(session, history_ids):
     allow_high_score_ai = _ai_translated_subtitles_are_upgrade_candidates()
     rows = session.execute(
         select(TableHistorySports, newer_sports_file_history((MANUAL_SCORE_ACTION,)))
-        .join(TableArrInstances,
-              TableHistorySports.arr_instance_id == TableArrInstances.id)
-        .where(TableArrInstances.kind == "sportarr", TableArrInstances.enabled == 1,
-               TableHistorySports.id.in_(list(history_ids)),
-               TableHistorySports.action.is_distinct_from(MANUAL_SCORE_ACTION))
+        .join(
+            TableArrInstances,
+            TableHistorySports.arr_instance_id == TableArrInstances.id,
+        )
+        .where(
+            TableArrInstances.kind == "sportarr",
+            TableArrInstances.enabled == 1,
+            TableHistorySports.id.in_(list(history_ids)),
+            TableHistorySports.action.is_distinct_from(MANUAL_SCORE_ACTION),
+        )
     ).all()
     # Only the newest row of each (owner, event, language) can be upgraded:
     # upgrade_rows() walks history newest-first and marks the tuple seen before
@@ -415,7 +485,9 @@ def upgradable_history_ids(session, history_ids):
         ):
             continue
         try:
-            context = resolve_event_in_session(session, row.event_id, row.arr_instance_id)
+            context = resolve_event_in_session(
+                session, row.event_id, row.arr_instance_id
+            )
         except ValueError:
             continue
         if eligibility(session, context) or not _language_still_desired(
@@ -426,7 +498,9 @@ def upgradable_history_ids(session, history_ids):
     return upgradable
 
 
-def upgrade_rows(session, arr_instance_id=None, job_id=None, *, event_ids=None, league_ids=None):
+def upgrade_rows(
+    session, arr_instance_id=None, job_id=None, *, event_ids=None, league_ids=None
+):
     from subtitles.upgrade import (
         get_queries_condition_parameters,
         _language_still_desired,
@@ -448,19 +522,24 @@ def upgrade_rows(session, arr_instance_id=None, job_id=None, *, event_ids=None, 
             TableArrInstances,
             TableHistorySports.arr_instance_id == TableArrInstances.id,
         )
-        .where(TableArrInstances.kind == "sportarr", TableArrInstances.enabled == 1,
-               TableHistorySports.action.is_distinct_from(MANUAL_SCORE_ACTION))
+        .where(
+            TableArrInstances.kind == "sportarr",
+            TableArrInstances.enabled == 1,
+            TableHistorySports.action.is_distinct_from(MANUAL_SCORE_ACTION),
+        )
         .order_by(TableHistorySports.timestamp.desc(), TableHistorySports.id.desc())
     )
     if arr_instance_id is not None:
         query = query.where(TableHistorySports.arr_instance_id == arr_instance_id)
     if event_ids is not None or league_ids is not None:
         selected_events = select(TableSportsEvents.id).where(
-            (TableSportsEvents.id.in_(event_ids or [])) |
-            (TableSportsEvents.league_id.in_(league_ids or []))
+            (TableSportsEvents.id.in_(event_ids or []))
+            | (TableSportsEvents.league_id.in_(league_ids or []))
         )
         if arr_instance_id is not None:
-            selected_events = selected_events.where(TableSportsEvents.arr_instance_id == arr_instance_id)
+            selected_events = selected_events.where(
+                TableSportsEvents.arr_instance_id == arr_instance_id
+            )
         query = query.where(TableHistorySports.event_id.in_(selected_events))
     seen, rows = set(), []
     for row, pinned in session.execute(query):
@@ -509,7 +588,11 @@ def upgrade_rows(session, arr_instance_id=None, job_id=None, *, event_ids=None, 
 
 
 def upgrade_sports_subtitles(
-    job_id=None, wait_for_completion=False, arr_instance_id=None, event_ids=None, league_ids=None
+    job_id=None,
+    wait_for_completion=False,
+    arr_instance_id=None,
+    event_ids=None,
+    league_ids=None,
 ):
     if not job_id:
         require_sports_enabled()
@@ -522,7 +605,9 @@ def upgrade_sports_subtitles(
             is_progress=True,
             wait_for_completion=wait_for_completion,
         )
-    rows = upgrade_rows(database, arr_instance_id, job_id, event_ids=event_ids, league_ids=league_ids)
+    rows = upgrade_rows(
+        database, arr_instance_id, job_id, event_ids=event_ids, league_ids=league_ids
+    )
     outcomes = []
     jobs_queue.update_job_progress(job_id, progress_max=len(rows) or 1)
     try:
@@ -620,7 +705,9 @@ SPORTS_JOB_FUNCTIONS = frozenset(
 SPORTS_SYNC_JOB_MODULES = {
     # The scheduled sync queues sync_sports_for_instance; the Sports page
     # queues update_sports_for_instance itself.
-    "sportarr.sync.leagues": frozenset({"update_sports_for_instance", "sync_sports_for_instance"}),
+    "sportarr.sync.leagues": frozenset(
+        {"update_sports_for_instance", "sync_sports_for_instance"}
+    ),
     "sportarr.sync.events": frozenset({"sync_one_league"}),
     # A manual download publishes like any other sports job, so switching
     # Sportarr off has to remove or stop it too.

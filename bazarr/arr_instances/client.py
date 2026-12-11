@@ -6,6 +6,7 @@ connection test). Mirrors the existing ``url_sonarr()`` URL shape and the
 ``X-Api-Key`` header so behaviour matches the single-instance path. The HTTP
 getter is injectable so the connection test is unit-testable without network.
 """
+
 from constants import HEADERS
 
 from .repository import VALID_KINDS
@@ -14,9 +15,20 @@ _EMPTY_PORTS = (None, "", 0)
 
 
 class ArrClient:
-    def __init__(self, *, kind, ip, port, base_url="/", ssl=False,
-                 verify_ssl=False, api_key="", http_timeout=60, http_get=None,
-                 http_post=None):
+    def __init__(
+        self,
+        *,
+        kind,
+        ip,
+        port,
+        base_url="/",
+        ssl=False,
+        verify_ssl=False,
+        api_key="",
+        http_timeout=60,
+        http_get=None,
+        http_post=None,
+    ):
         if kind not in VALID_KINDS:
             raise ValueError("invalid instance kind")
         self.kind = kind
@@ -48,12 +60,15 @@ class ArrClient:
         # sync path uses); imported lazily to avoid an import-time dependency.
         if self.kind == "radarr":
             from radarr.http_session import radarr_session
+
             return radarr_session()
         if self.kind == "sonarr":
             from sonarr.http_session import sonarr_session
+
             return sonarr_session()
         if self.kind == "sportarr":
             from sportarr.http_session import sportarr_session
+
             return sportarr_session()
         raise ValueError("invalid instance kind")
 
@@ -94,38 +109,64 @@ class ArrClient:
     def test_connection(self):
         """Probe the kind's authenticated status endpoint; return a result dict."""
         try:
-            path = "/api/system/status" if self.kind == "sportarr" else "/api/v3/system/status"
+            path = (
+                "/api/system/status"
+                if self.kind == "sportarr"
+                else "/api/v3/system/status"
+            )
             resp = self.get(path)
         except Exception as exc:
-            message = "Could not connect to the Sportarr instance" if self.kind == "sportarr" else str(exc)
+            message = (
+                "Could not connect to the Sportarr instance"
+                if self.kind == "sportarr"
+                else str(exc)
+            )
             return {"ok": False, "error": "connection_failed", "message": message}
 
         status_code = getattr(resp, "status_code", None)
         if status_code == 401:
-            return {"ok": False, "error": "unauthorized",
-                    "message": "Invalid API key"}
+            return {"ok": False, "error": "unauthorized", "message": "Invalid API key"}
         if isinstance(status_code, int) and status_code >= 400:
-            return {"ok": False, "error": "http_error",
-                    "message": f"HTTP {status_code}"}
+            return {
+                "ok": False,
+                "error": "http_error",
+                "message": f"HTTP {status_code}",
+            }
         if self.kind == "sportarr" and status_code != 200:
-            return {"ok": False, "error": "http_error",
-                    "message": "Unexpected HTTP status from the Sportarr instance"}
+            return {
+                "ok": False,
+                "error": "http_error",
+                "message": "Unexpected HTTP status from the Sportarr instance",
+            }
         try:
             data = resp.json()
         except Exception:
-            return {"ok": False, "error": "bad_response",
-                    "message": "Non-JSON response from the instance"}
+            return {
+                "ok": False,
+                "error": "bad_response",
+                "message": "Non-JSON response from the instance",
+            }
         if not isinstance(data, dict):
-            return {"ok": False, "error": "bad_response",
-                    "message": "Unexpected response shape"}
+            return {
+                "ok": False,
+                "error": "bad_response",
+                "message": "Unexpected response shape",
+            }
         if self.kind == "sportarr" and (
-                data.get("appName") != "Sportarr"
-                or not isinstance(data.get("version"), str)
-                or not data["version"].strip()):
-            return {"ok": False, "error": "bad_response",
-                    "message": "Expected Sportarr system status with a version"}
-        return {"ok": True, "version": data.get("version"),
-                "app_name": data.get("appName")}
+            data.get("appName") != "Sportarr"
+            or not isinstance(data.get("version"), str)
+            or not data["version"].strip()
+        ):
+            return {
+                "ok": False,
+                "error": "bad_response",
+                "message": "Expected Sportarr system status with a version",
+            }
+        return {
+            "ok": True,
+            "version": data.get("version"),
+            "app_name": data.get("appName"),
+        }
 
 
 class ArrClientFactory:
@@ -152,24 +193,50 @@ class ArrClientFactory:
             # Build a client with no key - the call fails auth cleanly - rather
             # than letting the exception crash the whole sync/SignalR fan-out.
             import logging
+
             logging.error(
                 "Cannot decrypt API key for %s instance id=%s (master key changed?); "
-                "re-enter the key in Settings.", row.kind, getattr(row, "id", "?"))
+                "re-enter the key in Settings.",
+                row.kind,
+                getattr(row, "id", "?"),
+            )
             api_key = ""
 
         return ArrClient(
-            kind=row.kind, ip=row.ip, port=row.port, base_url=row.base_url,
-            ssl=bool(row.ssl), verify_ssl=bool(row.verify_ssl),
+            kind=row.kind,
+            ip=row.ip,
+            port=row.port,
+            base_url=row.base_url,
+            ssl=bool(row.ssl),
+            verify_ssl=bool(row.verify_ssl),
             api_key=api_key,
-            http_timeout=row.http_timeout, http_get=http_get,
+            http_timeout=row.http_timeout,
+            http_get=http_get,
         )
 
-    def from_params(self, *, kind, ip, port=None, base_url="/", ssl=False,
-                    verify_ssl=False, api_key="", http_timeout=60, http_get=None):
+    def from_params(
+        self,
+        *,
+        kind,
+        ip,
+        port=None,
+        base_url="/",
+        ssl=False,
+        verify_ssl=False,
+        api_key="",
+        http_timeout=60,
+        http_get=None,
+    ):
         if kind == "sportarr" and port is None:
             port = 1867
         return ArrClient(
-            kind=kind, ip=ip, port=port, base_url=base_url, ssl=ssl,
-            verify_ssl=verify_ssl, api_key=api_key, http_timeout=http_timeout,
+            kind=kind,
+            ip=ip,
+            port=port,
+            base_url=base_url,
+            ssl=ssl,
+            verify_ssl=verify_ssl,
+            api_key=api_key,
+            http_timeout=http_timeout,
             http_get=http_get,
         )

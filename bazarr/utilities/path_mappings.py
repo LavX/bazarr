@@ -10,13 +10,22 @@ from .path_case import windows_path_casefold
 
 def validate_sports_mappings(value):
     if not isinstance(value, list) or any(
-            not isinstance(pair, list) or len(pair) != 2 or
-            any(not isinstance(prefix, str) or not prefix.strip() or '\x00' in prefix for prefix in pair)
-            for pair in value):
-        raise ValueError('path_mappings must be a list of nonempty [remote, local] path pairs')
+        not isinstance(pair, list)
+        or len(pair) != 2
+        or any(
+            not isinstance(prefix, str) or not prefix.strip() or "\x00" in prefix
+            for prefix in pair
+        )
+        for pair in value
+    ):
+        raise ValueError(
+            "path_mappings must be a list of nonempty [remote, local] path pairs"
+        )
     for side in (0, 1):
-        if len({pair[side].replace('\\', '/').rstrip('/') for pair in value}) != len(value):
-            raise ValueError('path_mappings must not repeat a remote or local prefix')
+        if len({pair[side].replace("\\", "/").rstrip("/") for pair in value}) != len(
+            value
+        ):
+            raise ValueError("path_mappings must not repeat a remote or local prefix")
     return value
 
 
@@ -32,15 +41,25 @@ def usable_sports_mappings(value, source):
     usable = []
     seen = ({}, {})
     for pair in value if isinstance(value, list) else []:
-        if (not isinstance(pair, list) or len(pair) != 2 or
-                any(not isinstance(prefix, str) or not prefix.strip() or '\x00' in prefix
-                    for prefix in pair)):
-            logging.warning('BAZARR ignoring an incomplete %s Sportarr path mapping row', source)
+        if (
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or any(
+                not isinstance(prefix, str) or not prefix.strip() or "\x00" in prefix
+                for prefix in pair
+            )
+        ):
+            logging.warning(
+                "BAZARR ignoring an incomplete %s Sportarr path mapping row", source
+            )
             continue
-        keys = tuple(pair[side].replace('\\', '/').rstrip('/') for side in (0, 1))
+        keys = tuple(pair[side].replace("\\", "/").rstrip("/") for side in (0, 1))
         if any(keys[side] in seen[side] for side in (0, 1)):
-            logging.warning('BAZARR ignoring a duplicated %s Sportarr path mapping prefix: %s',
-                            source, keys[0])
+            logging.warning(
+                "BAZARR ignoring a duplicated %s Sportarr path mapping prefix: %s",
+                source,
+                keys[0],
+            )
             continue
         for side in (0, 1):
             seen[side][keys[side]] = True
@@ -56,7 +75,7 @@ def global_sports_mappings():
     keeps a caller from mutating live config.
     """
     raw = [list(pair) for pair in (settings.general.path_mappings_sports or [])]
-    return usable_sports_mappings(raw, 'global')
+    return usable_sports_mappings(raw, "global")
 
 
 def read_sports_mappings(value, inherit=True, *, fallback=None):
@@ -76,7 +95,7 @@ def read_sports_mappings(value, inherit=True, *, fallback=None):
         try:
             mappings = validate_sports_mappings(json.loads(value))
         except (TypeError, ValueError):
-            raise ValueError('Invalid stored Sportarr path mappings') from None
+            raise ValueError("Invalid stored Sportarr path mappings") from None
         if mappings:
             return mappings
     if not inherit:
@@ -87,41 +106,56 @@ def read_sports_mappings(value, inherit=True, *, fallback=None):
 def apply_sports_mapping(path, mapping, reverse=False, *, ignore_case=False):
     if path is None:
         return None
-    normalized = path.replace('\\', '/')
+    normalized = path.replace("\\", "/")
     source, target = (1, 0) if reverse else (0, 1)
     # Most-specific prefix wins. An interior filename substring never matches.
-    for pair in sorted(validate_sports_mappings(mapping), key=lambda pair: len(pair[source]), reverse=True):
-        prefix = pair[source].replace('\\', '/').rstrip('/')
+    for pair in sorted(
+        validate_sports_mappings(mapping),
+        key=lambda pair: len(pair[source]),
+        reverse=True,
+    ):
+        prefix = pair[source].replace("\\", "/").rstrip("/")
         if ignore_case:
             # Folding can change the length, so find the boundary in the original text.
-            components = prefix.count('/') + 1
-            original_prefix = '/'.join(normalized.split('/', components)[:components])
-            matches = windows_path_casefold(original_prefix) == windows_path_casefold(prefix)
+            components = prefix.count("/") + 1
+            original_prefix = "/".join(normalized.split("/", components)[:components])
+            matches = windows_path_casefold(original_prefix) == windows_path_casefold(
+                prefix
+            )
         else:
-            original_prefix = normalized[:len(prefix)]
+            original_prefix = normalized[: len(prefix)]
             matches = original_prefix == prefix
         if not matches:
             continue
-        suffix = normalized[len(original_prefix):]
-        if not suffix.rstrip('/'):
+        suffix = normalized[len(original_prefix) :]
+        if not suffix.rstrip("/"):
             return pair[target]
-        if suffix.startswith('/'):
-            result = pair[target].rstrip('/\\') + suffix
-            if pair[target].startswith('\\\\') or re.match(r'^[a-zA-Z]:\\', pair[target]):
-                return result.replace('/', '\\')
+        if suffix.startswith("/"):
+            result = pair[target].rstrip("/\\") + suffix
+            if pair[target].startswith("\\\\") or re.match(
+                r"^[a-zA-Z]:\\", pair[target]
+            ):
+                return result.replace("/", "\\")
             return result
     return path
 
 
 def _sports_instance_mapping(arr_instance_id):
     from app.database import database, TableArrInstances, select
+
     if type(arr_instance_id) is not int or arr_instance_id <= 0:
-        raise ValueError('A Sportarr path owner is required')
-    instance = database.execute(select(TableArrInstances).where(
-        TableArrInstances.id == arr_instance_id, TableArrInstances.kind == 'sportarr',
-        TableArrInstances.enabled == 1).execution_options(populate_existing=True)).scalar_one_or_none()
+        raise ValueError("A Sportarr path owner is required")
+    instance = database.execute(
+        select(TableArrInstances)
+        .where(
+            TableArrInstances.id == arr_instance_id,
+            TableArrInstances.kind == "sportarr",
+            TableArrInstances.enabled == 1,
+        )
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if instance is None:
-        raise ValueError('Enabled Sportarr path owner not found')
+        raise ValueError("Enabled Sportarr path owner not found")
     return read_sports_mappings(instance.path_mappings)
 
 
@@ -138,14 +172,14 @@ def _apply_mapping(path, mapping, reverse):
     for path_mapping in mapping:
         if len(path_mapping) < 2 or path_mapping[0] == path_mapping[1]:
             continue
-        if '' in path_mapping:
+        if "" in path_mapping:
             continue
         if path_mapping[src_index] in path:
             path = path.replace(path_mapping[src_index], path_mapping[dst_index])
-            if path.startswith('\\\\') or re.match(r'^[a-zA-Z]:\\', path):
-                path = path.replace('/', '\\')
-            elif path.startswith('/'):
-                path = path.replace('\\', '/')
+            if path.startswith("\\\\") or re.match(r"^[a-zA-Z]:\\", path):
+                path = path.replace("/", "\\")
+            elif path.startswith("/"):
+                path = path.replace("\\", "/")
             break
     return path
 
@@ -171,9 +205,16 @@ def _instance_path_mapping(arr_instance_id, media_type):
         from arr_instances.repository import ArrInstanceRepository
 
         row = ArrInstanceRepository(database).get(arr_instance_id)
-        return read_arr_mappings(row.path_mappings, media_type) if row is not None else None
+        return (
+            read_arr_mappings(row.path_mappings, media_type)
+            if row is not None
+            else None
+        )
     except Exception:
-        logging.debug('BAZARR could not load per-instance path_mappings for instance %s', arr_instance_id)
+        logging.debug(
+            "BAZARR could not load per-instance path_mappings for instance %s",
+            arr_instance_id,
+        )
         return None
 
 
@@ -186,13 +227,17 @@ def read_arr_mappings(value, media_type):
     except (TypeError, ValueError):
         return None
     if isinstance(parsed, dict):
-        key = 'movies' if media_type in ('movie', 'movies') else 'series'
+        key = "movies" if media_type in ("movie", "movies") else "series"
         mapping = parsed.get(key)
     else:
         mapping = parsed
     if not isinstance(mapping, list):
         return None
-    return [m for m in mapping if isinstance(m, (list, tuple)) and len(m) >= 2 and m[0] != m[1]]
+    return [
+        m
+        for m in mapping
+        if isinstance(m, (list, tuple)) and len(m) >= 2 and m[0] != m[1]
+    ]
 
 
 class PathMappings:
@@ -201,8 +246,12 @@ class PathMappings:
         self.path_mapping_movies = []
 
     def update(self):
-        self.path_mapping_series = [x for x in settings.general.path_mappings if x[0] != x[1]]
-        self.path_mapping_movies = [x for x in settings.general.path_mappings_movie if x[0] != x[1]]
+        self.path_mapping_series = [
+            x for x in settings.general.path_mappings if x[0] != x[1]
+        ]
+        self.path_mapping_movies = [
+            x for x in settings.general.path_mappings_movie if x[0] != x[1]
+        ]
 
     def path_replace_instance(self, path, arr_instance_id, media_type):
         """Path-replace ``path`` using the owning instance's per-instance
@@ -220,23 +269,25 @@ class PathMappings:
         enabled sportarr owner first, or handle the raise, rather than
         assuming a mapping always comes back.
         """
-        if media_type == 'sports':
+        if media_type == "sports":
             return apply_sports_mapping(path, _sports_instance_mapping(arr_instance_id))
         mapping = _instance_path_mapping(arr_instance_id, media_type)
         if mapping is not None:
             return _apply_mapping(path, mapping, reverse=False)
-        if media_type in ('movie', 'movies'):
+        if media_type in ("movie", "movies"):
             return self.path_replace_movie(path)
         return self.path_replace(path)
 
     def path_replace_reverse_instance(self, path, arr_instance_id, media_type):
         """Reverse of :meth:`path_replace_instance` (local->remote)."""
-        if media_type == 'sports':
-            return apply_sports_mapping(path, _sports_instance_mapping(arr_instance_id), reverse=True)
+        if media_type == "sports":
+            return apply_sports_mapping(
+                path, _sports_instance_mapping(arr_instance_id), reverse=True
+            )
         mapping = _instance_path_mapping(arr_instance_id, media_type)
         if mapping is not None:
             return _apply_mapping(path, mapping, reverse=True)
-        if media_type in ('movie', 'movies'):
+        if media_type in ("movie", "movies"):
             return self.path_replace_reverse_movie(path)
         return self.path_replace_reverse(path)
 
@@ -247,14 +298,14 @@ class PathMappings:
         for path_mapping in self.path_mapping_series:
             if path_mapping[0] == path_mapping[1]:
                 continue
-            if '' in path_mapping:
+            if "" in path_mapping:
                 continue
             if path_mapping[0] in path:
                 path = path.replace(path_mapping[0], path_mapping[1])
-                if path.startswith('\\\\') or re.match(r'^[a-zA-Z]:\\', path):
-                    path = path.replace('/', '\\')
-                elif path.startswith('/'):
-                    path = path.replace('\\', '/')
+                if path.startswith("\\\\") or re.match(r"^[a-zA-Z]:\\", path):
+                    path = path.replace("/", "\\")
+                elif path.startswith("/"):
+                    path = path.replace("\\", "/")
                 break
         return path
 
@@ -265,14 +316,14 @@ class PathMappings:
         for path_mapping in self.path_mapping_series:
             if path_mapping[0] == path_mapping[1]:
                 continue
-            if '' in path_mapping:
+            if "" in path_mapping:
                 continue
             if path_mapping[1] in path:
                 path = path.replace(path_mapping[1], path_mapping[0])
-                if path.startswith('\\\\') or re.match(r'^[a-zA-Z]:\\', path):
-                    path = path.replace('/', '\\')
-                elif path.startswith('/'):
-                    path = path.replace('\\', '/')
+                if path.startswith("\\\\") or re.match(r"^[a-zA-Z]:\\", path):
+                    path = path.replace("/", "\\")
+                elif path.startswith("/"):
+                    path = path.replace("\\", "/")
                 break
         return path
 
@@ -283,14 +334,14 @@ class PathMappings:
         for path_mapping in self.path_mapping_movies:
             if path_mapping[0] == path_mapping[1]:
                 continue
-            if '' in path_mapping:
+            if "" in path_mapping:
                 continue
             if path_mapping[0] in path:
                 path = path.replace(path_mapping[0], path_mapping[1])
-                if path.startswith('\\\\') or re.match(r'^[a-zA-Z]:\\', path):
-                    path = path.replace('/', '\\')
-                elif path.startswith('/'):
-                    path = path.replace('\\', '/')
+                if path.startswith("\\\\") or re.match(r"^[a-zA-Z]:\\", path):
+                    path = path.replace("/", "\\")
+                elif path.startswith("/"):
+                    path = path.replace("\\", "/")
                 break
         return path
 
@@ -301,14 +352,14 @@ class PathMappings:
         for path_mapping in self.path_mapping_movies:
             if path_mapping[0] == path_mapping[1]:
                 continue
-            if '' in path_mapping:
+            if "" in path_mapping:
                 continue
             if path_mapping[1] in path:
                 path = path.replace(path_mapping[1], path_mapping[0])
-                if path.startswith('\\\\') or re.match(r'^[a-zA-Z]:\\', path):
-                    path = path.replace('/', '\\')
-                elif path.startswith('/'):
-                    path = path.replace('\\', '/')
+                if path.startswith("\\\\") or re.match(r"^[a-zA-Z]:\\", path):
+                    path = path.replace("/", "\\")
+                elif path.startswith("/"):
+                    path = path.replace("\\", "/")
                 break
         return path
 

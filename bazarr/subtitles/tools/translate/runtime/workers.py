@@ -33,6 +33,7 @@ Two more hooks, both optional, are what ``worker_binding`` supplies for the real
   against its own folder budget, not against a worker that holds translations. ``one_call_done(plugin_id, call_id)``,
   when given, is called once the call has ended, to clear what it left behind.
 """
+
 from __future__ import annotations
 
 import logging
@@ -57,7 +58,14 @@ class NotSent(Exception):
     request the wire could not carry, or a worker that would not start. ``busy`` tells a refusal that only asks the
     caller to wait from one that is not going to change by waiting."""
 
-    def __init__(self, message: str, *, busy: bool = False, retry_after: float | None = None, code: str | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        busy: bool = False,
+        retry_after: float | None = None,
+        code: str | None = None,
+    ):
         super().__init__(message)
         self.busy = busy
         # How long until asking again can work, and why not now, when the pool knows.
@@ -72,20 +80,37 @@ class RunningCall(Protocol):
 
 
 class WorkerPort(Protocol):
-    def submit(self, plugin_id: str, request: dict, secrets: Mapping[str, str] | None, *, context: Any,
-               on_progress: Callable[[dict], None] | None,
-               before_send: Callable[[], None] | None = None) -> RunningCall: ...
+    def submit(
+        self,
+        plugin_id: str,
+        request: dict,
+        secrets: Mapping[str, str] | None,
+        *,
+        context: Any,
+        on_progress: Callable[[dict], None] | None,
+        before_send: Callable[[], None] | None = None,
+    ) -> RunningCall: ...
 
     def abandon(self, plugin_id: str) -> None:
         """Take the plugin's worker out of service once the jobs it holds are done: it ignored a cancel."""
 
-    def detach(self, plugin_id: str, *, grace: float | None = None) -> "list[threading.Thread]":
+    def detach(
+        self, plugin_id: str, *, grace: float | None = None
+    ) -> "list[threading.Thread]":
         """Take the plugin out of service for good (removed or revoked): nothing new is sent to it, the jobs
         its worker holds finish, or are cut once ``grace`` seconds have passed. Returns the threads that end
         when the worker and what it started are gone."""
 
-    def call(self, plugin_id: str, op: str, params: dict, secrets: Mapping[str, str] | None, *,
-             timeout: float, context: Any = None) -> Any:
+    def call(
+        self,
+        plugin_id: str,
+        op: str,
+        params: dict,
+        secrets: Mapping[str, str] | None,
+        *,
+        timeout: float,
+        context: Any = None,
+    ) -> Any:
         """One short request (``test`` or ``options``), run in a worker of its own.
 
         Answered, or raised within ``timeout`` (and the time the worker is given to stop), or ``NotSent`` when it was
@@ -97,10 +122,14 @@ class WorkerPort(Protocol):
 class UnboundWorkers:
     """The port before anything is bound: no translator worker exists yet."""
 
-    def submit(self, plugin_id, request, secrets, *, context, on_progress, before_send=None):
+    def submit(
+        self, plugin_id, request, secrets, *, context, on_progress, before_send=None
+    ):
         from provider_hub.runtime.pool import PoolCodes, PoolUnavailable
 
-        raise PoolUnavailable("no translator worker is bound for this plugin", code=PoolCodes.UNAVAILABLE)
+        raise PoolUnavailable(
+            "no translator worker is bound for this plugin", code=PoolCodes.UNAVAILABLE
+        )
 
     def abandon(self, plugin_id):
         return None
@@ -118,10 +147,16 @@ class UnboundWorkers:
 class PoolWorkers:
     """The worker pool as a ``WorkerPort``. One pool key per plugin id."""
 
-    def __init__(self, pool, definition_for: Callable[[str], Any], *, key_for: Callable[[str], str] | None = None,
-                 one_call_for: Callable[[str, Mapping[str, Any], str], Any] | None = None,
-                 one_call_done: Callable[[str, str], None] | None = None,
-                 ports_for: Callable[[str], frozenset[int] | None] | None = None):
+    def __init__(
+        self,
+        pool,
+        definition_for: Callable[[str], Any],
+        *,
+        key_for: Callable[[str], str] | None = None,
+        one_call_for: Callable[[str, Mapping[str, Any], str], Any] | None = None,
+        one_call_done: Callable[[str, str], None] | None = None,
+        ports_for: Callable[[str], frozenset[int] | None] | None = None,
+    ):
         self._pool = pool
         self._definition_for = definition_for
         self._key_for = key_for or (lambda plugin_id: plugin_id)
@@ -144,7 +179,10 @@ class PoolWorkers:
             withdrawn = plugin_id in self._withdrawn
         if withdrawn:
             # The registered definition is the release that was detached: it is never started again.
-            raise PoolUnavailable("this translator plugin was removed or revoked", code=PoolCodes.UNAVAILABLE)
+            raise PoolUnavailable(
+                "this translator plugin was removed or revoked",
+                code=PoolCodes.UNAVAILABLE,
+            )
         key = self._key_for(plugin_id)
         try:
             self._pool.definition(key)
@@ -159,8 +197,10 @@ class PoolWorkers:
                 pass
             definition = self._definition_for(plugin_id)
             if definition is None:
-                raise PoolUnavailable("no translator worker can be started for this plugin",
-                                      code=PoolCodes.UNAVAILABLE)
+                raise PoolUnavailable(
+                    "no translator worker can be started for this plugin",
+                    code=PoolCodes.UNAVAILABLE,
+                )
             try:
                 self._pool.register(definition)
             except ValueError:  # another thread registered it first
@@ -174,7 +214,11 @@ class PoolWorkers:
         try:
             ports = self._ports_for(plugin_id)
         except Exception:
-            logger.warning("The ports translator %s may reach could not be read", plugin_id, exc_info=True)
+            logger.warning(
+                "The ports translator %s may reach could not be read",
+                plugin_id,
+                exc_info=True,
+            )
             return None
         return None if ports is None else frozenset(ports)
 
@@ -202,24 +246,43 @@ class PoolWorkers:
             try:
                 self._pool.restart_after_drain(key)
             except Exception:
-                logger.warning("Could not restart the worker of translator %s for its new ports", plugin_id,
-                               exc_info=True)
+                logger.warning(
+                    "Could not restart the worker of translator %s for its new ports",
+                    plugin_id,
+                    exc_info=True,
+                )
                 return  # not recorded: the next submission tries again
             self._ports[key] = wanted
 
-    def submit(self, plugin_id, request, secrets, *, context, on_progress, before_send=None):
+    def submit(
+        self, plugin_id, request, secrets, *, context, on_progress, before_send=None
+    ):
         from provider_hub.datadir import dispatch
 
         with dispatch(plugin_id):
-            return self._submit(plugin_id, request, secrets, context=context, on_progress=on_progress,
-                                before_send=before_send)
+            return self._submit(
+                plugin_id,
+                request,
+                secrets,
+                context=context,
+                on_progress=on_progress,
+                before_send=before_send,
+            )
 
-    def _submit(self, plugin_id, request, secrets, *, context, on_progress, before_send):
+    def _submit(
+        self, plugin_id, request, secrets, *, context, on_progress, before_send
+    ):
         key = self._ensure(plugin_id)
         self._follow_ports(plugin_id, key)
-        handle = self._pool.submit(key, TRANSLATE_OP, {"request": request}, secrets=dict(secrets) or None,
-                                   on_progress=on_progress, context=context,
-                                   **({"before_send": before_send} if before_send is not None else {}))
+        handle = self._pool.submit(
+            key,
+            TRANSLATE_OP,
+            {"request": request},
+            secrets=dict(secrets) or None,
+            on_progress=on_progress,
+            context=context,
+            **({"before_send": before_send} if before_send is not None else {}),
+        )
         with self._lock:
             detached = plugin_id in self._withdrawn
         if detached:
@@ -230,10 +293,15 @@ class PoolWorkers:
             handle.cancel("the plugin was removed or revoked")
             # The detach may have finished before the pool started that worker, so nothing else would end it.
             self.retire(plugin_id)
-            raise PoolUnavailable("this translator plugin was removed or revoked", code=PoolCodes.UNAVAILABLE)
+            raise PoolUnavailable(
+                "this translator plugin was removed or revoked",
+                code=PoolCodes.UNAVAILABLE,
+            )
         return handle
 
-    def _one_call_definition(self, plugin_id: str, params: Mapping[str, Any], call_id: str):
+    def _one_call_definition(
+        self, plugin_id: str, params: Mapping[str, Any], call_id: str
+    ):
         from dataclasses import replace
 
         if self._one_call_for is not None:
@@ -241,14 +309,21 @@ class PoolWorkers:
         else:
             definition = self._definition_for(plugin_id)
             if definition is not None:
-                definition = replace(definition, key=f"{self._key_for(plugin_id)}{ONE_CALL_SUFFIX}:{call_id}")
+                definition = replace(
+                    definition,
+                    key=f"{self._key_for(plugin_id)}{ONE_CALL_SUFFIX}:{call_id}",
+                )
         if definition is None:
             raise NotSent("no translator worker can be started for this plugin")
         return definition
 
     @staticmethod
-    def _check_encodable(op: str, params: Mapping[str, Any], secrets: Mapping[str, str] | None,
-                         timeout: float) -> None:
+    def _check_encodable(
+        op: str,
+        params: Mapping[str, Any],
+        secrets: Mapping[str, str] | None,
+        timeout: float,
+    ) -> None:
         """Refuse, as the wire would, what cannot be sent, before a worker is started for it.
 
         Raises ``ValueError`` or ``FrameError`` for a timeout or a secret that is not valid, params that cannot be
@@ -259,21 +334,38 @@ class PoolWorkers:
 
         from provider_hub.runtime import frames
 
-        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout)
-                or timeout < 0):
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout < 0
+        ):
             raise ValueError("timeout must be a finite number of seconds, not negative")
         if secrets and not frames.is_secrets(secrets):
-            raise ValueError("secrets must be a flat mapping of text names to non-empty text values")
+            raise ValueError(
+                "secrets must be a flat mapping of text names to non-empty text values"
+            )
         # The frame the session writes: its deadline in milliseconds and an id as long as any it hands out.
-        frames.pack_control({"t": frames.REQ, "id": 2 ** 53, "op": op, "params": params or {},
-                             "max_result_bytes": frames.DEFAULT_MAX_RESULT_BYTES, "deadline_ms": int(timeout * 1000),
-                             "secrets": dict(secrets or {})}, sender="host")
+        frames.pack_control(
+            {
+                "t": frames.REQ,
+                "id": 2**53,
+                "op": op,
+                "params": params or {},
+                "max_result_bytes": frames.DEFAULT_MAX_RESULT_BYTES,
+                "deadline_ms": int(timeout * 1000),
+                "secrets": dict(secrets or {}),
+            },
+            sender="host",
+        )
 
     def call(self, plugin_id, op, params, secrets, *, timeout, context=None):
         from provider_hub.datadir import dispatch
 
         with dispatch(plugin_id):
-            return self._call(plugin_id, op, params, secrets, timeout=timeout, context=context)
+            return self._call(
+                plugin_id, op, params, secrets, timeout=timeout, context=context
+            )
 
     def _call(self, plugin_id, op, params, secrets, *, timeout, context):
         from provider_hub.runtime.errors import SessionBusy
@@ -296,22 +388,39 @@ class PoolWorkers:
             except (ValueError, FrameError, OSError, LookupError) as error:
                 # A timeout or secret that is not valid, params that cannot be encoded, a frame over its cap, a
                 # launch policy or a folder that was refused: all of it before any worker exists.
-                raise NotSent(f"the request could not be sent ({type(error).__name__})") from None
+                raise NotSent(
+                    f"the request could not be sent ({type(error).__name__})"
+                ) from None
             try:
-                return self._pool.run_once(definition, op, params, secrets=dict(secrets or {}) or None,
-                                           timeout=timeout, context=context)
+                return self._pool.run_once(
+                    definition,
+                    op,
+                    params,
+                    secrets=dict(secrets or {}) or None,
+                    timeout=timeout,
+                    context=context,
+                )
             except WorkerKilled as error:
                 if error.before_send:
                     # Over its memory limit as it started, before it was given anything.
-                    raise NotSent("the worker was over its limits as it started") from None
+                    raise NotSent(
+                        "the worker was over its limits as it started"
+                    ) from None
                 # Ended for breaking a limit after the request was written, which a provider may have acted on:
                 # not a refusal.
                 raise
             except (PoolError, SessionBusy) as error:
                 # The pool turned the request away or the worker would not start: nothing was written.
-                busy = isinstance(error, SessionBusy) or getattr(error, "code", None) == PoolCodes.POOL_FULL
-                raise NotSent(f"the worker could not take the request ({type(error).__name__})", busy=busy,
-                              retry_after=getattr(error, "retry_after", None), code=getattr(error, "code", None)) from None
+                busy = (
+                    isinstance(error, SessionBusy)
+                    or getattr(error, "code", None) == PoolCodes.POOL_FULL
+                )
+                raise NotSent(
+                    f"the worker could not take the request ({type(error).__name__})",
+                    busy=busy,
+                    retry_after=getattr(error, "retry_after", None),
+                    code=getattr(error, "code", None),
+                ) from None
         finally:
             with self._lock:
                 left = self._calls.get(plugin_id, 0) - 1
@@ -323,8 +432,11 @@ class PoolWorkers:
                 try:
                     self._one_call_done(plugin_id, call_id)
                 except Exception:
-                    logger.warning("Could not clear what a short request to translator %s left", plugin_id,
-                                   exc_info=True)
+                    logger.warning(
+                        "Could not clear what a short request to translator %s left",
+                        plugin_id,
+                        exc_info=True,
+                    )
 
     def idle(self, plugin_id) -> bool:
         """Whether nothing of the plugin is running: no short call has a worker, and the long-lived worker is not
@@ -342,7 +454,10 @@ class PoolWorkers:
         if state not in (WorkerState.STOPPED, WorkerState.BACKOFF, WorkerState.BROKEN):
             return False
         # An entry in one of those states can still have a worker that is draining or whose end is not confirmed yet.
-        return self._pool.teardown_confirmed(key) and not self._pool.status()["workers"][key]["retiring"]
+        return (
+            self._pool.teardown_confirmed(key)
+            and not self._pool.status()["workers"][key]["retiring"]
+        )
 
     def settle_data(self, plugin_id, timeout: float) -> bool:
         """Wait out the current worker, and discard its folder budgets before a new release starts."""
@@ -354,7 +469,11 @@ class PoolWorkers:
         # would allow the next job to start another process on the same data.
         while True:
             worker = self._pool.status()["workers"].get(key, {})
-            if not (worker.get("in_flight") or worker.get("retiring") or worker.get("state") == "starting"):
+            if not (
+                worker.get("in_flight")
+                or worker.get("retiring")
+                or worker.get("state") == "starting"
+            ):
                 break
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -379,12 +498,18 @@ class PoolWorkers:
         except UnknownWorker:
             return
         except Exception:
-            logger.warning("Could not look up the worker of translator %s", plugin_id, exc_info=True)
+            logger.warning(
+                "Could not look up the worker of translator %s",
+                plugin_id,
+                exc_info=True,
+            )
             return
         try:
             self._pool.restart_after_drain(key)
         except Exception:
-            logger.warning("Could not retire the worker of translator %s", plugin_id, exc_info=True)
+            logger.warning(
+                "Could not retire the worker of translator %s", plugin_id, exc_info=True
+            )
 
     def abandon(self, plugin_id):
         self.retire(plugin_id)
@@ -409,8 +534,12 @@ class PoolWorkers:
             # after the pool takes the job (``submit``), which cancels it and retires the worker it started.
             self._withdrawn.add(plugin_id)
         self.retire(plugin_id)
-        thread = threading.Thread(target=self._finish_detach, args=(plugin_id, key, grace),
-                                  name=f"translator-detach-{plugin_id}", daemon=True)
+        thread = threading.Thread(
+            target=self._finish_detach,
+            args=(plugin_id, key, grace),
+            name=f"translator-detach-{plugin_id}",
+            daemon=True,
+        )
         thread.start()
         return [thread]
 
@@ -422,7 +551,9 @@ class PoolWorkers:
         import time
 
         began = time.monotonic()
-        deadline = began + (self.DETACH_CEILING_SECONDS if grace is None else max(0.0, grace))
+        deadline = began + (
+            self.DETACH_CEILING_SECONDS if grace is None else max(0.0, grace)
+        )
         cut = False  # set once a stop has worked; the loop goes on until the worker is gone
         pause = 0.1
         failed = False
@@ -435,7 +566,11 @@ class PoolWorkers:
                 # A worker the pool started for a job that arrived as the detach ran was not the one retired: once it
                 # holds no job it is stopped here, since nothing is sent to it again.
                 worker = self._worker_status(plugin_id)
-                stop = bool(worker) and worker.get("state") == "ready" and not worker.get("in_flight")
+                stop = (
+                    bool(worker)
+                    and worker.get("state") == "ready"
+                    and not worker.get("in_flight")
+                )
             if stop:
                 try:
                     self._pool.stop(key)
@@ -443,7 +578,11 @@ class PoolWorkers:
                 except Exception:
                     if not failed:
                         failed = True
-                        logger.warning("Could not stop the worker of translator %s", plugin_id, exc_info=True)
+                        logger.warning(
+                            "Could not stop the worker of translator %s",
+                            plugin_id,
+                            exc_info=True,
+                        )
             time.sleep(pause)
             # The wait is long when a job is: it looks less often the longer it has waited.
             pause = min(2.0, pause * 1.5)
@@ -462,7 +601,11 @@ class PoolWorkers:
         try:
             return self._pool.status()["workers"].get(self._key_for(plugin_id))
         except Exception:
-            logger.warning("Could not read the state of the worker of translator %s", plugin_id, exc_info=True)
+            logger.warning(
+                "Could not read the state of the worker of translator %s",
+                plugin_id,
+                exc_info=True,
+            )
             return None
 
 
@@ -493,7 +636,9 @@ def runtime_summary(worker: Mapping[str, Any]) -> dict:
         "phase": phase,
         "in_flight": in_flight,
         "retry_after": worker.get("retry_after"),
-        "last_error": scrub_text(str(worker["last_error"])) if worker.get("last_error") else None,
+        "last_error": scrub_text(str(worker["last_error"]))
+        if worker.get("last_error")
+        else None,
         "starts": int(worker.get("starts") or 0),
         "crashes": int(worker.get("crashes") or 0),
         "memory_bytes": int(worker.get("memory_bytes") or 0),

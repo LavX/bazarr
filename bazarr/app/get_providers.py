@@ -16,9 +16,22 @@ import re
 from zoneinfo import ZoneInfo
 from requests import ConnectionError
 from subzero.language import Language
-from subliminal_patch.exceptions import (TooManyRequests, APIThrottled, ParseResponseError, IPAddressBlocked,
-                                         MustGetBlacklisted, SearchLimitReached, ProviderError, ForbiddenError)
-from subliminal.exceptions import DownloadLimitExceeded, ServiceUnavailable, AuthenticationError, ConfigurationError
+from subliminal_patch.exceptions import (
+    TooManyRequests,
+    APIThrottled,
+    ParseResponseError,
+    IPAddressBlocked,
+    MustGetBlacklisted,
+    SearchLimitReached,
+    ProviderError,
+    ForbiddenError,
+)
+from subliminal.exceptions import (
+    DownloadLimitExceeded,
+    ServiceUnavailable,
+    AuthenticationError,
+    ConfigurationError,
+)
 from subliminal import region as subliminal_cache_region
 from subliminal_patch.core import owns_provider_backoff
 from subliminal_patch.extensions import provider_registry
@@ -33,7 +46,7 @@ from utilities.pretty_date import pretty_date
 from radarr.blacklist import blacklist_log_movie
 from sonarr.blacklist import blacklist_log
 
-_TRACEBACK_RE = re.compile(r'File "(.*?providers[\\/].*?)", line (\d+)')
+_TRACEBACK_RE = re.compile(r'File "([^"\r\n]+)", line (\d+)')
 # The same identifier rule the search-failure path applies to the same field:
 # a plugin supplies the remote class name, and the file formatter does not
 # escape newlines, so a name that is not an identifier would split the one line
@@ -50,6 +63,7 @@ def _runtime_blocked_provider_ids():
     """Omit held providers from configuration, search selection and pool admission."""
     try:
         from provider_hub.service import runtime_blocked_provider_ids
+
         return runtime_blocked_provider_ids()
     except Exception:
         logging.exception("Unable to load unavailable Provider Hub providers")
@@ -63,6 +77,7 @@ def _ensure_provider_hub_registered():
 
     try:
         from provider_hub.registry import register_active_provider_classes
+
         register_active_provider_classes()
     except Exception:
         logging.exception("Unable to register active Provider Hub providers")
@@ -75,27 +90,43 @@ def time_until_midnight(timezone) -> datetime.timedelta:
     Get timedelta until midnight.
     """
     now_in_tz = datetime.datetime.now(tz=timezone)
-    midnight = now_in_tz.replace(hour=0, minute=0, second=0, microsecond=0) + \
-               datetime.timedelta(days=1)
+    midnight = now_in_tz.replace(
+        hour=0, minute=0, second=0, microsecond=0
+    ) + datetime.timedelta(days=1)
     return midnight - now_in_tz
 
 
 # Titulky resets its download limits at the start of a new day from its perspective - the Europe/Prague timezone
 # Needs to convert to offset-naive dt
 def titulky_limit_reset_timedelta():
-    return time_until_midnight(timezone=ZoneInfo('Europe/Prague'))
+    return time_until_midnight(timezone=ZoneInfo("Europe/Prague"))
 
 
 # LegendasDivx reset its searches limit at approximately midnight, Lisbon time, every day. We wait 1 more hours just
 # to be sure.
 def legendasdivx_limit_reset_timedelta():
-    return time_until_midnight(timezone=ZoneInfo('Europe/Lisbon')) + datetime.timedelta(minutes=60)
+    return time_until_midnight(timezone=ZoneInfo("Europe/Lisbon")) + datetime.timedelta(
+        minutes=60
+    )
 
 
-VALID_THROTTLE_EXCEPTIONS = (TooManyRequests, DownloadLimitExceeded, ServiceUnavailable, APIThrottled,
-                             ParseResponseError, IPAddressBlocked)
-VALID_COUNT_EXCEPTIONS = ('TooManyRequests', 'ServiceUnavailable', 'APIThrottled', requests.exceptions.Timeout,
-                          requests.exceptions.ConnectTimeout, requests.exceptions.ReadTimeout, socket.timeout)
+VALID_THROTTLE_EXCEPTIONS = (
+    TooManyRequests,
+    DownloadLimitExceeded,
+    ServiceUnavailable,
+    APIThrottled,
+    ParseResponseError,
+    IPAddressBlocked,
+)
+VALID_COUNT_EXCEPTIONS = (
+    "TooManyRequests",
+    "ServiceUnavailable",
+    "APIThrottled",
+    requests.exceptions.Timeout,
+    requests.exceptions.ConnectTimeout,
+    requests.exceptions.ReadTimeout,
+    socket.timeout,
+)
 
 
 def provider_throttle_map():
@@ -135,19 +166,23 @@ def provider_throttle_map():
             TooManyRequests: (datetime.timedelta(minutes=1), "1 minute"),
             DownloadLimitExceeded: (
                 titulky_limit_reset_timedelta(),
-                f"{titulky_limit_reset_timedelta().seconds // 3600 + 1} hours")
+                f"{titulky_limit_reset_timedelta().seconds // 3600 + 1} hours",
+            ),
         },
         "legendasdivx": {
             TooManyRequests: (datetime.timedelta(hours=3), "3 hours"),
             DownloadLimitExceeded: (
                 legendasdivx_limit_reset_timedelta(),
-                f"{legendasdivx_limit_reset_timedelta().seconds // 3600 + 1} hours"),
+                f"{legendasdivx_limit_reset_timedelta().seconds // 3600 + 1} hours",
+            ),
             IPAddressBlocked: (
                 legendasdivx_limit_reset_timedelta(),
-                f"{legendasdivx_limit_reset_timedelta().seconds // 3600 + 1} hours"),
+                f"{legendasdivx_limit_reset_timedelta().seconds // 3600 + 1} hours",
+            ),
             SearchLimitReached: (
                 legendasdivx_limit_reset_timedelta(),
-                f"{legendasdivx_limit_reset_timedelta().seconds // 3600 + 1} hours"),
+                f"{legendasdivx_limit_reset_timedelta().seconds // 3600 + 1} hours",
+            ),
         },
         "whisperai": {
             ConnectionError: (datetime.timedelta(minutes=5), "5 minutes"),
@@ -165,12 +200,20 @@ def provider_throttle_map():
         },
         "subdl": {
             ProviderError: (datetime.timedelta(hours=1), "1 hour"),
-        }
+        },
     }
 
 
-PROVIDERS_FORCED_OFF = ["addic7ed", "tvsubtitles", "legendasdivx", "napiprojekt", "shooter",
-                        "supersubtitles", "titlovi", "assrt"]
+PROVIDERS_FORCED_OFF = [
+    "addic7ed",
+    "tvsubtitles",
+    "legendasdivx",
+    "napiprojekt",
+    "shooter",
+    "supersubtitles",
+    "titlovi",
+    "assrt",
+]
 
 throttle_count = {}
 # The compat fanout records throttles from inside its provider futures, so two
@@ -214,8 +257,9 @@ def provider_is_usable(name):
     download naming a provider from a stale cached search cannot resurrect
     one the user disabled, the backoff excluded, or the secret store
     withheld the credential of."""
-    if (name not in settings.general.enabled_providers
-            or name in (getattr(settings.general, "disabled_providers", None) or ())):
+    if name not in settings.general.enabled_providers or name in (
+        getattr(settings.general, "disabled_providers", None) or ()
+    ):
         return False
     if provider_is_throttled(name):
         return False
@@ -231,6 +275,7 @@ def _provider_detached(name):
     that names it from an earlier search is refused quietly instead of looking for a class that is gone."""
     try:
         from provider_hub.registry import is_withdrawn
+
         return is_withdrawn(name)
     except Exception:
         return False
@@ -243,7 +288,7 @@ def provider_pool():
 
 
 def _lang_from_str(content: str):
-    " Formats: es-MX en@hi es-MX@forced "
+    "Formats: es-MX en@hi es-MX@forced"
     extra_info = content.split("@")
     if len(extra_info) > 1:
         kwargs = {extra_info[-1]: True}
@@ -311,7 +356,12 @@ def get_provider_language_exclusions(settings_=None):
             try:
                 languages.add(_lang_from_str(language_code.strip()))
             except Exception as error:
-                logging.info("Invalid provider language value for %s: '%s' [%s]", provider, language_code, error)
+                logging.info(
+                    "Invalid provider language value for %s: '%s' [%s]",
+                    provider,
+                    language_code,
+                    error,
+                )
 
         if languages:
             exclusions[str(provider)] = languages
@@ -334,8 +384,11 @@ def get_providers(include_throttled=False):
     existing_providers = provider_registry.names()
     blocked = _runtime_blocked_provider_ids()
     disabled = set(getattr(settings.general, "disabled_providers", None) or ())
-    providers = [x for x in settings.general.enabled_providers
-                 if x in existing_providers and x not in blocked and x not in disabled]
+    providers = [
+        x
+        for x in settings.general.enabled_providers
+        if x in existing_providers and x not in blocked and x not in disabled
+    ]
     for provider in providers:
         reason, until, throttle_desc = tp.get(provider, (None, None, None))
         providers_list.append(provider)
@@ -346,8 +399,12 @@ def get_providers(include_throttled=False):
                 # INFO rather than DEBUG: a provider being skipped until a later
                 # hour is a decision about what the reader gets, and it is the
                 # line a report about a provider that "does nothing" needs.
-                logging.info("Not using %s until %s, because of: %s", provider,
-                             until.strftime("%y/%m/%d %H:%M"), reason)
+                logging.info(
+                    "Not using %s until %s, because of: %s",
+                    provider,
+                    until.strftime("%y/%m/%d %H:%M"),
+                    reason,
+                )
                 providers_list.remove(provider)
             else:
                 # Decide again with the lock held. The read above is a snapshot,
@@ -357,12 +414,20 @@ def get_providers(include_throttled=False):
                 with _THROTTLE_LOCK:
                     reason, until, throttle_desc = tp.get(provider, (None, None, None))
                     if reason and until and datetime.datetime.now() < until:
-                        logging.info("Not using %s until %s, because of: %s", provider,
-                                     until.strftime("%y/%m/%d %H:%M"), reason)
+                        logging.info(
+                            "Not using %s until %s, because of: %s",
+                            provider,
+                            until.strftime("%y/%m/%d %H:%M"),
+                            reason,
+                        )
                         providers_list.remove(provider)
                     elif reason:
-                        logging.info("Using %s again after %s, (disabled because: %s)", provider,
-                                     throttle_desc, reason)
+                        logging.info(
+                            "Using %s again after %s, (disabled because: %s)",
+                            provider,
+                            throttle_desc,
+                            reason,
+                        )
                         tp.pop(provider, None)
                         set_throttled_providers(tp)
         # if forced only is enabled: # fixme: Prepared for forced only implementation to remove providers with don't support forced only subtitles
@@ -391,12 +456,11 @@ def get_providers_sorted(include_throttled=False):
         return None
 
     priorities = settings.general.provider_priorities or {}
-    default_priority = priorities.get('default', 100)
+    default_priority = priorities.get("default", 100)
 
     # Sort by priority (lower number = higher priority)
     sorted_providers = sorted(
-        providers_list,
-        key=lambda p: priorities.get(p, default_priority)
+        providers_list, key=lambda p: priorities.get(p, default_priority)
     )
     return sorted_providers
 
@@ -404,7 +468,7 @@ def get_providers_sorted(include_throttled=False):
 def get_provider_priority(provider_name):
     """Get priority for a specific provider"""
     priorities = settings.general.provider_priorities or {}
-    return priorities.get(provider_name, priorities.get('default', 100))
+    return priorities.get(provider_name, priorities.get("default", 100))
 
 
 def get_provider_score_modifier(provider_name):
@@ -435,7 +499,7 @@ def get_provider_score_modifier(provider_name):
 # function rather than binding self over the provider name.
 def get_ai_translated_score_penalty():
     """Read the configured integer percentage-point penalty for each score."""
-    value = getattr(settings.general, 'ai_translated_score_penalty', 0)
+    value = getattr(settings.general, "ai_translated_score_penalty", 0)
     return value if type(value) is int and 0 <= value <= 100 else 0
 
 
@@ -454,173 +518,180 @@ def get_providers_auth():
     # plugin and a built-in meanwhile. Only that moves the stamp, never a settings save.
     ownership = provider_registry.ownership_generations()
     provider_configs = {
-        'addic7ed': {
-            'username': settings.addic7ed.username,
-            'password': settings.addic7ed.password,
-            'cookies': settings.addic7ed.cookies,
-            'user_agent': settings.addic7ed.user_agent,
-            'is_vip': settings.addic7ed.vip,
+        "addic7ed": {
+            "username": settings.addic7ed.username,
+            "password": settings.addic7ed.password,
+            "cookies": settings.addic7ed.cookies,
+            "user_agent": settings.addic7ed.user_agent,
+            "is_vip": settings.addic7ed.vip,
         },
-        'avistaz': {
-            'cookies': settings.avistaz.cookies,
-            'user_agent': settings.avistaz.user_agent,
+        "avistaz": {
+            "cookies": settings.avistaz.cookies,
+            "user_agent": settings.avistaz.user_agent,
         },
-        'cinemaz': {
-            'cookies': settings.cinemaz.cookies,
-            'user_agent': settings.cinemaz.user_agent,
+        "cinemaz": {
+            "cookies": settings.cinemaz.cookies,
+            "user_agent": settings.cinemaz.user_agent,
         },
-        'opensubtitles': {
-            'username': settings.opensubtitles.username,
-            'password': settings.opensubtitles.password,
-            'use_tag_search': settings.opensubtitles.use_tag_search,
-            'only_foreign': False,  # fixme
-            'also_foreign': False,  # fixme
-            'is_vip': settings.opensubtitles.vip,
-            'use_ssl': settings.opensubtitles.ssl,
-            'timeout': int(settings.opensubtitles.timeout) or 15,
-            'skip_wrong_fps': settings.opensubtitles.skip_wrong_fps,
-            'use_web_scraper': settings.opensubtitles.use_web_scraper,
-            'scraper_service_url': settings.opensubtitles.scraper_service_url,
+        "opensubtitles": {
+            "username": settings.opensubtitles.username,
+            "password": settings.opensubtitles.password,
+            "use_tag_search": settings.opensubtitles.use_tag_search,
+            "only_foreign": False,  # fixme
+            "also_foreign": False,  # fixme
+            "is_vip": settings.opensubtitles.vip,
+            "use_ssl": settings.opensubtitles.ssl,
+            "timeout": int(settings.opensubtitles.timeout) or 15,
+            "skip_wrong_fps": settings.opensubtitles.skip_wrong_fps,
+            "use_web_scraper": settings.opensubtitles.use_web_scraper,
+            "scraper_service_url": settings.opensubtitles.scraper_service_url,
         },
-        'opensubtitlescom': {'username': settings.opensubtitlescom.username,
-                             'password': settings.opensubtitlescom.password,
-                             'use_hash': settings.opensubtitlescom.use_hash,
-                             'include_ai_translated': settings.opensubtitlescom.include_ai_translated,
-                             'include_machine_translated': settings.opensubtitlescom.include_machine_translated,
-                             'api_key': 's38zmzVlW7IlYruWi7mHwDYl2SfMQoC1'
-                             },
-        'napiprojekt': {'only_authors': settings.napiprojekt.only_authors,
-                        'only_real_names': settings.napiprojekt.only_real_names},
-        'legendasdivx': {
-            'username': settings.legendasdivx.username,
-            'password': settings.legendasdivx.password,
-            'skip_wrong_fps': settings.legendasdivx.skip_wrong_fps,
+        "opensubtitlescom": {
+            "username": settings.opensubtitlescom.username,
+            "password": settings.opensubtitlescom.password,
+            "use_hash": settings.opensubtitlescom.use_hash,
+            "include_ai_translated": settings.opensubtitlescom.include_ai_translated,
+            "include_machine_translated": settings.opensubtitlescom.include_machine_translated,
+            "api_key": "s38zmzVlW7IlYruWi7mHwDYl2SfMQoC1",  # NOSONAR - public OpenSubtitles.com consumer application key
         },
-        'legendasnet': {
-            'username': settings.legendasnet.username,
-            'password': settings.legendasnet.password,
+        "napiprojekt": {
+            "only_authors": settings.napiprojekt.only_authors,
+            "only_real_names": settings.napiprojekt.only_real_names,
         },
-        'pipocas': {
-            'username': settings.pipocas.username,
-            'password': settings.pipocas.password,
+        "legendasdivx": {
+            "username": settings.legendasdivx.username,
+            "password": settings.legendasdivx.password,
+            "skip_wrong_fps": settings.legendasdivx.skip_wrong_fps,
         },
-        'assrt': {
-            'token': settings.assrt.token,
+        "legendasnet": {
+            "username": settings.legendasnet.username,
+            "password": settings.legendasnet.password,
         },
-        'napisy24': {
-            'username': settings.napisy24.username,
-            'password': settings.napisy24.password,
+        "pipocas": {
+            "username": settings.pipocas.username,
+            "password": settings.pipocas.password,
         },
-        'betaseries': {'token': settings.betaseries.token},
-        'titulky': {
-            'username': settings.titulky.username,
-            'password': settings.titulky.password,
-            'approved_only': settings.titulky.approved_only,
-            'skip_wrong_fps': settings.titulky.skip_wrong_fps,
+        "assrt": {
+            "token": settings.assrt.token,
         },
-        'titlovi': {
-            'username': settings.titlovi.username,
-            'password': settings.titlovi.password,
+        "napisy24": {
+            "username": settings.napisy24.username,
+            "password": settings.napisy24.password,
         },
-        'jimaku': {
-            'api_key': settings.jimaku.api_key,
-            'enable_name_search_fallback': settings.jimaku.enable_name_search_fallback,
-            'enable_archives_download': settings.jimaku.enable_archives_download,
-            'enable_ai_subs': settings.jimaku.enable_ai_subs,
+        "betaseries": {"token": settings.betaseries.token},
+        "titulky": {
+            "username": settings.titulky.username,
+            "password": settings.titulky.password,
+            "approved_only": settings.titulky.approved_only,
+            "skip_wrong_fps": settings.titulky.skip_wrong_fps,
         },
-        'ktuvit': {
-            'email': settings.ktuvit.email,
-            'hashed_password': settings.ktuvit.hashed_password,
+        "titlovi": {
+            "username": settings.titlovi.username,
+            "password": settings.titlovi.password,
         },
-        'embeddedsubtitles': {
-            'included_codecs': settings.embeddedsubtitles.included_codecs,
-            'hi_fallback': settings.embeddedsubtitles.hi_fallback,
-            'cache_dir': os.path.join(args.config_dir, "cache"),
-            'ffprobe_path': _FFPROBE_BINARY,
-            'ffmpeg_path': _FFMPEG_BINARY,
-            'timeout': settings.embeddedsubtitles.timeout,
-            'unknown_as_fallback': settings.embeddedsubtitles.unknown_as_fallback,
-            'fallback_lang': settings.embeddedsubtitles.fallback_lang,
+        "jimaku": {
+            "api_key": settings.jimaku.api_key,
+            "enable_name_search_fallback": settings.jimaku.enable_name_search_fallback,
+            "enable_archives_download": settings.jimaku.enable_archives_download,
+            "enable_ai_subs": settings.jimaku.enable_ai_subs,
         },
-        'autotranslate': {
-            'source_priority': settings.autotranslate.source_priority,
-            'preferred_source_languages': settings.autotranslate.preferred_source_languages,
-            'allow_any_source_language': settings.autotranslate.allow_any_source_language,
-            'verify_source_language': settings.autotranslate.verify_source_language,
-            'hi_fallback': settings.autotranslate.hi_fallback,
-            'included_codecs': settings.autotranslate.included_codecs,
-            'timeout': settings.autotranslate.timeout,
-            'ffprobe_path': _FFPROBE_BINARY,
-            'ffmpeg_path': _FFMPEG_BINARY,
+        "ktuvit": {
+            "email": settings.ktuvit.email,
+            "hashed_password": settings.ktuvit.hashed_password,
         },
-        'karagarga': {
-            'username': settings.karagarga.username,
-            'password': settings.karagarga.password,
-            'f_username': settings.karagarga.f_username,
-            'f_password': settings.karagarga.f_password,
+        "embeddedsubtitles": {
+            "included_codecs": settings.embeddedsubtitles.included_codecs,
+            "hi_fallback": settings.embeddedsubtitles.hi_fallback,
+            "cache_dir": os.path.join(args.config_dir, "cache"),
+            "ffprobe_path": _FFPROBE_BINARY,
+            "ffmpeg_path": _FFMPEG_BINARY,
+            "timeout": settings.embeddedsubtitles.timeout,
+            "unknown_as_fallback": settings.embeddedsubtitles.unknown_as_fallback,
+            "fallback_lang": settings.embeddedsubtitles.fallback_lang,
         },
-        'hdbits': {
-            'username': settings.hdbits.username,
-            'passkey': settings.hdbits.passkey,
+        "autotranslate": {
+            "source_priority": settings.autotranslate.source_priority,
+            "preferred_source_languages": settings.autotranslate.preferred_source_languages,
+            "allow_any_source_language": settings.autotranslate.allow_any_source_language,
+            "verify_source_language": settings.autotranslate.verify_source_language,
+            "hi_fallback": settings.autotranslate.hi_fallback,
+            "included_codecs": settings.autotranslate.included_codecs,
+            "timeout": settings.autotranslate.timeout,
+            "ffprobe_path": _FFPROBE_BINARY,
+            "ffmpeg_path": _FFMPEG_BINARY,
         },
-        'subf2m': {
-            'verify_ssl': settings.subf2m.verify_ssl,
-            'user_agent': settings.subf2m.user_agent,
+        "karagarga": {
+            "username": settings.karagarga.username,
+            "password": settings.karagarga.password,
+            "f_username": settings.karagarga.f_username,
+            "f_password": settings.karagarga.f_password,
         },
-        'whisperai': {
-            'endpoint': settings.whisperai.endpoint,
-            'response': settings.whisperai.response,
-            'timeout': settings.whisperai.timeout,
-            'ffmpeg_path': _FFMPEG_BINARY,
-            'loglevel': settings.whisperai.loglevel,
-            'pass_video_name': settings.whisperai.pass_video_name,
+        "hdbits": {
+            "username": settings.hdbits.username,
+            "passkey": settings.hdbits.passkey,
+        },
+        "subf2m": {
+            "verify_ssl": settings.subf2m.verify_ssl,
+            "user_agent": settings.subf2m.user_agent,
+        },
+        "whisperai": {
+            "endpoint": settings.whisperai.endpoint,
+            "response": settings.whisperai.response,
+            "timeout": settings.whisperai.timeout,
+            "ffmpeg_path": _FFMPEG_BINARY,
+            "loglevel": settings.whisperai.loglevel,
+            "pass_video_name": settings.whisperai.pass_video_name,
         },
         "animetosho": {
-            'search_threshold': settings.animetosho.search_threshold,
+            "search_threshold": settings.animetosho.search_threshold,
         },
         "subdl": {
-            'api_key': settings.subdl.api_key,
-            'anime_mode': settings.subdl.anime_mode,
+            "api_key": settings.subdl.api_key,
+            "anime_mode": settings.subdl.anime_mode,
         },
-        'turkcealtyaziorg': {
-            'cookies': settings.turkcealtyaziorg.cookies,
-            'user_agent': settings.turkcealtyaziorg.user_agent,
+        "turkcealtyaziorg": {
+            "cookies": settings.turkcealtyaziorg.cookies,
+            "user_agent": settings.turkcealtyaziorg.user_agent,
         },
-        'subsource': {
-            'api_key': settings.subsource.apikey,
+        "subsource": {
+            "api_key": settings.subsource.apikey,
         },
-        'subsarr': {
-            'base_url': settings.subsarr.base_url,
+        "subsarr": {
+            "base_url": settings.subsarr.base_url,
         },
-        'animesubinfo': {},
-        'subx':
-            {
-                'api_key': settings.subx.api_key,
-            },
-        'subsro': {
-            'api_key': settings.subsro.api_key,
-        }
+        "animesubinfo": {},
+        "subx": {
+            "api_key": settings.subx.api_key,
+        },
+        "subsro": {
+            "api_key": settings.subsro.api_key,
+        },
     }
     # Provider plugins read their credentials from their own stored config
     # and from the settings section named after them; the subtitle provider
     # kind owns that overlay.
     try:
         from provider_hub.kinds.subtitle_provider import apply_settings_overlay
+
         blocked = _runtime_blocked_provider_ids()
     except Exception:
         logging.exception("Unable to load Provider Hub settings config")
     else:
-        apply_settings_overlay(provider_configs, settings, _REPORTED_RESERVED_SECTION_PLUGINS, blocked)
+        apply_settings_overlay(
+            provider_configs, settings, _REPORTED_RESERVED_SECTION_PLUGINS, blocked
+        )
     snapshot = ConfigSnapshot(provider_configs)
     snapshot.ownership = ownership
     return snapshot
 
 
-def _handle_mgb(name, exception, ids, language, sports_context=None, source_context=None):
+def _handle_mgb(
+    name, exception, ids, language, sports_context=None, source_context=None
+):
     if language.forced:
-        language_str = f'{language.basename}:forced'
+        language_str = f"{language.basename}:forced"
     elif language.hi:
-        language_str = f'{language.basename}:hi'
+        language_str = f"{language.basename}:hi"
     else:
         language_str = language.basename
 
@@ -629,6 +700,7 @@ def _handle_mgb(name, exception, ids, language, sports_context=None, source_cont
         # arr branches: the release ids of its video are all None, which those would file as an unattributed
         # movie or episode row.
         from media_sources.history import blacklist_log_source_guarded
+
         blacklist_log_source_guarded(source_context, name, exception.id, language_str)
         return
 
@@ -640,13 +712,15 @@ def _handle_mgb(name, exception, ids, language, sports_context=None, source_cont
         # the owned blacklist flow writes. Guarded: an attribution fault must
         # not take the whole provider search down with it.
         from sportarr.history import blacklist_log_sports
+
         try:
-            blacklist_log_sports(
-                sports_context, name, exception.id, language_str)
+            blacklist_log_sports(sports_context, name, exception.id, language_str)
         except Exception:
             logging.exception(
-                'BAZARR could not record the sports blacklist for %s '
-                'release %s', name, exception.id)
+                "BAZARR could not record the sports blacklist for %s release %s",
+                name,
+                exception.id,
+            )
         return
 
     if ids:
@@ -682,21 +756,36 @@ def _handle_mgb(name, exception, ids, language, sports_context=None, source_cont
         # against "stop re-downloading a subtitle the provider rejected" knows
         # which way the trade runs.
         if exception.media_type == "series":
-            if not (ids.get('sonarrSeriesId') and ids.get('sonarrEpisodeId')):
+            if not (ids.get("sonarrSeriesId") and ids.get("sonarrEpisodeId")):
                 logging.warning(
-                    'BAZARR provider %s demanded a blacklist for %s on an episode that could not '
-                    'be attributed; recording it unattributed so the release stays excluded.',
-                    name, exception.id)
-            blacklist_log(ids.get('sonarrSeriesId'), ids.get('sonarrEpisodeId'), name, exception.id,
-                          language_str, arr_instance_id=ids.get('arr_instance_id'))
+                    "BAZARR provider %s demanded a blacklist for %s on an episode that could not "
+                    "be attributed; recording it unattributed so the release stays excluded.",
+                    name,
+                    exception.id,
+                )
+            blacklist_log(
+                ids.get("sonarrSeriesId"),
+                ids.get("sonarrEpisodeId"),
+                name,
+                exception.id,
+                language_str,
+                arr_instance_id=ids.get("arr_instance_id"),
+            )
             return
-        if not ids.get('radarrId'):
+        if not ids.get("radarrId"):
             logging.warning(
-                'BAZARR provider %s demanded a blacklist for %s on a movie that could not be '
-                'attributed; recording it unattributed so the release stays excluded.',
-                name, exception.id)
-        blacklist_log_movie(ids.get('radarrId'), name, exception.id, language_str,
-                            arr_instance_id=ids.get('arr_instance_id'))
+                "BAZARR provider %s demanded a blacklist for %s on a movie that could not be "
+                "attributed; recording it unattributed so the release stays excluded.",
+                name,
+                exception.id,
+            )
+        blacklist_log_movie(
+            ids.get("radarrId"),
+            name,
+            exception.id,
+            language_str,
+            arr_instance_id=ids.get("arr_instance_id"),
+        )
 
 
 def _provider_failure_words(exception):
@@ -709,6 +798,7 @@ def _provider_failure_words(exception):
     only the ERROR record can back the word "unexpected" up, and the
     handler, not this line, decides whether there is one."""
     from subliminal_patch.core import provider_failure_words
+
     return provider_failure_words(exception) or "error"
 
 
@@ -729,8 +819,18 @@ def _failure_class_name(exception):
     return type(exception).__name__
 
 
-def provider_throttle(name, exception, ids=None, language=None, sports_context=None, wait=True,
-                      operation=None, announce=True, source_context=None, provider_owner=None):
+def provider_throttle(
+    name,
+    exception,
+    ids=None,
+    language=None,
+    sports_context=None,
+    wait=True,
+    operation=None,
+    announce=True,
+    source_context=None,
+    provider_owner=None,
+):
     """Record a provider failure in the throttle table.
 
     ``wait`` is the caller's promise about its own deadline. The count gate
@@ -752,7 +852,11 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
     """
     if not owns_provider_backoff(provider_registry, name, provider_owner, exception):
         return False
-    if isinstance(exception, MustGetBlacklisted) and isinstance(ids, dict) and isinstance(language, Language):
+    if (
+        isinstance(exception, MustGetBlacklisted)
+        and isinstance(ids, dict)
+        and isinstance(language, Language)
+    ):
         _handle_mgb(name, exception, ids, language, sports_context, source_context)
         return False
 
@@ -773,20 +877,28 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
         cls = requests.exceptions.Timeout
     elif code == "provider":
         remote_name = getattr(exception, "remote_class_name", None)
-        cls = _REMOTE_TIMEOUTS.get(remote_name) or _REMOTE_CONNECTION_FAILURES.get(remote_name) or cls
+        cls = (
+            _REMOTE_TIMEOUTS.get(remote_name)
+            or _REMOTE_CONNECTION_FAILURES.get(remote_name)
+            or cls
+        )
     cls_name = cls.__name__
     if cls not in VALID_THROTTLE_EXCEPTIONS:
         for valid_cls in VALID_THROTTLE_EXCEPTIONS:
             if issubclass(cls, valid_cls):
                 cls = valid_cls
 
-    throttle_data = provider_throttle_map().get(name, provider_throttle_map()["default"]).get(cls, None) or \
-                    provider_throttle_map()["default"].get(cls, None)
+    throttle_data = provider_throttle_map().get(
+        name, provider_throttle_map()["default"]
+    ).get(cls, None) or provider_throttle_map()["default"].get(cls, None)
 
     if throttle_data:
         throttle_delta, throttle_description = throttle_data
     else:
-        throttle_delta, throttle_description = datetime.timedelta(minutes=10), "10 minutes"
+        throttle_delta, throttle_description = (
+            datetime.timedelta(minutes=10),
+            "10 minutes",
+        )
 
     # A provider that sent a Retry-After has said when it will answer again.
     # The map holds what this exception class is worth in general, which is a
@@ -796,26 +908,38 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
     # core.provider_search_failure clamps the same value.
     retry_after = getattr(exception, "retry_after", None)
     try:
-        retry_after = max(1.0, min(86400.0, float(retry_after))) if retry_after else None
+        retry_after = (
+            max(1.0, min(86400.0, float(retry_after))) if retry_after else None
+        )
     except (TypeError, ValueError):
         retry_after = None
     if retry_after and datetime.timedelta(seconds=retry_after) > throttle_delta:
         throttle_delta = datetime.timedelta(seconds=retry_after)
-        throttle_description = (f"{round(retry_after)} seconds" if retry_after < 120
-                                else f"{round(retry_after / 60)} minutes")
+        throttle_description = (
+            f"{round(retry_after)} seconds"
+            if retry_after < 120
+            else f"{round(retry_after / 60)} minutes"
+        )
 
     throttle_until = datetime.datetime.now() + throttle_delta
 
     recorded = False
     if cls_name not in VALID_COUNT_EXCEPTIONS or throttled_count(
-            name, exception, wait=wait, operation=operation, provider_owner=provider_owner):
-        if cls_name == 'ValueError' and isinstance(exception.args, tuple) and len(exception.args) and exception.args[
-            0].startswith('unsupported pickle protocol'):
+        name, exception, wait=wait, operation=operation, provider_owner=provider_owner
+    ):
+        if (
+            cls_name == "ValueError"
+            and isinstance(exception.args, tuple)
+            and len(exception.args)
+            and exception.args[0].startswith("unsupported pickle protocol")
+        ):
             for fn in subliminal_cache_region.backend.all_filenames:
                 try:
                     os.remove(fn)
                 except (IOError, OSError):
-                    logging.debug("Couldn't remove cache file: %s", os.path.basename(fn))
+                    logging.debug(
+                        "Couldn't remove cache file: %s", os.path.basename(fn)
+                    )
             # A cache reset records no backoff, so there is nothing for a
             # caller to announce either.
         else:
@@ -823,7 +947,9 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
                 # The handover clears this table under the same lock. A write
                 # before that clear belongs to the old owner, and a late write
                 # must still belong to the owner or its catalog-default handover.
-                if not owns_provider_backoff(provider_registry, name, provider_owner, exception):
+                if not owns_provider_backoff(
+                    provider_registry, name, provider_owner, exception
+                ):
                     return False
                 # Two searches can have the same provider in flight and compute
                 # their deadlines before either gets here, so the second writer
@@ -845,13 +971,25 @@ def provider_throttle(name, exception, ids=None, language=None, sports_context=N
                 # out of rotation: what failed, in words, and when it is used
                 # again. The backoff itself is unchanged; only the level and
                 # the wording differ from the line this replaces.
-                logging.warning("Provider %s %s: %s (%s). Not using it for %s, until %s. Exception info: %r",
-                                name, f"{operation} failed" if operation else "failed",
-                                _provider_failure_words(exception), _failure_class_name(exception),
-                                throttle_description, throttle_until.strftime("%y/%m/%d %H:%M"), trac_info)
+                logging.warning(
+                    "Provider %s %s: %s (%s). Not using it for %s, until %s. Exception info: %r",
+                    name,
+                    f"{operation} failed" if operation else "failed",
+                    _provider_failure_words(exception),
+                    _failure_class_name(exception),
+                    throttle_description,
+                    throttle_until.strftime("%y/%m/%d %H:%M"),
+                    trac_info,
+                )
             else:
-                logging.debug("Throttling %s for %s, until %s, because of: %s. Exception info: %r", name,
-                              throttle_description, throttle_until.strftime("%y/%m/%d %H:%M"), cls_name, trac_info)
+                logging.debug(
+                    "Throttling %s for %s, until %s, because of: %s. Exception info: %r",
+                    name,
+                    throttle_description,
+                    throttle_until.strftime("%y/%m/%d %H:%M"),
+                    cls_name,
+                    trac_info,
+                )
             recorded = True
 
     update_throttled_provider()
@@ -874,18 +1012,30 @@ def announce_provider_throttle(name, exception, operation=None):
     if not until or datetime.datetime.now() >= until:
         return
     trac_info = _get_traceback_info(exception)
-    logging.warning("Provider %s %s: %s (%s). Not using it for %s, until %s. Exception info: %r",
-                    name, f"{operation} failed" if operation else "failed",
-                    _provider_failure_words(exception), _failure_class_name(exception),
-                    throttle_description, until.strftime("%y/%m/%d %H:%M"), trac_info)
+    logging.warning(
+        "Provider %s %s: %s (%s). Not using it for %s, until %s. Exception info: %r",
+        name,
+        f"{operation} failed" if operation else "failed",
+        _provider_failure_words(exception),
+        _failure_class_name(exception),
+        throttle_description,
+        until.strftime("%y/%m/%d %H:%M"),
+        trac_info,
+    )
 
 
 def _get_traceback_info(exc: Exception):
-    traceback_str = " ".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    traceback_str = " ".join(
+        traceback.format_exception(type(exc), exc, exc.__traceback__)
+    )
 
     clean_msg = str(exc).replace("\n", " ").strip()
 
-    line_info = _TRACEBACK_RE.findall(traceback_str)
+    line_info = [
+        (file_, line)
+        for file_, line in _TRACEBACK_RE.findall(traceback_str)
+        if "providers/" in file_ or "providers\\" in file_
+    ]
 
     # Value info max chars len is 100
 
@@ -896,32 +1046,39 @@ def _get_traceback_info(exc: Exception):
     file_, line = line_info
 
     extra = f"' ~ {os.path.basename(file_)}@{line}"[:90]
-    message = f"'{clean_msg}"[:100 - len(extra)]
+    message = f"'{clean_msg}"[: 100 - len(extra)]
 
     return message + extra
 
 
-def throttled_count(name, exception=None, wait=True, operation=None, provider_owner=None):
+def throttled_count(
+    name, exception=None, wait=True, operation=None, provider_owner=None
+):
     with _THROTTLE_LOCK:
-        if not owns_provider_backoff(provider_registry, name, provider_owner, exception):
+        if not owns_provider_backoff(
+            provider_registry, name, provider_owner, exception
+        ):
             return False
         # An old backend cannot be retried after a catalog-default handover.
-        if provider_owner is not None and provider_registry.owner(name) != provider_owner:
+        if (
+            provider_owner is not None
+            and provider_registry.owner(name) != provider_owner
+        ):
             wait = False
         now = datetime.datetime.now()
         entry = throttle_count.setdefault(name, {})
-        entry.setdefault('time', now + datetime.timedelta(seconds=120))
-        count = entry.get('count', 0) + 1
-        entry['count'] = count
+        entry.setdefault("time", now + datetime.timedelta(seconds=120))
+        count = entry.get("count", 0) + 1
+        entry["count"] = count
         if count >= 5:
             return True
-        if entry['time'] <= now:
+        if entry["time"] <= now:
             entry.update(count=1, time=now + datetime.timedelta(seconds=120))
             count = 1
 
     # Respect Retry-After from the exception if available, otherwise default to 5s
     wait_seconds = 5
-    if exception and hasattr(exception, 'retry_after') and exception.retry_after:
+    if exception and hasattr(exception, "retry_after") and exception.retry_after:
         wait_seconds = max(1, min(exception.retry_after, 30))  # floor at 1s, cap at 30s
 
     if not wait:
@@ -931,8 +1088,9 @@ def throttled_count(name, exception=None, wait=True, operation=None, provider_ow
         # next request and the per-provider cool-offs never apply to it.
         # Below the default filter: the recorded backoff's own line follows at
         # once and says everything this one would.
-        logging.debug("Provider %s throttle count %s of 5, recorded without waiting", name,
-                      count)
+        logging.debug(
+            "Provider %s throttle count %s of 5, recorded without waiting", name, count
+        )
         return True
 
     # While the gate has not tripped, this is the one line for the event: the
@@ -940,14 +1098,21 @@ def throttled_count(name, exception=None, wait=True, operation=None, provider_ow
     # has to be told, with the operation, the reason in words, the exception
     # class and that no backoff is recorded yet. The wait itself is the gate's
     # timing and does not change.
-    logging.warning("Provider %s %s: %s (%s). Throttle count %s of 5, no backoff recorded yet; leaving the provider "
-                    "out until the pool's next refresh",
-                    name, f"{operation} failed" if operation else "failed",
-                    _provider_failure_words(exception or Exception()), _failure_class_name(exception or Exception()),
-                    count)
+    logging.warning(
+        "Provider %s %s: %s (%s). Throttle count %s of 5, no backoff recorded yet; leaving the provider "
+        "out until the pool's next refresh",
+        name,
+        f"{operation} failed" if operation else "failed",
+        _provider_failure_words(exception or Exception()),
+        _failure_class_name(exception or Exception()),
+        count,
+    )
     time.sleep(wait_seconds)
-    return (provider_owner is not None and provider_registry.owner(name) != provider_owner
-            and owns_provider_backoff(provider_registry, name, provider_owner, exception))
+    return (
+        provider_owner is not None
+        and provider_registry.owner(name) != provider_owner
+        and owns_provider_backoff(provider_registry, name, provider_owner, exception)
+    )
 
 
 def update_throttled_provider():
@@ -971,7 +1136,12 @@ def update_throttled_provider():
                 if now < until:
                     pass
                 else:
-                    logging.info("Using %s again after %s, (disabled because: %s)", provider, throttle_desc, reason)
+                    logging.info(
+                        "Using %s again after %s, (disabled because: %s)",
+                        provider,
+                        throttle_desc,
+                        reason,
+                    )
                     tp.pop(provider, None)
                     set_throttled_providers(tp)
 
@@ -980,19 +1150,25 @@ def update_throttled_provider():
                 if reason:
                     now = datetime.datetime.now()
                     if now >= until:
-                        logging.info("Using %s again after %s, (disabled because: %s)", provider, throttle_desc,
-                                     reason)
+                        logging.info(
+                            "Using %s again after %s, (disabled because: %s)",
+                            provider,
+                            throttle_desc,
+                            reason,
+                        )
                         tp.pop(provider, None)
                         set_throttled_providers(tp)
 
-    event_stream(type='badges')
+    event_stream(type="badges")
 
 
 def list_throttled_providers():
     update_throttled_provider()
     throttled_providers = []
     existing_providers = provider_registry.names()
-    providers = [x for x in settings.general.enabled_providers if x in existing_providers]
+    providers = [
+        x for x in settings.general.enabled_providers if x in existing_providers
+    ]
     for provider in providers:
         reason, until, throttle_desc = tp.get(provider, (None, None, None))
         throttled_providers.append([provider, reason, pretty_date(until)])
@@ -1018,15 +1194,25 @@ def snapshot_throttled_providers():
         reason, until, throttle_desc = tp.get(provider, (None, None, None))
         if not reason or not until or until <= now:
             continue
-        providers.append({'provider': provider, 'reason': reason,
-                          'until': until.isoformat(), 'description': throttle_desc})
-    return {'providers': providers, 'enabled_count': len(enabled)}
+        providers.append(
+            {
+                "provider": provider,
+                "reason": reason,
+                "until": until.isoformat(),
+                "description": throttle_desc,
+            }
+        )
+    return {"providers": providers, "enabled_count": len(enabled)}
 
 
 # The throttle reasons a user can actually fix by correcting what they typed.
 # Everything else in the table is the provider's own state, so a settings or
 # Provider Hub edit has no business clearing it.
-CREDENTIAL_THROTTLE_REASONS = ('AuthenticationError', 'ConfigurationError', 'PaymentRequired')
+CREDENTIAL_THROTTLE_REASONS = (
+    "AuthenticationError",
+    "ConfigurationError",
+    "PaymentRequired",
+)
 
 
 def is_credential_throttle_reason(reason):
@@ -1068,8 +1254,8 @@ def reset_throttled_provider(name):
             return False
         tp.pop(name, None)
         set_throttled_providers(tp)
-    event_stream(type='badges')
-    logging.info('BAZARR throttle for %s has been reset (was: %s).', name, reason)
+    event_stream(type="badges")
+    logging.info("BAZARR throttle for %s has been reset (was: %s).", name, reason)
     return True
 
 
@@ -1081,28 +1267,34 @@ def forget_provider_throttle(name):
         if tp.pop(name, None) is None:
             return False
         set_throttled_providers(tp)
-    event_stream(type='badges')
-    logging.info('BAZARR throttle for %s has been dropped, its id changed hands.', name)
+    event_stream(type="badges")
+    logging.info("BAZARR throttle for %s has been dropped, its id changed hands.", name)
     return True
 
 
 def reset_throttled_providers(only_auth_or_conf_error=False):
     with _THROTTLE_LOCK:
         for provider in list(tp):
-            if only_auth_or_conf_error and not is_credential_throttle_reason(tp[provider][0]):
+            if only_auth_or_conf_error and not is_credential_throttle_reason(
+                tp[provider][0]
+            ):
                 continue
             tp.pop(provider, None)
         set_throttled_providers(tp)
     update_throttled_provider()
     if only_auth_or_conf_error:
-        logging.info('BAZARR throttled providers have been reset (only AuthenticationError, ConfigurationError and '
-                     'PaymentRequired).')
+        logging.info(
+            "BAZARR throttled providers have been reset (only AuthenticationError, ConfigurationError and "
+            "PaymentRequired)."
+        )
     else:
-        logging.info('BAZARR throttled providers have been reset.')
+        logging.info("BAZARR throttled providers have been reset.")
 
 
 def _throttled_providers_path():
-    return os.path.normpath(os.path.join(args.config_dir, 'config', 'throttled_providers.dat'))
+    return os.path.normpath(
+        os.path.join(args.config_dir, "config", "throttled_providers.dat")
+    )
 
 
 def get_throttled_providers():
@@ -1110,27 +1302,37 @@ def get_throttled_providers():
     dat_path = _throttled_providers_path()
     try:
         if os.path.exists(dat_path):
-            with open(dat_path, 'r') as handle:
+            with open(dat_path, "r") as handle:
                 content = handle.read()
                 if not content.strip():
                     return providers
                 raw = json.loads(content)
                 for name, val in raw.items():
                     cls_name, until_str, description = val
-                    until = datetime.datetime.fromisoformat(until_str) if until_str else None
+                    until = (
+                        datetime.datetime.fromisoformat(until_str)
+                        if until_str
+                        else None
+                    )
                     providers[name] = (cls_name, until, description)
     except (json.JSONDecodeError, KeyError, ValueError):
-        logging.info("Migrating throttled_providers.dat from legacy format to JSON. Throttle state reset.")
+        logging.info(
+            "Migrating throttled_providers.dat from legacy format to JSON. Throttle state reset."
+        )
         set_throttled_providers(providers)
     except Exception:
-        logging.exception("Unexpected error reading throttled_providers.dat. Resetting.")
+        logging.exception(
+            "Unexpected error reading throttled_providers.dat. Resetting."
+        )
         set_throttled_providers(providers)
     return providers
 
 
 def set_throttled_providers(data):
     if not isinstance(data, dict):
-        raise TypeError(f"set_throttled_providers expects a dict, got {type(data).__name__}")
+        raise TypeError(
+            f"set_throttled_providers expects a dict, got {type(data).__name__}"
+        )
     dat_path = _throttled_providers_path()
     # Every writer stages through the one .tmp path, so two callers racing here
     # have the second replace a file the first has already moved, and the
@@ -1146,14 +1348,14 @@ def set_throttled_providers(data):
             serializable[name] = (
                 cls_name,
                 throttle_until.isoformat() if throttle_until else None,
-                description
+                description,
             )
-        tmp_path = dat_path + '.tmp'
-        with open(tmp_path, 'w') as handle:
+        tmp_path = dat_path + ".tmp"
+        with open(tmp_path, "w") as handle:
             handle.write(json.dumps(serializable))
         os.replace(tmp_path, dat_path)
 
 
 tp = get_throttled_providers()
 if not isinstance(tp, dict):
-    raise ValueError('tp should be a dict')
+    raise ValueError("tp should be a dict")

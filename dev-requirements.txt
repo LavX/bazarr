@@ -10,6 +10,7 @@ pytest-asyncio>=1.4.0
 pytest-cov
 pytest-vcr
 pytest-mock
+pytest-xdist>=3.6.0
 requests-mock
 # Imported directly by tests/subliminal_patch/test_http.py and
 # test_legendasdivx.py to build brotli-encoded fixtures. It reaches the
@@ -17,4 +18,7 @@ requests-mock
 # imports it deserves its own declaration.
 brotli==1.2.1
 ruff==0.17.2
+deptry>=0.25.0
+basedpyright>=1.40.0
+zizmor>=1.33.0
 setuptools

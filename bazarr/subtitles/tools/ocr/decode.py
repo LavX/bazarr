@@ -50,7 +50,7 @@ POLL_S = 1
 PROBE_TIMEOUT = 120
 # The flush frame ffmpeg emits at end of stream carries a wrapped timestamp,
 # 2**32 ms past the start. No real cue is anywhere near 2**31 ms (24 days).
-WRAPPED_MS = 2 ** 31
+WRAPPED_MS = 2**31
 # A cue still on screen when the stream ends has no blank frame to close it.
 OPEN_CUE_MS = 5000
 # Tesseract reads glyphs of about 30 px best. DVD crops are smaller.
@@ -114,8 +114,12 @@ def _owner_of(path):
         with open(os.path.join(path, OWNER_FILE)) as handle:
             pid = int(handle.read().strip())
     except (OSError, ValueError):
-        return None  # no marker, an empty one (killed while writing it) or a damaged one
-    return pid if pid > 0 else None  # 0 and negative numbers name process groups, not a process
+        return (
+            None  # no marker, an empty one (killed while writing it) or a damaged one
+        )
+    return (
+        pid if pid > 0 else None
+    )  # 0 and negative numbers name process groups, not a process
 
 
 def _orphaned(path, mtime, cutoff):
@@ -133,8 +137,13 @@ def _orphaned(path, mtime, cutoff):
 def _sweep_stale_workspaces(parent):
     cutoff = time.time() - STALE_WORKSPACE_S
     for entry in os.scandir(parent):
-        if entry.name.startswith("ocr-") and entry.is_dir(follow_symlinks=False) \
-                and _orphaned(entry.path, entry.stat(follow_symlinks=False).st_mtime, cutoff):
+        if (
+            entry.name.startswith("ocr-")
+            and entry.is_dir(follow_symlinks=False)
+            and _orphaned(
+                entry.path, entry.stat(follow_symlinks=False).st_mtime, cutoff
+            )
+        ):
             shutil.rmtree(entry.path, ignore_errors=True)
 
 
@@ -187,19 +196,48 @@ atexit.register(stop_live_renders)
 def render_command(ffmpeg, video_path, stream_index, out_dir, canvas_size=None):
     # -copyts: frame times stay the packets' own; read_frame_log subtracts the
     # container's start time (see the module docstring).
-    command = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error",
-               "-threads", "1", "-filter_threads", "1", "-copyts"]
+    command = [
+        ffmpeg,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-threads",
+        "1",
+        "-filter_threads",
+        "1",
+        "-copyts",
+    ]
     if canvas_size:
         command += ["-canvas_size", f"{canvas_size[0]}x{canvas_size[1]}"]
     command += [
-        "-i", video_path,
-        "-filter_complex", f"[0:s:{stream_index}]copy[v]", "-map", "[v]",
-        "-fps_mode", "passthrough",
+        "-i",
+        video_path,
+        "-filter_complex",
+        f"[0:s:{stream_index}]copy[v]",
+        "-map",
+        "[v]",
+        "-fps_mode",
+        "passthrough",
         # Full-canvas frames are mostly transparent; PNG's default paeth
         # prediction costs four times the render itself and saves nothing here.
-        "-threads", "1", "-c:v", "png", "-pred", "none", "-compression_level", "1",
-        "-stats_enc_pre", os.path.join(out_dir, FRAME_LOG), "-stats_enc_pre_fmt", "{n} {pts} {tb}",
-        "-f", "image2", "-start_number", "0", os.path.join(out_dir, "%08d.png"),
+        "-threads",
+        "1",
+        "-c:v",
+        "png",
+        "-pred",
+        "none",
+        "-compression_level",
+        "1",
+        "-stats_enc_pre",
+        os.path.join(out_dir, FRAME_LOG),
+        "-stats_enc_pre_fmt",
+        "{n} {pts} {tb}",
+        "-f",
+        "image2",
+        "-start_number",
+        "0",
+        os.path.join(out_dir, "%08d.png"),
     ]
     return command
 
@@ -208,14 +246,23 @@ def require_ffmpeg(ffmpeg=None):
     """Resolve ffmpeg and check the version needed for per-frame timestamps."""
     if ffmpeg is None:
         from utilities.binaries import get_binary
+
         try:
             ffmpeg = get_binary("ffmpeg")
         except Exception as error:
-            raise OcrUnavailable("OCR needs ffmpeg and ffprobe, and Bazarr+ could not find them") from error
+            raise OcrUnavailable(
+                "OCR needs ffmpeg and ffprobe, and Bazarr+ could not find them"
+            ) from error
     unreadable = "OCR needs ffmpeg 6.1 or newer, but could not read its version"
     try:
-        completed = subprocess.run([ffmpeg, "-version"], stdin=subprocess.DEVNULL, capture_output=True,
-                                   text=True, errors="replace", timeout=PROBE_TIMEOUT)
+        completed = subprocess.run(
+            [ffmpeg, "-version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=PROBE_TIMEOUT,
+        )
     except (OSError, subprocess.SubprocessError) as error:
         raise OcrUnavailable(unreadable) from error
     version = re.search(r"^ffmpeg version n?(\d+\.\d+(?:\.\d+)?)", completed.stdout)
@@ -237,20 +284,40 @@ def _ffprobe_beside(ffmpeg):
 
 def input_start_ms(video_path, ffprobe):
     """The container's start time in ms, the moment players show as 0:00."""
-    command = [ffprobe, "-v", "error", "-show_entries", "format=start_time",
-               "-of", "default=noprint_wrappers=1:nokey=1", video_path]
+    command = [
+        ffprobe,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=start_time",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        video_path,
+    ]
     try:
-        completed = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                   errors="replace", timeout=PROBE_TIMEOUT)
+        completed = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=PROBE_TIMEOUT,
+        )
     except (OSError, subprocess.SubprocessError) as error:
-        raise OcrError(f"ffprobe could not read the start time of the video: {error}") from error
+        raise OcrError(
+            f"ffprobe could not read the start time of the video: {error}"
+        ) from error
     if completed.returncode != 0:
         reason = completed.stderr.strip().splitlines()[-1:] or ["no error output"]
-        raise OcrError(f"ffprobe could not read the start time of the video: {reason[0]}")
+        raise OcrError(
+            f"ffprobe could not read the start time of the video: {reason[0]}"
+        )
     try:
         return round(Fraction(completed.stdout.strip()) * 1000)
     except (ValueError, ZeroDivisionError):
-        return 0  # N/A: the container has no start time, so its timestamps count from zero
+        return (
+            0  # N/A: the container has no start time, so its timestamps count from zero
+        )
 
 
 def progress_position(previous, sample, maximum):
@@ -301,12 +368,27 @@ def subtitle_clock(video_path, stream_index, ffprobe):
     stream starts. Nothing usable, or a failed probe, returns (0, 0) and the job
     keeps a running message without a percentage.
     """
-    command = [ffprobe, "-v", "error", "-select_streams", f"s:{stream_index}",
-               "-show_entries", "stream=start_time,duration:stream_tags=DURATION:format=duration:format_tags=ENCODER",
-               "-of", "json", video_path]
+    command = [
+        ffprobe,
+        "-v",
+        "error",
+        "-select_streams",
+        f"s:{stream_index}",
+        "-show_entries",
+        "stream=start_time,duration:stream_tags=DURATION:format=duration:format_tags=ENCODER",
+        "-of",
+        "json",
+        video_path,
+    ]
     try:
-        completed = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
-                                   text=True, errors="replace", timeout=PROBE_TIMEOUT)
+        completed = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=PROBE_TIMEOUT,
+        )
         if completed.returncode != 0:
             return 0, 0
         report = json.loads(completed.stdout or "{}")
@@ -314,13 +396,22 @@ def subtitle_clock(video_path, stream_index, ffprobe):
         start = _seconds(stream.get("start_time")) or 0
         duration = _seconds(stream.get("duration"))
         if not duration or duration <= 0:
-            stream_tags = {key.lower(): value for key, value in (stream.get("tags") or {}).items()}
+            stream_tags = {
+                key.lower(): value for key, value in (stream.get("tags") or {}).items()
+            }
             duration = _seconds(stream_tags.get("duration"))
-            format_tags = {key.lower(): value for key, value in
-                           ((report.get("format") or {}).get("tags") or {}).items()}
+            format_tags = {
+                key.lower(): value
+                for key, value in (
+                    (report.get("format") or {}).get("tags") or {}
+                ).items()
+            }
             writer = format_tags.get("encoder", "")
-            if (duration is not None and isinstance(writer, str)
-                    and (writer.startswith("Lavf") or "FFmpeg" in writer)):
+            if (
+                duration is not None
+                and isinstance(writer, str)
+                and (writer.startswith("Lavf") or "FFmpeg" in writer)
+            ):
                 duration -= start
         if not duration or duration <= 0:
             container = _seconds((report.get("format") or {}).get("duration"))
@@ -328,7 +419,14 @@ def subtitle_clock(video_path, stream_index, ffprobe):
         if not duration or duration <= 0:
             return 0, 0
         return int(start * 1000), int(duration * 1000)
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError, OverflowError):
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        OverflowError,
+    ):
         return 0, 0
 
 
@@ -361,8 +459,12 @@ def _signal_tree(process):
         if os.name == "posix":
             os.killpg(process.pid, signal.SIGKILL)
         else:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], stdin=subprocess.DEVNULL,
-                           capture_output=True, timeout=PROBE_TIMEOUT)
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=PROBE_TIMEOUT,
+            )
     except (OSError, subprocess.SubprocessError):
         pass  # already gone, or no group to signal: the plain kill is the fallback
 
@@ -379,28 +481,50 @@ def _kill_tree(process):
     try:
         process.communicate(timeout=PROBE_TIMEOUT)
     except subprocess.TimeoutExpired:
-        logger.warning("OCR could not reap ffmpeg process %s after it was killed", process.pid)
+        logger.warning(
+            "OCR could not reap ffmpeg process %s after it was killed", process.pid
+        )
 
 
-def render_frames(video_path, stream_index, out_dir, *, canvas_size=None, progress=None,
-                  ffmpeg=None, ffprobe=None, timeout=RENDER_TIMEOUT):
+def render_frames(
+    video_path,
+    stream_index,
+    out_dir,
+    *,
+    canvas_size=None,
+    progress=None,
+    ffmpeg=None,
+    ffprobe=None,
+    timeout=RENDER_TIMEOUT,
+):
     """Run ffmpeg; return ``[(time_ms, png_path)]`` in render order."""
     if ffmpeg is None:
         from utilities.binaries import get_binary
+
         try:
             ffmpeg = get_binary("ffmpeg")
             ffprobe = ffprobe or get_binary("ffprobe")
         except Exception as error:
-            raise OcrUnavailable("OCR needs ffmpeg and ffprobe, and Bazarr+ could not find them") from error
+            raise OcrUnavailable(
+                "OCR needs ffmpeg and ffprobe, and Bazarr+ could not find them"
+            ) from error
     ffprobe = ffprobe or _ffprobe_beside(ffmpeg)
-    clock_start, render_duration = subtitle_clock(video_path, stream_index, ffprobe) if progress else (0, 0)
+    clock_start, render_duration = (
+        subtitle_clock(video_path, stream_index, ffprobe) if progress else (0, 0)
+    )
     command = render_command(ffmpeg, video_path, stream_index, out_dir, canvas_size)
     log = os.path.join(out_dir, FRAME_LOG)
     last_position = 0
     deadline = time.monotonic() + timeout
-    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.PIPE, text=True, errors="replace",
-                          start_new_session=os.name == "posix") as process:
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        start_new_session=os.name == "posix",
+    ) as process:
         with _registry_lock:
             _live_renders.add(process)
         try:
@@ -410,14 +534,18 @@ def render_frames(video_path, stream_index, out_dir, *, canvas_size=None, progre
                     break
                 except subprocess.TimeoutExpired:
                     if time.monotonic() > deadline:
-                        raise OcrError(f"Rendering subtitle stream {stream_index} took longer than "
-                                       f"{timeout // 60} minutes")
+                        raise OcrError(
+                            f"Rendering subtitle stream {stream_index} took longer than "
+                            f"{timeout // 60} minutes"
+                        )
                     if progress:
                         elapsed = last_frame_ms(log, clock_start)
                         # Keep the last valid position: a partial log line or a
                         # wrapped flush timestamp must not move the ring back or
                         # stop the cancellation check from running.
-                        last_position = progress_position(last_position, elapsed, render_duration)
+                        last_position = progress_position(
+                            last_position, elapsed, render_duration
+                        )
                         progress("render", last_position, render_duration)
         except BaseException:
             _kill_tree(process)
@@ -429,9 +557,13 @@ def render_frames(video_path, stream_index, out_dir, *, canvas_size=None, progre
         stderr = (stderr or "").strip()
         if any(marker in stderr for marker in _OPTION_ERRORS):
             logger.warning("OCR cannot use %s: %s", ffmpeg, stderr)
-            raise OcrUnavailable("OCR needs ffmpeg 6.1 or newer; the ffmpeg Bazarr+ uses is older")
+            raise OcrUnavailable(
+                "OCR needs ffmpeg 6.1 or newer; the ffmpeg Bazarr+ uses is older"
+            )
         reason = stderr.splitlines()[-1:] or ["no error output"]
-        raise OcrError(f"ffmpeg could not render subtitle stream {stream_index}: {reason[0]}")
+        raise OcrError(
+            f"ffmpeg could not render subtitle stream {stream_index}: {reason[0]}"
+        )
     if progress:
         # ffmpeg is done, and with it the render's own reports. What follows (the
         # container's start time, then every frame read in segment) must not look
@@ -453,12 +585,16 @@ def read_frame_log(log, out_dir, start_ms=0):
         try:
             number, pts, time_base = line.split()
             numerator, denominator = (int(part) for part in time_base.split("/"))
-            time_ms = round(Fraction(int(pts) * numerator * 1000, denominator)) - start_ms
+            time_ms = (
+                round(Fraction(int(pts) * numerator * 1000, denominator)) - start_ms
+            )
             number = int(number)
         except ValueError:
             continue
         if time_ms >= WRAPPED_MS or (last is not None and time_ms < last):
-            logger.debug("OCR dropped frame %s at %s ms (end-of-stream flush)", number, time_ms)
+            logger.debug(
+                "OCR dropped frame %s at %s ms (end-of-stream flush)", number, time_ms
+            )
             continue
         path = os.path.join(out_dir, f"{number:08d}.png")
         if os.path.exists(path):
@@ -513,11 +649,21 @@ def prepare_image(path, bbox):
     gray = ImageOps.invert(flat.convert("L"))
     if gray.height < UPSCALE_BELOW_PX:
         factor = max(2, math.ceil(UPSCALE_TARGET_PX / gray.height))
-        gray = gray.resize((gray.width * factor, gray.height * factor), Image.Resampling.LANCZOS)
+        gray = gray.resize(
+            (gray.width * factor, gray.height * factor), Image.Resampling.LANCZOS
+        )
     return ImageOps.expand(gray, border=PADDING_PX, fill=255)
 
 
-def decode_cues(video_path, stream_index, work_dir, *, canvas_size=None, progress=None, ffmpeg=None):
-    frames = render_frames(video_path, stream_index, work_dir, canvas_size=canvas_size,
-                           progress=progress, ffmpeg=ffmpeg)
+def decode_cues(
+    video_path, stream_index, work_dir, *, canvas_size=None, progress=None, ffmpeg=None
+):
+    frames = render_frames(
+        video_path,
+        stream_index,
+        work_dir,
+        canvas_size=canvas_size,
+        progress=progress,
+        ffmpeg=ffmpeg,
+    )
     return segment(frames, progress=progress)

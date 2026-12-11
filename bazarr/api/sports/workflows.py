@@ -24,7 +24,7 @@ _TRUTHY = {"true", "t", "yes", "y", "on", "1"}
 
 
 def _source_scope():
-    return SourceKeyFilter.from_values(request.args.getlist('source_key[]'))
+    return SourceKeyFilter.from_values(request.args.getlist("source_key[]"))
 
 
 def _filters():
@@ -61,12 +61,12 @@ def _league_id(value):
     the history and blacklist listings accept it on its own, exactly as they do
     an event_id.
     """
-    if value is None or value == '':
+    if value is None or value == "":
         return None
     if isinstance(value, str) and value.isdecimal():
         value = int(value)
     if type(value) is not int or value <= 0:
-        raise ValueError('league_id must be a positive integer')
+        raise ValueError("league_id must be a positive integer")
     return value
 
 
@@ -91,11 +91,15 @@ class SportsWanted(Resource):
         try:
             filters = _filters()
             return sports_activity.list_wanted(
-                database, request.args, _source_scope(), arr_instance_id=filters["arr_instance_id"],
-                start=filters["start"], length=filters["length"],
+                database,
+                request.args,
+                _source_scope(),
+                arr_instance_id=filters["arr_instance_id"],
+                start=filters["start"],
+                length=filters["length"],
             ), 200
         except SportsNotFound as exc:
-            return {'message': str(exc)}, 404
+            return {"message": str(exc)}, 404
         except ValueError as exc:
             return {"message": str(exc)}, 400
 
@@ -105,17 +109,25 @@ class SportsWanted(Resource):
             body = _body()
             owner = body.get("arr_instance_id")
             scope = _source_scope()
-            if request.args.get('sources') == '1' and owner is None:
-                selected = {key for origin, key in scope.keys if origin == 'source' and key is not None}
+            if request.args.get("sources") == "1" and owner is None:
+                selected = {
+                    key
+                    for origin, key in scope.keys
+                    if origin == "source" and key is not None
+                }
                 source_ids = tuple(sorted(selected)) if scope.keys else None
-                return _queued(queue_wanted_search('sports_event', source_ids=source_ids))
+                return _queued(
+                    queue_wanted_search("sports_event", source_ids=source_ids)
+                )
             owner = _owner(owner)
-            if scope.keys and ('arr', owner) not in scope.keys:
+            if scope.keys and ("arr", owner) not in scope.keys:
                 return _queued(None)
             require_sportarr(database, owner)
-            return _queued(workflows.wanted_search_missing_subtitles_sports(arr_instance_id=owner))
+            return _queued(
+                workflows.wanted_search_missing_subtitles_sports(arr_instance_id=owner)
+            )
         except SportsNotFound as exc:
-            return {'message': str(exc)}, 404
+            return {"message": str(exc)}, 404
         except ValueError as exc:
             return {"message": str(exc)}, 400
 
@@ -138,7 +150,7 @@ class SportsAutomatic(Resource):
                 )
             )
         except SportsNotFound as exc:
-            return {'message': str(exc)}, 404
+            return {"message": str(exc)}, 404
         except ValueError as exc:
             return {"message": str(exc)}, 400
 
@@ -154,7 +166,7 @@ class SportsMassDownload(Resource):
                 )
             )
         except SportsNotFound as exc:
-            return {'message': str(exc)}, 404
+            return {"message": str(exc)}, 404
         except ValueError as exc:
             return {"message": str(exc)}, 400
 
@@ -168,7 +180,7 @@ class SportsUpgrade(Resource):
             require_sportarr(database, owner)
             return _queued(workflows.upgrade_sports_subtitles(arr_instance_id=owner))
         except SportsNotFound as exc:
-            return {'message': str(exc)}, 404
+            return {"message": str(exc)}, 404
         except ValueError as exc:
             return {"message": str(exc)}, 400
 
@@ -178,9 +190,11 @@ class SportsHistory(Resource):
     @authenticate
     def get(self):
         try:
-            return sports_activity.list_activity(database, "history", request.args, _source_scope(), **_filters()), 200
+            return sports_activity.list_activity(
+                database, "history", request.args, _source_scope(), **_filters()
+            ), 200
         except SportsNotFound as exc:
-            return {'message': str(exc)}, 404
+            return {"message": str(exc)}, 404
         except ValueError as exc:
             return {"message": str(exc)}, 400
 
@@ -191,19 +205,42 @@ class SportsBlacklistHistory(Resource):
     def post(self, history_id):
         try:
             payload = _body()
-            if request.args.get('origin') == 'source':
-                if request.args.get('sources') != '1' or 'arr_instance_id' in payload:
-                    raise ValueError('Source history exclusions require sources=1 and a source history row.')
-                source_id, item_id = (payload.get(key) for key in ('source_id', 'source_item_id'))
-                if any(type(value) is not int or not 0 < value <= 2_147_483_647 for value in (source_id, item_id)):
-                    raise ValueError('A source ID and source item ID are required.')
-                provider, subs_id, language = (payload.get(key) for key in ('provider', 'subs_id', 'language'))
-                if not all(isinstance(value, str) and value.strip() for value in (provider, subs_id, language)):
-                    raise ValueError('A provider, subtitle ID and language are required.')
-                if not sports_activity.exclude_history_release(database, history_id, source_id, item_id,
-                                                               provider, subs_id, language):
-                    return {'message': 'This history entry changed or was removed. Refresh the list and try again.'}, 409
-                return '', 204
+            if request.args.get("origin") == "source":
+                if request.args.get("sources") != "1" or "arr_instance_id" in payload:
+                    raise ValueError(
+                        "Source history exclusions require sources=1 and a source history row."
+                    )
+                source_id, item_id = (
+                    payload.get(key) for key in ("source_id", "source_item_id")
+                )
+                if any(
+                    type(value) is not int or not 0 < value <= 2_147_483_647
+                    for value in (source_id, item_id)
+                ):
+                    raise ValueError("A source ID and source item ID are required.")
+                provider, subs_id, language = (
+                    payload.get(key) for key in ("provider", "subs_id", "language")
+                )
+                if not all(
+                    isinstance(value, str) and value.strip()
+                    for value in (provider, subs_id, language)
+                ):
+                    raise ValueError(
+                        "A provider, subtitle ID and language are required."
+                    )
+                if not sports_activity.exclude_history_release(
+                    database,
+                    history_id,
+                    source_id,
+                    item_id,
+                    provider,
+                    subs_id,
+                    language,
+                ):
+                    return {
+                        "message": "This history entry changed or was removed. Refresh the list and try again."
+                    }, 409
+                return "", 204
             owner = _owner(payload.get("arr_instance_id"))
             row = database.get(TableHistorySports, history_id, populate_existing=True)
             if (
@@ -219,7 +256,7 @@ class SportsBlacklistHistory(Resource):
             resolve_event_in_session(database, row.event_id, owner)
             return _queued(workflows.blacklist_sports_subtitle(history_id, owner))
         except SportsNotFound as exc:
-            return {'message': str(exc)}, 404
+            return {"message": str(exc)}, 404
         except ValueError as exc:
             return {"message": str(exc)}, 400
 
@@ -229,9 +266,11 @@ class SportsBlacklist(Resource):
     @authenticate
     def get(self):
         try:
-            return sports_activity.list_activity(database, "blacklist", request.args, _source_scope(), **_filters()), 200
+            return sports_activity.list_activity(
+                database, "blacklist", request.args, _source_scope(), **_filters()
+            ), 200
         except SportsNotFound as exc:
-            return {'message': str(exc)}, 404
+            return {"message": str(exc)}, 404
         except ValueError as exc:
             return {"message": str(exc)}, 400
 
@@ -240,14 +279,18 @@ class SportsBlacklist(Resource):
         try:
             owner = request.args.get("arr_instance_id")
             scope = _source_scope()
-            if request.args.get('sources') == '1' and owner is None:
+            if request.args.get("sources") == "1" and owner is None:
                 removed = sports_activity.clear_blacklist(database, scope)
             else:
                 owner = _owner(owner)
-                removed = history.clear_blacklist(database, owner) if not scope.keys or ('arr', owner) in scope.keys else 0
+                removed = (
+                    history.clear_blacklist(database, owner)
+                    if not scope.keys or ("arr", owner) in scope.keys
+                    else 0
+                )
             return {"removed": removed}, 200
         except SportsNotFound as exc:
-            return {'message': str(exc)}, 404
+            return {"message": str(exc)}, 404
         except ValueError as exc:
             return {"message": str(exc)}, 400
 
@@ -257,13 +300,23 @@ class SportsBlacklistEntry(Resource):
     @authenticate
     def delete(self, entry_id):
         try:
-            if request.args.get('origin') == 'source':
-                removal_key = request.args.get('source_blacklist_key')
-                if request.args.get('sources') != '1' or 'arr_instance_id' in request.args or not removal_key:
-                    raise ValueError('Source exclusion removal requires sources=1 and the entry removal key.')
-                removed = sports_activity.remove_blacklist_entry(database, entry_id, removal_key)
+            if request.args.get("origin") == "source":
+                removal_key = request.args.get("source_blacklist_key")
+                if (
+                    request.args.get("sources") != "1"
+                    or "arr_instance_id" in request.args
+                    or not removal_key
+                ):
+                    raise ValueError(
+                        "Source exclusion removal requires sources=1 and the entry removal key."
+                    )
+                removed = sports_activity.remove_blacklist_entry(
+                    database, entry_id, removal_key
+                )
                 if not removed:
-                    return {'message': 'This exclusion changed or was removed. Refresh the list and try again.'}, 409
+                    return {
+                        "message": "This exclusion changed or was removed. Refresh the list and try again."
+                    }, 409
             else:
                 removed = history.remove_blacklist(
                     database, entry_id, _owner(request.args.get("arr_instance_id"))
@@ -274,7 +327,7 @@ class SportsBlacklistEntry(Resource):
                 else ({"message": "Exclusion not found"}, 404)
             )
         except SportsNotFound as exc:
-            return {'message': str(exc)}, 404
+            return {"message": str(exc)}, 404
         except ValueError as exc:
             return {"message": str(exc)}, 400
 
@@ -293,6 +346,6 @@ class SportsJob(Resource):
                 else ({"message": "Sports job not found for this owner"}, 404)
             )
         except SportsNotFound as exc:
-            return {'message': str(exc)}, 404
+            return {"message": str(exc)}, 404
         except ValueError as exc:
             return {"message": str(exc)}, 400

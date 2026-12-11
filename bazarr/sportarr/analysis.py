@@ -1,4 +1,5 @@
 """Owned, bounded metadata analysis without inheriting application state."""
+
 import json
 import os
 import pickle
@@ -15,7 +16,7 @@ from sportarr.connection import check_cancelled
 POLL_INTERVAL = 0.25
 ANALYSIS_TIMEOUT = 120
 MAX_RESULT = 32 * 1024 * 1024
-WORKER_PATH = Path(__file__).with_name('analysis_worker.py')
+WORKER_PATH = Path(__file__).with_name("analysis_worker.py")
 
 
 def _stop(process):
@@ -29,9 +30,14 @@ def _stop(process):
         return
     except subprocess.TimeoutExpired:
         pass
-    if os.name == 'nt':
-        subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False)
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            check=False,
+        )
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -46,23 +52,47 @@ def parse_video_metadata(file, file_size, use_cache=False, *, cancel=None):
     from app.config import settings
 
     check_cancelled(cancel)
-    request = json.dumps({'sys_path': [path for path in sys.path if path and os.path.isabs(path)],
-                          'file': file, 'file_size': file_size,
-                          'parser': settings.general.embedded_subtitles_parser,
-                          'strm': bool(settings.general.enable_strm_support)}).encode() + b'\n'
+    request = (
+        json.dumps(
+            {
+                "sys_path": [path for path in sys.path if path and os.path.isabs(path)],
+                "file": file,
+                "file_size": file_size,
+                "parser": settings.general.embedded_subtitles_parser,
+                "strm": bool(settings.general.enable_strm_support),
+            }
+        ).encode()
+        + b"\n"
+    )
     if len(request) > 1024 * 1024:
-        raise ValueError('Sports analysis request is too large')
-    with tempfile.TemporaryDirectory(prefix='bazarr-sports-analysis-') as directory:
+        raise ValueError("Sports analysis request is too large")
+    with tempfile.TemporaryDirectory(prefix="bazarr-sports-analysis-") as directory:
         # Do not forward credentials, application config, Python startup hooks,
         # proxy settings or the user's home (including .netrc) to analysis.
-        env = {key: os.environ[key] for key in ('PATH', 'SystemRoot', 'WINDIR') if key in os.environ}
-        env.update(HOME=directory, USERPROFILE=directory, TMPDIR=directory, TMP=directory, TEMP=directory,
-                   LANG='C.UTF-8')
+        env = {
+            key: os.environ[key]
+            for key in ("PATH", "SystemRoot", "WINDIR")
+            if key in os.environ
+        }
+        env.update(
+            HOME=directory,
+            USERPROFILE=directory,
+            TMPDIR=directory,
+            TMP=directory,
+            TEMP=directory,
+            LANG="C.UTF-8",
+        )
         with tempfile.TemporaryFile(dir=directory) as output:
-            process = subprocess.Popen([sys.executable, '-I', '-S', '-u', str(WORKER_PATH)],
-                                       stdin=subprocess.PIPE, stdout=output, stderr=subprocess.DEVNULL,
-                                       cwd=directory, env=env, start_new_session=os.name != 'nt',
-                                       creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            process = subprocess.Popen(
+                [sys.executable, "-I", "-S", "-u", str(WORKER_PATH)],
+                stdin=subprocess.PIPE,
+                stdout=output,
+                stderr=subprocess.DEVNULL,
+                cwd=directory,
+                env=env,
+                start_new_session=os.name != "nt",
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
             try:
                 process.stdin.write(request)
                 process.stdin.flush()
@@ -70,7 +100,7 @@ def parse_video_metadata(file, file_size, use_cache=False, *, cancel=None):
                 while process.poll() is None:
                     check_cancelled(cancel)
                     if time.monotonic() >= deadline:
-                        raise TimeoutError('Sports video analysis timed out')
+                        raise TimeoutError("Sports video analysis timed out")
                     # A quarter second, not 10ms. Each iteration polled the
                     # cancel signal twice, and that signal reads the database,
                     # so a 60-second analysis issued tens of thousands of
@@ -82,11 +112,11 @@ def parse_video_metadata(file, file_size, use_cache=False, *, cancel=None):
                         time.sleep(POLL_INTERVAL)
                 check_cancelled(cancel)
                 if process.returncode:
-                    raise OSError('Could not analyze sports video')
+                    raise OSError("Could not analyze sports video")
                 output.seek(0)
                 data = output.read(MAX_RESULT + 1)
                 if not data or len(data) > MAX_RESULT:
-                    raise OSError('Invalid sports analysis result')
+                    raise OSError("Invalid sports analysis result")
                 result = pickle.loads(data)
                 check_cancelled(cancel)
                 return result

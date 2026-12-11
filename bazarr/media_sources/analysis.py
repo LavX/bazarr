@@ -1,5 +1,6 @@
 # coding=utf-8
 """Local stream analysis and the cache owned by a source item."""
+
 import logging
 import os
 import pickle
@@ -18,9 +19,14 @@ from .kinds import get_kind
 from .kinds.folder import is_video_file
 
 
-UNKNOWN_STREAM_COLUMNS = dict(ffprobe_cache=None, audio_language=None, audio_codec=None, video_codec=None,
-                              resolution=None)
-_search_probe_failures = ContextVar('source_search_probe_failures', default=None)
+UNKNOWN_STREAM_COLUMNS = dict(
+    ffprobe_cache=None,
+    audio_language=None,
+    audio_codec=None,
+    video_codec=None,
+    resolution=None,
+)
+_search_probe_failures = ContextVar("source_search_probe_failures", default=None)
 
 
 @contextmanager
@@ -37,7 +43,14 @@ def read_metadata(blob):
     if blob is not None:
         try:
             data = pickle.loads(blob)
-        except (AttributeError, ImportError, TypeError, ValueError, EOFError, pickle.UnpicklingError):
+        except (
+            AttributeError,
+            ImportError,
+            TypeError,
+            ValueError,
+            EOFError,
+            pickle.UnpicklingError,
+        ):
             return {}
         if isinstance(data, dict):
             return data
@@ -45,7 +58,11 @@ def read_metadata(blob):
 
 
 def _content_stamp(stat):
-    return file_content_stamp(FileStat(unsigned(stat.st_dev), unsigned(stat.st_ino), stat.st_size, stat.st_mtime_ns))
+    return file_content_stamp(
+        FileStat(
+            unsigned(stat.st_dev), unsigned(stat.st_ino), stat.st_size, stat.st_mtime_ns
+        )
+    )
 
 
 def local_content_stamp(path):
@@ -63,18 +80,20 @@ def indexed_local_content_stamp(item):
 
 
 def stamp_index(data, stamp):
-    return pickle.dumps(data | {'source_file': stamp}, pickle.HIGHEST_PROTOCOL)
+    return pickle.dumps(data | {"source_file": stamp}, pickle.HIGHEST_PROTOCOL)
 
 
 def _supports_stream_probe(item):
     # The shared Arr parser can resolve these pointers to URLs. Sources probe local containers only.
-    return not item.path.lower().endswith('.strm')
+    return not item.path.lower().endswith(".strm")
 
 
 def index_matches_file(item, stat, *, allow_external_only=False):
     """Check the stored index, requiring streams for supported files unless using the sidecar fallback."""
     if not allow_external_only and _supports_stream_probe(item):
-        return bool(cached_metadata(item, stat).get(settings.general.embedded_subtitles_parser))
+        return bool(
+            cached_metadata(item, stat).get(settings.general.embedded_subtitles_parser)
+        )
     if item.ffprobe_cache is not None:
         # An external-only index can describe a replacement that the scanner has yet to admit.
         return bool(cached_metadata(item, stat))
@@ -83,22 +102,25 @@ def index_matches_file(item, stat, *, allow_external_only=False):
 
 def _matches_admission(item, stat):
     admitted = stored_content_stamp(item)
-    return all(recorded is None or recorded == actual for recorded, actual in zip(admitted, _content_stamp(stat)))
+    return all(
+        recorded is None or recorded == actual
+        for recorded, actual in zip(admitted, _content_stamp(stat))
+    )
 
 
 def failed_probe_values(item, stat):
     """Record the file of a new external-only listing when it differs from the admitted file."""
     stamp = _content_stamp(stat)
     if not _matches_admission(item, stat):
-        return UNKNOWN_STREAM_COLUMNS | {'ffprobe_cache': stamp_index({}, stamp)}
-    if read_metadata(item.ffprobe_cache).get('source_file') not in (None, stamp):
+        return UNKNOWN_STREAM_COLUMNS | {"ffprobe_cache": stamp_index({}, stamp)}
+    if read_metadata(item.ffprobe_cache).get("source_file") not in (None, stamp):
         return UNKNOWN_STREAM_COLUMNS
     return {}
 
 
 def cached_metadata(item, stat):
     data = read_metadata(item.ffprobe_cache)
-    return data if data.get('source_file') == _content_stamp(stat) else {}
+    return data if data.get("source_file") == _content_stamp(stat) else {}
 
 
 def _probe_path(item, stamp, target):
@@ -111,7 +133,7 @@ def _probe_path(item, stamp, target):
     if library is None:
         return None
     roots = repository.get_roots(item.library_id, target)
-    if source.kind == 'folder':
+    if source.kind == "folder":
         if get_kind(source.kind).validate_library(source, library):
             return None
         # A folder library has one root, stored with the same path as its locator.
@@ -121,7 +143,11 @@ def _probe_path(item, stamp, target):
     real_roots = [os.path.realpath(root.local_path) for root in roots]
     path = os.path.realpath(item.path, strict=True)
     # Pass the checked path to the parser. A resolved .strm would let it read a URL.
-    if not is_video_file(path) or path.lower().endswith('.strm') or not _path_under_any_root(path, real_roots):
+    if (
+        not is_video_file(path)
+        or path.lower().endswith(".strm")
+        or not _path_under_any_root(path, real_roots)
+    ):
         return None
     resolved_stat = os.stat(path)
     if not S_ISREG(resolved_stat.st_mode) or _content_stamp(resolved_stat) != stamp:
@@ -145,9 +171,15 @@ def probe_item(item, stat, *, target=None):
         return cached, None
     try:
         path = _probe_path(item, stamp, target)
-        data = video_analyzer.parse_video_metadata(path, stat.st_size, use_cache=False) if path else None
+        data = (
+            video_analyzer.parse_video_metadata(path, stat.st_size, use_cache=False)
+            if path
+            else None
+        )
     except (OSError, BinaryNotFound):
-        logging.warning('BAZARR could not analyze the source file %s', item.path, exc_info=True)
+        logging.warning(
+            "BAZARR could not analyze the source file %s", item.path, exc_info=True
+        )
         data = None
     if not data or not data.get(parser):
         if failures is not None:
@@ -164,4 +196,4 @@ def local_stat(path):
 
 
 def streams(data):
-    return data.get('ffprobe') or data.get('mediainfo') or {}
+    return data.get("ffprobe") or data.get("mediainfo") or {}

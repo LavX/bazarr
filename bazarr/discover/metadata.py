@@ -1,4 +1,5 @@
 """Bounded, server-authenticated movie metadata, independent of subtitle retrieval."""
+
 from __future__ import annotations
 
 from copy import deepcopy
@@ -26,8 +27,11 @@ FRESH_SECONDS = 300
 STALE_SECONDS = 3600
 IDENTIFICATION_PAGE_LIMIT = 5
 CONFIG_LOCK = threading.RLock()
-_cache = make_region().configure("dogpile.cache.memory", expiration_time=STALE_SECONDS,
-                                arguments={"cache_dict": LockedLRU(maxsize=256)})
+_cache = make_region().configure(
+    "dogpile.cache.memory",
+    expiration_time=STALE_SECONDS,
+    arguments={"cache_dict": LockedLRU(maxsize=256)},
+)
 _fetch_locks = [threading.Lock() for _ in range(32)]
 _transport_lock = threading.Lock()
 _session = None
@@ -64,13 +68,20 @@ def configuration():
     """
     from app.config import settings
     from app.tmdb import api_key
+
     global _current
     with CONFIG_LOCK:
         stored = settings.get("discover.tmdb_access_token", "")
-        stored = stored if isinstance(stored, str) and not stored.startswith("enc:") else ""
+        stored = (
+            stored if isinstance(stored, str) and not stored.startswith("enc:") else ""
+        )
         token = api_key(stored)
-        locale = settings.get("general.metadata_language", "") or settings.get("discover.locale", "en-US")
-        if not isinstance(locale, str) or not re.fullmatch(r"[a-z]{2,3}(?:-[A-Z]{2})?", locale):
+        locale = settings.get("general.metadata_language", "") or settings.get(
+            "discover.locale", "en-US"
+        )
+        if not isinstance(locale, str) or not re.fullmatch(
+            r"[a-z]{2,3}(?:-[A-Z]{2})?", locale
+        ):
             locale = "en-US"
         if _current is None or (_current.token, _current.locale) != (token, locale):
             _current = Configuration(token, locale, uuid.uuid4().hex)
@@ -81,7 +92,11 @@ def configuration():
 def override_rejected(config=None):
     """Whether TMDB rejected the reader's saved key, so Discover runs on the built-in one."""
     config = config or configuration()
-    return _rejected_revision is not None and _rejected_revision == config.revision and reader_token_stored()
+    return (
+        _rejected_revision is not None
+        and _rejected_revision == config.revision
+        and reader_token_stored()
+    )
 
 
 def reader_token_stored():
@@ -92,8 +107,11 @@ def reader_token_stored():
     removal, and only the second one is exposed to the client.
     """
     from app.config import settings
+
     stored = settings.get("discover.tmdb_access_token", "")
-    return bool(isinstance(stored, str) and not stored.startswith("enc:") and stored.strip())
+    return bool(
+        isinstance(stored, str) and not stored.startswith("enc:") and stored.strip()
+    )
 
 
 def invalidate_metadata():
@@ -108,16 +126,26 @@ def normalize_query(query):
     decomposed = unicodedata.normalize("NFKD", query).lower()
     # Apostrophes within words carry no search distinction. Other punctuation
     # separates words. Keep Unicode letters/numbers rather than ASCII-only text.
-    folded = "".join(char for char in decomposed if not unicodedata.category(char).startswith("M") and char not in "'’ʼ")
-    normalized = " ".join("".join(char if char.isalnum() else " " for char in folded).split())
+    folded = "".join(
+        char
+        for char in decomposed
+        if not unicodedata.category(char).startswith("M") and char not in "'’ʼ"
+    )
+    normalized = " ".join(
+        "".join(char if char.isalnum() else " " for char in folded).split()
+    )
     if not normalized:
         raise ValueError("Enter a movie title.")
     return normalized
 
 
 def validate_token(value):
-    if (not isinstance(value, str) or len(value) > 4096 or value.startswith("enc:")
-            or any(ord(char) < 33 or ord(char) > 126 for char in value)):
+    if (
+        not isinstance(value, str)
+        or len(value) > 4096
+        or value.startswith("enc:")
+        or any(ord(char) < 33 or ord(char) > 126 for char in value)
+    ):
         raise ValueError("Invalid TMDB access token.")
     return value
 
@@ -130,6 +158,7 @@ class UpstreamFailure(Exception):
 
 class DependencyUnavailable(UpstreamFailure):
     """Keep browseable source facts separate from a failed identity dependency."""
+
     def __init__(self, dependency, payload, known, status="unavailable"):
         super().__init__(status)
         self.dependency = dependency
@@ -137,9 +166,11 @@ class DependencyUnavailable(UpstreamFailure):
         self.known = known
 
     def agrees_with(self, previous):
-        return all(isinstance(previous.get(kind), dict)
-                   and all(previous[kind].get(key) == value for key, value in fields.items())
-                   for kind, fields in self.known.items())
+        return all(
+            isinstance(previous.get(kind), dict)
+            and all(previous[kind].get(key) == value for key, value in fields.items())
+            for kind, fields in self.known.items()
+        )
 
 
 def _now():
@@ -190,10 +221,19 @@ def _transport():
             # not for one closed in the moment it is handed out. One retry, for
             # an idempotent GET only, keeps that race from being reported to the
             # reader as a source failure.
-            retry = requests.adapters.Retry(total=1, connect=1, read=1, status=0, redirect=0,
-                                            allowed_methods=frozenset({"GET"}), backoff_factor=0,
-                                            raise_on_status=False)
-            adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=8, max_retries=retry)
+            retry = requests.adapters.Retry(
+                total=1,
+                connect=1,
+                read=1,
+                status=0,
+                redirect=0,
+                allowed_methods=frozenset({"GET"}),
+                backoff_factor=0,
+                raise_on_status=False,
+            )
+            adapter = requests.adapters.HTTPAdapter(
+                pool_connections=4, pool_maxsize=8, max_retries=retry
+            )
             session.mount("https://", adapter)
             session.mount("http://", adapter)
             _session = session
@@ -209,6 +249,7 @@ def _request(config, path, params=None, *, fallback=True):
     check passes fallback=False: it exists to say whether this key works.
     """
     from app.tmdb import builtin_api_key
+
     global _rejected_revision
     builtin = builtin_api_key()
     if not fallback or not config.token or config.token == builtin:
@@ -234,9 +275,14 @@ def _send(config, token, path, params=None):
         session = _transport()
         # v3 authentication: the key is a query parameter, never a header and
         # never part of the cache key or the revision.
-        with session.get(API_ROOT + path, params={**(params or {}), "api_key": token},
-                         headers={"Accept": "application/json"},
-                         timeout=(3.05, 8), allow_redirects=False, stream=True) as response:
+        with session.get(
+            API_ROOT + path,
+            params={**(params or {}), "api_key": token},
+            headers={"Accept": "application/json"},
+            timeout=(3.05, 8),
+            allow_redirects=False,
+            stream=True,
+        ) as response:
             if response.status_code in (401, 403):
                 raise UpstreamFailure("authentication_failed")
             if response.status_code == 429:
@@ -245,10 +291,14 @@ def _send(config, token, path, params=None):
                     seconds = int(retry)
                 except ValueError:
                     try:
-                        seconds = (parsedate_to_datetime(retry) - datetime.now(timezone.utc)).total_seconds()
+                        seconds = (
+                            parsedate_to_datetime(retry) - datetime.now(timezone.utc)
+                        ).total_seconds()
                     except (ValueError, TypeError, OverflowError):
                         seconds = 30
-                _cooldowns[config.revision] = time.monotonic() + max(1, min(seconds, 86400))
+                _cooldowns[config.revision] = time.monotonic() + max(
+                    1, min(seconds, 86400)
+                )
                 raise UpstreamFailure()
             if response.status_code != 200:
                 raise UpstreamFailure()
@@ -265,8 +315,9 @@ def _send(config, token, path, params=None):
             if token and token.encode() in content:
                 raise UpstreamFailure()
             result = json.loads(content)
-            if (not isinstance(result, dict)
-                    or (token and _contains_credential(result, token))):
+            if not isinstance(result, dict) or (
+                token and _contains_credential(result, token)
+            ):
                 raise UpstreamFailure()
             return result
     except UpstreamFailure:
@@ -284,15 +335,27 @@ _MESSAGES = {
 }
 
 
-def _envelope(config, status, *, fetched_at=None, checked_at=None, message=None, **payload):
-    return {"data": {"source": SOURCE, "status": status, "configured": bool(config.token),
-                     "revision": config.revision, "locale": config.locale,
-                     "message": message or _MESSAGES[status], "checked_at": checked_at,
-                     "fetched_at": fetched_at, **payload}}
+def _envelope(
+    config, status, *, fetched_at=None, checked_at=None, message=None, **payload
+):
+    return {
+        "data": {
+            "source": SOURCE,
+            "status": status,
+            "configured": bool(config.token),
+            "revision": config.revision,
+            "locale": config.locale,
+            "message": message or _MESSAGES[status],
+            "checked_at": checked_at,
+            "fetched_at": fetched_at,
+            **payload,
+        }
+    }
 
 
 def connection_status(candidate=None, *, use_saved=True, fallback=True):
     from app.tmdb import builtin_api_key, is_v3_key
+
     global _rejected_revision
     config = configuration()
     if not use_saved:
@@ -300,17 +363,23 @@ def connection_status(candidate=None, *, use_saved=True, fallback=True):
         if draft and not is_v3_key(draft):
             # Say so rather than quietly checking the built-in key and reporting
             # that everything is fine: this entry would never be sent.
-            return _envelope(config, "authentication_failed",
-                             checked_at=_now(),
-                             message="This is not a TMDB v3 API key, so it will not be used. "
-                                     "A v3 key is 32 characters. Clear the field to use the built-in key.")
+            return _envelope(
+                config,
+                "authentication_failed",
+                checked_at=_now(),
+                message="This is not a TMDB v3 API key, so it will not be used. "
+                "A v3 key is 32 characters. Clear the field to use the built-in key.",
+            )
         config = Configuration(draft or config.token, config.locale, uuid.uuid4().hex)
     if not config.token:
         return _envelope(config, "unconfigured")
     checked = _now()
     override = config.token != builtin_api_key()
     try:
-        if _request(config, "/authentication", fallback=fallback).get("success") is not True:
+        if (
+            _request(config, "/authentication", fallback=fallback).get("success")
+            is not True
+        ):
             raise UpstreamFailure()
         status = "available"
     except UpstreamFailure as error:
@@ -323,9 +392,15 @@ def connection_status(candidate=None, *, use_saved=True, fallback=True):
         _rejected_revision = None
     elif use_saved and status == "authentication_failed":
         _rejected_revision = config.revision
-    return _envelope(config, status, checked_at=checked,
-                     message="TMDB rejected this key, so Discover keeps using the built-in key. "
-                             "Replace this key or remove it." if status == "authentication_failed" else None)
+    return _envelope(
+        config,
+        status,
+        checked_at=checked,
+        message="TMDB rejected this key, so Discover keeps using the built-in key. "
+        "Replace this key or remove it."
+        if status == "authentication_failed"
+        else None,
+    )
 
 
 def _require_dependency_validity(valid_until):
@@ -340,28 +415,53 @@ def _cached(config, operation, loader, *, dependency_valid_until=None):
         _require_dependency_validity(dependency_valid_until)
         previous = _cache.get(key)
         now = time.monotonic()
-        previous_valid_until = (min(previous["time"] + STALE_SECONDS,
-                                    dependency_valid_until if dependency_valid_until is not None else float("inf"))
-                                if previous is not NO_VALUE else None)
+        previous_valid_until = (
+            min(
+                previous["time"] + STALE_SECONDS,
+                dependency_valid_until
+                if dependency_valid_until is not None
+                else float("inf"),
+            )
+            if previous is not NO_VALUE
+            else None
+        )
         if previous is not NO_VALUE and now - previous["time"] < FRESH_SECONDS:
-            return deepcopy(previous["payload"]), "cached", previous["fetched_at"], {}, previous_valid_until
+            return (
+                deepcopy(previous["payload"]),
+                "cached",
+                previous["fetched_at"],
+                {},
+                previous_valid_until,
+            )
         try:
             payload = loader()
         except UpstreamFailure as error:
-            if (isinstance(error, DependencyUnavailable) and previous is not NO_VALUE
-                    and not error.agrees_with(previous["payload"])):
+            if (
+                isinstance(error, DependencyUnavailable)
+                and previous is not NO_VALUE
+                and not error.agrees_with(previous["payload"])
+            ):
                 # An observed change retires the old identity even if the next
                 # attempt fails before it can observe those same source facts.
                 _cache.delete(key)
                 _require_dependency_validity(dependency_valid_until)
                 raise
             _require_dependency_validity(dependency_valid_until)
-            if (error.status == "unavailable" and previous is not NO_VALUE
-                    and time.monotonic() < previous_valid_until):
+            if (
+                error.status == "unavailable"
+                and previous is not NO_VALUE
+                and time.monotonic() < previous_valid_until
+            ):
                 availability = {"service_status": "unavailable"}
                 if isinstance(error, DependencyUnavailable):
                     availability["unavailable_dependency"] = error.dependency
-                return deepcopy(previous["payload"]), "cached", previous["fetched_at"], availability, previous_valid_until
+                return (
+                    deepcopy(previous["payload"]),
+                    "cached",
+                    previous["fetched_at"],
+                    availability,
+                    previous_valid_until,
+                )
             raise
         fetched = _now()
         with CONFIG_LOCK:
@@ -369,9 +469,20 @@ def _cached(config, operation, loader, *, dependency_valid_until=None):
                 raise UpstreamFailure()
             _require_dependency_validity(dependency_valid_until)
             stored_at = time.monotonic()
-            _cache.set(key, {"payload": deepcopy(payload), "time": stored_at, "fetched_at": fetched})
-        valid_until = min(stored_at + STALE_SECONDS,
-                          dependency_valid_until if dependency_valid_until is not None else float("inf"))
+            _cache.set(
+                key,
+                {
+                    "payload": deepcopy(payload),
+                    "time": stored_at,
+                    "fetched_at": fetched,
+                },
+            )
+        valid_until = min(
+            stored_at + STALE_SECONDS,
+            dependency_valid_until
+            if dependency_valid_until is not None
+            else float("inf"),
+        )
         return payload, "available", fetched, {}, valid_until
 
 
@@ -381,13 +492,20 @@ def _image_config(config):
     if cached is not NO_VALUE:
         return cached
     result = _request(config, "/configuration").get("images", {})
-    if (not isinstance(result, dict)
-            or result.get("secure_base_url") != "https://image.tmdb.org/t/p/"
-            or any(not isinstance(result.get(key), list)
-                   or not all(isinstance(size, str) for size in result[key])
-                   for key in ("poster_sizes", "backdrop_sizes"))):
+    if (
+        not isinstance(result, dict)
+        or result.get("secure_base_url") != "https://image.tmdb.org/t/p/"
+        or any(
+            not isinstance(result.get(key), list)
+            or not all(isinstance(size, str) for size in result[key])
+            for key in ("poster_sizes", "backdrop_sizes")
+        )
+    ):
         return {}
-    result = {key: result[key] for key in ("secure_base_url", "poster_sizes", "backdrop_sizes")}
+    result = {
+        key: result[key]
+        for key in ("secure_base_url", "poster_sizes", "backdrop_sizes")
+    }
     with CONFIG_LOCK:
         if configuration().revision == config.revision:
             _cache.set(key, result)
@@ -396,14 +514,21 @@ def _image_config(config):
 
 def _image(images, path, kind):
     size = "w342" if kind == "poster" else "w780"
-    if (not isinstance(path, str) or not re.fullmatch(r"/[A-Za-z0-9_-]+\.(jpg|png)", path)
-            or size not in images.get(kind + "_sizes", [])):
+    if (
+        not isinstance(path, str)
+        or not re.fullmatch(r"/[A-Za-z0-9_-]+\.(jpg|png)", path)
+        or size not in images.get(kind + "_sizes", [])
+    ):
         return None
     return images["secure_base_url"] + size + path
 
 
 def _movie(raw, images):
-    if not isinstance(raw, dict) or type(raw.get("id")) is not int or not 0 < raw["id"] < 2**53:
+    if (
+        not isinstance(raw, dict)
+        or type(raw.get("id")) is not int
+        or not 0 < raw["id"] < 2**53
+    ):
         raise UpstreamFailure()
     title = raw.get("title")
     if not isinstance(title, str) or not title.strip():
@@ -417,14 +542,22 @@ def _movie(raw, images):
     imdb = imdb if isinstance(imdb, str) and re.fullmatch(r"tt\d{7,10}", imdb) else None
     overview = raw.get("overview")
     original = raw.get("original_title")
-    return {"source": SOURCE, "source_id": f"tmdb:movie:{raw['id']}", "id": raw["id"],
-            "media_type": "movie", "title": title[:500],
-            "original_title": original[:500] if isinstance(original, str) and original.strip() else None,
-            "year": year, "imdb_id": imdb,
-            "mapping_status": "resolved" if imdb else "unresolved",
-            "poster_url": _image(images, raw.get("poster_path"), "poster"),
-            "backdrop_url": _image(images, raw.get("backdrop_path"), "backdrop"),
-            "overview": overview[:5000] if isinstance(overview, str) else ""}
+    return {
+        "source": SOURCE,
+        "source_id": f"tmdb:movie:{raw['id']}",
+        "id": raw["id"],
+        "media_type": "movie",
+        "title": title[:500],
+        "original_title": original[:500]
+        if isinstance(original, str) and original.strip()
+        else None,
+        "year": year,
+        "imdb_id": imdb,
+        "mapping_status": "resolved" if imdb else "unresolved",
+        "poster_url": _image(images, raw.get("poster_path"), "poster"),
+        "backdrop_url": _image(images, raw.get("backdrop_path"), "backdrop"),
+        "overview": overview[:5000] if isinstance(overview, str) else "",
+    }
 
 
 def _browse_with_validity(operation, loader, empty, *, dependency_valid_until=None):
@@ -434,22 +567,49 @@ def _browse_with_validity(operation, loader, empty, *, dependency_valid_until=No
         return _envelope(config, "unconfigured", **empty), None
     try:
         payload, status, fetched, availability, valid_until = _cached(
-            config, operation, lambda: loader(config), dependency_valid_until=dependency_valid_until)
+            config,
+            operation,
+            lambda: loader(config),
+            dependency_valid_until=dependency_valid_until,
+        )
         if configuration().revision != config.revision:
             return _envelope(configuration(), "unavailable", **empty), None
         _require_dependency_validity(valid_until)
-        return _envelope(config, status, fetched_at=fetched, checked_at=fetched,
-                         **{"service_status": None, **availability}, **payload), valid_until
+        return _envelope(
+            config,
+            status,
+            fetched_at=fetched,
+            checked_at=fetched,
+            **{"service_status": None, **availability},
+            **payload,
+        ), valid_until
     except UpstreamFailure as error:
         current = configuration()
-        if dependency_valid_until is not None and time.monotonic() >= dependency_valid_until:
-            return _envelope(current, "unavailable", service_status="unavailable", **empty), None
-        if isinstance(error, DependencyUnavailable) and current.revision == config.revision:
+        if (
+            dependency_valid_until is not None
+            and time.monotonic() >= dependency_valid_until
+        ):
+            return _envelope(
+                current, "unavailable", service_status="unavailable", **empty
+            ), None
+        if (
+            isinstance(error, DependencyUnavailable)
+            and current.revision == config.revision
+        ):
             # A fresh unverified source can still anchor explicit manual
             # recovery, but only within its confirmed parent's lifetime.
-            return _envelope(current, error.status, service_status="unavailable",
-                             unavailable_dependency=error.dependency, **error.payload), dependency_valid_until
-        return _envelope(current, error.status if current.revision == config.revision else "unavailable", **empty), None
+            return _envelope(
+                current,
+                error.status,
+                service_status="unavailable",
+                unavailable_dependency=error.dependency,
+                **error.payload,
+            ), dependency_valid_until
+        return _envelope(
+            current,
+            error.status if current.revision == config.revision else "unavailable",
+            **empty,
+        ), None
 
 
 def _browse(operation, loader, empty):
@@ -457,7 +617,12 @@ def _browse(operation, loader, empty):
 
 
 def _search_rows(config, path, query, for_identification):
-    params = {"query": query, "language": config.locale, "include_adult": "false", "page": 1}
+    params = {
+        "query": query,
+        "language": config.locale,
+        "include_adult": "false",
+        "page": 1,
+    }
     result = _request(config, path, params)
     rows = result.get("results")
     if not isinstance(rows, list):
@@ -485,10 +650,19 @@ def search_movies(query, *, for_identification=False):
 
     def load(config):
         rows, flags = _search_rows(config, "/search/movie", query, for_identification)
-        images = _artwork(config, {"poster_path": any(isinstance(row, dict) and row.get("poster_path") for row in rows)})
+        images = _artwork(
+            config,
+            {
+                "poster_path": any(
+                    isinstance(row, dict) and row.get("poster_path") for row in rows
+                )
+            },
+        )
         return {"items": [_movie(row, images) for row in rows], **flags}
 
-    operation = ("identify", "movie", query) if for_identification else ("search", query)
+    operation = (
+        ("identify", "movie", query) if for_identification else ("search", query)
+    )
     return _browse(operation, load, {"items": []})
 
 
@@ -537,7 +711,9 @@ def _date(value):
 
 
 def _imdb(value):
-    return value if isinstance(value, str) and re.fullmatch(r"tt\d{7,10}", value) else None
+    return (
+        value if isinstance(value, str) and re.fullmatch(r"tt\d{7,10}", value) else None
+    )
 
 
 def _path_id(value):
@@ -547,8 +723,11 @@ def _path_id(value):
 
 
 def _path_number(value, minimum=0):
-    if (not isinstance(value, str) or not re.fullmatch(r"0|[1-9]\d{0,3}", value)
-            or not _number(int(value), minimum)):
+    if (
+        not isinstance(value, str)
+        or not re.fullmatch(r"0|[1-9]\d{0,3}", value)
+        or not _number(int(value), minimum)
+    ):
         raise ValueError("Choose an exact season and episode.")
     return value
 
@@ -557,14 +736,28 @@ def _show(raw, images, external=None):
     if not isinstance(raw, dict):
         raise UpstreamFailure()
     external = external or {}
-    result = _movie({**raw, "title": raw.get("name"), "release_date": raw.get("first_air_date"),
-                     "imdb_id": external.get("imdb_id")}, images)
-    result.update(media_type="show", source_id=f"tmdb:show:{result['id']}",
-                  tvdb_id=external.get("tvdb_id") if _positive_id(external.get("tvdb_id")) else None)
+    result = _movie(
+        {
+            **raw,
+            "title": raw.get("name"),
+            "release_date": raw.get("first_air_date"),
+            "imdb_id": external.get("imdb_id"),
+        },
+        images,
+    )
+    result.update(
+        media_type="show",
+        source_id=f"tmdb:show:{result['id']}",
+        tvdb_id=external.get("tvdb_id")
+        if _positive_id(external.get("tvdb_id"))
+        else None,
+    )
     result["title"] = result["title"][:300]
     result.pop("original_title")
     original = raw.get("original_name")
-    result["original_name"] = original[:300] if isinstance(original, str) and original.strip() else None
+    result["original_name"] = (
+        original[:300] if isinstance(original, str) and original.strip() else None
+    )
     if "seasons" in raw:
         seasons = raw["seasons"]
         if not isinstance(seasons, list) or len(seasons) > 1000:
@@ -572,14 +765,27 @@ def _show(raw, images, external=None):
         projected = []
         seen = set()
         for season in seasons:
-            if (not isinstance(season, dict) or not _positive_id(season.get("id"))
-                    or not _number(season.get("season_number")) or season["season_number"] in seen):
+            if (
+                not isinstance(season, dict)
+                or not _positive_id(season.get("id"))
+                or not _number(season.get("season_number"))
+                or season["season_number"] in seen
+            ):
                 raise UpstreamFailure()
             seen.add(season["season_number"])
             title = season.get("name")
-            projected.append({"id": season["id"], "season": season["season_number"],
-                              "title": title[:300] if isinstance(title, str) else f"Season {season['season_number']}",
-                              "episode_count": season.get("episode_count") if _number(season.get("episode_count")) else None})
+            projected.append(
+                {
+                    "id": season["id"],
+                    "season": season["season_number"],
+                    "title": title[:300]
+                    if isinstance(title, str)
+                    else f"Season {season['season_number']}",
+                    "episode_count": season.get("episode_count")
+                    if _number(season.get("episode_count"))
+                    else None,
+                }
+            )
         result["seasons"] = projected
     else:
         result["seasons"] = None
@@ -600,10 +806,19 @@ def search_shows(query, *, for_identification=False):
 
     def load(config):
         rows, flags = _search_rows(config, "/search/tv", query, for_identification)
-        images = _artwork(config, {"poster_path": any(isinstance(row, dict) and row.get("poster_path") for row in rows)})
+        images = _artwork(
+            config,
+            {
+                "poster_path": any(
+                    isinstance(row, dict) and row.get("poster_path") for row in rows
+                )
+            },
+        )
         return {"items": [_show(row, images) for row in rows], **flags}
 
-    operation = ("identify", "show", query) if for_identification else ("search", "show", query)
+    operation = (
+        ("identify", "show", query) if for_identification else ("search", "show", query)
+    )
     return _browse(operation, load, {"items": []})
 
 
@@ -618,8 +833,13 @@ def _show_details_with_validity(show_id):
             external = _request(config, "/tv/" + show_id + "/external_ids")
         except UpstreamFailure as error:
             item = _show(raw, _artwork(config, raw))
-            known = {key: item[key] for key in ("source_id", "id", "title", "year", "seasons")}
-            raise DependencyUnavailable("show_external_ids", {"item": item}, {"item": known}, error.status) from None
+            known = {
+                key: item[key]
+                for key in ("source_id", "id", "title", "year", "seasons")
+            }
+            raise DependencyUnavailable(
+                "show_external_ids", {"item": item}, {"item": known}, error.status
+            ) from None
         if type(external.get("id")) is not int or external["id"] != int(show_id):
             external = {}
         return {"item": _show(raw, _artwork(config, raw), external)}
@@ -632,31 +852,55 @@ def show_details(show_id):
 
 
 def _source_episode(raw, show_id, season, season_id=None):
-    if (not isinstance(raw, dict) or not _positive_id(raw.get("id"))
-            or type(raw.get("season_number")) is not int or raw["season_number"] != int(season)
-            or not _number(raw.get("episode_number"), 1)
-            or not isinstance(raw.get("name"), str) or not raw["name"].strip()):
+    if (
+        not isinstance(raw, dict)
+        or not _positive_id(raw.get("id"))
+        or type(raw.get("season_number")) is not int
+        or raw["season_number"] != int(season)
+        or not _number(raw.get("episode_number"), 1)
+        or not isinstance(raw.get("name"), str)
+        or not raw["name"].strip()
+    ):
         raise UpstreamFailure()
-    return {"source": SOURCE, "source_id": f"tmdb:show:{show_id}:episode:{raw['id']}",
-            "show_id": int(show_id), "season_id": season_id, "id": raw["id"],
-            "season": raw["season_number"], "episode": raw["episode_number"], "title": raw["name"][:300],
-            "air_date": _date(raw.get("air_date"))}
+    return {
+        "source": SOURCE,
+        "source_id": f"tmdb:show:{show_id}:episode:{raw['id']}",
+        "show_id": int(show_id),
+        "season_id": season_id,
+        "id": raw["id"],
+        "season": raw["season_number"],
+        "episode": raw["episode_number"],
+        "title": raw["name"][:300],
+        "air_date": _date(raw.get("air_date")),
+    }
 
 
 def season_details(show_id, season):
     show_id, season = _path_id(show_id), _path_number(season)
 
     def load(config):
-        raw = _request(config, f"/tv/{show_id}/season/{season}", {"language": config.locale})
-        if (not _positive_id(raw.get("id")) or type(raw.get("season_number")) is not int
-                or raw["season_number"] != int(season) or not isinstance(raw.get("episodes"), list)
-                or len(raw["episodes"]) > 1000):
+        raw = _request(
+            config, f"/tv/{show_id}/season/{season}", {"language": config.locale}
+        )
+        if (
+            not _positive_id(raw.get("id"))
+            or type(raw.get("season_number")) is not int
+            or raw["season_number"] != int(season)
+            or not isinstance(raw.get("episodes"), list)
+            or len(raw["episodes"]) > 1000
+        ):
             raise UpstreamFailure()
-        episodes = [_source_episode(item, show_id, season, raw["id"]) for item in raw["episodes"]]
-        if (len({item["id"] for item in episodes}) != len(episodes)
-                or len({item["episode"] for item in episodes}) != len(episodes)):
+        episodes = [
+            _source_episode(item, show_id, season, raw["id"])
+            for item in raw["episodes"]
+        ]
+        if len({item["id"] for item in episodes}) != len(episodes) or len(
+            {item["episode"] for item in episodes}
+        ) != len(episodes):
             raise UpstreamFailure()
-        return {"season": {"id": raw["id"], "season": int(season), "episodes": episodes}}
+        return {
+            "season": {"id": raw["id"], "season": int(season), "episodes": episodes}
+        }
 
     return _browse(("season", show_id, season), load, {"season": None})
 
@@ -665,29 +909,44 @@ def _tvdb_episode(episode_id):
     if not _positive_id(episode_id) or not _TVDB_SLOTS.acquire(blocking=False):
         return None
     from queue import Queue, Empty
+
     result = Queue(maxsize=1)
 
     def fetch():
         try:
             from subliminal_patch.refiners.tvdb_v4 import get_client
+
             raw = get_client().get_episode(episode_id)
             # Project only fields needed for reconciliation; never retain a
             # client response, authentication payload or exception in metadata.
             if not isinstance(raw, dict):
                 result.put(None)
             else:
-                result.put({key: raw.get(key) for key in ("id", "seriesId", "seasonNumber", "number", "lastUpdated", "absoluteNumber")})
+                result.put(
+                    {
+                        key: raw.get(key)
+                        for key in (
+                            "id",
+                            "seriesId",
+                            "seasonNumber",
+                            "number",
+                            "lastUpdated",
+                            "absoluteNumber",
+                        )
+                    }
+                )
         except Exception:
             result.put(None)
         finally:
             _TVDB_SLOTS.release()
 
-    threading.Thread(target=fetch, daemon=True, name="discover-episode-metadata").start()
+    threading.Thread(
+        target=fetch, daemon=True, name="discover-episode-metadata"
+    ).start()
     try:
         return result.get(timeout=TVDB_WAIT_SECONDS)
     except Empty:
         return None
-
 
 
 def _source_updated_at(value):
@@ -701,7 +960,11 @@ def _source_updated_at(value):
 
 
 def _episode_details_with_validity(show_id, season, episode):
-    show_id, season, episode = _path_id(show_id), _path_number(season), _path_number(episode, 1)
+    show_id, season, episode = (
+        _path_id(show_id),
+        _path_number(season),
+        _path_number(episode, 1),
+    )
     # Fetch parents before taking the episode cache stripe. Nested cache locks
     # can map to the same stripe, so loaders never recursively call _browse.
     show_response, parent_valid_until = _show_details_with_validity(show_id)
@@ -715,57 +978,129 @@ def _episode_details_with_validity(show_id, season, episode):
             raise UpstreamFailure()
         path = f"/tv/{show_id}/season/{season}/episode/{episode}"
         raw = _request(config, path, {"language": config.locale})
-        season_record = next((item for item in show.get("seasons") or [] if item["season"] == int(season)), None)
-        item = _source_episode(raw, show_id, season, season_record["id"] if season_record else None)
+        season_record = next(
+            (
+                item
+                for item in show.get("seasons") or []
+                if item["season"] == int(season)
+            ),
+            None,
+        )
+        item = _source_episode(
+            raw, show_id, season, season_record["id"] if season_record else None
+        )
         if item["episode"] != int(episode):
             raise UpstreamFailure()
-        item.update(imdb_id=None, tvdb_id=None, show_imdb_id=show["imdb_id"], show_tvdb_id=show["tvdb_id"],
-                    show_title=show["title"], show_year=show["year"], target_season=None, target_episode=None,
-                    numbering=None, identity_status="unverified", absolute_episode=None, tvdb_absolute_number=None, mapping_updated_at=None)
-        known = {key: value for key, value in item.items() if key not in (
-            "imdb_id", "tvdb_id", "target_season", "target_episode", "numbering", "identity_status",
-            "absolute_episode", "tvdb_absolute_number", "mapping_updated_at")}
+        item.update(
+            imdb_id=None,
+            tvdb_id=None,
+            show_imdb_id=show["imdb_id"],
+            show_tvdb_id=show["tvdb_id"],
+            show_title=show["title"],
+            show_year=show["year"],
+            target_season=None,
+            target_episode=None,
+            numbering=None,
+            identity_status="unverified",
+            absolute_episode=None,
+            tvdb_absolute_number=None,
+            mapping_updated_at=None,
+        )
+        known = {
+            key: value
+            for key, value in item.items()
+            if key
+            not in (
+                "imdb_id",
+                "tvdb_id",
+                "target_season",
+                "target_episode",
+                "numbering",
+                "identity_status",
+                "absolute_episode",
+                "tvdb_absolute_number",
+                "mapping_updated_at",
+            )
+        }
         try:
             external = _request(config, path + "/external_ids")
         except UpstreamFailure as error:
-            raise DependencyUnavailable("episode_external_ids", {"episode": item}, {"episode": known}, error.status) from None
+            raise DependencyUnavailable(
+                "episode_external_ids",
+                {"episode": item},
+                {"episode": known},
+                error.status,
+            ) from None
         if type(external.get("id")) is not int or external["id"] != item["id"]:
             item["identity_status"] = "conflict"
             return {"episode": item}
-        item.update(imdb_id=_imdb(external.get("imdb_id")),
-                    tvdb_id=external.get("tvdb_id") if _positive_id(external.get("tvdb_id")) else None)
+        item.update(
+            imdb_id=_imdb(external.get("imdb_id")),
+            tvdb_id=external.get("tvdb_id")
+            if _positive_id(external.get("tvdb_id"))
+            else None,
+        )
         known.update(imdb_id=item["imdb_id"], tvdb_id=item["tvdb_id"])
-        if show_data.get("service_status") or show_data["status"] in ("unavailable", "authentication_failed"):
-            raise DependencyUnavailable(show_data.get("unavailable_dependency", "show_external_ids"),
-                                        {"episode": item}, {"episode": known})
+        if show_data.get("service_status") or show_data["status"] in (
+            "unavailable",
+            "authentication_failed",
+        ):
+            raise DependencyUnavailable(
+                show_data.get("unavailable_dependency", "show_external_ids"),
+                {"episode": item},
+                {"episode": known},
+            )
         if not item["show_imdb_id"] or not item["show_tvdb_id"] or not item["tvdb_id"]:
             return {"episode": item}
         target = _tvdb_episode(item["tvdb_id"])
         if not target:
-            raise DependencyUnavailable("tvdb_episode", {"episode": item}, {"episode": known})
-        if (not _positive_id(target.get("id")) or not _positive_id(target.get("seriesId"))
-                or target["id"] != item["tvdb_id"] or target["seriesId"] != item["show_tvdb_id"]):
+            raise DependencyUnavailable(
+                "tvdb_episode", {"episode": item}, {"episode": known}
+            )
+        if (
+            not _positive_id(target.get("id"))
+            or not _positive_id(target.get("seriesId"))
+            or target["id"] != item["tvdb_id"]
+            or target["seriesId"] != item["show_tvdb_id"]
+        ):
             item["identity_status"] = "conflict"
         elif _number(target.get("seasonNumber")) and _number(target.get("number"), 1):
-            item.update(target_season=target["seasonNumber"], target_episode=target["number"],
-                        numbering="tvdb_default", identity_status="resolved",
-                        tvdb_absolute_number=target.get("absoluteNumber")
-                        if type(target.get("absoluteNumber")) is int and 1 <= target["absoluteNumber"] <= 999999 else None,
-                        mapping_updated_at=_source_updated_at(target.get("lastUpdated")))
+            item.update(
+                target_season=target["seasonNumber"],
+                target_episode=target["number"],
+                numbering="tvdb_default",
+                identity_status="resolved",
+                tvdb_absolute_number=target.get("absoluteNumber")
+                if type(target.get("absoluteNumber")) is int
+                and 1 <= target["absoluteNumber"] <= 999999
+                else None,
+                mapping_updated_at=_source_updated_at(target.get("lastUpdated")),
+            )
         return {"episode": item}
 
     # The parent identity is part of the operation so a changed show mapping
     # cannot inherit an older, still-fresh episode reconciliation.
-    parent = (show["imdb_id"], show["tvdb_id"], show["title"], show["year"],
-              tuple((row["id"], row["season"]) for row in show.get("seasons") or []))
+    parent = (
+        show["imdb_id"],
+        show["tvdb_id"],
+        show["title"],
+        show["year"],
+        tuple((row["id"], row["season"]) for row in show.get("seasons") or []),
+    )
     # Every lookup rechecks the parent and carries its original cutoff. A newer
     # episode cache timestamp cannot extend that parent's evidence.
-    response, valid_until = _browse_with_validity(("episode", show_id, season, episode, parent), load, {"episode": None},
-                                                dependency_valid_until=parent_valid_until)
+    response, valid_until = _browse_with_validity(
+        ("episode", show_id, season, episode, parent),
+        load,
+        {"episode": None},
+        dependency_valid_until=parent_valid_until,
+    )
     if show_data.get("service_status"):
         response["data"]["service_status"] = "unavailable"
         if show_data.get("unavailable_dependency"):
-            response["data"]["unavailable_dependency"] = show_data["unavailable_dependency"]
+            response["data"]["unavailable_dependency"] = show_data[
+                "unavailable_dependency"
+            ]
     return response, valid_until
 
 
@@ -775,8 +1110,11 @@ def episode_details(show_id, season, episode):
 
 # OMDB has its own effective credential and no locale or regional catalog.
 _omdb_current = None
-_omdb_cache = make_region().configure("dogpile.cache.memory", expiration_time=STALE_SECONDS,
-                                     arguments={"cache_dict": LockedLRU(maxsize=256)})
+_omdb_cache = make_region().configure(
+    "dogpile.cache.memory",
+    expiration_time=STALE_SECONDS,
+    arguments={"cache_dict": LockedLRU(maxsize=256)},
+)
 _omdb_slots = threading.BoundedSemaphore(4)
 OMDB_WAIT_SECONDS = 12
 OMDB_RESULT_LIMIT = 10
@@ -784,6 +1122,7 @@ OMDB_RESULT_LIMIT = 10
 
 def omdb_configuration():
     from subliminal_patch.refiners.omdb import _resolve_omdb_apikey
+
     global _omdb_current
     token = _resolve_omdb_apikey()
     token = token.strip() if isinstance(token, str) else ""
@@ -832,14 +1171,21 @@ def _omdb_request(config, params, deadline=None):
         connection = None
         try:
             _omdb_deadline(deadline)
-            connection = http.client.HTTPSConnection("www.omdbapi.com", timeout=min(3.05, deadline - time.monotonic()))
+            connection = http.client.HTTPSConnection(
+                "www.omdbapi.com", timeout=min(3.05, deadline - time.monotonic())
+            )
             # http.client debug output prints the request target. Explicitly
             # disable it on this private connection, including inherited debug.
             connection.set_debuglevel(0)
-            connection.request("GET", "/?" + urlencode({**params, "apikey": config.token}),
-                               headers={"Accept": "application/json"})
+            connection.request(
+                "GET",
+                "/?" + urlencode({**params, "apikey": config.token}),
+                headers={"Accept": "application/json"},
+            )
             if connection.sock:
-                connection.sock.settimeout(min(8, max(.01, deadline - time.monotonic())))
+                connection.sock.settimeout(
+                    min(8, max(0.01, deadline - time.monotonic()))
+                )
             response = connection.getresponse()
             if response.status in (401, 403):
                 raise UpstreamFailure("authentication_failed")
@@ -855,7 +1201,9 @@ def _omdb_request(config, params, deadline=None):
             while True:
                 _omdb_deadline(deadline)
                 if connection.sock:
-                    connection.sock.settimeout(min(8, max(.001, deadline - time.monotonic())))
+                    connection.sock.settimeout(
+                        min(8, max(0.001, deadline - time.monotonic()))
+                    )
                 chunk = response.read1(16384)
                 if not chunk:
                     break
@@ -863,11 +1211,17 @@ def _omdb_request(config, params, deadline=None):
                 if len(content) > MAX_RESPONSE_BYTES:
                     raise UpstreamFailure()
             result = json.loads(content)
-            if not isinstance(result, dict) or _contains_credential(result, config.token):
+            if not isinstance(result, dict) or _contains_credential(
+                result, config.token
+            ):
                 raise UpstreamFailure()
             if result.get("Response") == "False":
                 reason = result.get("Error", "")
-                if reason in ("Movie not found!", "Series not found!", "Episode not found!"):
+                if reason in (
+                    "Movie not found!",
+                    "Series not found!",
+                    "Episode not found!",
+                ):
                     outcome["result"] = {"Response": "False", "not_found": True}
                     return
                 if isinstance(reason, str) and "api key" in reason.lower():
@@ -895,7 +1249,10 @@ def _omdb_request(config, params, deadline=None):
                 complete.set()
 
     threading.Thread(target=fetch, daemon=True).start()
-    if not complete.wait(max(0, deadline - time.monotonic())) or time.monotonic() >= deadline:
+    if (
+        not complete.wait(max(0, deadline - time.monotonic()))
+        or time.monotonic() >= deadline
+    ):
         raise OMDBFailure("timeout")
     if "result" not in outcome:
         if outcome.get("reason"):
@@ -905,7 +1262,9 @@ def _omdb_request(config, params, deadline=None):
 
 
 def _omdb_title(raw, kind):
-    if not isinstance(raw, dict) or raw.get("Type") != ("series" if kind == "show" else "movie"):
+    if not isinstance(raw, dict) or raw.get("Type") != (
+        "series" if kind == "show" else "movie"
+    ):
         raise UpstreamFailure()
     imdb = _imdb(raw.get("imdbID"))
     title = raw.get("Title")
@@ -914,12 +1273,27 @@ def _omdb_title(raw, kind):
     date = raw.get("Year")
     # A series may report a run range. Its first year is a source fact only
     # when the entire value has a documented year/range shape.
-    year = int(date[:4]) if isinstance(date, str) and re.fullmatch(r"[1-9]\d{3}(?:[–-](?:[1-9]\d{3})?)?", date) else None
+    year = (
+        int(date[:4])
+        if isinstance(date, str)
+        and re.fullmatch(r"[1-9]\d{3}(?:[–-](?:[1-9]\d{3})?)?", date)
+        else None
+    )
     plot = raw.get("Plot")
-    return {"source": "omdb", "source_id": f"omdb:{kind}:{imdb}", "id": imdb, "media_type": kind,
-            "title": title[:500], "year": year, "imdb_id": imdb, "mapping_status": "resolved",
-            "overview": plot[:5000] if isinstance(plot, str) and plot != "N/A" else "",
-            "poster_url": None, "backdrop_url": None, **({"tvdb_id": None, "seasons": None} if kind == "show" else {})}
+    return {
+        "source": "omdb",
+        "source_id": f"omdb:{kind}:{imdb}",
+        "id": imdb,
+        "media_type": kind,
+        "title": title[:500],
+        "year": year,
+        "imdb_id": imdb,
+        "mapping_status": "resolved",
+        "overview": plot[:5000] if isinstance(plot, str) and plot != "N/A" else "",
+        "poster_url": None,
+        "backdrop_url": None,
+        **({"tvdb_id": None, "seasons": None} if kind == "show" else {}),
+    }
 
 
 def _omdb_browse(operation, loader, empty):
@@ -945,8 +1319,15 @@ def _omdb_browse(operation, loader, empty):
             if current.revision != config.revision:
                 raise UpstreamFailure()
             _omdb_deadline(deadline)
-            if previous is not NO_VALUE and time.monotonic() - previous["time"] < FRESH_SECONDS:
-                payload, fetched, status = deepcopy(previous["payload"]), previous["fetched_at"], "cached"
+            if (
+                previous is not NO_VALUE
+                and time.monotonic() - previous["time"] < FRESH_SECONDS
+            ):
+                payload, fetched, status = (
+                    deepcopy(previous["payload"]),
+                    previous["fetched_at"],
+                    "cached",
+                )
             else:
                 payload = loader(config, deadline)
                 _omdb_deadline(deadline)
@@ -957,7 +1338,14 @@ def _omdb_browse(operation, loader, empty):
                         raise UpstreamFailure()
                     _omdb_deadline(deadline)
                     fetched, status = _now(), "available"
-                    _omdb_cache.set(key, {"payload": deepcopy(payload), "fetched_at": fetched, "time": time.monotonic()})
+                    _omdb_cache.set(
+                        key,
+                        {
+                            "payload": deepcopy(payload),
+                            "fetched_at": fetched,
+                            "time": time.monotonic(),
+                        },
+                    )
                     published = True
                     _omdb_deadline(deadline)
                 finally:
@@ -980,27 +1368,50 @@ def _omdb_browse(operation, loader, empty):
             compatible = current.revision == config.revision
         except UpstreamFailure:
             compatible = False
-        if (error.status == "unavailable" and compatible and previous is not NO_VALUE
-                and time.monotonic() - previous["time"] < STALE_SECONDS):
-            payload, fetched, status = deepcopy(previous["payload"]), previous["fetched_at"], "cached"
+        if (
+            error.status == "unavailable"
+            and compatible
+            and previous is not NO_VALUE
+            and time.monotonic() - previous["time"] < STALE_SECONDS
+        ):
+            payload, fetched, status = (
+                deepcopy(previous["payload"]),
+                previous["fetched_at"],
+                "cached",
+            )
             availability["service_status"] = "unavailable"
     finally:
         if acquired:
             lock.release()
-    message = {"unconfigured": "Configure OMDB for global title identities.",
-               "available": "OMDB title identities are available.",
-               "cached": "Showing cached OMDB metadata with its original fetch time.",
-               "authentication_failed": "OMDB rejected the configured API key.",
-               "unavailable": "OMDB is temporarily unavailable. Retry metadata."}[status]
+    message = {
+        "unconfigured": "Configure OMDB for global title identities.",
+        "available": "OMDB title identities are available.",
+        "cached": "Showing cached OMDB metadata with its original fetch time.",
+        "authentication_failed": "OMDB rejected the configured API key.",
+        "unavailable": "OMDB is temporarily unavailable. Retry metadata.",
+    }[status]
     reason = availability.get("failure_reason")
     if reason:
-        message = {"quota": "OMDB quota is exhausted. Check your allowance before retrying.",
-                   "timeout": "OMDB request timed out. Retry metadata."}[reason]
+        message = {
+            "quota": "OMDB quota is exhausted. Check your allowance before retrying.",
+            "timeout": "OMDB request timed out. Retry metadata.",
+        }[reason]
     current = _omdb_current or config
-    return {"data": {"source": "omdb", "status": status, "configured": bool(current.token),
-                     "revision": primary.revision, "fallback_revision": current.revision,
-                     "locale": "", "checked_at": fetched, "fetched_at": fetched,
-                     "message": message, **availability, **payload}}
+    return {
+        "data": {
+            "source": "omdb",
+            "status": status,
+            "configured": bool(current.token),
+            "revision": primary.revision,
+            "fallback_revision": current.revision,
+            "locale": "",
+            "checked_at": fetched,
+            "fetched_at": fetched,
+            "message": message,
+            **availability,
+            **payload,
+        }
+    }
 
 
 def omdb_search(query, media_type="movie"):
@@ -1025,61 +1436,111 @@ def omdb_search(query, media_type="movie"):
                 items.append(item)
                 seen.add(item["source_id"])
         total = raw.get("totalResults")
-        return {"items": items, "truncated": len(rows) > OMDB_RESULT_LIMIT or
-                (isinstance(total, str) and total.isdecimal() and int(total) > len(rows))}
-    return _omdb_browse(("search", media_type, query), load, {"items": [], "truncated": False})
+        return {
+            "items": items,
+            "truncated": len(rows) > OMDB_RESULT_LIMIT
+            or (
+                isinstance(total, str) and total.isdecimal() and int(total) > len(rows)
+            ),
+        }
+
+    return _omdb_browse(
+        ("search", media_type, query), load, {"items": [], "truncated": False}
+    )
 
 
 def candidates(query, media_type="movie", local_query=None):
     from discover.library import combined_candidates
+
     normalize_query(query)
     if media_type not in ("movie", "show"):
         raise ValueError("Invalid media type.")
-    primary = (search_shows(query) if media_type == "show" else search_movies(query))["data"]
+    primary = (search_shows(query) if media_type == "show" else search_movies(query))[
+        "data"
+    ]
     selected = primary
     fallback = None
-    if primary["status"] not in ("available", "cached") or primary.get("service_status") or not primary.get("items"):
+    if (
+        primary["status"] not in ("available", "cached")
+        or primary.get("service_status")
+        or not primary.get("items")
+    ):
         fallback = omdb_search(query, media_type)["data"]
         if fallback.get("items"):
             selected = fallback
     for item in selected.get("items", []):
         if item["source"] == "tmdb" and item["media_type"] == "movie":
             item["tmdb_id"] = item["id"]
-    local = combined_candidates(selected.get("items", []), query if local_query is None else local_query, media_type)
+    local = combined_candidates(
+        selected.get("items", []),
+        query if local_query is None else local_query,
+        media_type,
+    )
     items = local["items"]
     for item in items:
-        item["provenance"] = "cached" if item["source"] != "local" and selected["status"] == "cached" else item["source"]
-    return {"data": {**selected, "items": items[:24],
-                     "primary": {key: primary.get(key) for key in ("status", "configured", "message", "service_status")},
-                     "fallback": {key: fallback.get(key) for key in ("status", "configured", "message", "failure_reason")} if fallback else None,
-                     "fallback_revision": omdb_configuration().revision,
-                     "local_truncated": local["truncated"], "truncated": len(items) > 24 or selected.get("truncated", False),
-                     "local_match_scope": local["match_scope"]}}
+        item["provenance"] = (
+            "cached"
+            if item["source"] != "local" and selected["status"] == "cached"
+            else item["source"]
+        )
+    return {
+        "data": {
+            **selected,
+            "items": items[:24],
+            "primary": {
+                key: primary.get(key)
+                for key in ("status", "configured", "message", "service_status")
+            },
+            "fallback": {
+                key: fallback.get(key)
+                for key in ("status", "configured", "message", "failure_reason")
+            }
+            if fallback
+            else None,
+            "fallback_revision": omdb_configuration().revision,
+            "local_truncated": local["truncated"],
+            "truncated": len(items) > 24 or selected.get("truncated", False),
+            "local_match_scope": local["match_scope"],
+        }
+    }
 
 
 def title_details(identity, media_type="movie", source="tmdb"):
     from discover.library import attach_local_copies, local_details
+
     if media_type not in ("movie", "show") or source not in ("tmdb", "omdb", "local"):
         raise ValueError("Invalid metadata source.")
     if source == "local":
         item = local_details(identity, media_type)
         result = _envelope(configuration(), "available", item=item)
-        result["data"].update(source="local", message="Local library title. No file has been selected.", locale="")
+        result["data"].update(
+            source="local",
+            message="Local library title. No file has been selected.",
+            locale="",
+        )
         return result
     if source == "omdb":
         if not _imdb(identity):
             raise ValueError("Invalid IMDb identity.")
+
         def load(config, deadline):
-            raw = _omdb_request(config, {"i": identity, "type": "series" if media_type == "show" else "movie"}, deadline)
+            raw = _omdb_request(
+                config,
+                {"i": identity, "type": "series" if media_type == "show" else "movie"},
+                deadline,
+            )
             if raw.get("not_found"):
                 return {"item": None}
             item = _omdb_title(raw, media_type)
             if item["imdb_id"] != identity:
                 raise UpstreamFailure()
             return {"item": item}
+
         result = _omdb_browse(("details", media_type, identity), load, {"item": None})
     else:
-        result = show_details(identity) if media_type == "show" else movie_details(identity)
+        result = (
+            show_details(identity) if media_type == "show" else movie_details(identity)
+        )
     item = result["data"].get("item")
     if item:
         if source == "tmdb" and media_type == "movie":

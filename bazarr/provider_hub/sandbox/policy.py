@@ -4,6 +4,7 @@
 Pure data and decisions: nothing here makes a syscall. ``spawn.py`` turns a
 ``RuntimeSpec`` into a launcher process.
 """
+
 from __future__ import annotations
 
 import json
@@ -151,7 +152,9 @@ PROVIDER_EXTRA_READ_PATHS: tuple[str, ...] = (
 )
 
 
-def provider_tree_grants(roots: Iterable[str | os.PathLike], shields: Iterable[str | os.PathLike]) -> tuple[str, ...]:
+def provider_tree_grants(
+    roots: Iterable[str | os.PathLike], shields: Iterable[str | os.PathLike]
+) -> tuple[str, ...]:
     """Read-only grants for ``roots``, with every shielded tree left out of them.
 
     Landlock rules only add rights and cannot carve a hole out of a granted folder, so a root that
@@ -235,7 +238,9 @@ def _use_descriptors() -> bool:
 _walk_hook = None
 
 
-def _walk_below(root_real: str, parts: Sequence[str], root_lexical: str) -> tuple[int, int, int] | None:
+def _walk_below(
+    root_real: str, parts: Sequence[str], root_lexical: str
+) -> tuple[int, int, int] | None:
     """Walk ``parts`` below a writable root with descriptors and no symlink following.
 
     ``root_real`` is the host-resolved writable root, trusted because the
@@ -265,7 +270,10 @@ def _walk_below(root_real: str, parts: Sequence[str], root_lexical: str) -> tupl
             reached = os.path.join(reached, part)
             info = os.fstat(fd)
             if stat_module.S_ISLNK(info.st_mode):
-                raise PolicyError("%s is a symlink inside the writable tree %s" % (reached, root_lexical))
+                raise PolicyError(
+                    "%s is a symlink inside the writable tree %s"
+                    % (reached, root_lexical)
+                )
             if index < len(parts) - 1 and not stat_module.S_ISDIR(info.st_mode):
                 return None
             if _walk_hook is not None:
@@ -276,14 +284,19 @@ def _walk_below(root_real: str, parts: Sequence[str], root_lexical: str) -> tupl
         os.close(fd)
 
 
-def _walk_by_path(root_real: str, parts: Sequence[str], root_lexical: str) -> tuple[int, int, int] | None:
+def _walk_by_path(
+    root_real: str, parts: Sequence[str], root_lexical: str
+) -> tuple[int, int, int] | None:
     """Portable stand-in for ``_walk_below``: no descriptors, so no race protection."""
     current = root_real
     try:
         for part in parts:
             current = os.path.join(current, part)
             if os.path.islink(current):
-                raise PolicyError("%s is a symlink inside the writable tree %s" % (current, root_lexical))
+                raise PolicyError(
+                    "%s is a symlink inside the writable tree %s"
+                    % (current, root_lexical)
+                )
         info = os.stat(current)
     except (FileNotFoundError, NotADirectoryError):
         return None
@@ -379,12 +392,16 @@ def _resolve_grants(
         else:
             path, tainted = _trace(lexical, (*roots, *real_roots))
             if tainted:
-                raise PolicyError("%s reaches a writable tree through a symlink" % lexical)
+                raise PolicyError(
+                    "%s reaches a writable tree through a symlink" % lexical
+                )
             try:
                 info = os.stat(path)
             except OSError:
                 if required:
-                    raise PolicyError("read-write path does not exist: %s" % lexical) from None
+                    raise PolicyError(
+                        "read-write path does not exist: %s" % lexical
+                    ) from None
                 continue
             dev, ino, mode = info.st_dev, info.st_ino, info.st_mode
         if path not in seen:
@@ -408,14 +425,20 @@ def _check_writable_roots(items: Iterable[str | os.PathLike]) -> tuple[str, ...]
     for outer in roots:
         for inner in roots:
             if inner != outer and inner.startswith(outer.rstrip("/") + "/"):
-                raise PolicyError("writable grant %s is nested inside writable grant %s" % (inner, outer))
+                raise PolicyError(
+                    "writable grant %s is nested inside writable grant %s"
+                    % (inner, outer)
+                )
     for root in roots:
         others: list[str] = []
         for other in roots:
             if other != root:
                 others.extend((other, os.path.realpath(other)))
         if others and _trace(root, others)[1]:
-            raise PolicyError("writable grant %s reaches another writable grant through a symlink" % root)
+            raise PolicyError(
+                "writable grant %s reaches another writable grant through a symlink"
+                % root
+            )
     return roots
 
 
@@ -470,7 +493,9 @@ def interpreter_read_paths(
                     found.append(Path(value.strip()).parent)
         except OSError:
             pass
-    return tuple(dict.fromkeys(str(p) for p in found if str(p) != "/" and p.is_absolute()))
+    return tuple(
+        dict.fromkeys(str(p) for p in found if str(p) != "/" and p.is_absolute())
+    )
 
 
 @dataclass(frozen=True)
@@ -540,15 +565,26 @@ class SandboxPolicy:
                     raise PolicyError("port out of range: %d" % port)
             clash = values & {int(p) for p in reserved_ports}
             if clash:
-                raise PolicyError("reserved ports cannot be allowed: %s" % sorted(clash))
+                raise PolicyError(
+                    "reserved ports cannot be allowed: %s" % sorted(clash)
+                )
             ports = frozenset(values)
         read_only = tuple(read_only)
         read_write = _check_writable_roots(read_write)
         rw_items = _resolve_grants(read_write, read_write, required=True)
         for path, _ident, mode in rw_items:
             if not stat_module.S_ISDIR(mode):
-                raise PolicyError("read-write path is not an existing directory: %s" % path)
-        ro_items = _resolve_grants((*SYSTEM_READ_PATHS, *interpreter_read_paths(interpreter, read_write), *read_only), read_write)
+                raise PolicyError(
+                    "read-write path is not an existing directory: %s" % path
+                )
+        ro_items = _resolve_grants(
+            (
+                *SYSTEM_READ_PATHS,
+                *interpreter_read_paths(interpreter, read_write),
+                *read_only,
+            ),
+            read_write,
+        )
         file_items = _resolve_grants(read_files, read_write)
         for path, _ident, mode in file_items:
             if not stat_module.S_ISREG(mode):
@@ -556,10 +592,19 @@ class SandboxPolicy:
         exec_items = _resolve_grants(execute_files, read_write)
         for path, _ident, mode in exec_items:
             if not stat_module.S_ISREG(mode) or not mode & 0o111:
-                raise PolicyError("execute-file path is not an executable regular file: %s" % path)
+                raise PolicyError(
+                    "execute-file path is not an executable regular file: %s" % path
+                )
         device_items = _resolve_grants(DEVICE_PATHS, read_write)
         unix_items = _resolve_grants(RESOLVE_UNIX_PATHS, read_write)
-        every = [*ro_items, *rw_items, *device_items, *unix_items, *file_items, *exec_items]
+        every = [
+            *ro_items,
+            *rw_items,
+            *device_items,
+            *unix_items,
+            *file_items,
+            *exec_items,
+        ]
         policy = cls(
             read_only=(*(p for p, _i, _m in ro_items), "/proc/self"),
             read_write=tuple(p for p, _i, _m in rw_items),
@@ -568,7 +613,9 @@ class SandboxPolicy:
             devices=tuple(p for p, _i, _m in device_items),
             resolve_unix=tuple(p for p, _i, _m in unix_items),
             connect_ports=ports,
-            deny_connect_ports=frozenset(int(p) for p in deny_connect_ports if 1 <= int(p) <= 65535),
+            deny_connect_ports=frozenset(
+                int(p) for p in deny_connect_ports if 1 <= int(p) <= 65535
+            ),
             abi_cap=abi_cap,
             identities={p: ident for p, ident, _m in every},
         )
@@ -576,7 +623,12 @@ class SandboxPolicy:
         return policy
 
     def validate(self, protected_paths: Iterable[str | os.PathLike] = ()) -> None:
-        granted = (*self.read_only, *self.read_write, *self.read_files, *self.execute_files)
+        granted = (
+            *self.read_only,
+            *self.read_write,
+            *self.read_files,
+            *self.execute_files,
+        )
         if "/" in granted:
             raise PolicyError("the filesystem root cannot be granted")
         for item in protected_paths:
@@ -584,17 +636,25 @@ class SandboxPolicy:
             for form in forms:
                 for root in granted:
                     if form == root or form.startswith(root.rstrip("/") + "/"):
-                        raise PolicyError("%s lies inside the granted tree %s" % (form, root))
+                        raise PolicyError(
+                            "%s lies inside the granted tree %s" % (form, root)
+                        )
         for outer in self.read_write:
             for inner in self.read_write:
                 if inner != outer and inner.startswith(outer.rstrip("/") + "/"):
-                    raise PolicyError("writable grant %s is nested inside writable grant %s" % (inner, outer))
+                    raise PolicyError(
+                        "writable grant %s is nested inside writable grant %s"
+                        % (inner, outer)
+                    )
         # No system path may be writable, whether granted itself or reached
         # through a larger writable tree such as /etc.
         for system in _canonical(SYSTEM_READ_PATHS):
             for writable in self.read_write:
                 if system == writable or system.startswith(writable.rstrip("/") + "/"):
-                    raise PolicyError("system path %s would become writable through %s" % (system, writable))
+                    raise PolicyError(
+                        "system path %s would become writable through %s"
+                        % (system, writable)
+                    )
 
     def grant(self, path: str) -> str | list:
         """A path for the launch spec, with its recorded identity when it has one."""
@@ -631,8 +691,15 @@ class RuntimeSpec:
         # variable cannot reach a worker through it, before or after construction.
         env = dict(self.env)
         for key, value in env.items():
-            if not isinstance(key, str) or not isinstance(value, str) or "=" in key or "\0" in key + value:
-                raise PolicyError("environment entries must be plain strings: %r" % (key,))
+            if (
+                not isinstance(key, str)
+                or not isinstance(value, str)
+                or "=" in key
+                or "\0" in key + value
+            ):
+                raise PolicyError(
+                    "environment entries must be plain strings: %r" % (key,)
+                )
             if not self.allow_proxy_env and is_proxy_key(key):
                 raise PolicyError("workers get no proxy variables: %s" % key)
         object.__setattr__(self, "env", MappingProxyType(env))
@@ -650,7 +717,9 @@ class RuntimeSpec:
             "read_write": [self.policy.grant(p) for p in self.policy.read_write],
             "devices": [self.policy.grant(p) for p in self.policy.devices],
             "resolve_unix": [self.policy.grant(p) for p in self.policy.resolve_unix],
-            "connect_ports": None if self.policy.connect_ports is None else sorted(self.policy.connect_ports),
+            "connect_ports": None
+            if self.policy.connect_ports is None
+            else sorted(self.policy.connect_ports),
             "deny_connect_ports": sorted(self.policy.deny_connect_ports),
             "limits": self.limits.to_dict(),
             "term_grace": float(self.term_grace),
@@ -659,12 +728,19 @@ class RuntimeSpec:
             "require_capabilities": bool(self.require_capabilities),
         }
         if self.policy.read_files:
-            payload["read_files"] = [self.policy.grant(path) for path in self.policy.read_files]
+            payload["read_files"] = [
+                self.policy.grant(path) for path in self.policy.read_files
+            ]
         if self.policy.execute_files:
-            payload["execute_files"] = [self.policy.grant(path) for path in self.policy.execute_files]
+            payload["execute_files"] = [
+                self.policy.grant(path) for path in self.policy.execute_files
+            ]
         data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         if len(data) > MAX_SPEC_BYTES:
-            raise PolicyError("launch spec is %d bytes, over the %d limit" % (len(data), MAX_SPEC_BYTES))
+            raise PolicyError(
+                "launch spec is %d bytes, over the %d limit"
+                % (len(data), MAX_SPEC_BYTES)
+            )
         return data
 
 
@@ -706,7 +782,12 @@ def clean_env(
     if tmpdir is not None:
         env["TMPDIR"] = os.fspath(tmpdir)
     for key, value in (extra or {}).items():
-        if not isinstance(key, str) or not isinstance(value, str) or "=" in key or "\0" in key + value:
+        if (
+            not isinstance(key, str)
+            or not isinstance(value, str)
+            or "=" in key
+            or "\0" in key + value
+        ):
             raise PolicyError("environment entries must be plain strings: %r" % (key,))
         if is_proxy_key(key):
             raise PolicyError("workers get no proxy variables: %s" % key)

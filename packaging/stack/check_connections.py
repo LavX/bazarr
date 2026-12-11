@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 
-PROBE = r'''
+PROBE = r"""
 import importlib.util
 import json
 import os
@@ -51,19 +51,34 @@ print(json.dumps({"bazarr_translator_proxy": response.status_code,
                   "preconfigured_provider_count": len(expected),
                   "onboarding_complete": config["general"]["setup_complete"],
                   "paid_requests": 0}))
-'''
+"""
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", default="bazarr-plus-stack")
     args = parser.parse_args()
-    command = ["docker", "compose", "-p", args.project, "-f",
-               str(Path(__file__).with_name("compose.yaml")), "exec", "-T", "bazarr", "python", "-c", PROBE]
+    command = [
+        "docker",
+        "compose",
+        "-p",
+        args.project,
+        "-f",
+        str(Path(__file__).with_name("compose.yaml")),
+        "exec",
+        "-T",
+        "bazarr",
+        "python",
+        "-c",
+        PROBE,
+    ]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode:
         # A dependency exception could include headers or configuration. Keep it private.
-        print("Stack connection check failed. Inspect service health and settings locally.", file=sys.stderr)
+        print(
+            "Stack connection check failed. Inspect service health and settings locally.",
+            file=sys.stderr,
+        )
         return 1
     print(result.stdout.strip())
     return 0

@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import queryClient from "@/apis/queries";
 import { QueryKeys } from "@/apis/queries/keys";
 import ProfileEditForm from "@/components/forms/ProfileEditForm";
-import { customRender, screen, waitFor } from "@/tests";
+import { customRender, fireEvent, screen, waitFor } from "@/tests";
 import server from "@/tests/mocks/node";
 
 const LANGUAGES = [
@@ -76,5 +76,49 @@ describe("ProfileEditForm and the translation gate", () => {
     expect(
       screen.queryByText(/Translation is unavailable/),
     ).not.toBeInTheDocument();
+  });
+
+  it("renders legacy hi='Excluded' as normal and emits canonical True/False on save", async () => {
+    server.use(
+      http.get("/api/system/status", () =>
+        HttpResponse.json({
+          data: { translation_availability: { available: true, reason: "" } },
+        }),
+      ),
+    );
+    const legacyProfile: Language.Profile = {
+      ...PROFILE,
+      items: [
+        {
+          id: 1,
+          audio_exclude: "False",
+          audio_only_include: "False",
+          forced: "False",
+          hi: "Excluded" as unknown as PythonBoolean,
+          language: "en",
+          translate_from: null,
+        },
+      ],
+    };
+    let submitted: Language.Profile | undefined;
+
+    customRender(
+      <ProfileEditForm
+        languages={LANGUAGES}
+        profile={legacyProfile}
+        onComplete={(next) => {
+          submitted = next;
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByDisplayValue("Normal or hearing-impaired"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(submitted).toBeDefined());
+    expect(submitted?.items[0].hi).toBe("False");
   });
 });

@@ -16,6 +16,7 @@ The wire shapes are the plugin SDK's: ``reserve`` carries ``amount`` (dollars, t
 the ``reservations`` it settles; ``checkpoint`` carries an opaque ``data`` object, which is stored as the plugin
 wrote it and handed back to a later attempt.
 """
+
 from __future__ import annotations
 
 import functools
@@ -38,11 +39,13 @@ class AttemptContext:
     """What the host calls of one attempt need to know. Built by the dispatcher, read by the handlers."""
 
     session: Any
-    job_id: int                       # the translation job's id
+    job_id: int  # the translation job's id
     connection_id: int | None
     backend_type: str = ""
     model: str = ""
-    limits: Callable[[], Any] = None  # the cost caps in force, read again for every reservation
+    limits: Callable[[], Any] = (
+        None  # the cost caps in force, read again for every reservation
+    )
     clock: Callable[[], datetime] = datetime.now
     # The next index a checkpoint of this job is stored under.
     next_batch: int = 0
@@ -90,9 +93,14 @@ class ProbeUsage:
 
     def reserve(self, worst: int) -> dict:
         with self._lock:
-            if self.hold is not None or worst > self.maximum_micros - self.actual_micros:
+            if (
+                self.hold is not None
+                or worst > self.maximum_micros - self.actual_micros
+            ):
                 self.refused_before_send = not self._reserved_once and not self.reported
-                raise _refuse("cancelled", "the cost budget does not cover this connection test")
+                raise _refuse(
+                    "cancelled", "the cost budget does not cover this connection test"
+                )
             self.hold = uuid4().hex
             self._reserved_once = True
             return {"hold": self.hold}
@@ -101,7 +109,10 @@ class ProbeUsage:
         with self._lock:
             if holds:
                 if holds != [self.hold]:
-                    raise _refuse("invalid_request", "that reservation does not belong to this connection test")
+                    raise _refuse(
+                        "invalid_request",
+                        "that reservation does not belong to this connection test",
+                    )
                 self.hold = None
             self.tokens += tokens
             self.actual_micros += cost
@@ -117,7 +128,12 @@ def _refuse(code: str, message: str):
 
 def _number(params: Mapping[str, Any], key: str, *, whole: bool = False):
     value = params.get(key)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < 0
+    ):
         raise _refuse("invalid_request", f"{key} must be a number from 0")
     if whole and int(value) != value:
         raise _refuse("invalid_request", f"{key} must be a whole number")
@@ -146,6 +162,7 @@ def _releases_its_session(handler):
     the application's session is one per thread. Left alone, each of those threads would keep a connection
     checked out until it was garbage collected, which on PostgreSQL's small pool runs out within one job.
     """
+
     @functools.wraps(handler)
     def wrapper(call):
         try:
@@ -157,7 +174,10 @@ def _releases_its_session(handler):
                 try:
                     remove()
                 except Exception:
-                    logger.debug("A translation host call could not release its session", exc_info=True)
+                    logger.debug(
+                        "A translation host call could not release its session",
+                        exc_info=True,
+                    )
 
     return wrapper
 
@@ -180,12 +200,21 @@ def reserve(call) -> dict:
     context = _context(call)
     hold = uuid4().hex
     reservation = UsageLedger(context.session, clock=context.clock).reserve_call(
-        context.ledger_id, hold, worst_case_micros=worst, limits=context.limits(),
-        connection_id=context.connection_id, backend_type=context.backend_type, model=model or context.model)
+        context.ledger_id,
+        hold,
+        worst_case_micros=worst,
+        limits=context.limits(),
+        connection_id=context.connection_id,
+        backend_type=context.backend_type,
+        model=model or context.model,
+    )
     if not reservation.admitted:
         context.refusal = reservation.reason
         # The plugin ends its attempt as cancelled; the dispatcher reads ``refusal`` to tell that from a Stop.
-        raise _refuse("cancelled", f"the cost budget does not cover this call ({reservation.reason})")
+        raise _refuse(
+            "cancelled",
+            f"the cost budget does not cover this call ({reservation.reason})",
+        )
     _touch(context)
     return {"hold": hold}
 
@@ -201,7 +230,9 @@ def usage(call) -> dict:
     model = params.get("model")
     model = model if isinstance(model, str) and model else None
     holds = params.get("reservations") or []
-    if not isinstance(holds, list) or any(not isinstance(item, str) or not item for item in holds):
+    if not isinstance(holds, list) or any(
+        not isinstance(item, str) or not item for item in holds
+    ):
         raise _refuse("invalid_request", "reservations must be a list of hold ids")
     try:
         actual = to_micros(cost)
@@ -218,9 +249,15 @@ def usage(call) -> dict:
         # Spend reported with no hold: a free connection's tokens, or a back end that only reports its cost.
         # It is a call of worst case 0 (always admitted) settled at what was reported, so it counts.
         hold = uuid4().hex
-        ledger.reserve_call(context.ledger_id, hold, worst_case_micros=0, limits=limits,
-                            connection_id=context.connection_id, backend_type=context.backend_type,
-                            model=model or context.model)
+        ledger.reserve_call(
+            context.ledger_id,
+            hold,
+            worst_case_micros=0,
+            limits=limits,
+            connection_id=context.connection_id,
+            backend_type=context.backend_type,
+            model=model or context.model,
+        )
         holds = [hold]
     # The whole reading is one call's: the first hold takes it and any further hold of the same call settles at 0.
     # All of them are settled as one step, so a total taken half way (the reading against one hold while the
@@ -229,10 +266,22 @@ def usage(call) -> dict:
     try:
         settlement = ledger.settle_calls(
             context.ledger_id,
-            [(hold, tokens if index == 0 else 0, 0, actual if index == 0 else 0, model)
-             for index, hold in enumerate(holds)], limits=limits)
+            [
+                (
+                    hold,
+                    tokens if index == 0 else 0,
+                    0,
+                    actual if index == 0 else 0,
+                    model,
+                )
+                for index, hold in enumerate(holds)
+            ],
+            limits=limits,
+        )
     except UsageError:
-        raise _refuse("invalid_request", "those reservations are not this job's to settle") from None
+        raise _refuse(
+            "invalid_request", "those reservations are not this job's to settle"
+        ) from None
     if not settlement.already_settled:
         context.tokens += tokens
     over_budget = settlement.over_budget
@@ -266,8 +315,11 @@ def checkpoint(call) -> dict:
     if context.connection_id is not None:
         model = data.get("model")
         HistoryStore(context.session, clock=context.clock).record_batches(
-            context.ledger_id, connection_id=context.connection_id,
-            model=model if isinstance(model, str) and model else context.model, backend_type=context.backend_type)
+            context.ledger_id,
+            connection_id=context.connection_id,
+            model=model if isinstance(model, str) and model else context.model,
+            backend_type=context.backend_type,
+        )
     _touch(context)
     return {}
 

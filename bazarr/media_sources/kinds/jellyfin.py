@@ -3,4 +3,4 @@ from .media_server import MediaServerKind
 
 
 class JellyfinKind(MediaServerKind):
-    kind = 'jellyfin'
+    kind = "jellyfin"

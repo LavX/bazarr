@@ -29,12 +29,101 @@ interface QCPanelProps {
 // Fix functions
 // ---------------------------------------------------------------------------
 
-function fixRemoveHI(text: string): string {
+function stripDelimited(
+  text: string,
+  open: string,
+  close: string,
+  multiline: boolean,
+): string {
+  let out = "";
+  let pos = 0;
+  const closeFirst = close[0];
+  while (pos < text.length) {
+    const start = text.indexOf(open, pos);
+    if (start === -1) {
+      out += text.slice(pos);
+      break;
+    }
+    const searchFrom = start + open.length;
+    if (!multiline) {
+      let end = -1;
+      let lineEnd = text.length;
+      for (let i = searchFrom; i < text.length; i += 1) {
+        const ch = text[i];
+        if (ch === "\n" || ch === "\r") {
+          lineEnd = i;
+          break;
+        }
+        if (
+          ch === closeFirst &&
+          (close.length === 1 || text.startsWith(close, i))
+        ) {
+          end = i;
+          break;
+        }
+      }
+      if (end === -1) {
+        out += text.slice(pos, lineEnd);
+        pos = lineEnd;
+        continue;
+      }
+      if (start > pos) {
+        out += text.slice(pos, start);
+      }
+      pos = end + close.length;
+      continue;
+    }
+    const end = text.indexOf(close, searchFrom);
+    if (end === -1) {
+      out += text.slice(pos);
+      break;
+    }
+    if (start > pos) {
+      out += text.slice(pos, start);
+    }
+    pos = end + close.length;
+  }
+  return out;
+}
+
+function stripLeadingDialogueDashes(text: string): string {
   return text
-    .replace(/\[.*?\]/g, "")
-    .replace(/\(.*?\)/g, "")
-    .replace(/♪.*?♪/gs, "")
-    .replace(/^\s*[-\u2013]\s*/gm, "")
+    .split("\n")
+    .map((line) => {
+      let i = 0;
+      while (i < line.length && (line[i] === " " || line[i] === "\t")) {
+        i += 1;
+      }
+      if (i < line.length && (line[i] === "-" || line[i] === "\u2013")) {
+        i += 1;
+        while (i < line.length && (line[i] === " " || line[i] === "\t")) {
+          i += 1;
+        }
+        return line.slice(i);
+      }
+      return line;
+    })
+    .join("\n");
+}
+
+function hasDelimitedPair(text: string, open: string, close: string): boolean {
+  const start = text.indexOf(open);
+  return start !== -1 && text.indexOf(close, start + open.length) !== -1;
+}
+
+function hasHIMarkers(text: string): boolean {
+  return (
+    hasDelimitedPair(text, "[", "]") ||
+    hasDelimitedPair(text, "(", ")") ||
+    hasDelimitedPair(text, "♪", "♪")
+  );
+}
+
+export function fixRemoveHI(text: string): string {
+  const withoutBrackets = stripDelimited(text, "[", "]", false);
+  const withoutParens = stripDelimited(withoutBrackets, "(", ")", false);
+  const withoutNotes = stripDelimited(withoutParens, "♪", "♪", true);
+  return stripLeadingDialogueDashes(withoutNotes)
     .replace(/\n{2,}/g, "\n")
     .trim();
 }
@@ -82,8 +171,8 @@ function rebreakLines(text: string, maxChars: number): string {
 // Count helpers
 // ---------------------------------------------------------------------------
 
-function countHI(cues: Cue[]): number {
-  return cues.filter((c) => /\[.*?\]|\(.*?\)|♪.*?♪/s.test(c.text)).length;
+export function countHI(cues: Cue[]): number {
+  return cues.filter((c) => hasHIMarkers(c.text)).length;
 }
 
 function countWhitespace(cues: Cue[]): number {
@@ -130,10 +219,8 @@ function countLongLines(cues: Cue[], maxChars: number): number {
 
 function buildRemoveHIOps(cues: Cue[]): CueOperation[] {
   const ops: CueOperation[] = [];
-  const pattern = /\[.*?\]|\(.*?\)|♪.*?♪/gs;
   for (let i = 0; i < cues.length; i++) {
-    pattern.lastIndex = 0;
-    if (pattern.test(cues[i].text)) {
+    if (hasHIMarkers(cues[i].text)) {
       const fixed = fixRemoveHI(cues[i].text);
       if (fixed !== cues[i].text) {
         ops.push(createEditText(i, fixed));

@@ -33,6 +33,7 @@ Two helpers share the rules below: ``write_transaction`` (jobs, checkpoints, set
 * A helper that finds a transaction some other code opened cannot choose how that
   transaction began; it joins it and commits at the end.
 """
+
 from __future__ import annotations
 
 import threading
@@ -70,7 +71,9 @@ def _transaction(session, *, ledger: bool):
     if inside_write_transaction(session):
         with session.begin_nested():
             if ledger and session.get_bind().dialect.name == "postgresql":
-                session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _ADVISORY_KEY})
+                session.execute(
+                    text("SELECT pg_advisory_xact_lock(:key)"), {"key": _ADVISORY_KEY}
+                )
             yield
         return
     with _WRITE_LOCK:
@@ -78,7 +81,9 @@ def _transaction(session, *, ledger: bool):
         driver = connection.connection.driver_connection
         sqlite = connection.dialect.name == "sqlite"
         postgresql = connection.dialect.name == "postgresql"
-        active = driver.in_transaction if sqlite else driver.info.transaction_status != 0
+        active = (
+            driver.in_transaction if sqlite else driver.info.transaction_status != 0
+        )
         own = not active
         begun = False
         try:
@@ -86,10 +91,15 @@ def _transaction(session, *, ledger: bool):
                 connection.exec_driver_sql("BEGIN IMMEDIATE" if sqlite else "BEGIN")
                 begun = True
                 if postgresql:
-                    connection.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                    connection.exec_driver_sql(
+                        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
+                    )
             with _marked(session), session.begin_nested():
                 if ledger and postgresql:
-                    session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _ADVISORY_KEY})
+                    session.execute(
+                        text("SELECT pg_advisory_xact_lock(:key)"),
+                        {"key": _ADVISORY_KEY},
+                    )
                 yield
             if own:
                 connection.exec_driver_sql("COMMIT")

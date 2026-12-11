@@ -33,7 +33,13 @@ class SeriesApi extends BaseApi {
   }
 
   async modify(form: FormType.ModifyItem) {
-    await this.post("", { id: form.id, profileid: form.profileid });
+    await this.postRaw("", {
+      id: form.id,
+      ...(form.profileid !== undefined ? { profileid: form.profileid } : {}),
+      ...(form.whisper_fallback !== undefined
+        ? { whisper_fallback: form.whisper_fallback }
+        : {}),
+    });
   }
 
   async action(form: FormType.SeriesAction) {

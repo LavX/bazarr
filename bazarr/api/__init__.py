@@ -26,6 +26,7 @@ from .plugins import api_ns_list_plugins
 from .distribution_hub import api_ns_list_distribution_hub
 from .discover import api_ns_list_discover
 from .seerr import api_ns_list_seerr
+from .whisper import api_ns_list_whisper
 from .swaggerui import swaggerui_api_params
 
 api_ns_list = [
@@ -52,6 +53,7 @@ api_ns_list = [
     api_ns_list_distribution_hub,
     api_ns_list_discover,
     api_ns_list_seerr,
+    api_ns_list_whisper,
 ]
 
 # The v2 translation runtime's routes exist only while its switch is on, and a switched-off boot does not
@@ -63,15 +65,9 @@ if getattr(settings.translator, "runtime_v2", False) is True:
 
     api_ns_list.append(api_ns_list_translation)
 
-authorizations = {
-    'apikey': {
-        'type': 'apiKey',
-        'in': 'header',
-        'name': 'X-API-KEY'
-    }
-}
+authorizations = {"apikey": {"type": "apiKey", "in": "header", "name": "X-API-KEY"}}
 
-api_bp = Blueprint('api', __name__, url_prefix='/api')
+api_bp = Blueprint("api", __name__, url_prefix="/api")
 
 # App-wide, not blueprint-wide, on purpose: the router builds the automatic
 # OPTIONS answer and the 405 of an unsupported method outside the blueprint,
@@ -83,10 +79,16 @@ register_editor_no_store(api_bp)
 
 @apidoc.apidoc.add_app_template_global
 def swagger_static(filename):
-    return url_for('ui.swaggerui_static', filename=filename)
+    return url_for("ui.swaggerui_static", filename=filename)
 
 
-api = Api(api_bp, authorizations=authorizations, security='apikey', validate=True, **swaggerui_api_params)
+api = Api(
+    api_bp,
+    authorizations=authorizations,
+    security="apikey",
+    validate=True,
+    **swaggerui_api_params,
+)
 
 for api_ns in api_ns_list:
     for item in api_ns:

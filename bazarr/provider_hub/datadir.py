@@ -1,4 +1,5 @@
 """Private data trees owned by a Plugin Hub release."""
+
 from __future__ import annotations
 
 import contextlib
@@ -112,13 +113,19 @@ def legacy_data_path(root: Path, plugin_id: str) -> Path:
     if not _PLUGIN_ID.fullmatch(plugin_id):
         raise DataFolderError("Invalid plugin id for a data folder")
     parent = root / "run" / plugin_id
-    if any(path.is_symlink() or path.is_junction() for path in (parent.parent, parent, parent / "data")):
+    if any(
+        path.is_symlink() or path.is_junction()
+        for path in (parent.parent, parent, parent / "data")
+    ):
         raise DataFolderError("The legacy plugin data folder is a link")
     return parent / "data"
 
 
 def legacy_path(root: Path, plugin_id: str, manifest) -> Path | None:
-    if declared(manifest) and manifest.get("kind") in {"translator", "subtitle_provider"}:
+    if declared(manifest) and manifest.get("kind") in {
+        "translator",
+        "subtitle_provider",
+    }:
         return legacy_data_path(root, plugin_id)
     return None
 
@@ -142,24 +149,41 @@ def _portable_link(root: Path, relative: Path, link: str) -> str:
         target = (root / relative.parent / destination).resolve()
         if not target.is_relative_to(root.resolve()):
             raise DataFolderError(f"{relative} links outside the data folder")
-        return posixpath.relpath(target.relative_to(root.resolve()).as_posix(), relative.parent.as_posix())
+        return posixpath.relpath(
+            target.relative_to(root.resolve()).as_posix(), relative.parent.as_posix()
+        )
     except (OSError, RuntimeError) as error:
         raise DataFolderError(f"Cannot resolve data folder link {relative}") from error
 
 
 def _open_regular(path: Path | str, recorded, parent_fd: int | None):
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-                 | getattr(os, "O_BINARY", 0), dir_fd=parent_fd)
+    fd = os.open(
+        path,
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0),
+        dir_fd=parent_fd,
+    )
     current = os.fstat(fd)
-    if (not stat.S_ISREG(current.st_mode) or current.st_nlink != 1
-            or not os.path.samestat(recorded, current)):
+    if (
+        not stat.S_ISREG(current.st_mode)
+        or current.st_nlink != 1
+        or not os.path.samestat(recorded, current)
+    ):
         os.close(fd)
         raise DataFolderError("A regular data file changed while it was opened")
     return os.fdopen(fd, "rb")
 
 
-def _transfer(source: Path, target: Path | None, *, backup: bool = False, excluded=(),
-              budget: _ProbeCopyBudget | None = None) -> str | None:
+def _transfer(
+    source: Path,
+    target: Path | None,
+    *,
+    backup: bool = False,
+    excluded=(),
+    budget: _ProbeCopyBudget | None = None,
+) -> str | None:
     """Hash and optionally copy one tree. Open files relative to checked directories where supported."""
     if budget is not None:
         budget.check()
@@ -173,16 +197,22 @@ def _transfer(source: Path, target: Path | None, *, backup: bool = False, exclud
     digest = hashlib.sha256()
 
     def record(kind, relative, data=b""):
-        digest.update(kind + hashlib.sha256(os.fsencode(relative.as_posix())).digest()
-                      + hashlib.sha256(data).digest())
+        digest.update(
+            kind
+            + hashlib.sha256(os.fsencode(relative.as_posix())).digest()
+            + hashlib.sha256(data).digest()
+        )
 
     def walk(relative, recorded, parent_fd=None):
         if budget is not None:
             budget.directory(relative)
         path = source / relative
         if _DIR_FDS:
-            fd = os.open(relative.name if parent_fd is not None else path,
-                         os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
+            fd = os.open(
+                relative.name if parent_fd is not None else path,
+                os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0),
+                dir_fd=parent_fd,
+            )
             if not os.path.samestat(recorded, os.fstat(fd)):
                 os.close(fd)
                 raise DataFolderError("A data directory changed while it was opened")
@@ -205,14 +235,21 @@ def _transfer(source: Path, target: Path | None, *, backup: bool = False, exclud
                 if budget is not None:
                     budget.check()
                 child = relative / name
-                parts = tuple(part.casefold() for part in child.parts) if excluded else ()
-                if any(parts[i:i + len(rule)] == rule
-                       for rule in excluded for i in range(len(parts) - len(rule) + 1)):
+                parts = (
+                    tuple(part.casefold() for part in child.parts) if excluded else ()
+                )
+                if any(
+                    parts[i : i + len(rule)] == rule
+                    for rule in excluded
+                    for i in range(len(parts) - len(rule) + 1)
+                ):
                     continue
                 path_to_open = source / child if fd is None else name
                 entry = os.stat(path_to_open, dir_fd=fd, follow_symlinks=False)
                 out = target / child if target is not None else None
-                symlink = stat.S_ISLNK(entry.st_mode) or (fd is None and (source / child).is_junction())
+                symlink = stat.S_ISLNK(entry.st_mode) or (
+                    fd is None and (source / child).is_junction()
+                )
                 if symlink:
                     if backup:
                         continue
@@ -232,12 +269,21 @@ def _transfer(source: Path, target: Path | None, *, backup: bool = False, exclud
                     if budget is not None:
                         budget.file(entry.st_size)
                     content = hashlib.sha256()
-                    with _open_regular(path_to_open, entry, fd) as contents, contextlib.ExitStack() as stack:
-                        output = stack.enter_context(out.open("xb")) if out is not None else None
+                    with (
+                        _open_regular(path_to_open, entry, fd) as contents,
+                        contextlib.ExitStack() as stack,
+                    ):
+                        output = (
+                            stack.enter_context(out.open("xb"))
+                            if out is not None
+                            else None
+                        )
                         while True:
                             if budget is not None:
                                 budget.check()
-                                chunk_size = min(PROBE_COPY_CHUNK_BYTES, budget.bytes_left + 1)
+                                chunk_size = min(
+                                    PROBE_COPY_CHUNK_BYTES, budget.bytes_left + 1
+                                )
                             else:
                                 chunk_size = 1024 * 1024
                             chunk = contents.read(chunk_size)
@@ -252,9 +298,15 @@ def _transfer(source: Path, target: Path | None, *, backup: bool = False, exclud
                                 budget.check()
                     if out is not None:
                         out.chmod(0o600 | (entry.st_mode & 0o100))
-                    record(b"F", child, content.digest() + bytes([bool(entry.st_mode & 0o100)]))
+                    record(
+                        b"F",
+                        child,
+                        content.digest() + bytes([bool(entry.st_mode & 0o100)]),
+                    )
                 elif not backup:
-                    raise DataFolderError(f"{child} is a special file or has another hard link")
+                    raise DataFolderError(
+                        f"{child} is a special file or has another hard link"
+                    )
         finally:
             if fd is not None:
                 os.close(fd)
@@ -269,8 +321,14 @@ def fingerprint(root: Path | None) -> str | None:
     return _transfer(root, None) if root is not None else None
 
 
-def copy_folder(source: Path | None, target: Path, *, backup: bool = False, excluded=(),
-                probe_deadline: float | None = None) -> str | None:
+def copy_folder(
+    source: Path | None,
+    target: Path,
+    *,
+    backup: bool = False,
+    excluded=(),
+    probe_deadline: float | None = None,
+) -> str | None:
     """Replace the destination only after the complete copy succeeds.
 
     A probe deadline enables cooperative checks and finite copy limits. It
@@ -285,8 +343,11 @@ def copy_folder(source: Path | None, target: Path, *, backup: bool = False, excl
     retain_old = False
     try:
         staged.mkdir(mode=0o700)
-        result = (_transfer(source, staged, backup=backup, excluded=excluded, budget=budget)
-                  if source is not None else None)
+        result = (
+            _transfer(source, staged, backup=backup, excluded=excluded, budget=budget)
+            if source is not None
+            else None
+        )
         if budget is not None:
             budget.check()
         if target.exists() or target.is_symlink():
@@ -302,7 +363,9 @@ def copy_folder(source: Path | None, target: Path, *, backup: bool = False, excl
         return result
     finally:
         if retain_old:
-            logger.error("Plugin data could not be put back; the original remains in %s", old)
+            logger.error(
+                "Plugin data could not be put back; the original remains in %s", old
+            )
         else:
             shutil.rmtree(temporary)
 
@@ -366,8 +429,10 @@ def quiesced(plugin_id: str, settle, timeout: float, *, bounded: bool = False):
     release_pause = True
     try:
         with _gate:
-            ready = _gate.wait_for(lambda: plugin_id not in _entering,
-                                   timeout=max(0.0, deadline - time.monotonic()))
+            ready = _gate.wait_for(
+                lambda: plugin_id not in _entering,
+                timeout=max(0.0, deadline - time.monotonic()),
+            )
         remaining = deadline - time.monotonic()
         if not ready or remaining <= 0:
             yield False
@@ -389,6 +454,7 @@ def quiesced(plugin_id: str, settle, timeout: float, *, bounded: bool = False):
 
 def serialized(function):
     """Serialize changes to release data with backup and restore."""
+
     @wraps(function)
     def locked(*args, **kwargs):
         with release_lock:
@@ -432,14 +498,18 @@ def _probe_boot_id() -> str | None:
 
 def finish_probe_workspace(workspace: Path) -> None:
     """Release a workspace after its owner has confirmed all workers stopped."""
-    finished = workspace.with_name(_FINISHED_PROBE + workspace.name.removeprefix(_PENDING_PROBE))
+    finished = workspace.with_name(
+        _FINISHED_PROBE + workspace.name.removeprefix(_PENDING_PROBE)
+    )
     try:
         # Record confirmation before recursive deletion. Startup can retry a
         # partial deletion without relying on a process scan or a boot identity.
         workspace.rename(finished)
         remove(finished)
     except OSError:
-        logger.warning("Could not finish cleaning a plugin probe workspace", exc_info=True)
+        logger.warning(
+            "Could not finish cleaning a plugin probe workspace", exc_info=True
+        )
 
 
 @contextlib.contextmanager
@@ -449,7 +519,9 @@ def keep_unconfirmed_probe_files(files: contextlib.ExitStack):
     except BaseException as error:
         # A smoke hook finishes teardown before returning or raising an
         # ordinary failure. An interruption gives no such guarantee.
-        if isinstance(error, ProbeWorkerUnconfirmed) or not isinstance(error, Exception):
+        if isinstance(error, ProbeWorkerUnconfirmed) or not isinstance(
+            error, Exception
+        ):
             files.pop_all()
         raise
 
@@ -499,7 +571,11 @@ def cleanup_probe_workspaces(root: Path) -> None:
         if status not in (_PENDING_PROBE, _FINISHED_PROBE):
             continue
         previous_boot, separator, token = ownership.partition(".")
-        if not separator or not token or (previous_boot != "unknown" and not _BOOT_ID.fullmatch(previous_boot)):
+        if (
+            not separator
+            or not token
+            or (previous_boot != "unknown" and not _BOOT_ID.fullmatch(previous_boot))
+        ):
             continue
         if folder.is_symlink() or folder.is_junction() or not folder.is_dir():
             continue
@@ -509,7 +585,9 @@ def cleanup_probe_workspaces(root: Path) -> None:
             elif boot is not None and previous_boot not in ("unknown", boot):
                 finish_probe_workspace(folder)
         except OSError:
-            logger.warning("Could not clean a plugin probe workspace at startup", exc_info=True)
+            logger.warning(
+                "Could not clean a plugin probe workspace at startup", exc_info=True
+            )
 
 
 def cleanup(root: Path, state) -> None:
@@ -524,11 +602,17 @@ def cleanup(root: Path, state) -> None:
     for release in getattr(state, "retained_releases", ()):
         kept.setdefault(release["plugin_id"], set()).add(release.get("data_key"))
     for plugin in data.iterdir():
-        if (not _PLUGIN_ID.fullmatch(plugin.name) or plugin.is_symlink()
-                or plugin.is_junction() or not plugin.is_dir()):
+        if (
+            not _PLUGIN_ID.fullmatch(plugin.name)
+            or plugin.is_symlink()
+            or plugin.is_junction()
+            or not plugin.is_dir()
+        ):
             continue
         for folder in plugin.iterdir():
-            if _DATA_KEY.fullmatch(folder.name) and folder.name not in kept.get(plugin.name, set()):
+            if _DATA_KEY.fullmatch(folder.name) and folder.name not in kept.get(
+                plugin.name, set()
+            ):
                 remove(folder)
 
 
@@ -540,7 +624,12 @@ def login_paths(manifest) -> tuple[tuple[str, ...], ...] | None:
         return None
     if "login" not in manifest:
         permissions = manifest.get("permissions") or ()
-        return () if isinstance(permissions, (list, tuple)) and "interactive_login" not in permissions else None
+        return (
+            ()
+            if isinstance(permissions, (list, tuple))
+            and "interactive_login" not in permissions
+            else None
+        )
     login = manifest["login"]
     try:
         paths = _login_paths(login.get("paths")) if isinstance(login, dict) else None
@@ -556,7 +645,9 @@ def login_paths(manifest) -> tuple[tuple[str, ...], ...] | None:
         if not parts:
             return None
         rules.append(parts)
-        rules.extend((*parts[:-1], parts[-1] + suffix) for suffix in ("-journal", "-wal", "-shm"))
+        rules.extend(
+            (*parts[:-1], parts[-1] + suffix) for suffix in ("-journal", "-wal", "-shm")
+        )
     return tuple(rules)
 
 
@@ -571,35 +662,55 @@ def _release_inventory():
 
     document = state.load_state_strict()
     history = dict(document.get(secret_paths.HISTORY_FIELD, {}))
-    document[secret_paths.HISTORY_FIELD] = {plugin: list(records) for plugin, records in history.items()}
+    document[secret_paths.HISTORY_FIELD] = {
+        plugin: list(records) for plugin, records in history.items()
+    }
     previous = {}
     if not state._uses_file(None):
-        for row in state_store.list_releases(states=(releases.RETIRED, releases.DRAINING)):
+        for row in state_store.list_releases(
+            states=(releases.RETIRED, releases.DRAINING)
+        ):
             secret_paths.remember_manifest(document, row.plugin_id, row.manifest)
             if row.state == releases.RETIRED:
                 held = previous.get(row.plugin_id)
-                if held is None or (row.ended_seq or 0, row.id) > (held.ended_seq or 0, held.id):
+                if held is None or (row.ended_seq or 0, row.id) > (
+                    held.ended_seq or 0,
+                    held.id,
+                ):
                     previous[row.plugin_id] = row
     return document, previous
 
 
 def _release_folders(document, previous):
     for plugin_id, row in (document.get("installations") or {}).items():
-        if (not isinstance(row, dict) or row.get("state") == "removed"
-                or not _PLUGIN_ID.fullmatch(plugin_id)):
+        if (
+            not isinstance(row, dict)
+            or row.get("state") == "removed"
+            or not _PLUGIN_ID.fullmatch(plugin_id)
+        ):
             continue
         candidates = []
         if row.get("active_version"):
             candidates.append((row.get("active_data_key"), row.get("manifest"), True))
         if row.get("staged_data_rollback") and row.get("staged_version"):
-            candidates.append((row.get("staged_data_key"), row.get("staged_manifest"), False))
+            candidates.append(
+                (row.get("staged_data_key"), row.get("staged_manifest"), False)
+            )
         elif prior := previous.get(plugin_id):
             candidates.append((prior.data_key, prior.manifest, False))
         seen = set()
         for key, manifest, active in candidates:
-            if (not key and declared(manifest) and manifest.get("kind") in {"translator", "subtitle_provider"}):
+            if (
+                not key
+                and declared(manifest)
+                and manifest.get("kind") in {"translator", "subtitle_provider"}
+            ):
                 key = "legacy"
-            if not isinstance(key, str) or (key != "legacy" and not _DATA_KEY.fullmatch(key)) or key in seen:
+            if (
+                not isinstance(key, str)
+                or (key != "legacy" and not _DATA_KEY.fullmatch(key))
+                or key in seen
+            ):
                 continue
             seen.add(key)
             yield plugin_id, key, active, row, [item[1] for item in candidates]
@@ -609,8 +720,14 @@ def _login_exclusions(document, root, plugin_id, candidates):
     from . import secret_paths
 
     historical = secret_paths.archived_manifests(root, plugin_id, strict=True)
-    rules = [login_paths(manifest) for manifest in (
-        *candidates, *historical, *secret_paths.protected_history(document, plugin_id))]
+    rules = [
+        login_paths(manifest)
+        for manifest in (
+            *candidates,
+            *historical,
+            *secret_paths.protected_history(document, plugin_id),
+        )
+    ]
     if None in rules:
         raise DataFolderError("its sign-in paths could not be read")
     return tuple(path for group in rules for path in group)
@@ -630,14 +747,19 @@ def write_backup(archive, *, config_dir) -> None:
     try:
         document, previous = _release_inventory()
     except Exception:
-        logger.warning("Could not read the release inventory for the plugin data backup", exc_info=True)
+        logger.warning(
+            "Could not read the release inventory for the plugin data backup",
+            exc_info=True,
+        )
         archive.writestr(OMISSIONS_ARCHIVE, "[]")
         return
     secret_paths.write_backup_history(archive, root, document)
     omissions = []
     previous_stopped = None
     with tempfile.TemporaryDirectory(prefix=".backup-data-", dir=root) as temporary:
-        for plugin_id, key, active, row, candidates in _release_folders(document, previous):
+        for plugin_id, key, active, row, candidates in _release_folders(
+            document, previous
+        ):
             snapshot = Path(temporary) / "snapshot"
             name = f"{ARCHIVE_DIR}/{plugin_id}/{key}"
             try:
@@ -645,27 +767,43 @@ def write_backup(archive, *, config_dir) -> None:
                     # A deadline makes the check read-only. One proof covers this config directory.
                     previous_stopped = False
                     previous_stopped = sweep.previous_workers_stopped(
-                        config_dir, deadline=time.monotonic() + sweep.SCAN_BUDGET_SECONDS)
+                        config_dir,
+                        deadline=time.monotonic() + sweep.SCAN_BUDGET_SECONDS,
+                    )
                 if not previous_stopped:
-                    raise DataFolderError("previous plugin workers could not be confirmed stopped")
+                    raise DataFolderError(
+                        "previous plugin workers could not be confirmed stopped"
+                    )
                 source = archive_folder(root, plugin_id, key)
                 excluded = _login_exclusions(document, root, plugin_id, candidates)
-                idle = (quiesced(plugin_id, get_kind(kind_of(row)).settle_data, QUIESCE_TIMEOUT)
-                        if active and source.exists() else contextlib.nullcontext(True))
+                idle = (
+                    quiesced(
+                        plugin_id, get_kind(kind_of(row)).settle_data, QUIESCE_TIMEOUT
+                    )
+                    if active and source.exists()
+                    else contextlib.nullcontext(True)
+                )
                 with idle as settled:
                     if not settled:
                         raise DataFolderError("it was still busy")
-                    if copy_folder(source, snapshot, backup=True, excluded=excluded) is None:
+                    if (
+                        copy_folder(source, snapshot, backup=True, excluded=excluded)
+                        is None
+                    ):
                         raise DataFolderError("the data folder was missing")
             except Exception as error:
-                logger.warning("Leaving %s release data out of the backup: %s", plugin_id, error)
+                logger.warning(
+                    "Leaving %s release data out of the backup: %s", plugin_id, error
+                )
                 omissions.append(f"{plugin_id}/{key}")
                 remove(snapshot)
                 continue
             try:
                 archive.write(snapshot, name)
                 for path in sorted(snapshot.rglob("*")):
-                    archive.write(path, f"{name}/{path.relative_to(snapshot).as_posix()}")
+                    archive.write(
+                        path, f"{name}/{path.relative_to(snapshot).as_posix()}"
+                    )
             finally:
                 remove(snapshot)
     if omissions:
@@ -724,12 +862,18 @@ def _recover_restore_folder(target: Path, stage: Path) -> None:
     if _checked_directory(old):
         if _checked_directory(target):
             if _checked_directory(replacement):
-                raise DataFolderError("Both an original and an unexpected destination are present")
+                raise DataFolderError(
+                    "Both an original and an unexpected destination are present"
+                )
             target.rename(replacement)
             _sync_swap(target, stage)
         old.rename(target)
         _sync_swap(target, stage)
-    elif (stage / "absent").is_file() and not _checked_directory(replacement) and _checked_directory(target):
+    elif (
+        (stage / "absent").is_file()
+        and not _checked_directory(replacement)
+        and _checked_directory(target)
+    ):
         target.rename(replacement)
         _sync_swap(target, stage)
     remove(stage)
@@ -741,7 +885,9 @@ def restore_backup(source: Path, root: Path) -> None:
     if not _checked_directory(source):
         return
     document, previous = _release_inventory()
-    wanted = {(plugin_id, key) for plugin_id, key, *_ in _release_folders(document, previous)}
+    wanted = {
+        (plugin_id, key) for plugin_id, key, *_ in _release_folders(document, previous)
+    }
     # This marker is written only after every swap. Until then the original
     # trees live beside their destinations, including if Bazarr exits midway.
     committed = source / RESTORE_APPLIED_MARKER
@@ -753,11 +899,15 @@ def restore_backup(source: Path, root: Path) -> None:
             raise DataFolderError("The backup's plugin directory is missing")
         for folder in sorted(plugin.iterdir()):
             if (plugin.name, folder.name) not in wanted:
-                raise DataFolderError("The backup contains a data folder outside the restored release inventory")
+                raise DataFolderError(
+                    "The backup contains a data folder outside the restored release inventory"
+                )
             if not _checked_directory(folder):
                 raise DataFolderError("A data folder in the backup is missing")
             target = archive_folder(root, plugin.name, folder.name)
-            folders.append((folder, target, target.parent / (".restore-data-" + target.name)))
+            folders.append(
+                (folder, target, target.parent / (".restore-data-" + target.name))
+            )
 
     if not committed.is_file():
         for _, target, stage in folders:
@@ -788,7 +938,11 @@ def restore_backup(source: Path, root: Path) -> None:
                 try:
                     _recover_restore_folder(target, stage)
                 except (OSError, DataFolderError):
-                    logger.exception("Could not put the original plugin folder back at %s; kept in %s", target, stage)
+                    logger.exception(
+                        "Could not put the original plugin folder back at %s; kept in %s",
+                        target,
+                        stage,
+                    )
             raise
         # Once written, the marker decides the retry. An interruption in or
         # after this step must not undo swaps that may already be committed.

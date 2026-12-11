@@ -12,6 +12,7 @@ have Landlock), so a regression that makes the probe report "not enforced"
 cannot hide behind skipped tests. Skips for a kernel ABI that is simply too old
 for one specific test (need_abi) stay skips.
 """
+
 import dataclasses
 import errno
 import gc
@@ -50,7 +51,9 @@ from provider_hub.sandbox import (
     spawn_worker,
 )
 
-linux_only = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="launcher is Linux only")
+linux_only = pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="launcher is Linux only"
+)
 
 DECLARED = SandboxProbe(abi=0, verified=False, reason="test: no Landlock")
 
@@ -60,7 +63,11 @@ def cannot_enforce(reason, require=None):
     if require is None:
         require = os.environ.get("BAZARR_REQUIRE_SANDBOX_TESTS") == "1"
     if require:
-        pytest.fail("BAZARR_REQUIRE_SANDBOX_TESTS=1 but the sandbox is not enforced: %s" % reason, pytrace=False)
+        pytest.fail(
+            "BAZARR_REQUIRE_SANDBOX_TESTS=1 but the sandbox is not enforced: %s"
+            % reason,
+            pytrace=False,
+        )
     pytest.skip(reason)
 
 
@@ -80,7 +87,18 @@ def need_abi(probe, abi):
         pytest.skip("needs Landlock ABI %d, kernel has %d" % (abi, probe.abi))
 
 
-def make_spec(tmp_path, script, *, rw=None, ro=(), ports=None, env_extra=None, limits=None, abi_cap=None, cwd=None):
+def make_spec(
+    tmp_path,
+    script,
+    *,
+    rw=None,
+    ro=(),
+    ports=None,
+    env_extra=None,
+    limits=None,
+    abi_cap=None,
+    cwd=None,
+):
     rw_dir = Path(rw) if rw else tmp_path / "rw"
     rw_dir.mkdir(exist_ok=True)
     policy = SandboxPolicy.for_interpreter(
@@ -135,7 +153,9 @@ def alive(pid):
     except OSError:
         pass
     # No /proc (macOS): ask ps for the state.
-    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
     return bool(state) and not state.startswith("Z")
 
 
@@ -143,7 +163,10 @@ def wait_exited_unreaped(process, seconds=10.0):
     """Wait for the child to exit without letting the process object reap it."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        if os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+        if (
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            is not None
+        ):
             assert process.returncode is None
             return
         time.sleep(0.05)
@@ -209,10 +232,14 @@ def test_policy_requires_absolute_paths(tmp_path):
 def test_policy_port_rules(tmp_path):
     policy = SandboxPolicy.for_interpreter(sys.executable, connect_ports=[443, 80])
     assert policy.connect_ports == frozenset({443, 80, 53})
-    assert SandboxPolicy.for_interpreter(sys.executable, connect_ports=[443], include_dns_tcp=False).connect_ports == frozenset({443})
+    assert SandboxPolicy.for_interpreter(
+        sys.executable, connect_ports=[443], include_dns_tcp=False
+    ).connect_ports == frozenset({443})
     assert SandboxPolicy.for_interpreter(sys.executable).connect_ports is None
     with pytest.raises(PolicyError, match="reserved"):
-        SandboxPolicy.for_interpreter(sys.executable, connect_ports=[443, 6767], reserved_ports=[6767])
+        SandboxPolicy.for_interpreter(
+            sys.executable, connect_ports=[443, 6767], reserved_ports=[6767]
+        )
     with pytest.raises(PolicyError):
         SandboxPolicy.for_interpreter(sys.executable, connect_ports=[70000])
 
@@ -222,12 +249,18 @@ def test_policy_refuses_a_grant_that_contains_a_protected_path(tmp_path):
     config.parent.mkdir()
     config.write_text("x", encoding="utf-8")
     with pytest.raises(PolicyError, match="granted tree"):
-        SandboxPolicy.for_interpreter(sys.executable, read_write=[tmp_path / "config"], protected_paths=[config])
+        SandboxPolicy.for_interpreter(
+            sys.executable, read_write=[tmp_path / "config"], protected_paths=[config]
+        )
     with pytest.raises(PolicyError, match="granted tree"):
-        SandboxPolicy.for_interpreter(sys.executable, read_only=[config], protected_paths=[config])
+        SandboxPolicy.for_interpreter(
+            sys.executable, read_only=[config], protected_paths=[config]
+        )
     sibling = tmp_path / "plugins"
     sibling.mkdir()
-    SandboxPolicy.for_interpreter(sys.executable, read_write=[sibling], protected_paths=[config])
+    SandboxPolicy.for_interpreter(
+        sys.executable, read_write=[sibling], protected_paths=[config]
+    )
 
 
 def test_policy_refuses_writable_system_paths():
@@ -240,14 +273,18 @@ def test_policy_refuses_writable_system_paths():
 def test_policy_refuses_nested_writable_grants(tmp_path):
     (tmp_path / "rw" / "inner").mkdir(parents=True)
     with pytest.raises(PolicyError, match="nested"):
-        SandboxPolicy.for_interpreter(sys.executable, read_write=[tmp_path / "rw", tmp_path / "rw" / "inner"])
+        SandboxPolicy.for_interpreter(
+            sys.executable, read_write=[tmp_path / "rw", tmp_path / "rw" / "inner"]
+        )
     other = tmp_path / "other"
     other.mkdir()
     SandboxPolicy.for_interpreter(sys.executable, read_write=[tmp_path / "rw", other])
 
 
 @pytest.mark.parametrize("sub_first", [True, False])
-def test_overlapping_writable_roots_are_refused_before_any_link_is_followed(tmp_path, sub_first):
+def test_overlapping_writable_roots_are_refused_before_any_link_is_followed(
+    tmp_path, sub_first
+):
     root = tmp_path / "root"
     root.mkdir()
     elsewhere = tmp_path / "elsewhere"
@@ -267,7 +304,9 @@ def test_overlapping_writable_roots_are_refused_before_any_link_is_followed(tmp_
 
 
 @pytest.mark.parametrize("alias_first", [True, False])
-def test_a_writable_root_whose_link_passes_through_another_root_is_refused(tmp_path, alias_first):
+def test_a_writable_root_whose_link_passes_through_another_root_is_refused(
+    tmp_path, alias_first
+):
     root = tmp_path / "root"
     (root / "dir").mkdir(parents=True)
     alias = tmp_path / "alias"
@@ -281,7 +320,9 @@ def test_a_writable_root_whose_link_passes_through_another_root_is_refused(tmp_p
     (tmp_path / "free-link").symlink_to(free)
     other = tmp_path / "other"
     other.mkdir()
-    policy = SandboxPolicy.for_interpreter(sys.executable, read_write=[tmp_path / "free-link", other])
+    policy = SandboxPolicy.for_interpreter(
+        sys.executable, read_write=[tmp_path / "free-link", other]
+    )
     assert set(policy.read_write) == {str(free), str(other)}
     # Two names for one directory are refused as well.
     twin = tmp_path / "twin"
@@ -305,7 +346,11 @@ def test_policy_keeps_only_resolved_paths_and_records_identities(tmp_path):
     info = os.stat(real)
     assert policy.identities[str(real)] == (info.st_dev, info.st_ino)
     spec = RuntimeSpec(
-        interpreter=sys.executable, args=("-I", "-c", "pass"), cwd=str(real), env=clean_env(), policy=policy
+        interpreter=sys.executable,
+        args=("-I", "-c", "pass"),
+        cwd=str(real),
+        env=clean_env(),
+        policy=policy,
     )
     payload = json.loads(spec.to_launch_json(enforce=True, min_abi=1))
     assert [str(real), info.st_dev, info.st_ino] in payload["read_write"]
@@ -316,16 +361,22 @@ def test_policy_refuses_grants_a_worker_could_redirect(tmp_path):
     (rw / "inner").mkdir(parents=True)
     outside = tmp_path / "outside"
     outside.mkdir()
-    SandboxPolicy.for_interpreter(sys.executable, read_write=[rw], read_only=[rw / "inner"])
+    SandboxPolicy.for_interpreter(
+        sys.executable, read_write=[rw], read_only=[rw / "inner"]
+    )
     (rw / "inner").rmdir()
     (rw / "inner").symlink_to(outside)
     with pytest.raises(PolicyError, match="symlink"):
-        SandboxPolicy.for_interpreter(sys.executable, read_write=[rw], read_only=[rw / "inner"])
+        SandboxPolicy.for_interpreter(
+            sys.executable, read_write=[rw], read_only=[rw / "inner"]
+        )
     # Reaching the writable tree through a link from elsewhere is refused too.
     alias = tmp_path / "alias"
     alias.symlink_to(rw)
     with pytest.raises(PolicyError, match="through a symlink"):
-        SandboxPolicy.for_interpreter(sys.executable, read_write=[rw], read_only=[alias])
+        SandboxPolicy.for_interpreter(
+            sys.executable, read_write=[rw], read_only=[alias]
+        )
     # A link above the root of the tree is the host's own business.
     parent_link = tmp_path / "parent-link"
     parent_link.symlink_to(tmp_path)
@@ -344,19 +395,25 @@ def test_a_worker_cannot_widen_grants_by_editing_its_venv(tmp_path):
     (secret / "bin").mkdir(parents=True)
     (secret / "bin" / "python").write_text("")
     cfg = rw / "env" / "pyvenv.cfg"
-    cfg.write_text("home = %s\ninclude-system-site-packages = false\n" % (secret / "bin"))
+    cfg.write_text(
+        "home = %s\ninclude-system-site-packages = false\n" % (secret / "bin")
+    )
     tampered_cfg = SandboxPolicy.for_interpreter(interpreter, read_write=[rw])
     interpreter.unlink()
     interpreter.symlink_to(secret / "bin" / "python")
     tampered_link = SandboxPolicy.for_interpreter(interpreter, read_write=[rw])
     for policy in (tampered_cfg, tampered_link):
         assert policy.read_only == before.read_only
-        assert not any(str(secret) in p for p in (*policy.read_only, *policy.read_write))
+        assert not any(
+            str(secret) in p for p in (*policy.read_only, *policy.read_write)
+        )
     # The same file read from a venv outside every writable grant is still honored.
     outside = tmp_path / "outside"
     venv.create(outside, with_pip=False, symlinks=True)
     assert policy_module.interpreter_read_paths(outside / "bin" / "python")
-    assert str(secret) not in " ".join(policy_module.interpreter_read_paths(interpreter, [rw]))
+    assert str(secret) not in " ".join(
+        policy_module.interpreter_read_paths(interpreter, [rw])
+    )
 
 
 def _secret_prefix(tmp_path):
@@ -391,7 +448,10 @@ def test_an_alias_whose_chain_crosses_a_writable_link_is_not_followed(tmp_path):
     hop.symlink_to(sys.executable)
     restored = SandboxPolicy.for_interpreter(alias, read_write=[rw])
     assert restored.read_only == steered.read_only
-    assert set(benign.read_only) >= set(steered.read_only) - {sys.base_prefix, sys.base_exec_prefix}
+    assert set(benign.read_only) >= set(steered.read_only) - {
+        sys.base_prefix,
+        sys.base_exec_prefix,
+    }
 
 
 def test_a_hop_deep_in_the_chain_counts_as_well(tmp_path):
@@ -426,7 +486,9 @@ def test_a_pyvenv_cfg_reached_through_a_writable_link_is_ignored(tmp_path):
     # With no writable grant involved the same file is honored.
     cfg.unlink()
     cfg.symlink_to(decoy / "pyvenv.cfg")
-    assert str(secret) in " ".join(policy_module.interpreter_read_paths(outside / "bin" / "python", [rw]))
+    assert str(secret) in " ".join(
+        policy_module.interpreter_read_paths(outside / "bin" / "python", [rw])
+    )
 
 
 def test_a_read_only_grant_that_passes_through_a_writable_link_is_refused(tmp_path):
@@ -438,11 +500,15 @@ def test_a_read_only_grant_that_passes_through_a_writable_link_is_refused(tmp_pa
     alias = tmp_path / "alias"
     alias.symlink_to(rw / "hop")
     with pytest.raises(PolicyError, match="through a symlink"):
-        SandboxPolicy.for_interpreter(sys.executable, read_write=[rw], read_only=[alias])
+        SandboxPolicy.for_interpreter(
+            sys.executable, read_write=[rw], read_only=[alias]
+        )
     # A plain link outside every writable tree is still fine.
     plain = tmp_path / "plain"
     plain.symlink_to(secret)
-    policy = SandboxPolicy.for_interpreter(sys.executable, read_write=[rw], read_only=[plain])
+    policy = SandboxPolicy.for_interpreter(
+        sys.executable, read_write=[rw], read_only=[plain]
+    )
     assert str(secret) in policy.read_only
 
 
@@ -457,7 +523,11 @@ def test_clean_env_inherits_nothing(monkeypatch):
     monkeypatch.setenv("BAZARR_TEST_SECRET", "hunter2")
     env = clean_env(home="/data/home", tmpdir="/data/tmp", extra={"TZ": "UTC"})
     assert "BAZARR_TEST_SECRET" not in env
-    assert env["HOME"] == "/data/home" and env["TMPDIR"] == "/data/tmp" and env["TZ"] == "UTC"
+    assert (
+        env["HOME"] == "/data/home"
+        and env["TMPDIR"] == "/data/tmp"
+        and env["TZ"] == "UTC"
+    )
     assert env["PYTHONNOUSERSITE"] == "1"
     with pytest.raises(PolicyError):
         clean_env(extra={"A": 1})
@@ -467,13 +537,17 @@ def test_clean_env_inherits_nothing(monkeypatch):
 
 def test_launch_spec_is_bounded(tmp_path):
     spec = make_spec(tmp_path, "pass")
-    big = RuntimeSpec(**{**spec.__dict__, "env": {"BIG": "x" * (policy_module.MAX_SPEC_BYTES + 1)}})
+    big = RuntimeSpec(
+        **{**spec.__dict__, "env": {"BIG": "x" * (policy_module.MAX_SPEC_BYTES + 1)}}
+    )
     with pytest.raises(PolicyError, match="over the"):
         big.to_launch_json(enforce=True, min_abi=1)
 
 
 def test_launcher_constants_match_policy_constants():
-    spec = importlib.util.spec_from_file_location("launcher_under_test", spawn.LAUNCHER_PATH)
+    spec = importlib.util.spec_from_file_location(
+        "launcher_under_test", spawn.LAUNCHER_PATH
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.EXIT_SANDBOX_FAILED == policy_module.EXIT_SANDBOX_FAILED
@@ -493,14 +567,27 @@ def test_launcher_constants_match_policy_constants():
         (False, True, False, False, False, False),
     ],
 )
-def test_admission_without_a_sandbox(official, interactive, strict, allowed, sandboxed, warn):
-    result = admission(sandbox_enforced=False, official=official, interactive_login=interactive, strict=strict)
-    assert (result.allowed, result.sandboxed, result.warn_at_install) == (allowed, sandboxed, warn)
+def test_admission_without_a_sandbox(
+    official, interactive, strict, allowed, sandboxed, warn
+):
+    result = admission(
+        sandbox_enforced=False,
+        official=official,
+        interactive_login=interactive,
+        strict=strict,
+    )
+    assert (result.allowed, result.sandboxed, result.warn_at_install) == (
+        allowed,
+        sandboxed,
+        warn,
+    )
     assert bool(result.reason) is (not allowed)
 
 
 def test_admission_with_a_sandbox_allows_everything():
-    result = admission(sandbox_enforced=True, official=False, interactive_login=True, strict=True)
+    result = admission(
+        sandbox_enforced=True, official=False, interactive_login=True, strict=True
+    )
     assert result.allowed and result.sandboxed and not result.warn_at_install
 
 
@@ -518,16 +605,34 @@ def test_handled_rights_follow_the_abi():
     assert not landlock.handled_fs_for_abi(8) & landlock.FS_RESOLVE_UNIX
     assert landlock.handled_fs_for_abi(9) & landlock.FS_RESOLVE_UNIX
     assert landlock.handled_net_for_abi(3) == 0
-    assert landlock.handled_net_for_abi(4) == landlock.NET_BIND_TCP | landlock.NET_CONNECT_TCP
-    assert landlock.handled_net_for_abi(10) == landlock.NET_BIND_TCP | landlock.NET_CONNECT_TCP
+    assert (
+        landlock.handled_net_for_abi(4)
+        == landlock.NET_BIND_TCP | landlock.NET_CONNECT_TCP
+    )
+    assert (
+        landlock.handled_net_for_abi(10)
+        == landlock.NET_BIND_TCP | landlock.NET_CONNECT_TCP
+    )
     assert landlock.scoped_for_abi(5) == 0
-    assert landlock.scoped_for_abi(6) == landlock.SCOPE_SIGNAL | landlock.SCOPE_ABSTRACT_UNIX_SOCKET
-    assert [landlock.attr_size_for_abi(a) for a in (1, 3, 4, 5, 6, 10)] == [8, 8, 16, 16, 24, 24]
+    assert (
+        landlock.scoped_for_abi(6)
+        == landlock.SCOPE_SIGNAL | landlock.SCOPE_ABSTRACT_UNIX_SOCKET
+    )
+    assert [landlock.attr_size_for_abi(a) for a in (1, 3, 4, 5, 6, 10)] == [
+        8,
+        8,
+        16,
+        16,
+        24,
+        24,
+    ]
 
 
 def test_read_write_rights_never_execute_or_make_devices():
     assert not landlock.RIGHTS_READ_WRITE & landlock.FS_EXECUTE
-    assert not landlock.RIGHTS_READ_WRITE & (landlock.FS_MAKE_CHAR | landlock.FS_MAKE_BLOCK)
+    assert not landlock.RIGHTS_READ_WRITE & (
+        landlock.FS_MAKE_CHAR | landlock.FS_MAKE_BLOCK
+    )
     assert landlock.RIGHTS_READ_WRITE & landlock.FS_REFER
 
 
@@ -565,13 +670,18 @@ def test_probe_abi_reports_the_kernel_version(monkeypatch):
 
 
 def test_probe_is_declared_when_the_kernel_has_no_landlock(monkeypatch):
-    monkeypatch.setattr(landlock, "probe_abi", lambda: (0, "kernel has no Landlock (ENOSYS)"))
+    monkeypatch.setattr(
+        landlock, "probe_abi", lambda: (0, "kernel has no Landlock (ENOSYS)")
+    )
     result = spawn._run_probe(sys.executable)
     assert not result.enforced and result.abi == 0
     status = sandbox_status(result)
     assert status["filesystem"] == "declared" and status["network"] == "declared"
     assert status["label"] == "Not sandboxed on this host"
-    assert "protect" not in status["label"].lower() and "secure" not in status["label"].lower()
+    assert (
+        "protect" not in status["label"].lower()
+        and "secure" not in status["label"].lower()
+    )
 
 
 def test_a_positive_abi_whose_canary_escapes_is_not_enforced(monkeypatch):
@@ -581,7 +691,13 @@ def test_a_positive_abi_whose_canary_escapes_is_not_enforced(monkeypatch):
         returncode = 0
 
         def communicate(self, timeout=None):
-            return json.dumps({"read_outside": "allowed", "write_outside": "denied", "write_inside": "allowed"}).encode(), b""
+            return json.dumps(
+                {
+                    "read_outside": "allowed",
+                    "write_outside": "denied",
+                    "write_inside": "allowed",
+                }
+            ).encode(), b""
 
         def stop(self, grace=0):
             pass
@@ -602,7 +718,9 @@ def test_a_canary_that_cannot_run_is_not_enforced(monkeypatch):
 
 def test_probe_result_is_cached(monkeypatch):
     calls = []
-    monkeypatch.setattr(spawn, "_run_probe", lambda python: calls.append(python) or DECLARED)
+    monkeypatch.setattr(
+        spawn, "_run_probe", lambda python: calls.append(python) or DECLARED
+    )
     spawn.reset_probe_cache()
     try:
         assert probe_sandbox() is DECLARED
@@ -620,7 +738,11 @@ def test_live_probe_confines_the_canary(live):
     status = sandbox_status(live)
     assert status["filesystem"] == "enforced"
     assert status["workers_sandboxed"] is False
-    assert status["label"] == "Sandbox available: Landlock ABI %d. Not active for plugin workers yet." % live.abi
+    assert (
+        status["label"]
+        == "Sandbox available: Landlock ABI %d. Not active for plugin workers yet."
+        % live.abi
+    )
     assert status["network"] == ("enforced" if live.abi >= 4 else "declared")
     assert status["signal_scope"] == ("enforced" if live.abi >= 6 else "declared")
 
@@ -673,7 +795,15 @@ def test_writes_outside_the_allowed_paths_fail(live, tmp_path):
     assert result["read_usr"] == "allowed"
     assert result["dev_null"] == "allowed"
     assert result["home"] == "allowed"  # HOME is the plugin data dir
-    for name in ("write_outside", "read_config", "write_db", "overwrite_config", "truncate_config", "list_outside", "mkdir_outside"):
+    for name in (
+        "write_outside",
+        "read_config",
+        "write_db",
+        "overwrite_config",
+        "truncate_config",
+        "list_outside",
+        "mkdir_outside",
+    ):
         assert result[name] == "denied", (name, result)
     assert secret.read_text(encoding="utf-8") == "secret: 1"
     assert not (outside / "new.txt").exists()
@@ -704,7 +834,9 @@ def test_read_only_grants_cannot_be_written(live, tmp_path):
 
 
 @linux_only
-def test_rename_and_move_inside_the_data_dir_work_but_not_across_the_edge(live, tmp_path):
+def test_rename_and_move_inside_the_data_dir_work_but_not_across_the_edge(
+    live, tmp_path
+):
     need_abi(live, 2)
     # ABI 2 and above: renames inside the data dir work, moves across the edge
     # are denied. The ABI 1 behavior has its own test below.
@@ -730,12 +862,19 @@ def test_rename_and_move_inside_the_data_dir_work_but_not_across_the_edge(live, 
     """ % {"ro": str(ro), "keep": str(ro / "keep.txt")}
     rc, out, err = run(make_spec(tmp_path, script, ro=[ro]), live)
     assert rc == 0, err
-    assert json.loads(out) == {"rename_across_dirs": "ok", "move": True, "move_out": "denied", "steal": "denied"}
+    assert json.loads(out) == {
+        "rename_across_dirs": "ok",
+        "move": True,
+        "move_out": "denied",
+        "steal": "denied",
+    }
     assert (ro / "keep.txt").exists() and not (ro / "g.txt").exists()
 
 
 @linux_only
-def test_abi_1_denies_cross_directory_renames_and_move_falls_back_to_copy(live, tmp_path):
+def test_abi_1_denies_cross_directory_renames_and_move_falls_back_to_copy(
+    live, tmp_path
+):
     # A domain that does not handle REFER, which is every ABI 1 kernel and what
     # abi_cap=1 reproduces on a newer one, refuses cross-directory renames with
     # EXDEV, so shutil.move has to copy and delete. Its default copy_function
@@ -764,7 +903,11 @@ def test_abi_1_denies_cross_directory_renames_and_move_falls_back_to_copy(live, 
     rc, out, err = run(make_spec(tmp_path, script, abi_cap=1), live)
     assert rc == 0, err
     assert json.loads(out) == {
-        "rename": errno.EXDEV, "same_dir_rename": True, "default_move": "denied", "moved": True, "content": "1",
+        "rename": errno.EXDEV,
+        "same_dir_rename": True,
+        "default_move": "denied",
+        "moved": True,
+        "content": "1",
     }
 
 
@@ -804,12 +947,18 @@ def test_tcp_connect_is_limited_to_the_port_set(live, tmp_path):
         print(json.dumps(out))
     """ % {"a": allowed.getsockname()[1], "b": blocked.getsockname()[1]}
     try:
-        rc, out, err = run(make_spec(tmp_path, script, ports=[allowed.getsockname()[1]]), live)
+        rc, out, err = run(
+            make_spec(tmp_path, script, ports=[allowed.getsockname()[1]]), live
+        )
     finally:
         allowed.close()
         blocked.close()
     assert rc == 0, err
-    assert json.loads(out) == {"allowed_port": "allowed", "other_port": "denied", "bind": "denied"}
+    assert json.loads(out) == {
+        "allowed_port": "allowed",
+        "other_port": "denied",
+        "bind": "denied",
+    }
 
 
 @linux_only
@@ -898,10 +1047,15 @@ def test_a_failing_ruleset_after_a_positive_probe_stops_the_worker(live, tmp_pat
     marker = tmp_path / "ran.txt"
     script = "open(%r, 'w').write('ran')" % str(marker)
     spec = make_spec(tmp_path, script)
-    broken = RuntimeSpec(**{**spec.__dict__, "policy": SandboxPolicy(
-        read_only=spec.policy.read_only,
-        read_write=spec.policy.read_write + (str(tmp_path / "missing-rw"),),
-    )})
+    broken = RuntimeSpec(
+        **{
+            **spec.__dict__,
+            "policy": SandboxPolicy(
+                read_only=spec.policy.read_only,
+                read_write=spec.policy.read_write + (str(tmp_path / "missing-rw"),),
+            ),
+        }
+    )
     result = run(broken, live)
     rc, out, err = result
     assert rc == policy_module.EXIT_SANDBOX_FAILED
@@ -917,7 +1071,9 @@ def test_a_kernel_below_the_probed_abi_stops_the_worker(live, tmp_path):
     claimed = SandboxProbe(abi=live.abi + 50, verified=True)
     result = run(spec, claimed)
     assert result[0] == policy_module.EXIT_SANDBOX_FAILED and not marker.exists()
-    assert result.failure.kind == "sandbox" and "below required" in result.failure.message
+    assert (
+        result.failure.kind == "sandbox" and "below required" in result.failure.message
+    )
 
 
 @linux_only
@@ -970,7 +1126,9 @@ def test_a_swapped_grant_stops_the_next_launch(live, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret.txt").write_text("secret", encoding="utf-8")
-    policy = SandboxPolicy.for_interpreter(sys.executable, read_write=[rw], read_only=[inner])
+    policy = SandboxPolicy.for_interpreter(
+        sys.executable, read_write=[rw], read_only=[inner]
+    )
     read_script = """
         try:
             print(open(%r).read())
@@ -1139,7 +1297,11 @@ def test_the_launcher_gets_an_empty_environment(tmp_path, monkeypatch):
 @linux_only
 def test_the_host_never_forks_or_runs_code_between_fork_and_exec(tmp_path, monkeypatch):
     forks = []
-    monkeypatch.setattr(os, "fork", lambda: forks.append(1) or (_ for _ in ()).throw(AssertionError("host forked")))
+    monkeypatch.setattr(
+        os,
+        "fork",
+        lambda: forks.append(1) or (_ for _ in ()).throw(AssertionError("host forked")),
+    )
     seen = {}
     real_popen = subprocess.Popen.__init__
 
@@ -1153,12 +1315,17 @@ def test_the_host_never_forks_or_runs_code_between_fork_and_exec(tmp_path, monke
     assert rc == 0, err
     assert not forks
     assert seen["kwargs"].get("preexec_fn") is None
-    assert seen["kwargs"]["start_new_session"] is True and seen["kwargs"]["close_fds"] is True
+    assert (
+        seen["kwargs"]["start_new_session"] is True
+        and seen["kwargs"]["close_fds"] is True
+    )
     assert seen["kwargs"]["env"] == {}
     assert seen["args"][1:4] == ["-I", "-S", "-B"]
     assert seen["args"][4] == str(spawn.LAUNCHER_PATH)
     with pytest.raises(TypeError, match="preexec_fn"):
-        spawn_worker(make_spec(tmp_path, "pass"), probe=DECLARED, preexec_fn=lambda: None)
+        spawn_worker(
+            make_spec(tmp_path, "pass"), probe=DECLARED, preexec_fn=lambda: None
+        )
 
 
 @linux_only
@@ -1182,14 +1349,19 @@ def test_the_launcher_is_single_threaded_and_is_the_workers_parent(tmp_path):
 def test_the_exit_code_of_the_worker_comes_through(mode, tmp_path):
     rc, _out, _err = run(make_spec(tmp_path, "import sys; sys.exit(7)"), mode)
     assert rc == 7
-    rc, _out, _err = run(make_spec(tmp_path, "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"), mode)
+    rc, _out, _err = run(
+        make_spec(tmp_path, "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"),
+        mode,
+    )
     assert rc == 128 + 9
 
 
 @linux_only
 def test_an_exec_failure_is_reported_apart_from_a_sandbox_failure(tmp_path):
     spec = make_spec(tmp_path, "pass")
-    broken = RuntimeSpec(**{**spec.__dict__, "interpreter": str(tmp_path / "no-such-python")})
+    broken = RuntimeSpec(
+        **{**spec.__dict__, "interpreter": str(tmp_path / "no-such-python")}
+    )
     result = run(broken, DECLARED)
     assert result[0] == policy_module.EXIT_EXEC_FAILED
     assert result.failure.kind == "exec"
@@ -1262,8 +1434,14 @@ STUBBORN = """
 
 
 @linux_only
-@pytest.mark.parametrize("worker_ending", ["time.sleep(300)", "os.kill(os.getpid(), signal.SIGSTOP)"], ids=["ignores-sigterm", "stopped"])
-def test_stop_with_the_default_grace_leaves_no_descendant_and_lets_the_launcher_finish(mode, tmp_path, worker_ending):
+@pytest.mark.parametrize(
+    "worker_ending",
+    ["time.sleep(300)", "os.kill(os.getpid(), signal.SIGSTOP)"],
+    ids=["ignores-sigterm", "stopped"],
+)
+def test_stop_with_the_default_grace_leaves_no_descendant_and_lets_the_launcher_finish(
+    mode, tmp_path, worker_ending
+):
     spec = make_spec(tmp_path, STUBBORN % worker_ending)
     spec = dataclasses.replace(spec, term_grace=3.0)
     process = spawn_worker(spec, probe=mode)
@@ -1307,8 +1485,14 @@ HIDDEN = """
 
 
 @linux_only
-@pytest.mark.parametrize("grand_ending", ["time.sleep(300)", "os.kill(os.getpid(), signal.SIGSTOP)"], ids=["running", "stopped"])
-def test_stop_leaves_no_undumpable_setsid_double_forked_descendant(mode, tmp_path, grand_ending):
+@pytest.mark.parametrize(
+    "grand_ending",
+    ["time.sleep(300)", "os.kill(os.getpid(), signal.SIGSTOP)"],
+    ids=["running", "stopped"],
+)
+def test_stop_leaves_no_undumpable_setsid_double_forked_descendant(
+    mode, tmp_path, grand_ending
+):
     spec = make_spec(tmp_path, HIDDEN % grand_ending)
     process = spawn_worker(spec, probe=mode)
     grand = read_pid(tmp_path / "rw" / "grand.pid")
@@ -1316,7 +1500,9 @@ def test_stop_leaves_no_undumpable_setsid_double_forked_descendant(mode, tmp_pat
     assert alive(grand) and alive(worker)
     process.stop(0.2)
     assert process.poll() is not None
-    assert wait_dead(worker) and wait_dead(grand), "an undumpable descendant outlived stop()"
+    assert wait_dead(worker) and wait_dead(grand), (
+        "an undumpable descendant outlived stop()"
+    )
 
 
 @linux_only
@@ -1331,7 +1517,9 @@ def test_stop_wakes_a_stopped_launcher_so_it_can_clean_up(mode, tmp_path):
     assert wait_dead(worker) and wait_dead(child)
 
 
-def test_stop_waits_for_the_launchers_grace_and_cleanup_before_killing_the_group(tmp_path, monkeypatch):
+def test_stop_waits_for_the_launchers_grace_and_cleanup_before_killing_the_group(
+    tmp_path, monkeypatch
+):
     # A launcher that outlasts the caller's grace gets the lifeline closed and then its
     # own term_grace plus the cleanup allowance, not a fixed two seconds.
     waits = []
@@ -1422,7 +1610,9 @@ def test_a_host_killed_with_sigkill_takes_its_workers_along(tmp_path):
 
 
 @linux_only
-def test_dropping_the_process_object_closes_the_lifeline_and_ends_the_tree(mode, tmp_path):
+def test_dropping_the_process_object_closes_the_lifeline_and_ends_the_tree(
+    mode, tmp_path
+):
     spec = make_spec(tmp_path, GRANDCHILD % "time.sleep(300)")
     process = spawn_worker(spec, probe=mode)
     child = read_pid(tmp_path / "rw" / "child.pid")
@@ -1434,22 +1624,39 @@ def test_dropping_the_process_object_closes_the_lifeline_and_ends_the_tree(mode,
 
 
 def test_status_lists_what_is_not_covered():
-    full = sandbox_status(SandboxProbe(abi=10, verified=True, network_verified=True, signal_scope_verified=True))
-    assert not any("UNIX" in n or "signal" in n.lower() or "Network" in n for n in full["limitations"])
+    full = sandbox_status(
+        SandboxProbe(
+            abi=10, verified=True, network_verified=True, signal_scope_verified=True
+        )
+    )
+    assert not any(
+        "UNIX" in n or "signal" in n.lower() or "Network" in n
+        for n in full["limitations"]
+    )
     assert any("listening TCP" in n for n in full["limitations"])
     mid = sandbox_status(SandboxProbe(abi=5, verified=True))
     notes = " ".join(mid["limitations"])
-    assert "pathname UNIX sockets" in notes and "launcher included" in notes and "Network connections" in notes
+    assert (
+        "pathname UNIX sockets" in notes
+        and "launcher included" in notes
+        and "Network connections" in notes
+    )
     none = sandbox_status(DECLARED)
     assert none["label"] == "Not sandboxed on this host"
-    assert len(none["limitations"]) == 1 and "nothing confines" in none["limitations"][0]
+    assert (
+        len(none["limitations"]) == 1 and "nothing confines" in none["limitations"][0]
+    )
 
 
 @linux_only
 def test_the_launch_spec_never_blocks_on_a_small_pipe(tmp_path):
     # The spec travels in a memfd, so a spec larger than a pipe buffer starts fine.
     extra = {"BIG%d" % i: "x" * 30000 for i in range(5)}
-    spec = make_spec(tmp_path, "import os; print(sum(len(v) for k, v in os.environ.items() if k.startswith('BIG')))", env_extra=extra)
+    spec = make_spec(
+        tmp_path,
+        "import os; print(sum(len(v) for k, v in os.environ.items() if k.startswith('BIG')))",
+        env_extra=extra,
+    )
     rc, out, err = run(spec, DECLARED)
     assert rc == 0, err
     assert out.strip() == "150000"
@@ -1459,7 +1666,9 @@ def test_the_status_payload_carries_the_sandbox_state(monkeypatch):
     import provider_hub.sandbox as package
     from test_build_stamp import _status_payload
 
-    monkeypatch.setattr(package, "sandbox_status_nowait", lambda: sandbox_status(DECLARED))
+    monkeypatch.setattr(
+        package, "sandbox_status_nowait", lambda: sandbox_status(DECLARED)
+    )
     data = _status_payload(monkeypatch, {})
     assert data["sandbox"]["label"] == "Not sandboxed on this host"
     assert data["sandbox"]["enforced"] is False
@@ -1497,7 +1706,9 @@ def slow_probe(monkeypatch):
     spawn.reset_probe_cache()
 
 
-def test_the_status_never_runs_the_probe_and_reports_pending_until_it_is_cached(slow_probe):
+def test_the_status_never_runs_the_probe_and_reports_pending_until_it_is_cached(
+    slow_probe,
+):
     gate, calls = slow_probe
     assert spawn.start_probe_in_background() is True
     assert spawn.start_probe_in_background() is False  # one probe at a time
@@ -1536,7 +1747,9 @@ def test_a_status_request_starts_the_probe_when_boot_did_not(slow_probe):
     assert len(calls) == 1
 
 
-def test_the_status_endpoint_answers_while_the_probe_is_still_running(monkeypatch, slow_probe):
+def test_the_status_endpoint_answers_while_the_probe_is_still_running(
+    monkeypatch, slow_probe
+):
     from test_build_stamp import _status_payload
 
     gate, calls = slow_probe
@@ -1571,7 +1784,10 @@ def test_a_probe_that_raises_is_cached_as_not_enforced(monkeypatch):
 
 def run_bpf(program, arch, number, args=()):
     """Evaluate a classic BPF program on a synthetic seccomp_data."""
-    insns = [struct.unpack_from("=HBBI", program, offset) for offset in range(0, len(program), 8)]
+    insns = [
+        struct.unpack_from("=HBBI", program, offset)
+        for offset in range(0, len(program), 8)
+    ]
     data = {0: number, 4: arch}
     for index in range(6):
         value = args[index] if index < len(args) else 0
@@ -1608,22 +1824,54 @@ def test_filter_denies_exactly_the_listed_calls(arch):
 @pytest.mark.parametrize("arch", sorted(seccomp.DENIED_SYSCALLS))
 def test_filter_kills_calls_from_another_syscall_abi(arch):
     program = seccomp.build_filter(arch)
-    for other in (0x40000003, 0xC0000028, 0x40000028, arch ^ 1):  # i386, ppc64le, arm, nonsense
+    for other in (
+        0x40000003,
+        0xC0000028,
+        0x40000028,
+        arch ^ 1,
+    ):  # i386, ppc64le, arm, nonsense
         for number in (0, 90, 15, 5):
             assert run_bpf(program, other, number) == seccomp.SECCOMP_RET_KILL_PROCESS
     if arch == seccomp.AUDIT_ARCH_X86_64:
         # The x32 ABI reuses the arch but ORs a bit into the number, so chmod
         # would otherwise slip through as an unknown call.
-        assert run_bpf(program, arch, seccomp.X32_SYSCALL_BIT | 90) == seccomp.SECCOMP_RET_KILL_PROCESS
+        assert (
+            run_bpf(program, arch, seccomp.X32_SYSCALL_BIT | 90)
+            == seccomp.SECCOMP_RET_KILL_PROCESS
+        )
 
 
 def test_filter_lists_the_dangerous_calls():
     names = set(seccomp.DENIED_SYSCALLS[seccomp.AUDIT_ARCH_X86_64])
-    assert {"chmod", "fchmod", "fchmodat", "fchmodat2", "chown", "fchown", "lchown", "fchownat"} <= names
-    assert {"setxattr", "lsetxattr", "fsetxattr", "removexattr", "lremovexattr", "fremovexattr"} <= names
+    assert {
+        "chmod",
+        "fchmod",
+        "fchmodat",
+        "fchmodat2",
+        "chown",
+        "fchown",
+        "lchown",
+        "fchownat",
+    } <= names
+    assert {
+        "setxattr",
+        "lsetxattr",
+        "fsetxattr",
+        "removexattr",
+        "lremovexattr",
+        "fremovexattr",
+    } <= names
     assert {"utime", "utimes", "utimensat", "futimesat"} <= names
     arm = set(seccomp.DENIED_SYSCALLS[seccomp.AUDIT_ARCH_AARCH64])
-    assert {"fchmod", "fchmodat", "fchmodat2", "fchownat", "fchown", "utimensat", "setxattr"} <= arm
+    assert {
+        "fchmod",
+        "fchmodat",
+        "fchmodat2",
+        "fchownat",
+        "fchown",
+        "utimensat",
+        "setxattr",
+    } <= arm
     with pytest.raises(ValueError):
         seccomp.build_filter(0x40000003)
 
@@ -1659,13 +1907,17 @@ METADATA_SCRIPT = """
 
 
 @linux_only
-@pytest.mark.skipif(not seccomp.supported(), reason="no metadata filter for this architecture")
+@pytest.mark.skipif(
+    not seccomp.supported(), reason="no metadata filter for this architecture"
+)
 def test_metadata_changes_fail_with_eperm_inside_and_outside_the_grants(mode, tmp_path):
     outside = tmp_path / "outside.txt"
     outside.write_text("keep", encoding="utf-8")
     outside.chmod(0o644)
     before = outside.stat()
-    rc, out, err = run(make_spec(tmp_path, METADATA_SCRIPT % {"outside": str(outside)}), mode)
+    rc, out, err = run(
+        make_spec(tmp_path, METADATA_SCRIPT % {"outside": str(outside)}), mode
+    )
     assert rc == 0, err
     result = json.loads(out)
     assert result and set(result.values()) == {"EPERM"}, result
@@ -1681,9 +1933,13 @@ class FakeKernel:
 
     CAPS = 41  # capabilities 0..40, like a current kernel
 
-    def __init__(self, held=(), setpcap=True, ambient=(), fail=None, ambient_supported=True):
+    def __init__(
+        self, held=(), setpcap=True, ambient=(), fail=None, ambient_supported=True
+    ):
         full = (1 << self.CAPS) - 1
-        self.effective = self.permitted = (1 << 8 if setpcap else 0) | sum(1 << c for c in held)
+        self.effective = self.permitted = (1 << 8 if setpcap else 0) | sum(
+            1 << c for c in held
+        )
         self.inheritable = self.permitted
         self.bounding = full
         self.ambient = sum(1 << c for c in ambient)
@@ -1723,7 +1979,9 @@ class FakeKernel:
     def syscall(self, number, header, data):
         ctypes_module = capabilities.ctypes
         self.calls.append(("syscall", number.value))
-        words = ctypes_module.cast(data, ctypes_module.POINTER(capabilities._Data * 2)).contents
+        words = ctypes_module.cast(
+            data, ctypes_module.POINTER(capabilities._Data * 2)
+        ).contents
         if number.value == 125:
             for name in ("effective", "permitted", "inheritable"):
                 value = getattr(self, name)
@@ -1734,7 +1992,9 @@ class FakeKernel:
             ctypes_module.set_errno(errno.EPERM)
             return -1
         for name in ("effective", "permitted", "inheritable"):
-            setattr(self, name, getattr(words[0], name) | (getattr(words[1], name) << 32))
+            setattr(
+                self, name, getattr(words[0], name) | (getattr(words[1], name) << 32)
+            )
         if self.path is not None:
             self.render()
         return 0
@@ -1747,10 +2007,17 @@ class FakeKernel:
 
     def render(self):
         fields = {
-            "CapInh": self.inheritable, "CapPrm": self.permitted, "CapEff": self.effective,
-            "CapBnd": self.bounding, "CapAmb": self.ambient, **(self.lie or {}),
+            "CapInh": self.inheritable,
+            "CapPrm": self.permitted,
+            "CapEff": self.effective,
+            "CapBnd": self.bounding,
+            "CapAmb": self.ambient,
+            **(self.lie or {}),
         }
-        self.path.write_text("Name:\tx\n" + "".join("%s:\t%016x\n" % item for item in fields.items()), encoding="ascii")
+        self.path.write_text(
+            "Name:\tx\n" + "".join("%s:\t%016x\n" % item for item in fields.items()),
+            encoding="ascii",
+        )
 
 
 @pytest.fixture
@@ -1764,14 +2031,26 @@ def kernel(monkeypatch):
     return install
 
 
-def test_the_drop_locks_securebits_clears_ambient_empties_bounding_and_capset(kernel, tmp_path):
+def test_the_drop_locks_securebits_clears_ambient_empties_bounding_and_capset(
+    kernel, tmp_path
+):
     fake = kernel(held=(21, 0, 36), ambient=(21,))
     result = capabilities.drop_all(fake.status(tmp_path))
     assert result == {"bounding_dropped": True}
     assert fake.securebits == capabilities.LOCKED_SECUREBITS
     assert capabilities.LOCKED_SECUREBITS == 0b11101111
-    assert (fake.effective, fake.permitted, fake.inheritable, fake.ambient, fake.bounding) == (0, 0, 0, 0, 0)
-    order = [(kind, what) for kind, what, *_ in fake.calls if (kind, what) != ("prctl", capabilities.PR_CAPBSET_READ)]
+    assert (
+        fake.effective,
+        fake.permitted,
+        fake.inheritable,
+        fake.ambient,
+        fake.bounding,
+    ) == (0, 0, 0, 0, 0)
+    order = [
+        (kind, what)
+        for kind, what, *_ in fake.calls
+        if (kind, what) != ("prctl", capabilities.PR_CAPBSET_READ)
+    ]
     firsts = [pair for index, pair in enumerate(order) if pair not in order[:index]]
     assert firsts == [
         ("syscall", 125),
@@ -1780,16 +2059,27 @@ def test_the_drop_locks_securebits_clears_ambient_empties_bounding_and_capset(ke
         ("prctl", capabilities.PR_CAPBSET_DROP),
         ("syscall", 126),
     ]
-    dropped = [arg for kind, what, arg in (c for c in fake.calls if c[0] == "prctl") if what == capabilities.PR_CAPBSET_DROP]
+    dropped = [
+        arg
+        for kind, what, arg in (c for c in fake.calls if c[0] == "prctl")
+        if what == capabilities.PR_CAPBSET_DROP
+    ]
     assert dropped == list(range(FakeKernel.CAPS))
 
 
-def test_without_setpcap_the_bounding_set_and_securebits_are_left_alone(kernel, tmp_path):
+def test_without_setpcap_the_bounding_set_and_securebits_are_left_alone(
+    kernel, tmp_path
+):
     fake = kernel(setpcap=False)
     result = capabilities.drop_all(fake.status(tmp_path))
     assert result == {"bounding_dropped": False}
     assert fake.securebits == 0 and fake.bounding == (1 << FakeKernel.CAPS) - 1
-    assert (fake.effective, fake.permitted, fake.inheritable, fake.ambient) == (0, 0, 0, 0)
+    assert (fake.effective, fake.permitted, fake.inheritable, fake.ambient) == (
+        0,
+        0,
+        0,
+        0,
+    )
     options = {what for kind, what, *_ in fake.calls if kind == "prctl"}
     assert options == {capabilities.PR_CAP_AMBIENT}
 
@@ -1801,7 +2091,12 @@ def test_a_kernel_without_ambient_capabilities_is_not_an_error(kernel, tmp_path)
 
 @pytest.mark.parametrize(
     "failing",
-    [capabilities.PR_SET_SECUREBITS, capabilities.PR_CAP_AMBIENT, capabilities.PR_CAPBSET_DROP, "capset"],
+    [
+        capabilities.PR_SET_SECUREBITS,
+        capabilities.PR_CAP_AMBIENT,
+        capabilities.PR_CAPBSET_DROP,
+        "capset",
+    ],
 )
 def test_a_step_that_fails_aborts_the_drop(kernel, tmp_path, failing):
     fake = kernel(held=(21,), fail=failing)
@@ -1811,7 +2106,13 @@ def test_a_step_that_fails_aborts_the_drop(kernel, tmp_path, failing):
 
 @pytest.mark.parametrize(
     "lie",
-    [{"CapEff": 1}, {"CapPrm": 1 << 21}, {"CapAmb": 1 << 21}, {"CapInh": 1}, {"CapBnd": 1 << 3}],
+    [
+        {"CapEff": 1},
+        {"CapPrm": 1 << 21},
+        {"CapAmb": 1 << 21},
+        {"CapInh": 1},
+        {"CapBnd": 1 << 3},
+    ],
 )
 def test_a_status_that_still_shows_capabilities_is_an_error(kernel, tmp_path, lie):
     fake = kernel()
@@ -1819,7 +2120,9 @@ def test_a_status_that_still_shows_capabilities_is_an_error(kernel, tmp_path, li
         capabilities.drop_all(fake.status(tmp_path, lie))
 
 
-def test_a_status_without_the_capability_lines_cannot_confirm_the_drop(kernel, tmp_path):
+def test_a_status_without_the_capability_lines_cannot_confirm_the_drop(
+    kernel, tmp_path
+):
     kernel()
     path = tmp_path / "status"
     path.write_text("Name:\tx\n", encoding="ascii")
@@ -1833,10 +2136,14 @@ def test_the_unprivileged_bounding_set_is_not_demanded_empty(kernel, tmp_path):
     assert capabilities.drop_all(fake.status(tmp_path))["bounding_dropped"] is False
 
 
-def test_a_launcher_child_drops_capabilities_before_the_filter_and_fails_closed(monkeypatch):
+def test_a_launcher_child_drops_capabilities_before_the_filter_and_fails_closed(
+    monkeypatch,
+):
     import types
 
-    file_spec = importlib.util.spec_from_file_location("launcher_under_test", spawn.LAUNCHER_PATH)
+    file_spec = importlib.util.spec_from_file_location(
+        "launcher_under_test", spawn.LAUNCHER_PATH
+    )
     launcher = importlib.util.module_from_spec(file_spec)
     file_spec.loader.exec_module(launcher)
     # Nothing here may touch the test process: no signal handlers, no limits.
@@ -1844,8 +2151,14 @@ def test_a_launcher_child_drops_capabilities_before_the_filter_and_fails_closed(
         launcher,
         "signal",
         types.SimpleNamespace(
-            SIGKILL=9, SIGTERM=15, SIGINT=2, SIGHUP=1, SIGCHLD=17, SIG_DFL=0,
-            signal=lambda *a: None, set_wakeup_fd=lambda *a: None,
+            SIGKILL=9,
+            SIGTERM=15,
+            SIGINT=2,
+            SIGHUP=1,
+            SIGCHLD=17,
+            SIG_DFL=0,
+            signal=lambda *a: None,
+            set_wakeup_fd=lambda *a: None,
         ),
     )
     monkeypatch.setattr(launcher, "_apply_limits", lambda limits: None)
@@ -1881,15 +2194,25 @@ def test_a_launcher_child_drops_capabilities_before_the_filter_and_fails_closed(
         raise Boom()
 
     monkeypatch.setattr(os, "_exit", fake_exit)
-    spec = {"interpreter": "/bin/true", "args": [], "cwd": "/", "env": {}, "mode": "enforce"}
+    spec = {
+        "interpreter": "/bin/true",
+        "args": [],
+        "cwd": "/",
+        "env": {},
+        "mode": "enforce",
+    }
     try:
         with pytest.raises(Boom):
-            launcher._child(spec, FakeLandlock, FakeSeccomp, FakeCaps, 4242, (), write_fd)
+            launcher._child(
+                spec, FakeLandlock, FakeSeccomp, FakeCaps, 4242, (), write_fd
+            )
         os.close(write_fd)
         record, cleanup = status_records(os.read(read_fd, 4096))
     finally:
         os.close(read_fd)
-    assert cleanup is None, "the child reports a failure; only the launcher reports the cleanup"
+    assert cleanup is None, (
+        "the child reports a failure; only the launcher reports the cleanup"
+    )
     assert order == ["caps"], "the filter must not go on after a failed drop"
     assert reports == [launcher.EXIT_SANDBOX_FAILED]
     assert record["kind"] == "sandbox" and "nope" in record["message"]
@@ -1921,11 +2244,15 @@ def test_the_live_probe_reports_the_capabilities_as_dropped(live):
     assert live.capabilities_dropped
     assert sandbox_status(live)["capabilities"] == "dropped"
     assert sandbox_status(DECLARED)["capabilities"] == "declared"
-    assert sandbox_status(SandboxProbe(abi=6, verified=True))["capabilities"] == "declared"
+    assert (
+        sandbox_status(SandboxProbe(abi=6, verified=True))["capabilities"] == "declared"
+    )
 
 
 @linux_only
-@pytest.mark.skipif(not seccomp.supported(), reason="no metadata filter for this architecture")
+@pytest.mark.skipif(
+    not seccomp.supported(), reason="no metadata filter for this architecture"
+)
 def test_ordinary_writes_still_work_and_modes_come_from_the_umask(mode, tmp_path):
     script = """
         import json, os, shutil, stat
@@ -1954,15 +2281,26 @@ def test_ordinary_writes_still_work_and_modes_come_from_the_umask(mode, tmp_path
     assert rc == 0, err
     result = json.loads(out)
     assert result["content"] == "hello"
-    assert result["shutil_copy"] == "denied"  # copymode needs chmod, which workers do not get
+    assert (
+        result["shutil_copy"] == "denied"
+    )  # copymode needs chmod, which workers do not get
     assert result["modes"] == {
-        "a.txt": 0o600, "b.bin": 0o600, "d": 0o700, "d/e/f": 0o700, "d/g.txt": 0o600, "d/c.txt": 0o600,
+        "a.txt": 0o600,
+        "b.bin": 0o600,
+        "d": 0o700,
+        "d/e/f": 0o700,
+        "d/g.txt": 0o600,
+        "d/c.txt": 0o600,
     }
 
 
 @linux_only
-@pytest.mark.skipif(not seccomp.supported(), reason="no metadata filter for this architecture")
-def test_a_venv_built_by_the_host_is_usable_but_not_rebuildable_by_the_worker(mode, tmp_path):
+@pytest.mark.skipif(
+    not seccomp.supported(), reason="no metadata filter for this architecture"
+)
+def test_a_venv_built_by_the_host_is_usable_but_not_rebuildable_by_the_worker(
+    mode, tmp_path
+):
     import venv
 
     data = tmp_path / "rw"
@@ -2014,9 +2352,16 @@ def test_a_host_without_a_metadata_filter_is_declared(monkeypatch):
 def test_a_canary_that_can_truncate_or_chmod_is_not_verified(monkeypatch):
     monkeypatch.setattr(landlock, "probe_abi", lambda: (6, "kernel reports ABI 6"))
     good = {
-        "read_outside": "denied", "write_outside": "denied", "write_inside": "allowed", "truncate_outside": "denied",
-        "chmod_outside": "denied", "chmod_inside": "denied", "chown_outside": "denied", "utime_outside": "denied",
-        "setxattr_outside": "denied", "io_uring_setup": "denied",
+        "read_outside": "denied",
+        "write_outside": "denied",
+        "write_inside": "allowed",
+        "truncate_outside": "denied",
+        "chmod_outside": "denied",
+        "chmod_inside": "denied",
+        "chown_outside": "denied",
+        "utime_outside": "denied",
+        "setxattr_outside": "denied",
+        "io_uring_setup": "denied",
     }
 
     class Fake:
@@ -2033,8 +2378,18 @@ def test_a_canary_that_can_truncate_or_chmod_is_not_verified(monkeypatch):
 
     monkeypatch.setattr(spawn, "_start", lambda *a, **k: Fake(good))
     assert spawn._run_probe(sys.executable).enforced
-    for key in ("truncate_outside", "chmod_outside", "chmod_inside", "chown_outside", "utime_outside", "setxattr_outside", "io_uring_setup"):
-        monkeypatch.setattr(spawn, "_start", lambda *a, _k=key, **k: Fake({**good, _k: "allowed"}))
+    for key in (
+        "truncate_outside",
+        "chmod_outside",
+        "chmod_inside",
+        "chown_outside",
+        "utime_outside",
+        "setxattr_outside",
+        "io_uring_setup",
+    ):
+        monkeypatch.setattr(
+            spawn, "_start", lambda *a, _k=key, **k: Fake({**good, _k: "allowed"})
+        )
         assert not spawn._run_probe(sys.executable).enforced, key
 
 
@@ -2057,14 +2412,22 @@ def test_the_live_canary_checks_truncation_and_metadata(live):
     # The real probe passed, so the canary saw all of these denied and the
     # trunc file untouched; verify the keys it demands are the ones it asks for.
     assert live.verified
-    assert "truncate_outside" in spawn._CANARY_SCRIPT and "chmod_outside" in spawn._CANARY_SCRIPT
+    assert (
+        "truncate_outside" in spawn._CANARY_SCRIPT
+        and "chmod_outside" in spawn._CANARY_SCRIPT
+    )
 
 
 # --- Walk with descriptors ----------------------------------------------------
 
 
-@pytest.mark.skipif(not policy_module._use_descriptors(), reason="the descriptor walk only exists where O_PATH does")
-def test_a_directory_swapped_during_the_walk_cannot_redirect_the_recorded_identity(tmp_path, monkeypatch):
+@pytest.mark.skipif(
+    not policy_module._use_descriptors(),
+    reason="the descriptor walk only exists where O_PATH does",
+)
+def test_a_directory_swapped_during_the_walk_cannot_redirect_the_recorded_identity(
+    tmp_path, monkeypatch
+):
     rw = tmp_path / "rw"
     (rw / "a" / "b").mkdir(parents=True)
     elsewhere = tmp_path / "elsewhere"
@@ -2081,7 +2444,9 @@ def test_a_directory_swapped_during_the_walk_cannot_redirect_the_recorded_identi
             swapped.append(reached)
 
     monkeypatch.setattr(policy_module, "_walk_hook", hook)
-    policy = SandboxPolicy.for_interpreter(sys.executable, read_write=[rw], read_only=[rw / "a" / "b"])
+    policy = SandboxPolicy.for_interpreter(
+        sys.executable, read_write=[rw], read_only=[rw / "a" / "b"]
+    )
     assert swapped, "the hook never ran"
     recorded = policy.identities[str(real_rw / "a" / "b")]
     assert recorded == (original.st_dev, original.st_ino)
@@ -2095,7 +2460,9 @@ def test_a_directory_swapped_after_the_walk_stops_the_launch(live, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     (elsewhere / "b").mkdir(parents=True)
     (elsewhere / "b" / "secret.txt").write_text("secret", encoding="utf-8")
-    policy = SandboxPolicy.for_interpreter(sys.executable, read_write=[rw], read_only=[rw / "a" / "b"])
+    policy = SandboxPolicy.for_interpreter(
+        sys.executable, read_write=[rw], read_only=[rw / "a" / "b"]
+    )
     os.rename(rw / "a", rw / "a_old")
     os.symlink(elsewhere, rw / "a")
     spec = RuntimeSpec(
@@ -2112,7 +2479,9 @@ def test_a_directory_swapped_after_the_walk_stops_the_launch(live, tmp_path):
 
 def test_dotdot_in_a_grant_is_refused(tmp_path):
     with pytest.raises(PolicyError, match="'..'"):
-        SandboxPolicy.for_interpreter(sys.executable, read_only=[str(tmp_path) + "/x/../y"])
+        SandboxPolicy.for_interpreter(
+            sys.executable, read_only=[str(tmp_path) + "/x/../y"]
+        )
 
 
 # --- Platforms without the launcher --------------------------------------------
@@ -2122,7 +2491,9 @@ def test_the_fallback_process_answers_the_same_calls(tmp_path, monkeypatch):
     monkeypatch.setattr(landlock, "is_supported_platform", lambda: False)
     spec = make_spec(tmp_path, "print('plain')")
     process = spawn_worker(spec, probe=DECLARED)
-    assert isinstance(process, WorkerProcess) and not isinstance(process, spawn.LauncherProcess)
+    assert isinstance(process, WorkerProcess) and not isinstance(
+        process, spawn.LauncherProcess
+    )
     out, err = process.communicate(timeout=30)
     assert out.decode().strip() == "plain" and process.returncode == 0, err
     assert process.enforcement == "declared"
@@ -2134,7 +2505,9 @@ def test_the_fallback_process_answers_the_same_calls(tmp_path, monkeypatch):
         spawn_worker(spec, probe=DECLARED, require_sandbox=True)
 
 
-def test_the_fallback_stop_kills_children_of_a_worker_that_exits_on_sigterm(tmp_path, monkeypatch):
+def test_the_fallback_stop_kills_children_of_a_worker_that_exits_on_sigterm(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(landlock, "is_supported_platform", lambda: False)
     spec = make_spec(
         tmp_path,
@@ -2155,7 +2528,9 @@ def test_the_fallback_stop_kills_children_of_a_worker_that_exits_on_sigterm(tmp_
 
 
 @linux_only
-def test_the_fallback_stop_kills_children_of_a_worker_that_already_exited(tmp_path, monkeypatch):
+def test_the_fallback_stop_kills_children_of_a_worker_that_already_exited(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(landlock, "is_supported_platform", lambda: False)
     spec = make_spec(
         tmp_path,
@@ -2175,7 +2550,9 @@ def test_the_fallback_stop_kills_children_of_a_worker_that_already_exited(tmp_pa
 
 
 @linux_only
-def test_the_fallback_stop_kills_children_after_communicate_reaped_the_leader(tmp_path, monkeypatch):
+def test_the_fallback_stop_kills_children_after_communicate_reaped_the_leader(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(landlock, "is_supported_platform", lambda: False)
     spec = make_spec(
         tmp_path,
@@ -2200,7 +2577,9 @@ def test_the_fallback_stop_kills_children_after_communicate_reaped_the_leader(tm
 @linux_only
 def test_the_fallback_group_is_held_by_the_anchor_not_the_worker(tmp_path, monkeypatch):
     monkeypatch.setattr(landlock, "is_supported_platform", lambda: False)
-    process = spawn_worker(make_spec(tmp_path, "import time; time.sleep(300)"), probe=DECLARED)
+    process = spawn_worker(
+        make_spec(tmp_path, "import time; time.sleep(300)"), probe=DECLARED
+    )
     anchor = process._anchor
     assert anchor is not None and anchor.pid != process.pid
     assert os.getpgid(process.pid) == anchor.pid
@@ -2231,7 +2610,9 @@ def test_dropping_the_fallback_handle_ends_the_group(tmp_path, monkeypatch):
     # a module list, so the anchor's pipe has to be closed before that.
     del process
     gc.collect()
-    assert wait_dead(child), "the anchor did not end its group when the handle was dropped"
+    assert wait_dead(child), (
+        "the anchor did not end its group when the handle was dropped"
+    )
     assert anchor.wait(timeout=10) is not None
 
 
@@ -2267,7 +2648,10 @@ def test_the_fallback_group_kill_never_names_a_reaped_leader(tmp_path, monkeypat
     def checked(pgid, sig):
         # Still this process's own, unreaped child: the number cannot be anyone else's.
         try:
-            still_ours = os.waitid(os.P_PID, pgid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+            still_ours = (
+                os.waitid(os.P_PID, pgid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                is not None
+            )
         except ChildProcessError:
             still_ours = False
         seen.append((pgid, still_ours))
@@ -2281,7 +2665,9 @@ def test_the_fallback_group_kill_never_names_a_reaped_leader(tmp_path, monkeypat
 
 
 @linux_only
-def test_the_fallback_stop_without_waitid_signals_only_a_worker_it_has_not_reaped(tmp_path, monkeypatch):
+def test_the_fallback_stop_without_waitid_signals_only_a_worker_it_has_not_reaped(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(landlock, "is_supported_platform", lambda: False)
     monkeypatch.setattr(spawn, "_start_anchor", lambda: None)
     monkeypatch.delattr(os, "waitid")
@@ -2297,25 +2683,40 @@ def test_the_fallback_stop_without_waitid_signals_only_a_worker_it_has_not_reape
     # A worker that leaves on SIGTERM is not reaped before its group is ended: the group is
     # signalled while the leader is a zombie, so same-group children cannot survive it.
     quick = spawn_worker(
-        make_spec(tmp_path, "import signal, sys, time; signal.signal(signal.SIGTERM, lambda *a: sys.exit(0)); print('up', flush=True); time.sleep(300)"),
+        make_spec(
+            tmp_path,
+            "import signal, sys, time; signal.signal(signal.SIGTERM, lambda *a: sys.exit(0)); print('up', flush=True); time.sleep(300)",
+        ),
         probe=DECLARED,
     )
     assert quick.stdout.readline().strip() == b"up"
     quick.stop(5.0)
     # The first polite signal and the kill both go to the group, never to a reaped leader.
-    assert quick.returncode == 0 and seen == [quick.pid, quick.pid] and quick.group_cleaned is True
+    assert (
+        quick.returncode == 0
+        and seen == [quick.pid, quick.pid]
+        and quick.group_cleaned is True
+    )
     # One that ignores SIGTERM outlives its grace: the group is signalled while the leader is unreaped.
     stubborn = spawn_worker(
-        make_spec(tmp_path, "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('up', flush=True); time.sleep(300)"),
+        make_spec(
+            tmp_path,
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('up', flush=True); time.sleep(300)",
+        ),
         probe=DECLARED,
     )
     assert stubborn.stdout.readline().strip() == b"up"
     stubborn.stop(0.3)
-    assert seen == [quick.pid, quick.pid, stubborn.pid, stubborn.pid] and stubborn.returncode is not None
+    assert (
+        seen == [quick.pid, quick.pid, stubborn.pid, stubborn.pid]
+        and stubborn.returncode is not None
+    )
 
 
 @linux_only
-def test_a_launcher_that_exited_on_its_own_is_never_signalled_by_pid(tmp_path, monkeypatch):
+def test_a_launcher_that_exited_on_its_own_is_never_signalled_by_pid(
+    tmp_path, monkeypatch
+):
     process = spawn_worker(make_spec(tmp_path, "print('done')"), probe=DECLARED)
     wait_exited_unreaped(process)
     real_kill = os.kill
@@ -2343,7 +2744,9 @@ def test_a_launcher_that_exited_on_its_own_is_never_signalled_by_pid(tmp_path, m
     assert all(returncode is None for _sig, returncode in sent), sent
 
 
-def test_the_launch_closes_every_descriptor_when_a_channel_cannot_be_made(tmp_path, monkeypatch):
+def test_the_launch_closes_every_descriptor_when_a_channel_cannot_be_made(
+    tmp_path, monkeypatch
+):
     spec = make_spec(tmp_path, "pass")
     opened = []
     real_pair = spawn._socket_pair
@@ -2388,7 +2791,9 @@ def test_the_anchor_is_skipped_where_it_cannot_work(monkeypatch):
     assert spawn._start_anchor() is None
 
 
-def test_status_does_not_claim_resource_limits_where_none_are_applied(tmp_path, monkeypatch):
+def test_status_does_not_claim_resource_limits_where_none_are_applied(
+    tmp_path, monkeypatch
+):
     assert "with resource limits" in " ".join(sandbox_status(DECLARED)["limitations"])
     monkeypatch.setattr(landlock, "is_supported_platform", lambda: False)
     notes = " ".join(sandbox_status(DECLARED)["limitations"])
@@ -2409,7 +2814,9 @@ def test_status_does_not_claim_resource_limits_where_none_are_applied(tmp_path, 
 
 def test_the_fallback_process_can_be_stopped(tmp_path, monkeypatch):
     monkeypatch.setattr(landlock, "is_supported_platform", lambda: False)
-    process = spawn_worker(make_spec(tmp_path, "import time; time.sleep(300)"), probe=DECLARED)
+    process = spawn_worker(
+        make_spec(tmp_path, "import time; time.sleep(300)"), probe=DECLARED
+    )
     process.stop(0.5)
     assert process.poll() is not None
 
@@ -2424,14 +2831,25 @@ def test_prlimit_may_only_query_and_setrlimit_is_denied(arch):
     eperm = seccomp.SECCOMP_RET_ERRNO | errno.EPERM
     allow = seccomp.SECCOMP_RET_ALLOW
     pointer = 0x7FFF00001000
-    assert run_bpf(program, arch, number, (0, 7, 0, pointer)) == allow  # query on the caller
-    assert run_bpf(program, arch, number, (1234, 7, 0, pointer)) == allow  # query on another process
-    assert run_bpf(program, arch, number, (0, 7, pointer, 0)) == eperm  # set on the caller
+    assert (
+        run_bpf(program, arch, number, (0, 7, 0, pointer)) == allow
+    )  # query on the caller
+    assert (
+        run_bpf(program, arch, number, (1234, 7, 0, pointer)) == allow
+    )  # query on another process
+    assert (
+        run_bpf(program, arch, number, (0, 7, pointer, 0)) == eperm
+    )  # set on the caller
     assert run_bpf(program, arch, number, (1234, 7, pointer, 0)) == eperm
     assert run_bpf(program, arch, number, (0, 7, 1 << 32, 0)) == eperm  # high half only
     assert run_bpf(program, arch, number, (0, 7, pointer, pointer)) == eperm
-    assert seccomp.DENIED_SYSCALLS[arch]["setrlimit"] in set(seccomp.DENIED_SYSCALLS[arch].values())
-    assert run_bpf(program, arch, seccomp.DENIED_SYSCALLS[arch]["setrlimit"], (7, pointer)) == eperm
+    assert seccomp.DENIED_SYSCALLS[arch]["setrlimit"] in set(
+        seccomp.DENIED_SYSCALLS[arch].values()
+    )
+    assert (
+        run_bpf(program, arch, seccomp.DENIED_SYSCALLS[arch]["setrlimit"], (7, pointer))
+        == eperm
+    )
 
 
 @pytest.mark.parametrize("arch", sorted(seccomp.DENIED_SYSCALLS))
@@ -2444,7 +2862,9 @@ def test_io_uring_is_denied_on_every_architecture(arch):
 
 
 @linux_only
-@pytest.mark.skipif(not seccomp.supported(), reason="no metadata filter for this architecture")
+@pytest.mark.skipif(
+    not seccomp.supported(), reason="no metadata filter for this architecture"
+)
 def test_a_worker_cannot_set_any_resource_limit_but_can_read_them(mode, tmp_path):
     script = """
         import errno, json, os, resource
@@ -2479,7 +2899,9 @@ def test_a_worker_cannot_set_any_resource_limit_but_can_read_them(mode, tmp_path
 
 
 @linux_only
-@pytest.mark.skipif(not seccomp.supported(), reason="no metadata filter for this architecture")
+@pytest.mark.skipif(
+    not seccomp.supported(), reason="no metadata filter for this architecture"
+)
 def test_io_uring_returns_eperm_inside_the_sandbox(mode, tmp_path):
     script = """
         import ctypes, errno, json
@@ -2502,7 +2924,12 @@ def test_file_attribute_ioctls_are_denied_and_other_ioctls_are_not(arch):
     number = seccomp.IOCTL[arch]
     eperm = seccomp.SECCOMP_RET_ERRNO | errno.EPERM
     allow = seccomp.SECCOMP_RET_ALLOW
-    assert {"FS_IOC_SETFLAGS", "FS_IOC_FSSETXATTR", "FS_IOC_ENABLE_VERITY", "FIFREEZE"} <= set(seccomp.DENIED_IOCTLS)
+    assert {
+        "FS_IOC_SETFLAGS",
+        "FS_IOC_FSSETXATTR",
+        "FS_IOC_ENABLE_VERITY",
+        "FIFREEZE",
+    } <= set(seccomp.DENIED_IOCTLS)
     for command in seccomp.DENIED_IOCTLS.values():
         assert run_bpf(program, arch, number, (3, command)) == eperm, hex(command)
         # Only the low half is the command; the high half is ignored by the kernel.
@@ -2510,22 +2937,43 @@ def test_file_attribute_ioctls_are_denied_and_other_ioctls_are_not(arch):
         assert run_bpf(program, arch, number, (3, (7 << 32) | command)) == eperm
         # The same value as an argument of some other call is not an ioctl.
         assert run_bpf(program, arch, number + 1000, (3, command)) == allow
-    for command in (0x5401, 0x541B, 0x5413, 0x40086603, 0x80086601):  # TCGETS, FIONREAD, TIOCGWINSZ, nearby values
+    for command in (
+        0x5401,
+        0x541B,
+        0x5413,
+        0x40086603,
+        0x80086601,
+    ):  # TCGETS, FIONREAD, TIOCGWINSZ, nearby values
         assert run_bpf(program, arch, number, (3, command)) == allow, hex(command)
 
 
 @pytest.mark.parametrize("arch", sorted(seccomp.DENIED_SYSCALLS))
 def test_keyrings_and_the_scheduling_of_other_processes_are_denied(arch):
     names = seccomp.DENIED_SYSCALLS[arch]
-    wanted = {"add_key", "request_key", "keyctl", "setpriority", "ioprio_set", "sched_setparam", "sched_setscheduler", "sched_setaffinity", "sched_setattr"}
+    wanted = {
+        "add_key",
+        "request_key",
+        "keyctl",
+        "setpriority",
+        "ioprio_set",
+        "sched_setparam",
+        "sched_setscheduler",
+        "sched_setaffinity",
+        "sched_setattr",
+    }
     assert wanted <= set(names)
     program = seccomp.build_filter(arch)
     for name in wanted:
-        assert run_bpf(program, arch, names[name]) == seccomp.SECCOMP_RET_ERRNO | errno.EPERM, name
+        assert (
+            run_bpf(program, arch, names[name])
+            == seccomp.SECCOMP_RET_ERRNO | errno.EPERM
+        ), name
 
 
 @linux_only
-@pytest.mark.skipif(not seccomp.supported(), reason="no metadata filter for this architecture")
+@pytest.mark.skipif(
+    not seccomp.supported(), reason="no metadata filter for this architecture"
+)
 def test_a_worker_cannot_reach_host_keyrings_attributes_or_scheduling(mode, tmp_path):
     script = """
         import ctypes, errno, fcntl, json, os, struct
@@ -2564,20 +3012,62 @@ def test_a_worker_cannot_reach_host_keyrings_attributes_or_scheduling(mode, tmp_
     rc, out, err = run(make_spec(tmp_path, script), mode)
     assert rc == 0, err
     result = json.loads(out)
-    for name in ("keyctl_user_keyring", "add_key", "setpriority_parent", "setpriority_self", "affinity_parent", "scheduler_self",
-                 "fs_ioc_setflags", "fs_ioc_fssetxattr", "enable_verity"):
+    for name in (
+        "keyctl_user_keyring",
+        "add_key",
+        "setpriority_parent",
+        "setpriority_self",
+        "affinity_parent",
+        "scheduler_self",
+        "fs_ioc_setflags",
+        "fs_ioc_fssetxattr",
+        "enable_verity",
+    ):
         assert result[name] == "EPERM", (name, result)
     for name in ("getpriority", "getaffinity", "ordinary_ioctl"):
         assert result[name] == "allowed", (name, result)
 
 
 SHARED_STATE_CALLS = (
-    "shmget", "shmat", "shmctl", "shmdt", "semget", "semop", "semtimedop", "semctl",
-    "msgget", "msgsnd", "msgrcv", "msgctl",
-    "mq_open", "mq_unlink", "mq_timedsend", "mq_timedreceive", "mq_notify", "mq_getsetattr",
-    "perf_event_open", "bpf", "userfaultfd", "inotify_init1", "fanotify_init",
-    "process_vm_readv", "process_vm_writev", "kcmp", "open_by_handle_at", "syslog", "lsm_set_self_attr",
-    "mount", "umount2", "pivot_root", "chroot", "move_mount", "open_tree", "fsopen", "fsconfig", "fsmount", "fspick",
+    "shmget",
+    "shmat",
+    "shmctl",
+    "shmdt",
+    "semget",
+    "semop",
+    "semtimedop",
+    "semctl",
+    "msgget",
+    "msgsnd",
+    "msgrcv",
+    "msgctl",
+    "mq_open",
+    "mq_unlink",
+    "mq_timedsend",
+    "mq_timedreceive",
+    "mq_notify",
+    "mq_getsetattr",
+    "perf_event_open",
+    "bpf",
+    "userfaultfd",
+    "inotify_init1",
+    "fanotify_init",
+    "process_vm_readv",
+    "process_vm_writev",
+    "kcmp",
+    "open_by_handle_at",
+    "syslog",
+    "lsm_set_self_attr",
+    "mount",
+    "umount2",
+    "pivot_root",
+    "chroot",
+    "move_mount",
+    "open_tree",
+    "fsopen",
+    "fsconfig",
+    "fsmount",
+    "fspick",
     "mount_setattr",
 )
 
@@ -2588,23 +3078,60 @@ def test_system_v_ipc_posix_queues_and_other_shared_state_calls_are_denied(arch)
     assert set(SHARED_STATE_CALLS) <= set(names)
     program = seccomp.build_filter(arch)
     for name in SHARED_STATE_CALLS:
-        assert run_bpf(program, arch, names[name]) == seccomp.SECCOMP_RET_ERRNO | errno.EPERM, name
+        assert (
+            run_bpf(program, arch, names[name])
+            == seccomp.SECCOMP_RET_ERRNO | errno.EPERM
+        ), name
     # Numbers must match the kernel tables (checked against ausyscall for both arches).
     expected = {
-        seccomp.AUDIT_ARCH_X86_64: {"shmget": 29, "shmat": 30, "shmctl": 31, "shmdt": 67, "semget": 64, "semop": 65, "semctl": 66,
-                                    "semtimedop": 220, "msgget": 68, "msgsnd": 69, "msgrcv": 70, "msgctl": 71, "mq_open": 240,
-                                    "mq_getsetattr": 245, "bpf": 321, "perf_event_open": 298},
-        seccomp.AUDIT_ARCH_AARCH64: {"shmget": 194, "shmat": 196, "shmctl": 195, "shmdt": 197, "semget": 190, "semop": 193, "semctl": 191,
-                                     "semtimedop": 192, "msgget": 186, "msgsnd": 189, "msgrcv": 188, "msgctl": 187, "mq_open": 180,
-                                     "mq_getsetattr": 185, "bpf": 280, "perf_event_open": 241},
+        seccomp.AUDIT_ARCH_X86_64: {
+            "shmget": 29,
+            "shmat": 30,
+            "shmctl": 31,
+            "shmdt": 67,
+            "semget": 64,
+            "semop": 65,
+            "semctl": 66,
+            "semtimedop": 220,
+            "msgget": 68,
+            "msgsnd": 69,
+            "msgrcv": 70,
+            "msgctl": 71,
+            "mq_open": 240,
+            "mq_getsetattr": 245,
+            "bpf": 321,
+            "perf_event_open": 298,
+        },
+        seccomp.AUDIT_ARCH_AARCH64: {
+            "shmget": 194,
+            "shmat": 196,
+            "shmctl": 195,
+            "shmdt": 197,
+            "semget": 190,
+            "semop": 193,
+            "semctl": 191,
+            "semtimedop": 192,
+            "msgget": 186,
+            "msgsnd": 189,
+            "msgrcv": 188,
+            "msgctl": 187,
+            "mq_open": 180,
+            "mq_getsetattr": 185,
+            "bpf": 280,
+            "perf_event_open": 241,
+        },
     }[arch]
     for name, number in expected.items():
         assert names[name] == number, name
 
 
 @linux_only
-@pytest.mark.skipif(not seccomp.supported(), reason="no metadata filter for this architecture")
-def test_a_worker_cannot_reach_system_v_ipc_posix_queues_or_kernel_state(mode, tmp_path):
+@pytest.mark.skipif(
+    not seccomp.supported(), reason="no metadata filter for this architecture"
+)
+def test_a_worker_cannot_reach_system_v_ipc_posix_queues_or_kernel_state(
+    mode, tmp_path
+):
     arch = seccomp.native_audit_arch()
     numbers = {name: seccomp.DENIED_SYSCALLS[arch][name] for name in SHARED_STATE_CALLS}
     script = """
@@ -2682,7 +3209,9 @@ def test_the_canary_demands_io_uring_be_denied():
 
 
 def load_launcher():
-    spec = importlib.util.spec_from_file_location("launcher_failsafe", spawn.LAUNCHER_PATH)
+    spec = importlib.util.spec_from_file_location(
+        "launcher_failsafe", spawn.LAUNCHER_PATH
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -2729,7 +3258,9 @@ def test_cleanup_uses_the_emergency_path_only_when_nothing_can_be_listed(monkeyp
         raise launcher.EnumerationError("no descriptors")
 
     monkeypatch.setattr(launcher, "_children_map", broken)
-    monkeypatch.setattr(launcher, "_emergency_kill", lambda reason: reasons.append(str(reason)))
+    monkeypatch.setattr(
+        launcher, "_emergency_kill", lambda reason: reasons.append(str(reason))
+    )
     # The scan fails but the children list works: the launcher carries on.
     monkeypatch.setattr(launcher, "_direct_children", lambda: [])
     states = iter([(None, True), (None, False)])
@@ -2762,7 +3293,14 @@ def test_a_proc_entry_the_kernel_refuses_is_skipped_not_an_error(monkeypatch, co
     assert launcher._children_map().keys() == {os.getpid()}
     assert refused
     # The launcher's own entry is the one that must always be readable.
-    monkeypatch.setattr("builtins.open", lambda path, *a, **k: hidden(path, *a, **k) if str(path) != own else (_ for _ in ()).throw(PermissionError(code, "denied")))
+    monkeypatch.setattr(
+        "builtins.open",
+        lambda path, *a, **k: (
+            hidden(path, *a, **k)
+            if str(path) != own
+            else (_ for _ in ()).throw(PermissionError(code, "denied"))
+        ),
+    )
     with pytest.raises(launcher.EnumerationError, match="missing"):
         launcher._children_map()
 
@@ -2775,7 +3313,9 @@ def test_the_children_list_falls_back_to_a_scan_by_parent_id(monkeypatch):
     assert launcher._own_children() == [31, 32]
     # No children file: only processes whose parent is this one count, never a grandchild.
     monkeypatch.setattr(launcher, "_direct_children", lambda: None)
-    monkeypatch.setattr(launcher, "_children_map", lambda: {me: 1, 41: me, 42: 41, 43: me})
+    monkeypatch.setattr(
+        launcher, "_children_map", lambda: {me: 1, 41: me, 42: 41, 43: me}
+    )
     assert launcher._own_children() == [41, 43]
 
     def broken():
@@ -2828,7 +3368,17 @@ def test_the_kill_loop_waits_for_nobody_between_listing_and_signalling(monkeypat
     monkeypatch.setattr(launcher.os, "kill", lambda pid, sig: events.append((pid, sig)))
     assert launcher._kill_tree() == (None, True)
     kill = signal.SIGKILL
-    assert events == ["reap", "list", (10, kill), (11, kill), "reap", "list", (10, kill), (11, kill), "reap"]
+    assert events == [
+        "reap",
+        "list",
+        (10, kill),
+        (11, kill),
+        "reap",
+        "list",
+        (10, kill),
+        (11, kill),
+        "reap",
+    ]
 
 
 MOUNTINFO = (
@@ -2861,11 +3411,17 @@ def test_a_filtered_proc_is_recognised_from_the_mount_options(options, unfiltere
 def test_a_proc_that_cannot_be_seen_in_the_mount_table_is_not_trusted():
     launcher = load_launcher()
     assert launcher._proc_is_unfiltered("") is False
-    assert launcher._proc_is_unfiltered("36 35 98:0 /a /b rw - ext4 /dev/sda rw\n") is False
+    assert (
+        launcher._proc_is_unfiltered("36 35 98:0 /a /b rw - ext4 /dev/sda rw\n")
+        is False
+    )
     # The last mount at /proc wins, so a filtered mount over a plain one counts.
     stacked = MOUNTINFO % "rw" + MOUNTINFO % "rw,hidepid=2"
     assert launcher._proc_is_unfiltered(stacked) is False
-    assert launcher._proc_is_unfiltered(MOUNTINFO % "rw,hidepid=2" + MOUNTINFO % "rw") is True
+    assert (
+        launcher._proc_is_unfiltered(MOUNTINFO % "rw,hidepid=2" + MOUNTINFO % "rw")
+        is True
+    )
 
 
 @linux_only
@@ -2886,7 +3442,13 @@ def test_the_launcher_reports_a_sandbox_failure_when_it_cannot_track_its_tree(tm
     status_r, status_w = os.pipe()
     spec_r, spec_w = os.pipe()
     life_r, life_w = os.pipe()
-    spec = {"interpreter": sys.executable, "args": ["-c", "pass"], "cwd": str(tmp_path), "env": {}, "mode": "declared"}
+    spec = {
+        "interpreter": sys.executable,
+        "args": ["-c", "pass"],
+        "cwd": str(tmp_path),
+        "env": {},
+        "mode": "declared",
+    }
     os.write(spec_w, json.dumps(spec).encode())
     os.close(spec_w)
     code = textwrap.dedent(
@@ -2901,7 +3463,10 @@ def test_the_launcher_reports_a_sandbox_failure_when_it_cannot_track_its_tree(tm
         """
     ) % (str(spawn.LAUNCHER_PATH), spec_r, life_r, status_w)
     process = subprocess.run(
-        [sys.executable, "-I", "-c", code], pass_fds=(spec_r, life_r, status_w), capture_output=True, timeout=30
+        [sys.executable, "-I", "-c", code],
+        pass_fds=(spec_r, life_r, status_w),
+        capture_output=True,
+        timeout=30,
     )
     os.close(status_w)
     try:
@@ -2953,23 +3518,34 @@ BLIND_TREE = """
 
 
 def blind_tree_code(pids_file, proc_view):
-    code = textwrap.dedent(BLIND_TREE) % (str(spawn.LAUNCHER_PATH), str(pids_file), str(pids_file), str(pids_file))
+    code = textwrap.dedent(BLIND_TREE) % (
+        str(spawn.LAUNCHER_PATH),
+        str(pids_file),
+        str(pids_file),
+        str(pids_file),
+    )
     return code.replace("# PROC_VIEW", textwrap.dedent(proc_view))
 
 
 @linux_only
-def test_an_undumpable_setsid_double_forked_descendant_is_reaped_with_a_blind_proc(tmp_path):
+def test_an_undumpable_setsid_double_forked_descendant_is_reaped_with_a_blind_proc(
+    tmp_path,
+):
     pids_file = tmp_path / "pids"
     code = blind_tree_code(
         pids_file,
         "# A /proc that shows nothing but the launcher: no listing can find them.\n"
         "launcher._children_map = lambda: {os.getpid(): os.getppid()}",
     )
-    result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60
+    )
     assert result.stdout.split() == ["True", "False"], (result.stdout, result.stderr)
     pids = [int(p) for p in pids_file.read_text().split()]
     assert len(pids) == 3
-    assert all(wait_dead(pid) for pid in pids), "a hidden descendant survived the cleanup"
+    assert all(wait_dead(pid) for pid in pids), (
+        "a hidden descendant survived the cleanup"
+    )
 
 
 DENIED_PROC = """
@@ -2988,15 +3564,25 @@ DENIED_PROC = """
 
 
 @linux_only
-def test_descendants_a_filtered_proc_refuses_to_show_are_still_killed_and_reaped(tmp_path):
+def test_descendants_a_filtered_proc_refuses_to_show_are_still_killed_and_reaped(
+    tmp_path,
+):
     pids_file = tmp_path / "pids"
     code = blind_tree_code(pids_file, DENIED_PROC)
-    result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60
+    )
     # Before the fix the launcher took the whole group (and itself) down here.
-    assert result.returncode == 0 and result.stdout.split() == ["True", "False"], (result.returncode, result.stdout, result.stderr)
+    assert result.returncode == 0 and result.stdout.split() == ["True", "False"], (
+        result.returncode,
+        result.stdout,
+        result.stderr,
+    )
     pids = [int(p) for p in pids_file.read_text().split()]
     assert len(pids) == 3
-    assert all(wait_dead(pid) for pid in pids), "a descendant the scan was refused survived the cleanup"
+    assert all(wait_dead(pid) for pid in pids), (
+        "a descendant the scan was refused survived the cleanup"
+    )
 
 
 STORM = """
@@ -3062,7 +3648,10 @@ def run_emergency(leftovers, extra=""):
     status_r, status_w = os.pipe()
     code = textwrap.dedent(EMERGENCY) % (str(spawn.LAUNCHER_PATH), status_w, extra)
     process = subprocess.Popen(
-        [sys.executable, "-I", "-c", code], stdout=subprocess.PIPE, start_new_session=True, pass_fds=(status_w,)
+        [sys.executable, "-I", "-c", code],
+        stdout=subprocess.PIPE,
+        start_new_session=True,
+        pass_fds=(status_w,),
     )
     os.close(status_w)
     pids = []
@@ -3083,23 +3672,34 @@ def run_emergency(leftovers, extra=""):
 
 
 @linux_only
-def test_the_emergency_kill_reaches_detached_children_through_the_children_list(leftover_sleepers):
+def test_the_emergency_kill_reaches_detached_children_through_the_children_list(
+    leftover_sleepers,
+):
     code, pids, record, cleanup = run_emergency(leftover_sleepers)
     assert code == 78
     assert cleanup == {"cleanup": "complete"}
     assert all(wait_dead(pid) for pid in pids), "a child survived the emergency kill"
     assert record["kind"] == "sandbox"
-    assert "process tree" in record["message"] and "reaped every child" in record["message"]
+    assert (
+        "process tree" in record["message"]
+        and "reaped every child" in record["message"]
+    )
 
 
 @linux_only
-def test_the_emergency_kill_ends_the_group_only_when_nothing_lists_the_children(leftover_sleepers):
-    code, pids, record, cleanup = run_emergency(leftover_sleepers, "launcher._direct_children = lambda: None")
+def test_the_emergency_kill_ends_the_group_only_when_nothing_lists_the_children(
+    leftover_sleepers,
+):
+    code, pids, record, cleanup = run_emergency(
+        leftover_sleepers, "launcher._direct_children = lambda: None"
+    )
     assert code == -9
     # Nothing proved the tree empty, so the launcher does not say it is clean.
     assert cleanup == {"cleanup": "survivors"}
     assert wait_dead(pids[0]), "a member of the process group survived"
-    assert record["kind"] == "sandbox" and "killed its process group" in record["message"]
+    assert (
+        record["kind"] == "sandbox" and "killed its process group" in record["message"]
+    )
     # The record is written before the group goes, so the host always learns why.
 
 
@@ -3107,7 +3707,7 @@ def test_the_emergency_kill_ends_the_group_only_when_nothing_lists_the_children(
 def test_the_emergency_kill_reports_a_survivor_it_could_not_reap(leftover_sleepers):
     code, _pids, record, cleanup = run_emergency(
         leftover_sleepers,
-        "launcher.CLEANUP_SECONDS = 0.3; launcher._children_remain = lambda: True; launcher._kill_own_children = lambda: True"
+        "launcher.CLEANUP_SECONDS = 0.3; launcher._children_remain = lambda: True; launcher._kill_own_children = lambda: True",
     )
     assert code == 78
     assert "survived" in record["message"]
@@ -3154,8 +3754,15 @@ DIRECT_ONLY = """
 def test_the_launcher_signals_only_its_own_children_never_a_grandchild(tmp_path):
     pids_file = tmp_path / "pids"
     pids_file.write_text("")
-    code = textwrap.dedent(DIRECT_ONLY) % (str(spawn.LAUNCHER_PATH), str(pids_file), str(pids_file), str(pids_file))
-    result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60)
+    code = textwrap.dedent(DIRECT_ONLY) % (
+        str(spawn.LAUNCHER_PATH),
+        str(pids_file),
+        str(pids_file),
+        str(pids_file),
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60
+    )
     assert result.stdout.split() == ["True", "True"], (result.stdout, result.stderr)
     pids = [int(p) for p in pids_file.read_text().split()]
     assert len(pids) == 2 and all(wait_dead(pid) for pid in pids)
@@ -3166,20 +3773,30 @@ def run_launcher_main(tmp_path, preamble, *, mode="declared", script="pass"):
     status_r, status_w = os.pipe()
     spec_r, spec_w = os.pipe()
     life_r, life_w = os.pipe()
-    spec = {"interpreter": sys.executable, "args": ["-I", "-c", script], "cwd": str(tmp_path), "env": {}, "mode": mode}
+    spec = {
+        "interpreter": sys.executable,
+        "args": ["-I", "-c", script],
+        "cwd": str(tmp_path),
+        "env": {},
+        "mode": mode,
+    }
     os.write(spec_w, json.dumps(spec).encode())
     os.close(spec_w)
     code = (
         "import importlib.util, os, sys\n"
         "spec = importlib.util.spec_from_file_location('l', %r)\n"
         "launcher = importlib.util.module_from_spec(spec)\n"
-        "spec.loader.exec_module(launcher)\n" % str(spawn.LAUNCHER_PATH)
+        "spec.loader.exec_module(launcher)\n"
+        % str(spawn.LAUNCHER_PATH)
         + textwrap.dedent(preamble)
         + "\nsys.exit(launcher.main(['l', %d, %d, %d]))\n" % (spec_r, life_r, status_w)
     )
     try:
         process = subprocess.run(
-            [sys.executable, "-I", "-c", code], pass_fds=(spec_r, life_r, status_w), capture_output=True, timeout=60
+            [sys.executable, "-I", "-c", code],
+            pass_fds=(spec_r, life_r, status_w),
+            capture_output=True,
+            timeout=60,
         )
         os.close(status_w)
         status_w = None
@@ -3260,7 +3877,14 @@ def test_a_failure_record_stays_under_the_atomic_pipe_write_size_after_escaping(
     launcher = load_launcher()
     limit = launcher._RECORD_LIMIT
     assert 512 <= limit <= 4096
-    for message in ("\u00e9" * 5000, "\U0001f600" * 5000, '"' * 5000, "\x00" * 5000, "plain " * 2000, ""):
+    for message in (
+        "\u00e9" * 5000,
+        "\U0001f600" * 5000,
+        '"' * 5000,
+        "\x00" * 5000,
+        "plain " * 2000,
+        "",
+    ):
         for newline in (True, False):
             data = launcher._record("sandbox", message, newline=newline)
             assert len(data) <= limit
@@ -3305,21 +3929,29 @@ def test_a_long_non_ascii_failure_path_reaches_the_host_in_one_bounded_record(tm
     finally:
         process.stop(0.5)
     assert process.returncode == policy_module.EXIT_BAD_SPEC
-    assert failure is not None and failure.kind == "spec" and failure.message.startswith("bad working directory")
+    assert (
+        failure is not None
+        and failure.kind == "spec"
+        and failure.message.startswith("bad working directory")
+    )
     assert 0 < len(raw) <= 4096
 
 
 # --- Platforms without O_PATH ---------------------------------------------------
 
 
-def test_policy_and_declared_launch_work_without_descriptor_walks(tmp_path, monkeypatch):
+def test_policy_and_declared_launch_work_without_descriptor_walks(
+    tmp_path, monkeypatch
+):
     # macOS and Windows have no os.O_PATH: building a policy and starting a
     # declared worker must not touch it.
     monkeypatch.delattr(os, "O_PATH", raising=False)
     monkeypatch.setattr(landlock, "is_supported_platform", lambda: False)
     rw = tmp_path / "data"
     (rw / "sub").mkdir(parents=True)
-    policy = SandboxPolicy.for_interpreter(sys.executable, read_write=[rw], read_only=[rw / "sub"])
+    policy = SandboxPolicy.for_interpreter(
+        sys.executable, read_write=[rw], read_only=[rw / "sub"]
+    )
     real_rw = os.path.realpath(rw)
     assert policy.read_write == (real_rw,)
     assert os.path.join(real_rw, "sub") in policy.read_only
@@ -3335,22 +3967,30 @@ def test_policy_and_declared_launch_work_without_descriptor_walks(tmp_path, monk
     assert out.decode().strip() == "ran" and process.enforcement == "declared", err
 
 
-def test_path_checks_still_refuse_links_in_a_writable_tree_without_descriptors(tmp_path, monkeypatch):
+def test_path_checks_still_refuse_links_in_a_writable_tree_without_descriptors(
+    tmp_path, monkeypatch
+):
     monkeypatch.delattr(os, "O_PATH", raising=False)
     rw = tmp_path / "data"
     rw.mkdir()
     (tmp_path / "elsewhere").mkdir()
     (rw / "link").symlink_to(tmp_path / "elsewhere")
     with pytest.raises(PolicyError, match="symlink"):
-        SandboxPolicy.for_interpreter(sys.executable, read_write=[rw], read_only=[rw / "link"])
+        SandboxPolicy.for_interpreter(
+            sys.executable, read_write=[rw], read_only=[rw / "link"]
+        )
 
 
 def test_the_descriptor_walk_is_used_on_linux(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr(policy_module, "_walk_hook", seen.append)
     (tmp_path / "rw" / "a").mkdir(parents=True)
-    SandboxPolicy.for_interpreter(sys.executable, read_write=[tmp_path / "rw"], read_only=[tmp_path / "rw" / "a"])
-    assert policy_module._use_descriptors() == (sys.platform.startswith("linux") and hasattr(os, "O_PATH"))
+    SandboxPolicy.for_interpreter(
+        sys.executable, read_write=[tmp_path / "rw"], read_only=[tmp_path / "rw" / "a"]
+    )
+    assert policy_module._use_descriptors() == (
+        sys.platform.startswith("linux") and hasattr(os, "O_PATH")
+    )
     if policy_module._use_descriptors():
         assert seen
 
@@ -3360,22 +4000,47 @@ def test_the_descriptor_walk_is_used_on_linux(tmp_path, monkeypatch):
 
 def test_system_grants_name_certificates_never_a_whole_tls_tree():
     grants = set(policy_module.SYSTEM_READ_PATHS)
-    assert not grants & {"/etc/ssl", "/etc/pki", "/etc/pki/tls", "/etc/pki/ca-trust", "/etc/ssl/private"}
+    assert not grants & {
+        "/etc/ssl",
+        "/etc/pki",
+        "/etc/pki/tls",
+        "/etc/pki/ca-trust",
+        "/etc/ssl/private",
+    }
     for path in grants:
         parts = Path(path).parts
         assert "private" not in parts and "CA" not in parts, path
         # Nothing may be an ancestor of a conventional private key directory.
-        for secret in ("/etc/ssl/private", "/etc/pki/tls/private", "/etc/pki/CA/private", "/etc/pki/nssdb"):
-            assert not (secret == path or secret.startswith(path.rstrip("/") + "/")), (path, secret)
+        for secret in (
+            "/etc/ssl/private",
+            "/etc/pki/tls/private",
+            "/etc/pki/CA/private",
+            "/etc/pki/nssdb",
+        ):
+            assert not (secret == path or secret.startswith(path.rstrip("/") + "/")), (
+                path,
+                secret,
+            )
     # The files and directories TLS verification needs are still granted.
-    assert {"/etc/ssl/certs", "/etc/ssl/cert.pem", "/etc/pki/tls/certs", "/etc/pki/ca-trust/extracted"} <= grants
+    assert {
+        "/etc/ssl/certs",
+        "/etc/ssl/cert.pem",
+        "/etc/pki/tls/certs",
+        "/etc/pki/ca-trust/extracted",
+    } <= grants
 
 
 def test_a_built_policy_grants_no_private_key_directory():
     policy = SandboxPolicy.for_interpreter(sys.executable)
     for granted in policy.read_only:
-        for secret in ("/etc/ssl/private", "/etc/pki/tls/private", "/etc/pki/CA/private"):
-            assert not (granted == secret or secret.startswith(granted.rstrip("/") + "/")), (granted, secret)
+        for secret in (
+            "/etc/ssl/private",
+            "/etc/pki/tls/private",
+            "/etc/pki/CA/private",
+        ):
+            assert not (
+                granted == secret or secret.startswith(granted.rstrip("/") + "/")
+            ), (granted, secret)
 
 
 @linux_only
@@ -3391,14 +4056,26 @@ def test_a_worker_still_verifies_tls_and_cannot_read_other_tls_files(live, tmp_p
     host_count = len(host_ctx.get_ca_certs())
     # World-readable files next to the CA bundle that the old whole-tree grant exposed.
     wanted = (
-        "/etc/ssl/certs", "/etc/ssl/cert.pem", "/etc/ssl/openssl.cnf", "/etc/ssl/ct_log_list.cnf",
-        "/etc/pki/tls/certs", "/etc/pki/tls/cert.pem", "/etc/pki/tls/openssl.cnf", "/etc/pki/tls/ct_log_list.cnf",
+        "/etc/ssl/certs",
+        "/etc/ssl/cert.pem",
+        "/etc/ssl/openssl.cnf",
+        "/etc/ssl/ct_log_list.cnf",
+        "/etc/pki/tls/certs",
+        "/etc/pki/tls/cert.pem",
+        "/etc/pki/tls/openssl.cnf",
+        "/etc/pki/tls/ct_log_list.cnf",
         "/etc/pki/ca-trust/extracted",
     )
 
     def covered(path):
         real = os.path.realpath(path)
-        return any(path == g or path.startswith(g + "/") or real == os.path.realpath(g) or real.startswith(os.path.realpath(g) + "/") for g in wanted)
+        return any(
+            path == g
+            or path.startswith(g + "/")
+            or real == os.path.realpath(g)
+            or real.startswith(os.path.realpath(g) + "/")
+            for g in wanted
+        )
 
     siblings = []
     for base in ("/etc/ssl", "/etc/pki"):
@@ -3410,13 +4087,56 @@ def test_a_worker_still_verifies_tls_and_cannot_read_other_tls_files(live, tmp_p
 
     certs = tmp_path / "certs"
     certs.mkdir()
-    ca_key, ca_crt, key, csr, crt = (str(certs / n) for n in ("ca.key", "ca.crt", "srv.key", "srv.csr", "srv.crt"))
+    ca_key, ca_crt, key, csr, crt = (
+        str(certs / n) for n in ("ca.key", "ca.crt", "srv.key", "srv.csr", "srv.crt")
+    )
     ext = certs / "ext.cnf"
     ext.write_text("subjectAltName=DNS:localhost,IP:127.0.0.1\n")
     for args in (
-        ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", ca_key, "-out", ca_crt, "-subj", "/CN=test-ca", "-days", "2"],
-        ["req", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", csr, "-subj", "/CN=localhost"],
-        ["x509", "-req", "-in", csr, "-CA", ca_crt, "-CAkey", ca_key, "-CAcreateserial", "-out", crt, "-days", "2", "-extfile", str(ext)],
+        [
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            ca_key,
+            "-out",
+            ca_crt,
+            "-subj",
+            "/CN=test-ca",
+            "-days",
+            "2",
+        ],
+        [
+            "req",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            key,
+            "-out",
+            csr,
+            "-subj",
+            "/CN=localhost",
+        ],
+        [
+            "x509",
+            "-req",
+            "-in",
+            csr,
+            "-CA",
+            ca_crt,
+            "-CAkey",
+            ca_key,
+            "-CAcreateserial",
+            "-out",
+            crt,
+            "-days",
+            "2",
+            "-extfile",
+            str(ext),
+        ],
     ):
         subprocess.run([openssl, *args], check=True, capture_output=True)
 
@@ -3473,7 +4193,10 @@ def test_a_worker_still_verifies_tls_and_cannot_read_other_tls_files(live, tmp_p
         print(json.dumps(out))
     """ % {"ca": ca_crt, "port": listener.getsockname()[1], "siblings": siblings}
     try:
-        rc, out, err = run(make_spec(tmp_path, script, ro=(certs,), ports=[listener.getsockname()[1]]), live)
+        rc, out, err = run(
+            make_spec(tmp_path, script, ro=(certs,), ports=[listener.getsockname()[1]]),
+            live,
+        )
     finally:
         listener.close()
     assert rc == 0, err
@@ -3524,7 +4247,9 @@ def test_a_launcher_that_cleaned_its_tree_says_so(tmp_path):
 
 
 @linux_only
-def test_a_launcher_that_never_started_a_worker_still_reports_a_complete_cleanup(tmp_path):
+def test_a_launcher_that_never_started_a_worker_still_reports_a_complete_cleanup(
+    tmp_path,
+):
     spec = make_spec(tmp_path, "pass", cwd=tmp_path / "missing")
     process = spawn_worker(spec, probe=DECLARED)
     try:
@@ -3538,7 +4263,9 @@ def test_a_launcher_that_never_started_a_worker_still_reports_a_complete_cleanup
 
 @linux_only
 def test_a_launcher_killed_before_its_cleanup_leaves_no_cleanup_record(tmp_path):
-    process = spawn_worker(make_spec(tmp_path, "import time; time.sleep(60)"), probe=DECLARED)
+    process = spawn_worker(
+        make_spec(tmp_path, "import time; time.sleep(60)"), probe=DECLARED
+    )
     try:
         time.sleep(0.5)
         process.send_signal(signal.SIGKILL)
@@ -3550,7 +4277,9 @@ def test_a_launcher_killed_before_its_cleanup_leaves_no_cleanup_record(tmp_path)
 
 
 def test_the_cleanup_record_is_one_short_line_without_a_kind():
-    spec = importlib.util.spec_from_file_location("launcher_for_record", str(spawn.LAUNCHER_PATH))
+    spec = importlib.util.spec_from_file_location(
+        "launcher_for_record", str(spawn.LAUNCHER_PATH)
+    )
     launcher = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launcher)
     read_fd, write_fd = os.pipe()
@@ -3576,15 +4305,24 @@ def test_the_cleanup_record_is_one_short_line_without_a_kind():
 
 
 @linux_only
-def test_a_reap_cannot_slip_in_between_the_ownership_check_and_the_group_signal(tmp_path, monkeypatch):
+def test_a_reap_cannot_slip_in_between_the_ownership_check_and_the_group_signal(
+    tmp_path, monkeypatch
+):
     """The check and the signal are one step: a reap waits for it, so no signal follows a reap."""
     import threading
 
-    plain = WorkerProcess([sys.executable, "-c", "pass"], start_new_session=True,
-                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    plain = WorkerProcess(
+        [sys.executable, "-c", "pass"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     try:
         # Wait until it is a zombie, unreaped.
-        while os.waitid(os.P_PID, plain.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+        while (
+            os.waitid(os.P_PID, plain.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+        ):
             time.sleep(0.01)
         seen = []
         in_check = threading.Event()
@@ -3632,7 +4370,9 @@ def test_a_reap_cannot_slip_in_between_the_ownership_check_and_the_group_signal(
 def test_concurrent_stop_calls_share_one_run(tmp_path, monkeypatch):
     import threading
 
-    process = spawn_worker(make_spec(tmp_path, "import time; time.sleep(60)"), probe=DECLARED)
+    process = spawn_worker(
+        make_spec(tmp_path, "import time; time.sleep(60)"), probe=DECLARED
+    )
     runs = []
     real = type(process)._do_stop
 
@@ -3660,8 +4400,12 @@ def test_the_anchor_is_not_reaped_while_a_group_signal_is_being_sent(monkeypatch
     """A group signal must never be sent to an anchor that has been reaped meanwhile."""
     import threading
 
-    plain = spawn._start_plain([sys.executable, "-c", "import time; time.sleep(60)"],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    plain = spawn._start_plain(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     anchor = plain._anchor
     if anchor is None:
         plain.stop(0.5)
@@ -3693,7 +4437,10 @@ def test_the_anchor_is_not_reaped_while_a_group_signal_is_being_sent(monkeypatch
         time.sleep(0.2)
         results["signal"] = plain.signal_group(signal.SIGCONT)
 
-    threads = [threading.Thread(target=signaller), threading.Thread(target=plain.stop, args=(0.5,))]
+    threads = [
+        threading.Thread(target=signaller),
+        threading.Thread(target=plain.stop, args=(0.5,)),
+    ]
     try:
         for thread in threads:
             thread.start()
@@ -3736,12 +4483,18 @@ def test_a_worker_cannot_open_the_launchers_status_pipe_through_proc(mode, tmp_p
     assert rc == 0, err
     seen = json.loads(out)
     assert seen["opened"] == [], seen
-    assert isinstance(seen["listing"], int) and seen["listing"] in (errno.EACCES, errno.EPERM, errno.ENOENT), seen
+    assert isinstance(seen["listing"], int) and seen["listing"] in (
+        errno.EACCES,
+        errno.EPERM,
+        errno.ENOENT,
+    ), seen
 
 
 @linux_only
 def test_the_launcher_closes_itself_off_before_it_starts_a_worker(tmp_path):
-    process = spawn_worker(make_spec(tmp_path, "import time; time.sleep(30)"), probe=DECLARED)
+    process = spawn_worker(
+        make_spec(tmp_path, "import time; time.sleep(30)"), probe=DECLARED
+    )
     try:
         # Not even the user that started it may look into its descriptors.
         deadline = time.monotonic() + 10
@@ -3767,9 +4520,16 @@ def test_a_status_stream_that_overflows_is_not_trusted(tmp_path):
     os.set_blocking(read_fd, False)
     # A pipe of a page, as the kernel hands out under pipe pressure: one write cannot hold a flood.
     fcntl.fcntl(write_fd, fcntl.F_SETPIPE_SZ, 4096)
-    process = spawn.LauncherProcess([sys.executable, "-c", "pass"], lifeline=None, status=read_fd, env={},
-                                    close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL)
+    process = spawn.LauncherProcess(
+        [sys.executable, "-c", "pass"],
+        lifeline=None,
+        status=read_fd,
+        env={},
+        close_fds=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     try:
         process.wait(timeout=10)
         os.write(write_fd, b'{"cleanup": "complete"}\n')
@@ -3817,10 +4577,15 @@ def test_a_worker_cannot_reopen_the_hosts_channels_to_the_launcher(mode, tmp_pat
                 result[name] = exc.errno
         print(json.dumps(result))
     """
-    spec = make_spec(tmp_path, script, env_extra={"BAZARR_TEST_HOST_PID": str(os.getpid())})
+    spec = make_spec(
+        tmp_path, script, env_extra={"BAZARR_TEST_HOST_PID": str(os.getpid())}
+    )
     process = spawn_worker(spec, probe=mode)
     try:
-        wanted = {"status": process._fds["status"], "lifeline": process._fds["lifeline"]}
+        wanted = {
+            "status": process._fds["status"],
+            "lifeline": process._fds["lifeline"],
+        }
         anchor = getattr(process, "_anchor", None)
         if anchor is not None and anchor.stdin is not None:
             wanted["anchor"] = anchor.stdin.fileno()
@@ -3838,18 +4603,28 @@ def test_a_worker_cannot_reopen_the_hosts_channels_to_the_launcher(mode, tmp_pat
 
 @linux_only
 def test_the_anchor_and_launcher_channels_are_sockets(tmp_path):
-    process = spawn_worker(make_spec(tmp_path, "import time; time.sleep(30)"), probe=DECLARED)
+    process = spawn_worker(
+        make_spec(tmp_path, "import time; time.sleep(30)"), probe=DECLARED
+    )
     try:
         for name in ("status", "lifeline"):
             assert os.path.islink("/proc/self/fd/%d" % process._fds[name])
-            assert os.readlink("/proc/self/fd/%d" % process._fds[name]).startswith("socket:")
+            assert os.readlink("/proc/self/fd/%d" % process._fds[name]).startswith(
+                "socket:"
+            )
     finally:
         process.stop(0.5)
-    plain = spawn._start_plain([sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    plain = spawn._start_plain(
+        [sys.executable, "-c", "pass"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     try:
         if plain._anchor is not None:
-            assert os.readlink("/proc/self/fd/%d" % plain._anchor.stdin.fileno()).startswith("socket:")
+            assert os.readlink(
+                "/proc/self/fd/%d" % plain._anchor.stdin.fileno()
+            ).startswith("socket:")
     finally:
         plain.stop(0.5)
 
@@ -3857,15 +4632,23 @@ def test_the_anchor_and_launcher_channels_are_sockets(tmp_path):
 @linux_only
 def test_an_anchor_reaped_by_somebody_else_is_never_signalled(monkeypatch):
     """A direct waitpid elsewhere never updates the anchor's returncode: the probe must catch it."""
-    plain = spawn._start_plain([sys.executable, "-c", "import time; time.sleep(60)"],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    plain = spawn._start_plain(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     anchor = plain._anchor
     if anchor is None:
         plain.stop(0.5)
         pytest.skip("no process group anchor on this interpreter")
     sent = []
     real_killpg = os.killpg
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1])
+    monkeypatch.setattr(
+        os,
+        "killpg",
+        lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1],
+    )
     try:
         os.kill(anchor.pid, signal.SIGKILL)
         os.waitpid(anchor.pid, 0)
@@ -3910,16 +4693,24 @@ print(child.pid, flush=True)
 
 def _fallback_leader(body):
     process = WorkerProcess(
-        [sys.executable, "-c", LEADER_WITH_CHILD.format(body=body)], start_new_session=True,
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        [sys.executable, "-c", LEADER_WITH_CHILD.format(body=body)],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
     child = int(process.stdout.readline())
     return process, child
 
 
 @linux_only
-def test_a_worker_that_leaves_while_being_asked_to_does_not_leave_its_group_behind(monkeypatch):
+def test_a_worker_that_leaves_while_being_asked_to_does_not_leave_its_group_behind(
+    monkeypatch,
+):
     monkeypatch.delattr(os, "waitid", raising=False)
-    process, child = _fallback_leader("signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))\ntime.sleep(60)")
+    process, child = _fallback_leader(
+        "signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))\ntime.sleep(60)"
+    )
     try:
         time.sleep(0.3)  # the handler is installed
         process.stop(2.0)
@@ -3935,11 +4726,17 @@ def test_a_worker_that_leaves_while_being_asked_to_does_not_leave_its_group_behi
 
 
 @linux_only
-def test_a_leader_reaped_before_the_group_was_ended_is_reported_unconfirmed(monkeypatch):
+def test_a_leader_reaped_before_the_group_was_ended_is_reported_unconfirmed(
+    monkeypatch,
+):
     monkeypatch.delattr(os, "waitid", raising=False)
     sent = []
     real_killpg = os.killpg
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1])
+    monkeypatch.setattr(
+        os,
+        "killpg",
+        lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1],
+    )
     process, child = _fallback_leader("pass")
     try:
         process.wait(timeout=10)  # the leader left on its own and was reaped
@@ -3956,19 +4753,42 @@ def test_a_leader_reaped_before_the_group_was_ended_is_reported_unconfirmed(monk
             pass
 
 
-def test_the_limitations_say_that_deleted_files_may_not_stay_mapped_in_a_plugin_folder(monkeypatch):
-    text = " ".join(sandbox_status(SandboxProbe(abi=9, verified=True, network_verified=True,
-                                               signal_scope_verified=True, capabilities_dropped=True))["limitations"])
+def test_the_limitations_say_that_deleted_files_may_not_stay_mapped_in_a_plugin_folder(
+    monkeypatch,
+):
+    text = " ".join(
+        sandbox_status(
+            SandboxProbe(
+                abi=9,
+                verified=True,
+                network_verified=True,
+                signal_scope_verified=True,
+                capabilities_dropped=True,
+            )
+        )["limitations"]
+    )
     assert "may not keep deleted files mapped inside its folders" in text
-    assert "may not keep deleted files mapped inside its folders" in " ".join(sandbox_status(DECLARED)["limitations"])
+    assert "may not keep deleted files mapped inside its folders" in " ".join(
+        sandbox_status(DECLARED)["limitations"]
+    )
     monkeypatch.setattr(landlock, "is_supported_platform", lambda: False)
     assert "may not keep deleted files mapped inside its folders" in " ".join(
-        sandbox_status(DECLARED)["limitations"])
+        sandbox_status(DECLARED)["limitations"]
+    )
 
 
 def test_the_limitations_say_that_a_memfd_may_not_stay_mapped_after_it_is_closed():
-    text = " ".join(sandbox_status(SandboxProbe(abi=9, verified=True, network_verified=True,
-                                               signal_scope_verified=True, capabilities_dropped=True))["limitations"])
+    text = " ".join(
+        sandbox_status(
+            SandboxProbe(
+                abi=9,
+                verified=True,
+                network_verified=True,
+                signal_scope_verified=True,
+                capabilities_dropped=True,
+            )
+        )["limitations"]
+    )
     assert "may not keep a memfd mapped after closing it" in text
     assert "shared anonymous mappings" in text
 
@@ -3977,17 +4797,27 @@ def test_the_limitations_say_that_a_memfd_may_not_stay_mapped_after_it_is_closed
 
 
 @linux_only
-def test_an_anchor_reaped_by_somebody_else_is_not_signalled_even_without_waitid(monkeypatch):
+def test_an_anchor_reaped_by_somebody_else_is_not_signalled_even_without_waitid(
+    monkeypatch,
+):
     monkeypatch.delattr(os, "waitid", raising=False)
-    plain = spawn._start_plain([sys.executable, "-c", "import time; time.sleep(60)"],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    plain = spawn._start_plain(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     anchor = plain._anchor
     if anchor is None:
         plain.stop(0.5)
         pytest.skip("no process group anchor on this interpreter")
     sent = []
     real_killpg = os.killpg
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1])
+    monkeypatch.setattr(
+        os,
+        "killpg",
+        lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1],
+    )
     try:
         # While it is ours, /proc says so and the signal goes.
         assert plain.signal_group(signal.SIGCONT) is True
@@ -4006,13 +4836,24 @@ def test_an_anchor_reaped_by_somebody_else_is_not_signalled_even_without_waitid(
 
 
 @linux_only
-def test_a_leader_reaped_by_somebody_else_is_not_signalled_even_without_waitid(monkeypatch):
+def test_a_leader_reaped_by_somebody_else_is_not_signalled_even_without_waitid(
+    monkeypatch,
+):
     monkeypatch.delattr(os, "waitid", raising=False)
     sent = []
     real_killpg = os.killpg
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1])
-    process = WorkerProcess([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    monkeypatch.setattr(
+        os,
+        "killpg",
+        lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1],
+    )
+    process = WorkerProcess(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     try:
         os.kill(process.pid, signal.SIGKILL)
         os.waitpid(process.pid, 0)
@@ -4024,9 +4865,17 @@ def test_a_leader_reaped_by_somebody_else_is_not_signalled_even_without_waitid(m
         monkeypatch.undo()
 
 
-def test_a_pid_that_answers_proves_nothing_when_neither_waitid_nor_proc_can_tell(monkeypatch):
-    monkeypatch.setattr(spawn.os.path, "isdir", lambda path: False if path == "/proc/self" else os.path.exists(path))
-    monkeypatch.setattr(os, "kill", lambda pid, sig: None)  # something answers to the pid
+def test_a_pid_that_answers_proves_nothing_when_neither_waitid_nor_proc_can_tell(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        spawn.os.path,
+        "isdir",
+        lambda path: False if path == "/proc/self" else os.path.exists(path),
+    )
+    monkeypatch.setattr(
+        os, "kill", lambda pid, sig: None
+    )  # something answers to the pid
     # A zombie, the child and a stranger all answer signal 0: unknown (waitpid on the Popen decides).
     assert spawn._owned_without_waitid(424242, None) is None
 
@@ -4054,7 +4903,9 @@ def test_a_pid_taken_by_a_later_process_is_not_ours_without_waitid(monkeypatch):
 
 @linux_only
 @pytest.mark.parametrize("anchored", [True, False])
-def test_a_process_with_no_saved_identity_is_unknown_not_ours_without_waitid(monkeypatch, anchored):
+def test_a_process_with_no_saved_identity_is_unknown_not_ours_without_waitid(
+    monkeypatch, anchored
+):
     # The identity read at spawn failed, then somebody else reaped the worker and a stranger took its
     # pid. With no start time to compare, a live /proc entry proves nothing: no group signal, and
     # what the worker left behind stays unconfirmed.
@@ -4062,9 +4913,15 @@ def test_a_process_with_no_saved_identity_is_unknown_not_ours_without_waitid(mon
     monkeypatch.setattr(spawn, "_start_mark", lambda pid: None)
     sent = []
     real_killpg = os.killpg
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1])
+    monkeypatch.setattr(
+        os,
+        "killpg",
+        lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1],
+    )
     command = [sys.executable, "-c", "import time; time.sleep(60)"]
-    quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    quiet = dict(
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
     if anchored:
         process = spawn._start_plain(command, **quiet)
         if process._anchor is None:
@@ -4110,10 +4967,17 @@ def test_the_shm_state_is_none_where_there_is_no_statvfs(monkeypatch):
 
 
 @linux_only
-def test_stop_works_where_waitid_exists_but_cannot_leave_an_exit_unconsumed(monkeypatch):
+def test_stop_works_where_waitid_exists_but_cannot_leave_an_exit_unconsumed(
+    monkeypatch,
+):
     monkeypatch.delattr(os, "WNOWAIT", raising=False)
-    process = WorkerProcess([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = WorkerProcess(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     process.stop(1.0)
     assert process.returncode is not None and process.group_cleaned is True
 
@@ -4130,16 +4994,26 @@ def _failing_waitid(errno_value):
 
 @linux_only
 @pytest.mark.parametrize("code", [errno.EPERM, errno.EINVAL, errno.ENOSYS])
-def test_an_anchor_reaped_by_somebody_else_is_not_signalled_when_waitid_fails_oddly(monkeypatch, code):
-    plain = spawn._start_plain([sys.executable, "-c", "import time; time.sleep(60)"],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def test_an_anchor_reaped_by_somebody_else_is_not_signalled_when_waitid_fails_oddly(
+    monkeypatch, code
+):
+    plain = spawn._start_plain(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     anchor = plain._anchor
     if anchor is None:
         plain.stop(0.5)
         pytest.skip("no process group anchor on this interpreter")
     sent = []
     real_killpg = os.killpg
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1])
+    monkeypatch.setattr(
+        os,
+        "killpg",
+        lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1],
+    )
     try:
         monkeypatch.setattr(os, "waitid", _failing_waitid(code))
         # While the identity check still finds it, it is ours.
@@ -4158,9 +5032,16 @@ def test_an_anchor_reaped_by_somebody_else_is_not_signalled_when_waitid_fails_od
 
 @linux_only
 @pytest.mark.parametrize("code", [errno.EPERM, errno.ENOSYS])
-def test_a_leader_that_a_stranger_now_holds_is_not_signalled_when_waitid_fails_oddly(monkeypatch, code):
-    process = WorkerProcess([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def test_a_leader_that_a_stranger_now_holds_is_not_signalled_when_waitid_fails_oddly(
+    monkeypatch, code
+):
+    process = WorkerProcess(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     sent = []
     monkeypatch.setattr(os, "killpg", lambda pgid, sig: sent.append((pgid, sig)))
     try:
@@ -4180,12 +5061,23 @@ def test_a_leader_that_a_stranger_now_holds_is_not_signalled_when_waitid_fails_o
 
 
 @linux_only
-def test_a_live_worker_is_still_ours_when_waitid_fails_and_nothing_else_can_tell(monkeypatch):
-    process = WorkerProcess([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def test_a_live_worker_is_still_ours_when_waitid_fails_and_nothing_else_can_tell(
+    monkeypatch,
+):
+    process = WorkerProcess(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     try:
         monkeypatch.setattr(os, "waitid", _failing_waitid(errno.EPERM))
-        monkeypatch.setattr(spawn.os.path, "isdir", lambda path: False if path == "/proc/self" else os.path.exists(path))
+        monkeypatch.setattr(
+            spawn.os.path,
+            "isdir",
+            lambda path: False if path == "/proc/self" else os.path.exists(path),
+        )
         with process._own_lock:
             assert process._still_ours() is True
         assert process._leader_lost is False
@@ -4205,8 +5097,13 @@ def test_a_sigterm_ignoring_worker_is_still_killed_when_waitid_fails(monkeypatch
         "print(child.pid, flush=True)\n"
         "time.sleep(60)\n"
     )
-    process = WorkerProcess([sys.executable, "-c", script], start_new_session=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    process = WorkerProcess(
+        [sys.executable, "-c", script],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
     child = int(process.stdout.readline())
     time.sleep(0.3)  # SIGTERM is ignored from here on
     monkeypatch.setattr(os, "waitid", _failing_waitid(code))
@@ -4214,7 +5111,9 @@ def test_a_sigterm_ignoring_worker_is_still_killed_when_waitid_fails(monkeypatch
         started = time.monotonic()
         process.stop(0.5)
         assert time.monotonic() - started < 4
-        assert process.returncode is not None, "a worker that ignores SIGTERM outlived stop()"
+        assert process.returncode is not None, (
+            "a worker that ignores SIGTERM outlived stop()"
+        )
         assert wait_dead(child), "its same-group child outlived stop()"
         assert process.group_cleaned is True
     finally:
@@ -4232,16 +5131,29 @@ def test_a_sigterm_ignoring_worker_is_still_killed_when_waitid_fails(monkeypatch
 def test_the_policy_grants_no_dev_shm_and_the_launch_spec_names_none(tmp_path):
     spec = make_spec(tmp_path, "pass")
     assert not hasattr(spec.policy, "shared_memory")
-    for group in (spec.policy.read_only, spec.policy.read_write, spec.policy.devices, spec.policy.resolve_unix):
-        assert not [path for path in group if path == "/dev/shm" or path.startswith("/dev/shm/")]
+    for group in (
+        spec.policy.read_only,
+        spec.policy.read_write,
+        spec.policy.devices,
+        spec.policy.resolve_unix,
+    ):
+        assert not [
+            path for path in group if path == "/dev/shm" or path.startswith("/dev/shm/")
+        ]
     payload = json.loads(spec.to_launch_json(enforce=True, min_abi=1))
     assert "shared_memory" not in payload
-    assert not [grant for key in ("read_only", "read_write", "devices", "resolve_unix") for grant in payload[key]
-                if "/dev/shm" in (grant[0] if isinstance(grant, list) else grant)]
+    assert not [
+        grant
+        for key in ("read_only", "read_write", "devices", "resolve_unix")
+        for grant in payload[key]
+        if "/dev/shm" in (grant[0] if isinstance(grant, list) else grant)
+    ]
 
 
 @linux_only
-def test_an_enforced_worker_can_neither_create_read_nor_write_in_dev_shm_and_a_lock_fails_cleanly(tmp_path, live):
+def test_an_enforced_worker_can_neither_create_read_nor_write_in_dev_shm_and_a_lock_fails_cleanly(
+    tmp_path, live
+):
     if not os.path.isdir("/dev/shm") or not os.access("/dev/shm", os.W_OK):
         pytest.skip("this host has no writable /dev/shm")
     # A file the host leaves there: the worker must not read it, write it, list the directory or remove it.
@@ -4277,8 +5189,17 @@ def test_an_enforced_worker_can_neither_create_read_nor_write_in_dev_shm_and_a_l
     try:
         result = run(make_spec(tmp_path, script), live, timeout=30)
         assert result[0] == 0, result
-        assert result[1].split() == ["create-EACCES", "read-EACCES", "write-EACCES", "list-EACCES",
-                                     "remove-EACCES", "mkdir-EACCES", "lock-OSError-EACCES"], result
-        assert planted.read_text() == "host data", "the worker changed a file in /dev/shm"
+        assert result[1].split() == [
+            "create-EACCES",
+            "read-EACCES",
+            "write-EACCES",
+            "list-EACCES",
+            "remove-EACCES",
+            "mkdir-EACCES",
+            "lock-OSError-EACCES",
+        ], result
+        assert planted.read_text() == "host data", (
+            "the worker changed a file in /dev/shm"
+        )
     finally:
         planted.unlink(missing_ok=True)

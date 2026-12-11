@@ -10,10 +10,15 @@ from subliminal.video import Episode, Movie, Video
 from subliminal_patch.core_persistent import list_all_subtitles_parallel
 
 from app.config import settings
-from app.get_providers import (announce_provider_throttle, is_credential_throttle_reason,
-                               get_provider_language_hook,
-                               get_providers_sorted, get_providers_auth,
-                               provider_is_usable, provider_throttle)
+from app.get_providers import (
+    announce_provider_throttle,
+    is_credential_throttle_reason,
+    get_provider_language_hook,
+    get_providers_sorted,
+    get_providers_auth,
+    provider_is_usable,
+    provider_throttle,
+)
 from . import auth, cache as C, response_mapper as M
 from .local_subs import search_local, _UNRESOLVED_SPORTS
 from utilities.url_guard import assert_safe_outbound, resolve_safe_url, UnsafeURLError  # noqa: F401
@@ -40,8 +45,16 @@ _CLIENT_MOVIEHASH_PROVIDERS = (
 _SHOOTER_HASH_RE = re.compile(r"^[0-9a-fA-F]{32}(?:;[0-9a-fA-F]{32}){3}$")
 
 
-def _record_throttle(name, exception, ids=None, language=None, sports_context=None, operation=None,
-                     announce=True, provider_owner=None):
+def _record_throttle(
+    name,
+    exception,
+    ids=None,
+    language=None,
+    sports_context=None,
+    operation=None,
+    announce=True,
+    provider_owner=None,
+):
     """Record a provider failure without spending the fanout's wall clock.
 
     ``announce`` defaults the way provider_throttle's own does, so a caller
@@ -60,9 +73,17 @@ def _record_throttle(name, exception, ids=None, language=None, sports_context=No
     failure we had already classified correctly.
     """
     ownership = {} if provider_owner is None else {"provider_owner": provider_owner}
-    return provider_throttle(name, exception, ids=ids, language=language,
-                             sports_context=sports_context, wait=False,
-                             operation=operation, announce=announce, **ownership)
+    return provider_throttle(
+        name,
+        exception,
+        ids=ids,
+        language=language,
+        sports_context=sports_context,
+        wait=False,
+        operation=operation,
+        announce=announce,
+        **ownership,
+    )
 
 
 def _throttle_recorder(generation):
@@ -86,20 +107,40 @@ def _throttle_recorder(generation):
     asks a bad provider once more, where the alternative keeps skipping one the
     user has just fixed.
     """
-    def record(name, exception, ids=None, language=None, sports_context=None, operation=None, announce=True,
-               provider_owner=None):
+
+    def record(
+        name,
+        exception,
+        ids=None,
+        language=None,
+        sports_context=None,
+        operation=None,
+        announce=True,
+        provider_owner=None,
+    ):
         if generation != _pool_generation and (
-                is_credential_throttle_reason(exception.__class__.__name__)):
-            logger.info("compat: not recording a %s backoff for %s, the configuration it "
-                        "judged has already been replaced",
-                        exception.__class__.__name__, name)
+            is_credential_throttle_reason(exception.__class__.__name__)
+        ):
+            logger.info(
+                "compat: not recording a %s backoff for %s, the configuration it "
+                "judged has already been replaced",
+                exception.__class__.__name__,
+                name,
+            )
             # What a no-wait record returns when nothing was recorded: there is
             # no retry on this path either way, and a download now announces
             # only what its own calls recorded.
             return False
-        return _record_throttle(name, exception, ids=ids, language=language,
-                                sports_context=sports_context, operation=operation, announce=announce,
-                                provider_owner=provider_owner)
+        return _record_throttle(
+            name,
+            exception,
+            ids=ids,
+            language=language,
+            sports_context=sports_context,
+            operation=operation,
+            announce=announce,
+            provider_owner=provider_owner,
+        )
 
     return record
 
@@ -110,6 +151,7 @@ def _get_compat_pool(*, restore_available=False):
     with _pool_lock:
         if _compat_pool is None:
             from subliminal_patch.core import SZAsyncProviderPool
+
             _compat_pool = SZAsyncProviderPool(
                 providers=get_providers_sorted(),
                 provider_configs=get_providers_auth(),
@@ -137,7 +179,11 @@ def _get_compat_pool(*, restore_available=False):
             # A cold pool can omit a configured provider while it is throttled.
             # Restore availability without update() clearing unrelated discards
             # or retiring initialized members that another search is using.
-            missing = [name for name in get_providers_sorted() or [] if name not in _compat_pool.providers]
+            missing = [
+                name
+                for name in get_providers_sorted() or []
+                if name not in _compat_pool.providers
+            ]
             if missing:
                 configs = get_providers_auth()
                 for name in missing:
@@ -174,9 +220,9 @@ def _tt(imdb_id) -> str:
     return f"tt{s}" if s.isdigit() or s.lstrip("0").isdigit() else ""
 
 
-def _lookup_library_metadata(imdb_id: str, media_type: str,
-                             season: int | None = None,
-                             episode: int | None = None) -> dict:
+def _lookup_library_metadata(
+    imdb_id: str, media_type: str, season: int | None = None, episode: int | None = None
+) -> dict:
     """Best-effort title/year/tvdb_id/path resolution from the local Bazarr DB.
 
     Providers like supersubtitles and yifysubtitles score heavily on title
@@ -192,25 +238,34 @@ def _lookup_library_metadata(imdb_id: str, media_type: str,
     native manual search). Returns {} if the imdb_id is not in the library.
     """
     try:
-        from app.database import (database, select, TableMovies,
-                                  TableShows, TableEpisodes)
+        from app.database import (
+            database,
+            select,
+            TableMovies,
+            TableShows,
+            TableEpisodes,
+        )
     except Exception:
         return {}
     imdb = imdb_id if str(imdb_id).startswith("tt") else f"tt{imdb_id}"
     try:
         if media_type == "episode":
             show = database.execute(
-                select(TableShows.sonarrSeriesId, TableShows.title,
-                       TableShows.year, TableShows.tvdbId)
-                .where(TableShows.imdbId == imdb)
+                select(
+                    TableShows.sonarrSeriesId,
+                    TableShows.title,
+                    TableShows.year,
+                    TableShows.tvdbId,
+                ).where(TableShows.imdbId == imdb)
             ).first()
             if not show:
                 return {}
             out = {"title": show[1] or "", "year": show[2], "tvdb_id": show[3]}
             if season is not None and episode is not None:
                 ep = database.execute(
-                    select(TableEpisodes.path, TableEpisodes.sceneName,
-                           TableEpisodes.title)
+                    select(
+                        TableEpisodes.path, TableEpisodes.sceneName, TableEpisodes.title
+                    )
                     .where(TableEpisodes.sonarrSeriesId == show[0])
                     .where(TableEpisodes.season == int(season))
                     .where(TableEpisodes.episode == int(episode))
@@ -222,13 +277,20 @@ def _lookup_library_metadata(imdb_id: str, media_type: str,
             return out
         else:
             row = database.execute(
-                select(TableMovies.title, TableMovies.year,
-                       TableMovies.path, TableMovies.sceneName)
-                .where(TableMovies.imdbId == imdb)
+                select(
+                    TableMovies.title,
+                    TableMovies.year,
+                    TableMovies.path,
+                    TableMovies.sceneName,
+                ).where(TableMovies.imdbId == imdb)
             ).first()
             if row:
-                return {"title": row[0] or "", "year": row[1],
-                        "path": row[2] or "", "sceneName": row[3] or ""}
+                return {
+                    "title": row[0] or "",
+                    "year": row[1],
+                    "path": row[2] or "",
+                    "sceneName": row[3] or "",
+                }
     except Exception as e:
         logger.debug("compat library metadata lookup failed for %s: %s", imdb, e)
     return {}
@@ -242,6 +304,7 @@ def _guessit_filename(filename: str) -> dict:
         return {}
     try:
         from subliminal_patch.core import guessit as _guessit
+
         g = _guessit(filename)
         return dict(g) if g else {}
     except Exception as e:
@@ -249,11 +312,16 @@ def _guessit_filename(filename: str) -> dict:
         return {}
 
 
-def _parse_video_from_library(path: str, meta: dict, media_type: str,
-                              imdb_id: str, season: int | None,
-                              episode: int | None,
-                              moviehash: str | None,
-                              moviebytesize: int | None = None) -> Video | None:
+def _parse_video_from_library(
+    path: str,
+    meta: dict,
+    media_type: str,
+    imdb_id: str,
+    season: int | None,
+    episode: int | None,
+    moviehash: str | None,
+    moviebytesize: int | None = None,
+) -> Video | None:
     """Build a Video via Bazarr's parse_video (same as native manual search).
 
     Returns None when the path is missing on disk or parse_video raises;
@@ -263,6 +331,7 @@ def _parse_video_from_library(path: str, meta: dict, media_type: str,
     enabled) that ComputeScore needs to differentiate subtitle matches.
     """
     import os
+
     if not os.path.exists(path):
         return None
     try:
@@ -274,8 +343,9 @@ def _parse_video_from_library(path: str, meta: dict, media_type: str,
     scene_name = meta.get("sceneName") or "None"
     native_media_type = "series" if media_type == "episode" else "movie"
     try:
-        v = get_video(path, title, scene_name,
-                      providers=None, media_type=native_media_type)
+        v = get_video(
+            path, title, scene_name, providers=None, media_type=native_media_type
+        )
     except Exception as e:
         logger.debug("compat: get_video failed for %r: %s", path, e)
         return None
@@ -325,8 +395,11 @@ def _apply_client_moviehash(video, moviehash: str | None = None):
     return video
 
 
-def _apply_anidb_ids(video, series_anidb_id: int | None = None,
-                     series_anidb_episode_id: int | None = None):
+def _apply_anidb_ids(
+    video,
+    series_anidb_id: int | None = None,
+    series_anidb_episode_id: int | None = None,
+):
     if series_anidb_id is not None:
         video.series_anidb_id = int(series_anidb_id)
         video.series_anidb_series_id = int(series_anidb_id)
@@ -344,38 +417,67 @@ def _build_release_query_video(query: str | None) -> Video:
     """
     hints = _guessit_filename(query) if query else {}
     kind, title, year = hints.get("type"), hints.get("title"), hints.get("year")
-    if (kind not in ("movie", "episode") or not isinstance(title, str)
-            or not any(c.isalnum() for c in title)
-            or (year is not None and (type(year) is not int or not 1870 <= year <= 2200))):
-        raise ValueError("Could not read this release name. Include a clear movie title or one numbered episode.")
+    if (
+        kind not in ("movie", "episode")
+        or not isinstance(title, str)
+        or not any(c.isalnum() for c in title)
+        or (year is not None and (type(year) is not int or not 1870 <= year <= 2200))
+    ):
+        raise ValueError(
+            "Could not read this release name. Include a clear movie title or one numbered episode."
+        )
     numbering = re.findall(
         r"(?<![a-z0-9])(?:s([0-9]{1,4})[ ._-]*e([0-9]{1,4})|([0-9]{1,4})x([0-9]{1,4}))(?![a-z0-9])",
-        query, re.IGNORECASE,
+        query,
+        re.IGNORECASE,
     )
     if kind == "episode":
         season, episode = hints.get("season"), hints.get("episode")
-        if (type(season) is not int or not 0 <= season <= 9999
-                or type(episode) is not int or not 1 <= episode <= 9999
-                or len(numbering) != 1 or hints.get("date") is not None):
-            raise ValueError("Use one explicitly numbered episode, for example Show.S02E03. Packs and absolute numbering need an exact episode.")
+        if (
+            type(season) is not int
+            or not 0 <= season <= 9999
+            or type(episode) is not int
+            or not 1 <= episode <= 9999
+            or len(numbering) != 1
+            or hints.get("date") is not None
+        ):
+            raise ValueError(
+                "Use one explicitly numbered episode, for example Show.S02E03. Packs and absolute numbering need an exact episode."
+            )
         s, e, x_s, x_e = numbering[0]
         if (int(s or x_s), int(e or x_e)) != (season, episode):
-            raise ValueError("This release name has conflicting episode numbers. Use one explicit season and episode.")
-        return Episode(name=query, series=title, year=year, season=season, episodes=[episode])
-    if numbering or any(hints.get(key) is not None for key in ("season", "episode", "date")):
-        raise ValueError("This release name has ambiguous episode hints. Use one explicit season and episode.")
+            raise ValueError(
+                "This release name has conflicting episode numbers. Use one explicit season and episode."
+            )
+        return Episode(
+            name=query, series=title, year=year, season=season, episodes=[episode]
+        )
+    if numbering or any(
+        hints.get(key) is not None for key in ("season", "episode", "date")
+    ):
+        raise ValueError(
+            "This release name has ambiguous episode hints. Use one explicit season and episode."
+        )
     return Movie(name=query, title=title, year=year)
 
 
-def _build_video(imdb_id: str | None, season: int | None, episode: int | None,
-                 media_type: str, query: str | None = None,
-                 moviehash: str | None = None,
-                 moviebytesize: int | None = None,
-                 series_anidb_id: int | None = None,
-                 series_anidb_episode_id: int | None = None,
-                 *, title_only: bool = False, year: int | None = None,
-                 release_query: bool = False, episode_identity: dict | None = None,
-                 copy_path: str | None = None) -> Video:
+def _build_video(
+    imdb_id: str | None,
+    season: int | None,
+    episode: int | None,
+    media_type: str,
+    query: str | None = None,
+    moviehash: str | None = None,
+    moviebytesize: int | None = None,
+    series_anidb_id: int | None = None,
+    series_anidb_episode_id: int | None = None,
+    *,
+    title_only: bool = False,
+    year: int | None = None,
+    release_query: bool = False,
+    episode_identity: dict | None = None,
+    copy_path: str | None = None,
+) -> Video:
     """Construct a Video for compat fanout.
 
     Preferred path: when the imdb_id resolves to a library entry with a
@@ -391,11 +493,22 @@ def _build_video(imdb_id: str | None, season: int | None, episode: int | None,
     signal but still better than nothing for query-only searches.
     """
     if release_query:
-        if (title_only or imdb_id or season is not None or episode is not None or year is not None
-                or moviehash or moviebytesize is not None or series_anidb_id is not None
-                or series_anidb_episode_id is not None or episode_identity is not None
-                or copy_path is not None):
-            raise ValueError("A release query cannot adopt identified media or file properties.")
+        if (
+            title_only
+            or imdb_id
+            or season is not None
+            or episode is not None
+            or year is not None
+            or moviehash
+            or moviebytesize is not None
+            or series_anidb_id is not None
+            or series_anidb_episode_id is not None
+            or episode_identity is not None
+            or copy_path is not None
+        ):
+            raise ValueError(
+                "A release query cannot adopt identified media or file properties."
+            )
         return _build_release_query_video(query)
     # Normalize up front: clients (Jellyfin plugin) strip 'tt' before
     # sending. OMDB / TVDB v1 / v4 all reject the bare numeric form, so
@@ -405,25 +518,39 @@ def _build_video(imdb_id: str | None, season: int | None, episode: int | None,
     if title_only:
         if media_type == "episode":
             identity = episode_identity or {}
-            video = Episode(name=copy_path or "", series=query or "", season=season, episodes=[episode],
-                            year=year, series_imdb_id=imdb_id, title=identity.get("title"),
-                            imdb_id=identity.get("imdb_id"), tvdb_id=identity.get("tvdb_id"),
-                            series_tvdb_id=identity.get("show_tvdb_id"), tmdb_id=identity.get("id"),
-                            series_tmdb_id=identity.get("show_id"))
+            video = Episode(
+                name=copy_path or "",
+                series=query or "",
+                season=season,
+                episodes=[episode],
+                year=year,
+                series_imdb_id=imdb_id,
+                title=identity.get("title"),
+                imdb_id=identity.get("imdb_id"),
+                tvdb_id=identity.get("tvdb_id"),
+                series_tvdb_id=identity.get("show_tvdb_id"),
+                tmdb_id=identity.get("id"),
+                series_tmdb_id=identity.get("show_id"),
+            )
             video.episode_title = identity.get("title")
             return video
-        return Movie(name=copy_path or "", title=query or "", year=year, imdb_id=imdb_id)
+        return Movie(
+            name=copy_path or "", title=query or "", year=year, imdb_id=imdb_id
+        )
     meta = _lookup_library_metadata(imdb_id, media_type, season, episode)
 
     path = meta.get("path") or ""
     if path:
-        real = _parse_video_from_library(path, meta, media_type,
-                                          imdb_id, season, episode, moviehash,
-                                          moviebytesize)
+        real = _parse_video_from_library(
+            path, meta, media_type, imdb_id, season, episode, moviehash, moviebytesize
+        )
         if real is not None:
             return _apply_anidb_ids(real, series_anidb_id, series_anidb_episode_id)
-        logger.debug("compat: library has path %r but parse_video failed; "
-                     "falling back to virtual Video build", path)
+        logger.debug(
+            "compat: library has path %r but parse_video failed; "
+            "falling back to virtual Video build",
+            path,
+        )
     title = meta.get("title") or ""
     year_raw = meta.get("year")
     try:
@@ -474,8 +601,7 @@ def _build_video(imdb_id: str | None, season: int | None, episode: int | None,
                 pass
     else:
         name = name_fallback or (
-            f"{title or imdb_id}.{year}.mkv" if year
-            else f"{title or imdb_id}.mkv"
+            f"{title or imdb_id}.{year}.mkv" if year else f"{title or imdb_id}.mkv"
         )
         v = Movie(
             name=name,
@@ -516,18 +642,22 @@ def _build_video(imdb_id: str | None, season: int | None, episode: int | None,
     # diagnosable from the log instead of looking like provider failures.
     # Hash-bearing searches keep an exact-match path, so they stay quiet.
     if refine_reasons:
-        resolved = (getattr(v, "series", None) if media_type == "episode"
-                    else getattr(v, "title", None))
+        resolved = (
+            getattr(v, "series", None)
+            if media_type == "episode"
+            else getattr(v, "title", None)
+        )
         if not resolved and not g_title and not getattr(v, "hashes", None):
-            _id = (getattr(v, "series_imdb_id", None)
-                   or getattr(v, "imdb_id", None))
+            _id = getattr(v, "series_imdb_id", None) or getattr(v, "imdb_id", None)
             logger.warning(
                 "compat metadata unresolved: imdb_id=%s type=%s no_%s "
                 "reason=%s hash_present=False; the search pool has "
                 "nothing to match on for this id",
-                _id, media_type,
+                _id,
+                media_type,
                 "series" if media_type == "episode" else "title",
-                ",".join(refine_reasons))
+                ",".join(refine_reasons),
+            )
     return v
 
 
@@ -556,8 +686,9 @@ def _refine_from_imdb(video, media_type: str) -> list:
     if media_type == "episode":
         if _tvdb_v4_episode_lookup(video) and getattr(video, "series", None):
             return ["v4=ok"]
-        reasons.append("v4=partial" if getattr(video, "series_tvdb_id", None)
-                       else "v4=no_match")
+        reasons.append(
+            "v4=partial" if getattr(video, "series_tvdb_id", None) else "v4=no_match"
+        )
         if _tmdb_lookup_by_imdb(video, "episode"):
             reasons.append("tmdb=ok")
             return reasons
@@ -569,8 +700,9 @@ def _refine_from_imdb(video, media_type: str) -> list:
             if getattr(video, "series", None):
                 reasons.append("omdb=ok")
             else:
-                reasons.append("omdb=not_configured" if not _omdb_key()
-                               else "omdb=no_match")
+                reasons.append(
+                    "omdb=not_configured" if not _omdb_key() else "omdb=no_match"
+                )
             return reasons
         video.series_imdb_id = series_imdb
         reasons.append("omdb=parent")
@@ -589,8 +721,9 @@ def _refine_from_imdb(video, media_type: str) -> list:
         if getattr(video, "title", None):
             reasons.append("omdb=ok")
         else:
-            reasons.append("omdb=not_configured" if not _omdb_key()
-                           else "omdb=no_match")
+            reasons.append(
+                "omdb=not_configured" if not _omdb_key() else "omdb=no_match"
+            )
     return reasons
 
 
@@ -607,6 +740,7 @@ def _tvdb_v4_episode_lookup(video) -> bool:
     """
     try:
         from subliminal_patch.refiners import tvdb_v4
+
         imdb = getattr(video, "series_imdb_id", None) or getattr(video, "imdb_id", None)
         if not imdb:
             return False
@@ -637,8 +771,10 @@ def _tvdb_v4_episode_lookup(video) -> bool:
             # numbers land on the video, which the response mapper reads
             # for feature_details - otherwise clients that filter results
             # by (season, episode) see all zeros and drop every hit.
-            if episode_id and (not getattr(video, "season", None)
-                               or not getattr(video, "episode", None)):
+            if episode_id and (
+                not getattr(video, "season", None)
+                or not getattr(video, "episode", None)
+            ):
                 try:
                     full_ep = tvdb_v4.get_client().get_episode(int(episode_id))
                 except (TypeError, ValueError):
@@ -711,6 +847,7 @@ def _omdb_key() -> str:
     without spending a request."""
     try:
         from subliminal_patch.refiners.omdb import _resolve_omdb_apikey
+
         return _resolve_omdb_apikey() or ""
     except Exception:
         return ""
@@ -729,11 +866,14 @@ def _tmdb_lookup_by_imdb(video, media_type: str) -> bool:
     """
     try:
         from app.tmdb import api_key
-        imdb = _tt(getattr(video, "series_imdb_id", None)
-                   or getattr(video, "imdb_id", None))
+
+        imdb = _tt(
+            getattr(video, "series_imdb_id", None) or getattr(video, "imdb_id", None)
+        )
         if not imdb:
             return False
         import requests
+
         r = requests.get(
             f"https://api.themoviedb.org/3/find/{imdb}",
             params={"api_key": api_key(), "external_source": "imdb_id"},
@@ -808,6 +948,7 @@ def _tmdb_series_name(video, show_id) -> bool:
     try:
         from app.tmdb import api_key
         import requests
+
         r = requests.get(
             f"https://api.themoviedb.org/3/tv/{show_id}",
             params={"api_key": api_key()},
@@ -842,17 +983,20 @@ def _omdb_episode_to_series_imdb(video) -> str | None:
     OMDB configured."""
     try:
         from subliminal_patch.refiners.omdb import _resolve_omdb_apikey
+
         apikey = _resolve_omdb_apikey()
         if not apikey:
             return None
-        imdb = _tt(getattr(video, "series_imdb_id", None)
-                   or getattr(video, "imdb_id", None))
+        imdb = _tt(
+            getattr(video, "series_imdb_id", None) or getattr(video, "imdb_id", None)
+        )
         if not imdb:
             return None
         import requests
-        r = requests.get("https://www.omdbapi.com/",
-                         params={"i": imdb, "apikey": apikey},
-                         timeout=5)
+
+        r = requests.get(
+            "https://www.omdbapi.com/", params={"i": imdb, "apikey": apikey}, timeout=5
+        )
         if r.status_code != 200:
             return None
         data = r.json()
@@ -908,6 +1052,7 @@ def _omdb_lookup_by_imdb(video) -> None:
     configured installs, never a requirement."""
     try:
         from subliminal_patch.refiners.omdb import _resolve_omdb_apikey
+
         apikey = _resolve_omdb_apikey()
         if not apikey:
             return
@@ -915,9 +1060,10 @@ def _omdb_lookup_by_imdb(video) -> None:
         if not imdb:
             return
         import requests
-        r = requests.get("https://www.omdbapi.com/",
-                         params={"i": imdb, "apikey": apikey},
-                         timeout=5)
+
+        r = requests.get(
+            "https://www.omdbapi.com/", params={"i": imdb, "apikey": apikey}, timeout=5
+        )
         if r.status_code != 200:
             return
         data = r.json()
@@ -959,8 +1105,12 @@ COPY_RELEASE_ATTRIBUTES = (
     ("streaming_service", "streaming_service"),
     ("other", "other"),
 )
-_COPY_STORED_COLUMNS = (("source", "source"), ("resolution", None),
-                        ("video_codec", "video_codec"), ("audio_codec", "audio_codec"))
+_COPY_STORED_COLUMNS = (
+    ("source", "source"),
+    ("resolution", None),
+    ("video_codec", "video_codec"),
+    ("audio_codec", "audio_codec"),
+)
 
 
 def _copy_release_hints(text: str) -> dict:
@@ -1027,11 +1177,15 @@ def search_title(video, languages, pool, providers, on_outcome):
     # of the health tracker drags provider internals into modules whose tests
     # replace subliminal_patch with a bounded stub.
     from subliminal_patch.provider_health import get_tracker
+
     health = get_tracker()
     wall = search_wall_seconds()
     return list_all_subtitles_parallel(
-        [video], set(languages), pool,
-        per_provider_timeout=max(3, int(wall * 0.6)), wall_timeout=wall,
+        [video],
+        set(languages),
+        pool,
+        per_provider_timeout=max(3, int(wall * 0.6)),
+        wall_timeout=wall,
         exclude_providers=set(pool.providers) - set(providers),
         # Without this the tracker only ever read: discover.search consults
         # currently_discarded() while nothing fed record(), so the escalating
@@ -1041,15 +1195,27 @@ def search_title(video, languages, pool, providers, on_outcome):
     ).get(video, [])
 
 
-def _do_fanout(imdb_id, season, episode, languages, media_type,
-               query=None, moviehash=None, moviebytesize=None,
-               series_anidb_id=None, series_anidb_episode_id=None,
-               moviehash_match=None,
-               requested_languages=None, exclude_providers=None,
-               timeout_seconds=None, only_providers=None,
-               sports_match=_UNRESOLVED_SPORTS):
+def _do_fanout(
+    imdb_id,
+    season,
+    episode,
+    languages,
+    media_type,
+    query=None,
+    moviehash=None,
+    moviebytesize=None,
+    series_anidb_id=None,
+    series_anidb_episode_id=None,
+    moviehash_match=None,
+    requested_languages=None,
+    exclude_providers=None,
+    timeout_seconds=None,
+    only_providers=None,
+    sports_match=_UNRESOLVED_SPORTS,
+):
     from subliminal_patch.provider_health import get_tracker as _get_health_tracker
     from subliminal_patch.score import ComputeScore, MAX_SCORES
+
     health = _get_health_tracker()
     # restore_available, for the same reason Discover asks for it. Any pool
     # reset, a settings save, a provider toggle or a Hub configuration change,
@@ -1062,17 +1228,26 @@ def _do_fanout(imdb_id, season, episode, languages, media_type,
     # process. Adoption still goes through provider_is_usable, so the backoff
     # itself is served out in full.
     pool = _get_compat_pool(restore_available=True)
-    video = _build_video(imdb_id, season, episode, media_type,
-                         query=query, moviehash=moviehash,
-                         moviebytesize=moviebytesize,
-                         series_anidb_id=series_anidb_id,
-                         series_anidb_episode_id=series_anidb_episode_id)
+    video = _build_video(
+        imdb_id,
+        season,
+        episode,
+        media_type,
+        query=query,
+        moviehash=moviehash,
+        moviebytesize=moviebytesize,
+        series_anidb_id=series_anidb_id,
+        series_anidb_episode_id=series_anidb_episode_id,
+    )
     health_discarded = health.currently_discarded()
-    video_has_file = bool(getattr(video, "name", None)
-                          and os.path.exists(getattr(video, "name", "")))
+    video_has_file = bool(
+        getattr(video, "name", None) and os.path.exists(getattr(video, "name", ""))
+    )
     # Per-request / per-key provider exclusion (Distribution Hub req #1) is
     # unioned with the health-discard set and the virtual-video skip list.
-    requested_exclude = {str(p).strip() for p in (exclude_providers or []) if str(p).strip()}
+    requested_exclude = {
+        str(p).strip() for p in (exclude_providers or []) if str(p).strip()
+    }
     # The adoption gate only guards the way IN. It is consulted when a name is
     # missing from pool.providers and has to be adopted, which is exactly the
     # case a throttled provider is not in: this pool is a process-lifetime
@@ -1084,8 +1259,12 @@ def _do_fanout(imdb_id, season, episode, languages, media_type,
     # throttled. Re-check the membership we already hold, per fanout, against
     # the same gate.
     throttled = {name for name in pool.providers if not provider_is_usable(name)}
-    exclude = (health_discarded | requested_exclude | throttled
-               | (set() if video_has_file else set(_SKIP_FOR_VIRTUAL_VIDEO)))
+    exclude = (
+        health_discarded
+        | requested_exclude
+        | throttled
+        | (set() if video_has_file else set(_SKIP_FOR_VIRTUAL_VIDEO))
+    )
     # Per-request / per-key allow-list (only_providers). None means no allow-list
     # (every enabled provider is in play); a list (even empty) scopes the search
     # to exactly those names, so everything else the pool knows about is excluded.
@@ -1100,18 +1279,25 @@ def _do_fanout(imdb_id, season, episode, languages, media_type,
     # is explicitly excluded.
     if only_providers is not None:
         requested_only = {str(p).strip() for p in only_providers if str(p).strip()}
-        exclude |= (set(pool.providers) - requested_only)
-        local_allowed = LOCAL_PROVIDER in requested_only and LOCAL_PROVIDER not in requested_exclude
+        exclude |= set(pool.providers) - requested_only
+        local_allowed = (
+            LOCAL_PROVIDER in requested_only and LOCAL_PROVIDER not in requested_exclude
+        )
     else:
         requested_only = None
         local_allowed = LOCAL_PROVIDER not in requested_exclude
-    logger.info("compat fanout: video=%r lang=%s providers=%d health_skipped=%s throttled=%s "
-                "req_excluded=%s req_only=%s local_allowed=%s",
-                video, [str(l) for l in languages], len(pool.providers),  # noqa: E741
-                sorted(health_discarded) or "[]", sorted(throttled) or "[]",
-                sorted(requested_exclude) or "[]",
-                "none" if requested_only is None else (sorted(requested_only) or "[]"),
-                local_allowed)
+    logger.info(
+        "compat fanout: video=%r lang=%s providers=%d health_skipped=%s throttled=%s "
+        "req_excluded=%s req_only=%s local_allowed=%s",
+        video,
+        [str(l) for l in languages],  # noqa: E741
+        len(pool.providers),
+        sorted(health_discarded) or "[]",
+        sorted(throttled) or "[]",
+        sorted(requested_exclude) or "[]",
+        "none" if requested_only is None else (sorted(requested_only) or "[]"),
+        local_allowed,
+    )
 
     stats: dict[str, tuple[str, int]] = {}
 
@@ -1127,7 +1313,9 @@ def _do_fanout(imdb_id, season, episode, languages, media_type,
         wall = int(settings.compat_endpoint.search_timeout_seconds)
     per_provider = max(3, int(wall * 0.6))
     results = list_all_subtitles_parallel(
-        [video], set(languages), pool,
+        [video],
+        set(languages),
+        pool,
         per_provider_timeout=per_provider,
         wall_timeout=wall,
         exclude_providers=exclude,
@@ -1135,8 +1323,7 @@ def _do_fanout(imdb_id, season, episode, languages, media_type,
     )
 
     if stats:
-        compact = ", ".join(f"{n}={o}:{l}ms"
-                            for n, (o, l) in sorted(stats.items()))  # noqa: E741
+        compact = ", ".join(f"{n}={o}:{l}ms" for n, (o, l) in sorted(stats.items()))  # noqa: E741
         logger.info("compat fanout complete: %s", compact)
 
     subs = []
@@ -1178,8 +1365,11 @@ def _do_fanout(imdb_id, season, episode, languages, media_type,
             subtitle=sub,
         )
         try:
-            matches = sub.get_matches(video) if hasattr(sub, "get_matches") \
-                      else (getattr(sub, "matches", None) or set())
+            matches = (
+                sub.get_matches(video)
+                if hasattr(sub, "get_matches")
+                else (getattr(sub, "matches", None) or set())
+            )
         except Exception:
             matches = getattr(sub, "matches", None) or set()
         try:
@@ -1197,6 +1387,7 @@ def _do_fanout(imdb_id, season, episode, languages, media_type,
             dc = int(getattr(sub, "download_count", 0) or 0)
             if dc > 0:
                 import math
+
                 score = int(score) + min(20, int(math.log10(dc + 1) * 4))
         except (TypeError, ValueError):
             pass
@@ -1204,17 +1395,26 @@ def _do_fanout(imdb_id, season, episode, languages, media_type,
         sub_alpha2 = getattr(sub_lang, "alpha2", None) or ""
         req_lang = req_lang_map.get(sub_alpha2)
         if req_lang and "-" in req_lang:
-            sub_country = getattr(getattr(sub_lang, "country", None), "alpha2", None) or ""
+            sub_country = (
+                getattr(getattr(sub_lang, "country", None), "alpha2", None) or ""
+            )
             req_region = req_lang.split("-", 1)[1].upper()
             if sub_country and sub_country.upper() != req_region:
                 req_lang = None
-        entries.append(M.subtitle_to_os_entry(
-            sub, file_id, media_type, imdb_id, season, episode,
-            video=video,
-            hash_matched=_has_hash(sub),
-            score=(int(score), int(max_score)),
-            requested_language=req_lang,
-        ))
+        entries.append(
+            M.subtitle_to_os_entry(
+                sub,
+                file_id,
+                media_type,
+                imdb_id,
+                season,
+                episode,
+                video=video,
+                hash_matched=_has_hash(sub),
+                score=(int(score), int(max_score)),
+                requested_language=req_lang,
+            )
+        )
     # Surface locally-stored subtitles alongside provider results when the
     # operator hasn't disabled the feature. Locals carry a synthetic high
     # download_count, so the existing single-key sort below pins them to
@@ -1222,15 +1422,20 @@ def _do_fanout(imdb_id, season, episode, languages, media_type,
     if local_allowed and bool(settings.compat_endpoint.serve_local_subs):
         try:
             local_entries = search_local(
-                imdb_id=imdb_id, season=season, episode=episode,
+                imdb_id=imdb_id,
+                season=season,
+                episode=episode,
                 media_type=media_type,
                 languages=requested_languages or [],
-                query=query, moviehash=moviehash,
+                query=query,
+                moviehash=moviehash,
                 moviehash_match=moviehash_match,
                 sports_match=sports_match,
             )
         except Exception as e:
-            logger.warning("compat: search_local failed (continuing without locals): %s", e)
+            logger.warning(
+                "compat: search_local failed (continuing without locals): %s", e
+            )
             local_entries = []
         if local_entries:
             entries = local_entries + entries
@@ -1276,37 +1481,53 @@ class SportsSelectionChanged(RuntimeError):
     pass
 
 
-def search(imdb_id: str, season, episode, languages: Iterable[Language],
-           media_type: str, query: str | None = None,
-           moviehash: str | None = None,
-           moviebytesize: int | None = None,
-           series_anidb_id: int | None = None,
-           series_anidb_episode_id: int | None = None,
-           moviehash_match: str | None = None,
-           requested_languages: list[str] | None = None,
-           exclude_providers: list[str] | None = None,
-           timeout_seconds: int | None = None,
-           only_providers: list[str] | None = None) -> dict:
+def search(
+    imdb_id: str,
+    season,
+    episode,
+    languages: Iterable[Language],
+    media_type: str,
+    query: str | None = None,
+    moviehash: str | None = None,
+    moviebytesize: int | None = None,
+    series_anidb_id: int | None = None,
+    series_anidb_episode_id: int | None = None,
+    moviehash_match: str | None = None,
+    requested_languages: list[str] | None = None,
+    exclude_providers: list[str] | None = None,
+    timeout_seconds: int | None = None,
+    only_providers: list[str] | None = None,
+) -> dict:
     enabled = get_providers_sorted()
-    key = C.build_key(media_type, imdb_id, season, episode, languages, enabled,
-                      query=query, moviehash=moviehash,
-                      moviebytesize=moviebytesize,
-                      series_anidb_id=series_anidb_id,
-                      series_anidb_episode_id=series_anidb_episode_id,
-                      moviehash_match=moviehash_match,
-                      requested_languages=requested_languages,
-                      exclude_providers=exclude_providers,
-                      timeout_seconds=timeout_seconds,
-                      only_providers=only_providers)
-    local_allowed = (LOCAL_PROVIDER not in (exclude_providers or [])
-                     and (only_providers is None or LOCAL_PROVIDER in only_providers))
+    key = C.build_key(
+        media_type,
+        imdb_id,
+        season,
+        episode,
+        languages,
+        enabled,
+        query=query,
+        moviehash=moviehash,
+        moviebytesize=moviebytesize,
+        series_anidb_id=series_anidb_id,
+        series_anidb_episode_id=series_anidb_episode_id,
+        moviehash_match=moviehash_match,
+        requested_languages=requested_languages,
+        exclude_providers=exclude_providers,
+        timeout_seconds=timeout_seconds,
+        only_providers=only_providers,
+    )
+    local_allowed = LOCAL_PROVIDER not in (exclude_providers or []) and (
+        only_providers is None or LOCAL_PROVIDER in only_providers
+    )
     check_sports = local_allowed and bool(settings.compat_endpoint.serve_local_subs)
     from .sports import resolve_for_request
 
     def resolve_sports():
         if check_sports:
             return resolve_for_request(
-                imdb_id, season, episode, media_type, query, moviehash, moviehash_match)
+                imdb_id, season, episode, media_type, query, moviehash, moviehash_match
+            )
         return None
 
     cache_ttl = int(settings.compat_endpoint.cache_ttl_seconds)
@@ -1331,20 +1552,30 @@ def search(imdb_id: str, season, episode, languages: Iterable[Language],
             # also matters: a newly appearing sports file cannot enter a native key.
             fanout_started = True
             result = _do_fanout(
-                imdb_id, season, episode, languages, media_type,
-                query=query, moviehash=moviehash, moviebytesize=moviebytesize,
+                imdb_id,
+                season,
+                episode,
+                languages,
+                media_type,
+                query=query,
+                moviehash=moviehash,
+                moviebytesize=moviebytesize,
                 series_anidb_id=series_anidb_id,
                 series_anidb_episode_id=series_anidb_episode_id,
                 moviehash_match=moviehash_match,
                 requested_languages=requested_languages,
                 exclude_providers=exclude_providers,
-                timeout_seconds=timeout_seconds, only_providers=only_providers,
-                sports_match=sports_match)
+                timeout_seconds=timeout_seconds,
+                only_providers=only_providers,
+                sports_match=sports_match,
+            )
             validate_selection()
             return result
 
         try:
-            result = C.compat_region.get_or_create(cache_key, creator=create, expiration_time=ttl)
+            result = C.compat_region.get_or_create(
+                cache_key, creator=create, expiration_time=ttl
+            )
             # Cache hits need the same current-selection check as new results.
             validate_selection()
             return result
@@ -1355,8 +1586,9 @@ def search(imdb_id: str, season, episode, languages: Iterable[Language],
             # starts; never spend a second fanout timeout or another admission.
 
 
-def download(file_id, base_host: str = "",
-             remaining: int = 0, reset_iso: str = "") -> dict:
+def download(
+    file_id, base_host: str = "", remaining: int = 0, reset_iso: str = ""
+) -> dict:
     """Resolve the int file_id, mint a short-lived stream token, return a
     download link. No provider fetch happens here - the subtitle is fetched
     only when the client follows the link.
@@ -1371,11 +1603,14 @@ def download(file_id, base_host: str = "",
         raise FileNotFoundError("file_id invalid or expired")
     if _payload.get("media_type") == "sports":
         from .sports import validate_payload
+
         try:
             validate_payload(_payload)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise FileNotFoundError("Sports subtitle is no longer available") from exc
-        stream_tok = auth.mint_file_stream_token(int(file_id), sports_binding=_payload["sports"]["binding"])
+        stream_tok = auth.mint_file_stream_token(
+            int(file_id), sports_binding=_payload["sports"]["binding"]
+        )
     else:
         stream_tok = auth.mint_file_stream_token(int(file_id))
     base_url = (settings.general.base_url or "").rstrip("/")
@@ -1426,17 +1661,20 @@ def _fetch_subtitle_bytes(sub) -> bytes:
     try:
         pool.download_subtitle(sub)
     except Exception as e:
-        logger.exception("compat: download_subtitle failed for %s: %s",
-                         provider_name, e)
+        logger.exception(
+            "compat: download_subtitle failed for %s: %s", provider_name, e
+        )
         raise
 
     # Re-validate after download: some providers follow redirects that
     # could land on a private/loopback address, bypassing the pre-download
     # SSRF guard. Check the post-download URL if the provider updated it.
     post_url = getattr(sub, "download_link", None) or getattr(sub, "url", None)
-    if (isinstance(post_url, str)
-            and post_url[:8].lower().startswith(("http://", "https://"))
-            and post_url != url):
+    if (
+        isinstance(post_url, str)
+        and post_url[:8].lower().startswith(("http://", "https://"))
+        and post_url != url
+    ):
         assert_safe_outbound(post_url)
     content = getattr(sub, "content", None)
     if not content:
@@ -1467,8 +1705,13 @@ def serve_subtitle_content(stream_token: str) -> tuple[bytes, str]:
 
     if fpayload.get("media_type") == "sports" or payload.get("sports") is not None:
         from .sports import serve
+
         binding = (fpayload.get("sports") or {}).get("binding")
-        if fpayload.get("media_type") != "sports" or not binding or payload.get("sports") != binding:
+        if (
+            fpayload.get("media_type") != "sports"
+            or not binding
+            or payload.get("sports") != binding
+        ):
             raise FileNotFoundError("Sports capability no longer matches its file")
         return serve(fpayload)
 
@@ -1477,6 +1720,7 @@ def serve_subtitle_content(stream_token: str) -> tuple[bytes, str]:
     # provider fanout pool.
     if fpayload.get("kind") == "local":
         from .local_subs import serve_local
+
         return serve_local(fpayload)
 
     sub = fpayload.get("sub")
@@ -1496,8 +1740,10 @@ def guessit_filename(filename: str) -> dict:
     if len(filename) > 512:
         raise ValueError("filename too long")
     from subliminal_patch.core import guessit as _guessit
+
     result = _guessit(filename)
     # guessit returns a MatchesDict; coerce to plain dict with JSON-friendly values.
     import json
     from guessit.jsonutils import GuessitEncoder
+
     return json.loads(json.dumps(dict(result), cls=GuessitEncoder))

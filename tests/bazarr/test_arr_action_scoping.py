@@ -14,6 +14,7 @@ logic:
   one tagged client per instance when there is more than one - mirroring the
   scheduler fan-out.
 """
+
 import os
 import types
 
@@ -26,21 +27,52 @@ from app.database import TableShows, TableEpisodes, TableMovies
 
 # --------------------------------------------------------------- #15 batch collect
 
+
 def _seed_colliding_episodes(session):
     """Two shows+episodes that share sonarrEpisodeId=1 across instances 1 and 2,
     with distinct local ids (the post-cutover reality)."""
-    session.execute(insert(TableShows).values(
-        id=10, sonarrSeriesId=1, arr_instance_id=1, path="/tv/a", title="A"))
-    session.execute(insert(TableShows).values(
-        id=100, sonarrSeriesId=1, arr_instance_id=2, path="/tv/b", title="B"))
-    session.execute(insert(TableEpisodes).values(
-        id=50, series_id=10, sonarrSeriesId=1, sonarrEpisodeId=1, arr_instance_id=1,
-        monitored=True, path="/tv/a/ep.mkv", audio_language="[]", title="A E1",
-        season=1, episode=1, subtitles="[['en', '/tv/a/ep.en.srt']]"))
-    session.execute(insert(TableEpisodes).values(
-        id=500, series_id=100, sonarrSeriesId=1, sonarrEpisodeId=1, arr_instance_id=2,
-        monitored=True, path="/tv/b/ep.mkv", audio_language="[]", title="B E1",
-        season=1, episode=1, subtitles="[['en', '/tv/b/ep.en.srt']]"))
+    session.execute(
+        insert(TableShows).values(
+            id=10, sonarrSeriesId=1, arr_instance_id=1, path="/tv/a", title="A"
+        )
+    )
+    session.execute(
+        insert(TableShows).values(
+            id=100, sonarrSeriesId=1, arr_instance_id=2, path="/tv/b", title="B"
+        )
+    )
+    session.execute(
+        insert(TableEpisodes).values(
+            id=50,
+            series_id=10,
+            sonarrSeriesId=1,
+            sonarrEpisodeId=1,
+            arr_instance_id=1,
+            monitored=True,
+            path="/tv/a/ep.mkv",
+            audio_language="[]",
+            title="A E1",
+            season=1,
+            episode=1,
+            subtitles="[['en', '/tv/a/ep.en.srt']]",
+        )
+    )
+    session.execute(
+        insert(TableEpisodes).values(
+            id=500,
+            series_id=100,
+            sonarrSeriesId=1,
+            sonarrEpisodeId=1,
+            arr_instance_id=2,
+            monitored=True,
+            path="/tv/b/ep.mkv",
+            audio_language="[]",
+            title="B E1",
+            season=1,
+            episode=1,
+            subtitles="[['en', '/tv/b/ep.en.srt']]",
+        )
+    )
 
 
 def _patch_collect_io(monkeypatch, mo, schema_session):
@@ -53,8 +85,12 @@ def _patch_collect_io(monkeypatch, mo, schema_session):
     # path translation.
     monkeypatch.setattr(mo.path_mappings, "path_replace", lambda p: p)
     monkeypatch.setattr(mo.path_mappings, "path_replace_movie", lambda p: p)
-    monkeypatch.setattr(mo.path_mappings, "path_replace_instance", lambda p, *a, **kw: p)
-    monkeypatch.setattr(mo.path_mappings, "path_replace_reverse_instance", lambda p, *a, **kw: p)
+    monkeypatch.setattr(
+        mo.path_mappings, "path_replace_instance", lambda p, *a, **kw: p
+    )
+    monkeypatch.setattr(
+        mo.path_mappings, "path_replace_reverse_instance", lambda p, *a, **kw: p
+    )
     monkeypatch.setattr(os.path, "isfile", lambda p: True)
     # The variant parser the collector uses is pure string work, so unlike the
     # old one it needs no languages_dict and no stub here.
@@ -62,6 +98,7 @@ def _patch_collect_io(monkeypatch, mo, schema_session):
 
 def test_collect_episodes_scoped_to_requested_instance(schema_session, monkeypatch):
     import subtitles.mass_operations as mo
+
     _patch_collect_io(monkeypatch, mo, schema_session)
     _seed_colliding_episodes(schema_session)
 
@@ -78,6 +115,7 @@ def test_collect_episodes_scoped_to_requested_instance(schema_session, monkeypat
 
 def test_collect_episodes_unscoped_default_sees_all(schema_session, monkeypatch):
     import subtitles.mass_operations as mo
+
     _patch_collect_io(monkeypatch, mo, schema_session)
     _seed_colliding_episodes(schema_session)
 
@@ -91,17 +129,36 @@ def test_collect_episodes_unscoped_default_sees_all(schema_session, monkeypatch)
 
 def test_collect_movies_scoped_to_requested_instance(schema_session, monkeypatch):
     import subtitles.mass_operations as mo
+
     _patch_collect_io(monkeypatch, mo, schema_session)
 
     # Two movies sharing radarrId=1 across instances 2 and 3, distinct local ids.
-    schema_session.execute(insert(TableMovies).values(
-        id=20, radarrId=1, arr_instance_id=2, monitored=True, path="/mov/a.mkv",
-        title="Movie A", tmdbId=111, audio_language="[]",
-        subtitles="[['en', '/mov/a.en.srt']]"))
-    schema_session.execute(insert(TableMovies).values(
-        id=200, radarrId=1, arr_instance_id=3, monitored=True, path="/mov/b.mkv",
-        title="Movie B", tmdbId=222, audio_language="[]",
-        subtitles="[['en', '/mov/b.en.srt']]"))
+    schema_session.execute(
+        insert(TableMovies).values(
+            id=20,
+            radarrId=1,
+            arr_instance_id=2,
+            monitored=True,
+            path="/mov/a.mkv",
+            title="Movie A",
+            tmdbId=111,
+            audio_language="[]",
+            subtitles="[['en', '/mov/a.en.srt']]",
+        )
+    )
+    schema_session.execute(
+        insert(TableMovies).values(
+            id=200,
+            radarrId=1,
+            arr_instance_id=3,
+            monitored=True,
+            path="/mov/b.mkv",
+            title="Movie B",
+            tmdbId=222,
+            audio_language="[]",
+            subtitles="[['en', '/mov/b.en.srt']]",
+        )
+    )
 
     items = [{"type": "movie", "radarrId": 1, "arr_instance_id": 3}]
     collected, _ = mo._collect_subtitle_items(items, "sync", {"force_resync": True})
@@ -113,6 +170,7 @@ def test_collect_movies_scoped_to_requested_instance(schema_session, monkeypatch
 
 
 # --------------------------------------------------------------- INC8 SignalR fan-out
+
 
 class _FakeThread:
     """Records the target but never runs it (no real connection in tests)."""
@@ -129,12 +187,17 @@ def test_signalr_single_instance_binds_to_lone_instance(monkeypatch):
     import app.signalr_client as sc
 
     monkeypatch.setattr(sc.threading, "Thread", _FakeThread)
-    monkeypatch.setattr(sc, "_enabled_instances",
-                        lambda kind: [types.SimpleNamespace(id=1, name="Sonarr")])
+    monkeypatch.setattr(
+        sc,
+        "_enabled_instances",
+        lambda kind: [types.SimpleNamespace(id=1, name="Sonarr")],
+    )
 
     singleton = sc.SonarrSignalrClient()
     extras = []
-    clients = sc._start_clients_for_kind("sonarr", singleton, extras, sc.SonarrSignalrClient)
+    clients = sc._start_clients_for_kind(
+        "sonarr", singleton, extras, sc.SonarrSignalrClient
+    )
 
     # One enabled instance -> the singleton binds to that instance's id so the
     # live feed config, dispatch routing, and on-connect 'sync on live' all use
@@ -154,7 +217,9 @@ def test_signalr_zero_instances_falls_back_to_scalar_path(monkeypatch):
 
     singleton = sc.SonarrSignalrClient()
     extras = []
-    clients = sc._start_clients_for_kind("sonarr", singleton, extras, sc.SonarrSignalrClient)
+    clients = sc._start_clients_for_kind(
+        "sonarr", singleton, extras, sc.SonarrSignalrClient
+    )
 
     # No instance at all -> the singleton falls back to the scalar/default path.
     assert singleton.arr_instance_id is None
@@ -164,7 +229,8 @@ def test_signalr_zero_instances_falls_back_to_scalar_path(monkeypatch):
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
 def test_signalr_starts_no_feed_when_every_instance_of_the_kind_is_disabled(
-        schema_session, monkeypatch, kind):
+    schema_session, monkeypatch, kind
+):
     """Deleting the only enabled instance while a disabled one remains leaves
     the kind switched on. The scalar fallback would then connect with the
     stored connection settings, which still describe the deleted server."""
@@ -178,16 +244,22 @@ def test_signalr_starts_no_feed_when_every_instance_of_the_kind_is_disabled(
     schema_session.commit()
     monkeypatch.setattr(sc, "database", schema_session)
     started = []
-    monkeypatch.setattr(sc.threading, "Thread",
-                        lambda target=None, **_kw: types.SimpleNamespace(
-                            daemon=False, start=lambda: started.append(target)))
+    monkeypatch.setattr(
+        sc.threading,
+        "Thread",
+        lambda target=None, **_kw: types.SimpleNamespace(
+            daemon=False, start=lambda: started.append(target)
+        ),
+    )
 
     client_cls = sc.SonarrSignalrClient if kind == "sonarr" else sc.RadarrSignalrClient
     singleton = client_cls(arr_instance_id=enabled.id)
     extras = [client_cls(arr_instance_id=99)]
     stopped = []
     for client in [singleton, *extras]:
-        monkeypatch.setattr(client, "stop", lambda client=client: stopped.append(client))
+        monkeypatch.setattr(
+            client, "stop", lambda client=client: stopped.append(client)
+        )
     old_extras = list(extras)
 
     clients = sc._start_clients_for_kind(kind, singleton, extras, client_cls)
@@ -203,7 +275,8 @@ def test_signalr_starts_no_feed_when_every_instance_of_the_kind_is_disabled(
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
 def test_a_feed_left_unstarted_for_disabled_instances_is_not_a_disconnection(
-        schema_session, monkeypatch, kind):
+    schema_session, monkeypatch, kind
+):
     """With every instance of a switched-on kind disabled, nothing is expected
     to connect. Discover and the live badge must not report that as a feed
     that is down, and the next start with an enabled instance counts again."""
@@ -216,9 +289,13 @@ def test_a_feed_left_unstarted_for_disabled_instances_is_not_a_disconnection(
     spare = repo.create(kind, "Spare", port=2, enabled=False)
     schema_session.commit()
     monkeypatch.setattr(sc, "database", schema_session)
-    monkeypatch.setattr(sc.threading, "Thread",
-                        lambda target=None, **_kw: types.SimpleNamespace(
-                            daemon=False, start=lambda: None))
+    monkeypatch.setattr(
+        sc.threading,
+        "Thread",
+        lambda target=None, **_kw: types.SimpleNamespace(
+            daemon=False, start=lambda: None
+        ),
+    )
     client_cls = sc.SonarrSignalrClient if kind == "sonarr" else sc.RadarrSignalrClient
     singleton = client_cls(arr_instance_id=spare.id)
     monkeypatch.setattr(singleton, "stop", lambda: None)
@@ -243,7 +320,8 @@ def test_a_feed_left_unstarted_for_disabled_instances_is_not_a_disconnection(
     schema_session.commit()
     assert getattr(sc, f"start_{kind}_signalr")() == [singleton]
     assert _live_feed_observations() == [
-        {"kind": kind, "arr_instance_id": spare.id, "connected": False}]
+        {"kind": kind, "arr_instance_id": spare.id, "connected": False}
+    ]
     assert all_connected() is False
 
 
@@ -251,13 +329,20 @@ def test_signalr_multi_instance_fans_out_per_instance(monkeypatch):
     import app.signalr_client as sc
 
     monkeypatch.setattr(sc.threading, "Thread", _FakeThread)
-    monkeypatch.setattr(sc, "_enabled_instances",
-                        lambda kind: [types.SimpleNamespace(id=1, name="Sonarr"),
-                                      types.SimpleNamespace(id=4, name="4k Sonarr")])
+    monkeypatch.setattr(
+        sc,
+        "_enabled_instances",
+        lambda kind: [
+            types.SimpleNamespace(id=1, name="Sonarr"),
+            types.SimpleNamespace(id=4, name="4k Sonarr"),
+        ],
+    )
 
     singleton = sc.SonarrSignalrClient()
     extras = []
-    clients = sc._start_clients_for_kind("sonarr", singleton, extras, sc.SonarrSignalrClient)
+    clients = sc._start_clients_for_kind(
+        "sonarr", singleton, extras, sc.SonarrSignalrClient
+    )
 
     # >1 instance -> singleton handles the first, one extra tagged client per rest.
     assert singleton.arr_instance_id == 1
@@ -271,13 +356,20 @@ def test_signalr_radarr_multi_instance_fans_out(monkeypatch):
     import app.signalr_client as sc
 
     monkeypatch.setattr(sc.threading, "Thread", _FakeThread)
-    monkeypatch.setattr(sc, "_enabled_instances",
-                        lambda kind: [types.SimpleNamespace(id=2, name="Radarr"),
-                                      types.SimpleNamespace(id=3, name="4k Radarr")])
+    monkeypatch.setattr(
+        sc,
+        "_enabled_instances",
+        lambda kind: [
+            types.SimpleNamespace(id=2, name="Radarr"),
+            types.SimpleNamespace(id=3, name="4k Radarr"),
+        ],
+    )
 
     singleton = sc.RadarrSignalrClient()
     extras = []
-    clients = sc._start_clients_for_kind("radarr", singleton, extras, sc.RadarrSignalrClient)
+    clients = sc._start_clients_for_kind(
+        "radarr", singleton, extras, sc.RadarrSignalrClient
+    )
 
     assert singleton.arr_instance_id == 2
     assert [c.arr_instance_id for c in clients] == [2, 3]
@@ -322,9 +414,13 @@ def test_sonarr_start_gates_on_own_instance_status(monkeypatch):
 
     # The scalar default probe would say "unknown" forever -> if start() used it
     # the secondary client would spin in its retry loop.
-    monkeypatch.setattr(sc, "_sonarr_signalr_core_support_state",
-                        lambda: (_ for _ in ()).throw(
-                            AssertionError("secondary must not probe the default")))
+    monkeypatch.setattr(
+        sc,
+        "_sonarr_signalr_core_support_state",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("secondary must not probe the default")
+        ),
+    )
 
     fake = _FakeArrClient(version="4.0.9.2421-develop")
     monkeypatch.setattr(sc, "client_for_instance", lambda db, iid: fake)
@@ -342,12 +438,17 @@ def test_sonarr_start_default_still_uses_scalar_probe(monkeypatch):
     get_sonarr_info path -> byte-identical to the legacy behaviour."""
     import app.signalr_client as sc
 
-    monkeypatch.setattr(sc, "_sonarr_signalr_core_support_state",
-                        lambda: (True, "4.0.0.0"))
+    monkeypatch.setattr(
+        sc, "_sonarr_signalr_core_support_state", lambda: (True, "4.0.0.0")
+    )
     # Touching client_for_instance for the default path would be wrong.
-    monkeypatch.setattr(sc, "client_for_instance",
-                        lambda db, iid: (_ for _ in ()).throw(
-                            AssertionError("default path must not resolve an instance")))
+    monkeypatch.setattr(
+        sc,
+        "client_for_instance",
+        lambda db, iid: (_ for _ in ()).throw(
+            AssertionError("default path must not resolve an instance")
+        ),
+    )
 
     client = sc.SonarrSignalrClient(arr_instance_id=None)
     supports, version = client._support_state()
@@ -390,6 +491,7 @@ def test_sonarr_per_instance_status_unknown_when_unreachable(monkeypatch):
 
 # ---- Finding 2: re-fan-out always stops tracked extras
 
+
 class _RecordingClient:
     """Tracks whether stop() was called regardless of transport state."""
 
@@ -409,8 +511,11 @@ def test_refanout_stops_extra_mid_reconnect(monkeypatch):
     import app.signalr_client as sc
 
     monkeypatch.setattr(sc.threading, "Thread", _FakeThread)
-    monkeypatch.setattr(sc, "_enabled_instances",
-                        lambda kind: [types.SimpleNamespace(id=1, name="Sonarr")])
+    monkeypatch.setattr(
+        sc,
+        "_enabled_instances",
+        lambda kind: [types.SimpleNamespace(id=1, name="Sonarr")],
+    )
     # Force the "not active" branch even though a connection object exists.
     monkeypatch.setattr(sc, "_signalr_connection_active", lambda conn: False)
 
@@ -429,8 +534,11 @@ def test_refanout_stop_failure_does_not_block_clear(monkeypatch):
     import app.signalr_client as sc
 
     monkeypatch.setattr(sc.threading, "Thread", _FakeThread)
-    monkeypatch.setattr(sc, "_enabled_instances",
-                        lambda kind: [types.SimpleNamespace(id=1, name="Sonarr")])
+    monkeypatch.setattr(
+        sc,
+        "_enabled_instances",
+        lambda kind: [types.SimpleNamespace(id=1, name="Sonarr")],
+    )
 
     class _ExplodingClient(_RecordingClient):
         def stop(self):
@@ -463,6 +571,7 @@ def test_stop_tolerates_none_connection():
 
 
 # ---- Finding 3: on_connect_handler guards JobLookupError
+
 
 def test_on_connect_handler_survives_missing_job(monkeypatch):
     """Finding 3: a per-instance client whose update_series_<id> job is not yet
@@ -503,6 +612,7 @@ def test_radarr_on_connect_handler_survives_missing_job(monkeypatch):
 
 # ---- Finding 4: configure() handles a deleted instance (None client)
 
+
 def test_sonarr_configure_handles_deleted_instance(monkeypatch):
     """Finding 4: client_for_instance returns None for a deleted/disabled row;
     configure() must log, mark disconnected, and return early without raising."""
@@ -534,18 +644,55 @@ def test_radarr_configure_handles_deleted_instance(monkeypatch):
 
 # ---- Finding 5: dispatcher metadata lookups are instance-scoped
 
+
 def _seed_colliding_dispatcher_rows(session):
     """Series + movie sharing upstream ids across instances, distinct titles."""
-    session.execute(insert(TableShows).values(
-        id=10, sonarrSeriesId=5, arr_instance_id=1, path="/tv/a", title="Default Show", year=2001))
-    session.execute(insert(TableShows).values(
-        id=100, sonarrSeriesId=5, arr_instance_id=2, path="/tv/b", title="4k Show", year=2002))
-    session.execute(insert(TableMovies).values(
-        id=20, radarrId=5, arr_instance_id=1, monitored=True, path="/mov/a.mkv",
-        title="Default Movie", year=2001, tmdbId=111, audio_language="[]"))
-    session.execute(insert(TableMovies).values(
-        id=200, radarrId=5, arr_instance_id=2, monitored=True, path="/mov/b.mkv",
-        title="4k Movie", year=2002, tmdbId=222, audio_language="[]"))
+    session.execute(
+        insert(TableShows).values(
+            id=10,
+            sonarrSeriesId=5,
+            arr_instance_id=1,
+            path="/tv/a",
+            title="Default Show",
+            year=2001,
+        )
+    )
+    session.execute(
+        insert(TableShows).values(
+            id=100,
+            sonarrSeriesId=5,
+            arr_instance_id=2,
+            path="/tv/b",
+            title="4k Show",
+            year=2002,
+        )
+    )
+    session.execute(
+        insert(TableMovies).values(
+            id=20,
+            radarrId=5,
+            arr_instance_id=1,
+            monitored=True,
+            path="/mov/a.mkv",
+            title="Default Movie",
+            year=2001,
+            tmdbId=111,
+            audio_language="[]",
+        )
+    )
+    session.execute(
+        insert(TableMovies).values(
+            id=200,
+            radarrId=5,
+            arr_instance_id=2,
+            monitored=True,
+            path="/mov/b.mkv",
+            title="4k Movie",
+            year=2002,
+            tmdbId=222,
+            audio_language="[]",
+        )
+    )
 
 
 def test_dispatcher_episode_title_lookup_scoped(schema_session, monkeypatch):
@@ -572,7 +719,11 @@ def test_dispatcher_episode_title_lookup_scoped(schema_session, monkeypatch):
         "body": {
             "action": "updated",
             "resource": {
-                "id": 77, "seriesId": 5, "title": "Ep", "seasonNumber": 1, "episodeNumber": 1,
+                "id": 77,
+                "seriesId": 5,
+                "title": "Ep",
+                "seasonNumber": 1,
+                "episodeNumber": 1,
             },
         },
     }
@@ -596,9 +747,19 @@ def test_dispatcher_deleted_movie_existence_scoped(schema_session, monkeypatch):
     monkeypatch.setattr(sc, "database", schema_session)
     monkeypatch.setattr(sc, "event_stream", lambda **kw: None)
     # Only instance 1 owns radarrId=5; the event is tagged instance 2.
-    schema_session.execute(insert(TableMovies).values(
-        id=20, radarrId=5, arr_instance_id=1, monitored=True, path="/mov/a.mkv",
-        title="Default Movie", year=2001, tmdbId=111, audio_language="[]"))
+    schema_session.execute(
+        insert(TableMovies).values(
+            id=20,
+            radarrId=5,
+            arr_instance_id=1,
+            monitored=True,
+            path="/mov/a.mkv",
+            title="Default Movie",
+            year=2001,
+            tmdbId=111,
+            audio_language="[]",
+        )
+    )
 
     called = {"sync": False}
 
@@ -625,9 +786,19 @@ def test_dispatcher_deleted_movie_owning_instance_syncs(schema_session, monkeypa
 
     monkeypatch.setattr(sc, "database", schema_session)
     monkeypatch.setattr(sc, "event_stream", lambda **kw: None)
-    schema_session.execute(insert(TableMovies).values(
-        id=20, radarrId=5, arr_instance_id=1, monitored=True, path="/mov/a.mkv",
-        title="Default Movie", year=2001, tmdbId=111, audio_language="[]"))
+    schema_session.execute(
+        insert(TableMovies).values(
+            id=20,
+            radarrId=5,
+            arr_instance_id=1,
+            monitored=True,
+            path="/mov/a.mkv",
+            title="Default Movie",
+            year=2001,
+            tmdbId=111,
+            audio_language="[]",
+        )
+    )
 
     called = {}
 
@@ -651,6 +822,7 @@ def test_dispatcher_deleted_movie_owning_instance_syncs(schema_session, monkeypa
 
 # ---- Finding 6: badges aggregate per-instance SignalR connected state
 
+
 def test_all_sonarr_signalr_connected_requires_every_client(monkeypatch):
     """Finding 6: LIVE means the singleton AND every per-instance extra is
     connected; one down extra means not-all-connected."""
@@ -671,12 +843,14 @@ def test_all_radarr_signalr_connected_requires_every_client(monkeypatch):
     import app.signalr_client as sc
 
     sc.radarr_signalr_client.connected = True
-    monkeypatch.setattr(sc, "_radarr_signalr_clients",
-                        [types.SimpleNamespace(connected=True)])
+    monkeypatch.setattr(
+        sc, "_radarr_signalr_clients", [types.SimpleNamespace(connected=True)]
+    )
     assert sc.all_radarr_signalr_connected() is True
 
-    monkeypatch.setattr(sc, "_radarr_signalr_clients",
-                        [types.SimpleNamespace(connected=False)])
+    monkeypatch.setattr(
+        sc, "_radarr_signalr_clients", [types.SimpleNamespace(connected=False)]
+    )
     assert sc.all_radarr_signalr_connected() is False
 
 
@@ -690,6 +864,7 @@ def test_all_signalr_connected_false_when_singleton_down(monkeypatch):
 
 
 # ---- Finding 7: SignalR event-to-instance routing (not just client tagging)
+
 
 def test_signalr_receive_message_routes_event_to_client_instance(monkeypatch):
     """Finding 7: a receiveMessage handler bound for instance N must route its
@@ -711,7 +886,10 @@ def test_signalr_receive_message_routes_event_to_client_instance(monkeypatch):
     # A series event with no episodesChanged routes to update_one_series_for_instance.
     event = {
         "name": "series",
-        "body": {"action": "updated", "resource": {"id": 42, "title": "S", "year": 2020}},
+        "body": {
+            "action": "updated",
+            "resource": {"id": 42, "title": "S", "year": 2020},
+        },
     }
 
     # feed_queue tags the event with the owning instance, then we dispatch it
@@ -737,7 +915,10 @@ def test_signalr_receive_message_routes_movie_event_to_client_instance(monkeypat
 
     event = {
         "name": "movie",
-        "body": {"action": "updated", "resource": {"id": 88, "title": "M", "year": 2021}},
+        "body": {
+            "action": "updated",
+            "resource": {"id": 88, "title": "M", "year": 2021},
+        },
     }
 
     sc.feed_queue(dict(event), arr_instance_id=3)
@@ -747,7 +928,9 @@ def test_signalr_receive_message_routes_movie_event_to_client_instance(monkeypat
     assert captured["instance"] == 3
 
 
-def test_an_episodes_changed_event_passes_its_instance_and_client_to_the_sync(monkeypatch):
+def test_an_episodes_changed_event_passes_its_instance_and_client_to_the_sync(
+    monkeypatch,
+):
     """The SignalR series handler names both the instance and the client built
     for it, so the episode sync fetches and writes for the instance the event
     belongs to instead of the default connection."""
@@ -759,10 +942,14 @@ def test_an_episodes_changed_event_passes_its_instance_and_client_to_the_sync(mo
     monkeypatch.setattr(sc, "sync_episodes", lambda **kw: captured.update(kw))
     monkeypatch.setattr(sc, "event_stream", lambda **kw: None)
 
-    event = {"name": "series", "_arr_instance_id": 4,
-             "body": {"action": "updated",
-                      "resource": {"id": 42, "title": "S", "year": 2020,
-                                   "episodesChanged": True}}}
+    event = {
+        "name": "series",
+        "_arr_instance_id": 4,
+        "body": {
+            "action": "updated",
+            "resource": {"id": 42, "title": "S", "year": 2020, "episodesChanged": True},
+        },
+    }
 
     sc.dispatcher(event)
 
@@ -778,9 +965,13 @@ def test_the_single_series_refresh_passes_its_instance_and_client(monkeypatch):
     client = object()
     captured = {}
     monkeypatch.setattr(series, "client_for_instance", lambda db, iid: client)
-    monkeypatch.setattr(series, "update_one_series",
-                        lambda series_id, action, **kw: captured.update(
-                            {"series_id": series_id, "action": action, **kw}))
+    monkeypatch.setattr(
+        series,
+        "update_one_series",
+        lambda series_id, action, **kw: captured.update(
+            {"series_id": series_id, "action": action, **kw}
+        ),
+    )
 
     series.update_one_series_for_instance(4, 42, "updated")
 

@@ -1,0 +1,17 @@
+# Intentional exceptions for workflows audited by zizmor.
+rules:
+  self-repository:
+    # Standard relative local action syntax for compatibility across runners and actionlint.
+    disable: true
+  artipacked:
+    # Checkouts that explicitly push back to gh-pages, master, or lock branches.
+    ignore:
+      - deploy-pages.yml:34
+      - platform-packages.yml:291
+      - promote-site.yml:46
+      - site-stats.yml:51
+  dangerous-triggers:
+    # Both workflows gate on trusted post-release / post-deploy runs on master.
+    ignore:
+      - platform-packages.yml:7
+      - site-stats.yml:32

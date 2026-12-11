@@ -113,6 +113,8 @@ declare namespace Settings {
     use_postprocessing_threshold: boolean;
     use_postprocessing_threshold_movie: boolean;
     use_radarr: boolean;
+    use_whisper_fallback?: boolean;
+    use_whisper_fallback_series?: boolean;
     use_sportarr: boolean;
     use_scenename: boolean;
     use_sonarr: boolean;

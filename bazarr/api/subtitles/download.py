@@ -13,8 +13,16 @@ import zipfile
 from flask import request, send_file
 from flask_restx import Resource, Namespace
 
-from app.database import (TableArrInstances, TableEpisodes, TableMovies, TableShows,
-                          TableSportsEvents, TableSportsLeagues, database, select)
+from app.database import (
+    TableArrInstances,
+    TableEpisodes,
+    TableMovies,
+    TableShows,
+    TableSportsEvents,
+    TableSportsLeagues,
+    database,
+    select,
+)
 from arr_instances.resolution import scoped
 from utilities.helper import get_target_folder
 from utilities.path_mappings import path_mappings
@@ -31,7 +39,9 @@ from .content import (
 )
 from ..utils import authenticate
 
-api_ns_subtitle_download = Namespace('SubtitleDownload', description='Download subtitle files')
+api_ns_subtitle_download = Namespace(
+    "SubtitleDownload", description="Download subtitle files"
+)
 
 # Uncompressed ceiling for a bundle, enforced while streaming each file (a
 # file growing after collection cannot overshoot it).
@@ -51,7 +61,7 @@ _ENTRY_STAGE_MEMORY_CEILING = 4 * 1024 * 1024
 # of the base language are included by design, so modifiers are not accepted.
 # The fragment is owned by content.py so the grammar cannot drift; \Z (not $)
 # so a trailing newline does not pass.
-_LANGUAGE_FILTER_RE = re.compile(r'^' + LANGUAGE_BASE_TAG_FRAGMENT + r'\Z')
+_LANGUAGE_FILTER_RE = re.compile(r"^" + LANGUAGE_BASE_TAG_FRAGMENT + r"\Z")
 
 # Zip timestamps can only represent 1980..2107; files outside that range
 # (epoch-0 after restores/rsync/SMB, or corrupt future metadata) get clamped
@@ -71,8 +81,8 @@ def safe_filename_component(value, fallback):
     Content-Disposition form, where an embedded semicolon ends the parameter
     for naive parsers.
     """
-    cleaned = re.sub(r'[\\/:;*?"<>|\x00-\x1f]', '_', str(value or ''))
-    cleaned = re.sub(r'\s+', ' ', cleaned).strip().strip('.')
+    cleaned = re.sub(r'[\\/:;*?"<>|\x00-\x1f]', "_", str(value or ""))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().strip(".")
     return cleaned or fallback
 
 
@@ -83,7 +93,7 @@ def sanitize_arcname_component(name):
     backslash-bearing filename (or an unmapped Windows path) would otherwise
     produce entries some extractors treat as nested paths.
     """
-    return re.sub(r'[\\/]', '_', name)
+    return re.sub(r"[\\/]", "_", name)
 
 
 def unique_arcname(used, arcname):
@@ -97,9 +107,9 @@ def unique_arcname(used, arcname):
         return arcname
     stem, ext = os.path.splitext(arcname)
     counter = 2
-    while f'{stem} ({counter}){ext}'.casefold() in used:
+    while f"{stem} ({counter}){ext}".casefold() in used:
         counter += 1
-    result = f'{stem} ({counter}){ext}'
+    result = f"{stem} ({counter}){ext}"
     used.add(result.casefold())
     return result
 
@@ -121,11 +131,13 @@ def iter_external_subtitles(raw_subtitles):
     return [
         (item[0], item[1])
         for item in parsed
-        if (isinstance(item, list)
+        if (
+            isinstance(item, list)
             and len(item) >= 2
             and isinstance(item[0], str)
             and isinstance(item[1], str)
-            and item[1])
+            and item[1]
+        )
     ]
 
 
@@ -149,7 +161,9 @@ def dedupe_language_entries(pairs, to_disk_path):
         if existing is None:
             by_language[language_value] = reversed_path
         elif existing != reversed_path:
-            if _entry_mtime(to_disk_path(reversed_path)) > _entry_mtime(to_disk_path(existing)):
+            if _entry_mtime(to_disk_path(reversed_path)) > _entry_mtime(
+                to_disk_path(existing)
+            ):
                 by_language[language_value] = reversed_path
     return list(by_language.items())
 
@@ -213,23 +227,22 @@ def open_validated_subtitle(path):
     anything that is not a regular file. Validation and opening are separate
     operations, so a writer in the media directory could swap the file in the
     window between them; this closes that window at the open."""
-    flags = (os.O_RDONLY
-             | getattr(os, 'O_NOFOLLOW', 0)
-             | getattr(os, 'O_BINARY', 0))
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     descriptor = os.open(path, flags)
     try:
         opened = os.fstat(descriptor)
         if not stat.S_ISREG(opened.st_mode):
-            raise OSError(f'not a regular file: {path}')
-        if not hasattr(os, 'O_NOFOLLOW'):
+            raise OSError(f"not a regular file: {path}")
+        if not hasattr(os, "O_NOFOLLOW"):
             # No O_NOFOLLOW on this platform (Windows): require the directory
             # entry to be the very file that was opened, so a replacement
             # symlink cannot smuggle in an outside target.
             entry = os.lstat(path)
             if stat.S_ISLNK(entry.st_mode) or (
-                    (entry.st_dev, entry.st_ino) != (opened.st_dev, opened.st_ino)):
-                raise OSError(f'path was replaced: {path}')
-        return os.fdopen(descriptor, 'rb')
+                (entry.st_dev, entry.st_ino) != (opened.st_dev, opened.st_ino)
+            ):
+                raise OSError(f"path was replaced: {path}")
+        return os.fdopen(descriptor, "rb")
     except Exception:
         os.close(descriptor)
         raise
@@ -247,15 +260,17 @@ def _collect_bundle_entries(rows, media_type, language=None, season=None):
         key = (raw_path, arr_instance_id)
         if key not in mapped:
             mapped[key] = path_mappings.path_replace_instance(
-                raw_path, arr_instance_id, media_type)
+                raw_path, arr_instance_id, media_type
+            )
         return mapped[key]
 
     for row in rows:
-        if season is not None and getattr(row, 'season', None) != season:
+        if season is not None and getattr(row, "season", None) != season:
             continue
         pairs = dedupe_language_entries(
             iter_external_subtitles(row.subtitles),
-            lambda raw, instance=row.arr_instance_id: map_path(raw, instance))
+            lambda raw, instance=row.arr_instance_id: map_path(raw, instance),
+        )
         if not pairs:
             continue
         if not row.path:
@@ -265,12 +280,13 @@ def _collect_bundle_entries(rows, media_type, language=None, season=None):
             if not matches_language(language_value, language):
                 continue
             real_path = resolve_bundle_path(
-                map_path(reversed_path, row.arr_instance_id), roots)
+                map_path(reversed_path, row.arr_instance_id), roots
+            )
             if real_path is None:
                 continue
             component = sanitize_arcname_component(os.path.basename(real_path))
-            if media_type in ('episode', 'sports') and row.season is not None:
-                arcname = f'Season {row.season:02d}/{component}'
+            if media_type in ("episode", "sports") and row.season is not None:
+                arcname = f"Season {row.season:02d}/{component}"
             else:
                 arcname = component
             entries.append((arcname, real_path))
@@ -278,19 +294,21 @@ def _collect_bundle_entries(rows, media_type, language=None, season=None):
 
 
 def collect_series_bundle_entries(episode_rows, season=None, language=None):
-    return _collect_bundle_entries(episode_rows, 'episode',
-                                   language=language, season=season)
+    return _collect_bundle_entries(
+        episode_rows, "episode", language=language, season=season
+    )
 
 
 def collect_movie_bundle_entries(movie_row, language=None):
-    return _collect_bundle_entries([movie_row], 'movie', language=language)
+    return _collect_bundle_entries([movie_row], "movie", language=language)
 
 
 def collect_sports_bundle_entries(event_rows, season=None, language=None):
     # Foldered by season like a series, because a sports library is season
     # shaped too; a sports season is the year rather than a run of a show.
-    return _collect_bundle_entries(event_rows, 'sports',
-                                   language=language, season=season)
+    return _collect_bundle_entries(
+        event_rows, "sports", language=language, season=season
+    )
 
 
 def _zip_date_time(mtime):
@@ -302,8 +320,14 @@ def _zip_date_time(mtime):
         return _ZIP_EPOCH
     if parts.tm_year > 2107:
         return _ZIP_LAST_TIMESTAMP
-    return (parts.tm_year, parts.tm_mon, parts.tm_mday,
-            parts.tm_hour, parts.tm_min, parts.tm_sec)
+    return (
+        parts.tm_year,
+        parts.tm_mon,
+        parts.tm_mday,
+        parts.tm_hour,
+        parts.tm_min,
+        parts.tm_sec,
+    )
 
 
 def build_subtitle_bundle(entries, max_total_size=MAX_BUNDLE_UNCOMPRESSED_SIZE):
@@ -321,7 +345,7 @@ def build_subtitle_bundle(entries, max_total_size=MAX_BUNDLE_UNCOMPRESSED_SIZE):
     total_size = 0
     added = 0
     try:
-        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for arcname, disk_path in entries:
                 if disk_path in seen_paths:
                     continue
@@ -333,8 +357,12 @@ def build_subtitle_bundle(entries, max_total_size=MAX_BUNDLE_UNCOMPRESSED_SIZE):
                 # disk) BEFORE anything touches the archive: a read failing
                 # mid-way (NAS I/O error) skips the entry instead of leaving
                 # a truncated member or failing the request.
-                with source, tempfile.SpooledTemporaryFile(
-                        max_size=_ENTRY_STAGE_MEMORY_CEILING) as staging:
+                with (
+                    source,
+                    tempfile.SpooledTemporaryFile(
+                        max_size=_ENTRY_STAGE_MEMORY_CEILING
+                    ) as staging,
+                ):
                     mtime = os.fstat(source.fileno()).st_mtime
                     entry_size = 0
                     try:
@@ -352,12 +380,14 @@ def build_subtitle_bundle(entries, max_total_size=MAX_BUNDLE_UNCOMPRESSED_SIZE):
                     total_size += entry_size
                     # An explicit ZipInfo: archive.write would raise on
                     # out-of-range mtimes; here the timestamp is clamped.
-                    info = zipfile.ZipInfo(unique_arcname(used_names, arcname),
-                                           date_time=_zip_date_time(mtime))
+                    info = zipfile.ZipInfo(
+                        unique_arcname(used_names, arcname),
+                        date_time=_zip_date_time(mtime),
+                    )
                     info.compress_type = zipfile.ZIP_DEFLATED
                     info.external_attr = 0o644 << 16
                     staging.seek(0)
-                    with archive.open(info, 'w') as target:
+                    with archive.open(info, "w") as target:
                         shutil.copyfileobj(staging, target)
                 added += 1
     except BaseException:
@@ -373,36 +403,36 @@ def build_subtitle_bundle(entries, max_total_size=MAX_BUNDLE_UNCOMPRESSED_SIZE):
 def bundle_download_name(title_component, season=None, language=None):
     parts = [title_component]
     if season is not None:
-        parts.append(f'Season {season:02d}')
+        parts.append(f"Season {season:02d}")
     if language:
         parts.append(language.lower())
-    parts.append('subtitles')
-    return ' - '.join(parts) + '.zip'
+    parts.append("subtitles")
+    return " - ".join(parts) + ".zip"
 
 
 def _validated_language_filter():
     """Return (language_or_None, error_response_or_None)."""
-    language = request.args.get('language')
+    language = request.args.get("language")
     if language and not _LANGUAGE_FILTER_RE.match(language):
-        return None, ('Invalid language filter', 400)
+        return None, ("Invalid language filter", 400)
     return language, None
 
 
 def _validated_season_filter():
     """Return (season_or_None, error_response_or_None). A malformed value is
     rejected rather than silently meaning 'all seasons'."""
-    raw = request.args.get('season')
+    raw = request.args.get("season")
     if raw is None:
         return None, None
     # Length-bounded: isdigit alone lets a huge digit string past, and int()
     # would then raise on Python's conversion limit instead of returning 400.
     if not raw.isdigit() or len(raw) > 4:
-        return None, ('Invalid season filter', 400)
+        return None, ("Invalid season filter", 400)
     return int(raw), None
 
 
 def _with_nosniff(response):
-    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
 
@@ -410,31 +440,35 @@ def _ambiguous_media_error(media_type, media_id, arr_instance_id):
     """400 tuple when the upstream id matches more than one instance's row
     and the caller did not disambiguate; None otherwise. Mirrors the bundle
     endpoints: resolve_subtitle_path would silently .first() one of them."""
-    if media_type == 'sports':
+    if media_type == "sports":
         # A sports event is addressed by its LOCAL id, which is a primary key,
         # so two instances can never both answer to it. There is nothing to
         # disambiguate, and running the episode query on it would look up an
         # unrelated Sonarr episode that happens to share the number.
         return None
-    if media_type == 'episode':
+    if media_type == "episode":
         query = scoped(
-            select(TableEpisodes.id)
-            .where(TableEpisodes.sonarrEpisodeId == media_id),
-            TableEpisodes.arr_instance_id, arr_instance_id)
-        label = 'Sonarr episode'
+            select(TableEpisodes.id).where(TableEpisodes.sonarrEpisodeId == media_id),
+            TableEpisodes.arr_instance_id,
+            arr_instance_id,
+        )
+        label = "Sonarr episode"
     else:
         query = scoped(
-            select(TableMovies.id)
-            .where(TableMovies.radarrId == media_id),
-            TableMovies.arr_instance_id, arr_instance_id)
-        label = 'Radarr movie'
+            select(TableMovies.id).where(TableMovies.radarrId == media_id),
+            TableMovies.arr_instance_id,
+            arr_instance_id,
+        )
+        label = "Radarr movie"
     rows = database.execute(query).all()
     if len(rows) > 1:
-        return f'Ambiguous {label} ID; pass arr_instance_id', 400
+        return f"Ambiguous {label} ID; pass arr_instance_id", 400
     return None
 
 
-def _embedded_track_download(media_type, media_id, language_code, arr_instance_id, codec=None):
+def _embedded_track_download(
+    media_type, media_id, language_code, arr_instance_id, codec=None
+):
     """(cache path, download name) for ``?source=embedded``, or an error tuple.
 
     The track is read out of the container into the extraction cache and
@@ -443,7 +477,9 @@ def _embedded_track_download(media_type, media_id, language_code, arr_instance_i
     """
     from .embedded_source import EmbeddedText, read_embedded_track
 
-    track = read_embedded_track(media_type, media_id, language_code, arr_instance_id, codec=codec)
+    track = read_embedded_track(
+        media_type, media_id, language_code, arr_instance_id, codec=codec
+    )
     if not isinstance(track, EmbeddedText):
         return track
     return track.path, track.filename
@@ -453,19 +489,21 @@ def _send_single_subtitle(media_type, media_id, language_code):
     arr_instance_id = _request_arr_instance_id()
     source = _request_source()
     if source is not None and source != EMBEDDED_SOURCE:
-        return 'Unknown subtitle source', 400
+        return "Unknown subtitle source", 400
     ambiguous = _ambiguous_media_error(media_type, media_id, arr_instance_id)
     if ambiguous:
         return ambiguous
     if source == EMBEDDED_SOURCE:
-        found = _embedded_track_download(media_type, media_id, language_code, arr_instance_id,
-                                         codec=_request_codec())
+        found = _embedded_track_download(
+            media_type, media_id, language_code, arr_instance_id, codec=_request_codec()
+        )
         if isinstance(found[1], int):
             return found
         subtitle_path, download_name = found
     else:
-        result = resolve_subtitle_path(media_type, media_id, language_code,
-                                       arr_instance_id=arr_instance_id)
+        result = resolve_subtitle_path(
+            media_type, media_id, language_code, arr_instance_id=arr_instance_id
+        )
         if isinstance(result[1], int):
             return result
         subtitle_path = result[0]
@@ -476,17 +514,18 @@ def _send_single_subtitle(media_type, media_id, language_code):
         handle = open_validated_subtitle(subtitle_path)
     except OSError:
         # Deleted or swapped in the window since resolve_subtitle_path.
-        return 'Subtitle file or directory not found', 404
+        return "Subtitle file or directory not found", 404
     # Control characters in an (otherwise valid POSIX) filename would make
     # Werkzeug reject the Content-Disposition header with a 500.
-    basename = re.sub(r'[\x00-\x1f\x7f]', '_', download_name)
+    basename = re.sub(r"[\x00-\x1f\x7f]", "_", download_name)
     try:
-        response = send_file(handle,
-                             as_attachment=True,
-                             download_name=basename,
-                             mimetype=(mimetypes.guess_type(basename)[0]
-                                       or 'application/octet-stream'),
-                             max_age=0)
+        response = send_file(
+            handle,
+            as_attachment=True,
+            download_name=basename,
+            mimetype=(mimetypes.guess_type(basename)[0] or "application/octet-stream"),
+            max_age=0,
+        )
     except Exception:
         handle.close()
         raise
@@ -497,63 +536,72 @@ def _send_bundle(entries, download_name):
     try:
         buffer = build_subtitle_bundle(entries)
     except BundleTooLargeError:
-        return 'Subtitle bundle too large', 413
+        return "Subtitle bundle too large", 413
     if buffer is None:
-        return 'No subtitle files found', 404
-    return _with_nosniff(send_file(buffer,
-                                   mimetype='application/zip',
-                                   as_attachment=True,
-                                   download_name=download_name,
-                                   max_age=0))
+        return "No subtitle files found", 404
+    return _with_nosniff(
+        send_file(
+            buffer,
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name=download_name,
+            max_age=0,
+        )
+    )
 
 
-@api_ns_subtitle_download.route('episodes/<int:sonarrEpisodeId>/subtitles/<language>/download')
+@api_ns_subtitle_download.route(
+    "episodes/<int:sonarrEpisodeId>/subtitles/<language>/download"
+)
 class EpisodeSubtitleFileDownload(Resource):
     @authenticate
-    @api_ns_subtitle_download.doc(description='Download one episode subtitle file')
-    @api_ns_subtitle_download.response(200, 'The subtitle file')
-    @api_ns_subtitle_download.response(400, 'Invalid language code')
-    @api_ns_subtitle_download.response(401, 'Not authenticated')
-    @api_ns_subtitle_download.response(404, 'Media or subtitle not found')
+    @api_ns_subtitle_download.doc(description="Download one episode subtitle file")
+    @api_ns_subtitle_download.response(200, "The subtitle file")
+    @api_ns_subtitle_download.response(400, "Invalid language code")
+    @api_ns_subtitle_download.response(401, "Not authenticated")
+    @api_ns_subtitle_download.response(404, "Media or subtitle not found")
     def get(self, sonarrEpisodeId, language):
-        return _send_single_subtitle('episode', sonarrEpisodeId, language)
+        return _send_single_subtitle("episode", sonarrEpisodeId, language)
 
 
-@api_ns_subtitle_download.route('movies/<int:radarrId>/subtitles/<language>/download')
+@api_ns_subtitle_download.route("movies/<int:radarrId>/subtitles/<language>/download")
 class MovieSubtitleFileDownload(Resource):
     @authenticate
-    @api_ns_subtitle_download.doc(description='Download one movie subtitle file')
-    @api_ns_subtitle_download.response(200, 'The subtitle file')
-    @api_ns_subtitle_download.response(400, 'Invalid language code')
-    @api_ns_subtitle_download.response(401, 'Not authenticated')
-    @api_ns_subtitle_download.response(404, 'Media or subtitle not found')
+    @api_ns_subtitle_download.doc(description="Download one movie subtitle file")
+    @api_ns_subtitle_download.response(200, "The subtitle file")
+    @api_ns_subtitle_download.response(400, "Invalid language code")
+    @api_ns_subtitle_download.response(401, "Not authenticated")
+    @api_ns_subtitle_download.response(404, "Media or subtitle not found")
     def get(self, radarrId, language):
-        return _send_single_subtitle('movie', radarrId, language)
+        return _send_single_subtitle("movie", radarrId, language)
 
 
-@api_ns_subtitle_download.route('sports/events/<int:eventId>/subtitles/<language>/download')
+@api_ns_subtitle_download.route(
+    "sports/events/<int:eventId>/subtitles/<language>/download"
+)
 class SportsEventSubtitleFileDownload(Resource):
     @authenticate
-    @api_ns_subtitle_download.doc(description='Download one sports event subtitle file')
-    @api_ns_subtitle_download.response(200, 'The subtitle file')
-    @api_ns_subtitle_download.response(400, 'Invalid language code')
-    @api_ns_subtitle_download.response(401, 'Not authenticated')
-    @api_ns_subtitle_download.response(404, 'Media or subtitle not found')
+    @api_ns_subtitle_download.doc(description="Download one sports event subtitle file")
+    @api_ns_subtitle_download.response(200, "The subtitle file")
+    @api_ns_subtitle_download.response(400, "Invalid language code")
+    @api_ns_subtitle_download.response(401, "Not authenticated")
+    @api_ns_subtitle_download.response(404, "Media or subtitle not found")
     def get(self, eventId, language):
-        return _send_single_subtitle('sports', eventId, language)
+        return _send_single_subtitle("sports", eventId, language)
 
 
-@api_ns_subtitle_download.route('series/<int:seriesId>/subtitles/download')
+@api_ns_subtitle_download.route("series/<int:seriesId>/subtitles/download")
 class SeriesSubtitleBundleDownload(Resource):
     @authenticate
     @api_ns_subtitle_download.doc(
-        description='Download a zip of the series subtitle files, optionally '
-                    'filtered by season and/or base language')
-    @api_ns_subtitle_download.response(200, 'Zip archive of subtitle files')
-    @api_ns_subtitle_download.response(400, 'Invalid filter or ambiguous series id')
-    @api_ns_subtitle_download.response(401, 'Not authenticated')
-    @api_ns_subtitle_download.response(404, 'Series not found or no subtitle files')
-    @api_ns_subtitle_download.response(413, 'Bundle exceeds the size limit')
+        description="Download a zip of the series subtitle files, optionally "
+        "filtered by season and/or base language"
+    )
+    @api_ns_subtitle_download.response(200, "Zip archive of subtitle files")
+    @api_ns_subtitle_download.response(400, "Invalid filter or ambiguous series id")
+    @api_ns_subtitle_download.response(401, "Not authenticated")
+    @api_ns_subtitle_download.response(404, "Series not found or no subtitle files")
+    @api_ns_subtitle_download.response(413, "Bundle exceeds the size limit")
     def get(self, seriesId):
         season, season_error = _validated_season_filter()
         if season_error:
@@ -564,44 +612,60 @@ class SeriesSubtitleBundleDownload(Resource):
         arr_instance_id = _request_arr_instance_id()
 
         series_query = scoped(
-            select(TableShows.title, TableShows.arr_instance_id)
-            .where(TableShows.sonarrSeriesId == seriesId),
-            TableShows.arr_instance_id, arr_instance_id)
+            select(TableShows.title, TableShows.arr_instance_id).where(
+                TableShows.sonarrSeriesId == seriesId
+            ),
+            TableShows.arr_instance_id,
+            arr_instance_id,
+        )
         series_rows = database.execute(series_query).all()
         if not series_rows:
-            return 'Series not found', 404
+            return "Series not found", 404
         if len(series_rows) > 1:
             # Upstream ids are only unique per instance; refuse to guess.
-            return 'Ambiguous Sonarr series ID; pass arr_instance_id', 400
+            return "Ambiguous Sonarr series ID; pass arr_instance_id", 400
         series_row = series_rows[0]
 
-        effective_instance_id = (arr_instance_id if arr_instance_id is not None
-                                 else series_row.arr_instance_id)
+        effective_instance_id = (
+            arr_instance_id
+            if arr_instance_id is not None
+            else series_row.arr_instance_id
+        )
         episodes_query = scoped(
-            select(TableEpisodes.season, TableEpisodes.path,
-                   TableEpisodes.subtitles, TableEpisodes.arr_instance_id)
-            .where(TableEpisodes.sonarrSeriesId == seriesId),
-            TableEpisodes.arr_instance_id, effective_instance_id)
+            select(
+                TableEpisodes.season,
+                TableEpisodes.path,
+                TableEpisodes.subtitles,
+                TableEpisodes.arr_instance_id,
+            ).where(TableEpisodes.sonarrSeriesId == seriesId),
+            TableEpisodes.arr_instance_id,
+            effective_instance_id,
+        )
         episode_rows = database.execute(episodes_query).all()
 
-        entries = collect_series_bundle_entries(episode_rows, season=season, language=language)
+        entries = collect_series_bundle_entries(
+            episode_rows, season=season, language=language
+        )
         download_name = bundle_download_name(
-            safe_filename_component(series_row.title, 'series'),
-            season=season, language=language)
+            safe_filename_component(series_row.title, "series"),
+            season=season,
+            language=language,
+        )
         return _send_bundle(entries, download_name)
 
 
-@api_ns_subtitle_download.route('sports/leagues/<int:leagueId>/subtitles/download')
+@api_ns_subtitle_download.route("sports/leagues/<int:leagueId>/subtitles/download")
 class SportsLeagueSubtitleBundleDownload(Resource):
     @authenticate
     @api_ns_subtitle_download.doc(
-        description='Download a zip of a sports league\'s subtitle files, '
-                    'optionally filtered by season and/or base language')
-    @api_ns_subtitle_download.response(200, 'Zip archive of subtitle files')
-    @api_ns_subtitle_download.response(400, 'Invalid filter or missing owner')
-    @api_ns_subtitle_download.response(401, 'Not authenticated')
-    @api_ns_subtitle_download.response(404, 'League not found or no subtitle files')
-    @api_ns_subtitle_download.response(413, 'Bundle exceeds the size limit')
+        description="Download a zip of a sports league's subtitle files, "
+        "optionally filtered by season and/or base language"
+    )
+    @api_ns_subtitle_download.response(200, "Zip archive of subtitle files")
+    @api_ns_subtitle_download.response(400, "Invalid filter or missing owner")
+    @api_ns_subtitle_download.response(401, "Not authenticated")
+    @api_ns_subtitle_download.response(404, "League not found or no subtitle files")
+    @api_ns_subtitle_download.response(413, "Bundle exceeds the size limit")
     def get(self, leagueId):
         season, season_error = _validated_season_filter()
         if season_error:
@@ -621,41 +685,57 @@ class SportsLeagueSubtitleBundleDownload(Resource):
         league_row = database.execute(
             scoped(
                 select(TableSportsLeagues.title, TableSportsLeagues.arr_instance_id)
-                .join(TableArrInstances,
-                      TableSportsLeagues.arr_instance_id == TableArrInstances.id)
-                .where(TableSportsLeagues.id == leagueId,
-                       TableArrInstances.kind == 'sportarr',
-                       TableArrInstances.enabled == 1),
-                TableSportsLeagues.arr_instance_id, _request_arr_instance_id())
+                .join(
+                    TableArrInstances,
+                    TableSportsLeagues.arr_instance_id == TableArrInstances.id,
+                )
+                .where(
+                    TableSportsLeagues.id == leagueId,
+                    TableArrInstances.kind == "sportarr",
+                    TableArrInstances.enabled == 1,
+                ),
+                TableSportsLeagues.arr_instance_id,
+                _request_arr_instance_id(),
+            )
         ).first()
         if not league_row:
-            return 'League not found', 404
+            return "League not found", 404
 
         event_rows = database.execute(
-            select(TableSportsEvents.season, TableSportsEvents.path,
-                   TableSportsEvents.subtitles, TableSportsEvents.arr_instance_id)
-            .where(TableSportsEvents.league_id == leagueId,
-                   TableSportsEvents.arr_instance_id == league_row.arr_instance_id)
+            select(
+                TableSportsEvents.season,
+                TableSportsEvents.path,
+                TableSportsEvents.subtitles,
+                TableSportsEvents.arr_instance_id,
+            ).where(
+                TableSportsEvents.league_id == leagueId,
+                TableSportsEvents.arr_instance_id == league_row.arr_instance_id,
+            )
         ).all()
 
-        entries = collect_sports_bundle_entries(event_rows, season=season, language=language)
+        entries = collect_sports_bundle_entries(
+            event_rows, season=season, language=language
+        )
         download_name = bundle_download_name(
-            safe_filename_component(league_row.title, 'sports'),
-            season=season, language=language)
+            safe_filename_component(league_row.title, "sports"),
+            season=season,
+            language=language,
+        )
         return _send_bundle(entries, download_name)
 
 
-@api_ns_subtitle_download.route('movies/<int:radarrId>/subtitles/download')
+@api_ns_subtitle_download.route("movies/<int:radarrId>/subtitles/download")
 class MovieSubtitleBundleDownload(Resource):
     @authenticate
     @api_ns_subtitle_download.doc(
-        description='Download a zip of the movie subtitle files, optionally '
-                    'filtered by base language')
-    @api_ns_subtitle_download.response(200, 'Zip archive of subtitle files')
-    @api_ns_subtitle_download.response(400, 'Invalid filter or ambiguous movie id')
-    @api_ns_subtitle_download.response(401, 'Not authenticated')
-    @api_ns_subtitle_download.response(404, 'Movie not found or no subtitle files')
-    @api_ns_subtitle_download.response(413, 'Bundle exceeds the size limit')
+        description="Download a zip of the movie subtitle files, optionally "
+        "filtered by base language"
+    )
+    @api_ns_subtitle_download.response(200, "Zip archive of subtitle files")
+    @api_ns_subtitle_download.response(400, "Invalid filter or ambiguous movie id")
+    @api_ns_subtitle_download.response(401, "Not authenticated")
+    @api_ns_subtitle_download.response(404, "Movie not found or no subtitle files")
+    @api_ns_subtitle_download.response(413, "Bundle exceeds the size limit")
     def get(self, radarrId):
         language, language_error = _validated_language_filter()
         if language_error:
@@ -663,19 +743,25 @@ class MovieSubtitleBundleDownload(Resource):
         arr_instance_id = _request_arr_instance_id()
 
         movie_query = scoped(
-            select(TableMovies.title, TableMovies.path,
-                   TableMovies.subtitles, TableMovies.arr_instance_id)
-            .where(TableMovies.radarrId == radarrId),
-            TableMovies.arr_instance_id, arr_instance_id)
+            select(
+                TableMovies.title,
+                TableMovies.path,
+                TableMovies.subtitles,
+                TableMovies.arr_instance_id,
+            ).where(TableMovies.radarrId == radarrId),
+            TableMovies.arr_instance_id,
+            arr_instance_id,
+        )
         movie_rows = database.execute(movie_query).all()
         if not movie_rows:
-            return 'Movie not found', 404
+            return "Movie not found", 404
         if len(movie_rows) > 1:
             # Upstream ids are only unique per instance; refuse to guess.
-            return 'Ambiguous Radarr movie ID; pass arr_instance_id', 400
+            return "Ambiguous Radarr movie ID; pass arr_instance_id", 400
         movie_row = movie_rows[0]
 
         entries = collect_movie_bundle_entries(movie_row, language=language)
         download_name = bundle_download_name(
-            safe_filename_component(movie_row.title, 'movie'), language=language)
+            safe_filename_component(movie_row.title, "movie"), language=language
+        )
         return _send_bundle(entries, download_name)

@@ -42,7 +42,9 @@ def boot(tmp_path, monkeypatch):
     monkeypatch.setattr(config.settings.general, "provider_hub_max_resident_workers", 2)
     monkeypatch.setattr(config.settings.general, "enabled_providers", list(PROVIDERS))
     monkeypatch.setattr(config.settings.general, "disabled_providers", [])
-    monkeypatch.setattr(config.settings.general, "provider_priorities", {PROVIDERS[0]: 60})
+    monkeypatch.setattr(
+        config.settings.general, "provider_priorities", {PROVIDERS[0]: 60}
+    )
     monkeypatch.setattr(config.settings.translator, "runtime_v2", False)
     # Another test in the same process may have left a Plex sign-in behind; startup would then call plex.tv.
     for key in ("token", "apikey"):
@@ -51,7 +53,11 @@ def boot(tmp_path, monkeypatch):
     monkeypatch.setattr(get_providers, "tp", {})
     monkeypatch.setattr(get_providers, "throttle_count", {})
     monkeypatch.setattr(get_providers, "event_stream", lambda **_: None)
-    monkeypatch.setattr(get_providers, "_throttled_providers_path", lambda: str(tmp_path / "throttles.json"))
+    monkeypatch.setattr(
+        get_providers,
+        "_throttled_providers_path",
+        lambda: str(tmp_path / "throttles.json"),
+    )
     monkeypatch.setattr(get_providers, "_PROVIDER_HUB_REGISTRATION_DONE", False)
     monkeypatch.setattr(pool, "_pools", {})
     monkeypatch.setattr(pool, "_blacklist", lambda *args: [])
@@ -93,7 +99,11 @@ def boot(tmp_path, monkeypatch):
 @pytest.fixture
 def signed_seed(tmp_path, monkeypatch, keys, register_seed_translator):
     return _build_runtime_snapshot(
-        tmp_path, monkeypatch, keys, provider_files=dict.fromkeys(PROVIDERS, PROVIDER_CODE))
+        tmp_path,
+        monkeypatch,
+        keys,
+        provider_files=dict.fromkeys(PROVIDERS, PROVIDER_CODE),
+    )
 
 
 @pytest.fixture
@@ -101,8 +111,13 @@ def smoke_calls(monkeypatch):
     from provider_hub import service
 
     calls = []
-    monkeypatch.setattr(service, "_smoke_validate_worker",
-                        lambda manifest, bundle, interpreter, **_: calls.append((manifest.provider_id, bundle)))
+    monkeypatch.setattr(
+        service,
+        "_smoke_validate_worker",
+        lambda manifest, bundle, interpreter, **_: calls.append(
+            (manifest.provider_id, bundle)
+        ),
+    )
     return calls
 
 
@@ -115,15 +130,26 @@ def offline_provider_transport(monkeypatch):
         assert client.provider_id in (*PROVIDERS, "embeddedsubtitles")
         assert op == "search"
         client._before_start()
-        return WorkerResult(ok=True, payload={
-            "candidates": [{"id": payload["video"]["title"], "language": {"alpha3": "eng"},
-                            "provider_payload": {}}],
-        }, events=[])
+        return WorkerResult(
+            ok=True,
+            payload={
+                "candidates": [
+                    {
+                        "id": payload["video"]["title"],
+                        "language": {"alpha3": "eng"},
+                        "provider_payload": {},
+                    }
+                ],
+            },
+            events=[],
+        )
 
     monkeypatch.setattr(ProviderWorkerClient, "_request_locked", request_locked)
 
 
-def test_post_migration_boot_registers_all_enabled_seeded_providers(signed_seed, boot, smoke_calls):
+def test_post_migration_boot_registers_all_enabled_seeded_providers(
+    signed_seed, boot, smoke_calls
+):
     from app.config import settings
     from provider_hub import registry, state
 
@@ -148,8 +174,13 @@ def test_post_migration_boot_registers_all_enabled_seeded_providers(signed_seed,
     assert len(smoke_calls) == 6
 
 
-@pytest.mark.parametrize("refusal", ["disabled", "unsigned", "missing_floor", "kill_switch", "empty_selection"])
-def test_seed_startup_preserves_provider_choices(signed_seed, boot, smoke_calls, monkeypatch, tmp_path, refusal):
+@pytest.mark.parametrize(
+    "refusal",
+    ["disabled", "unsigned", "missing_floor", "kill_switch", "empty_selection"],
+)
+def test_seed_startup_preserves_provider_choices(
+    signed_seed, boot, smoke_calls, monkeypatch, tmp_path, refusal
+):
     from app.config import remove_settings_section, settings
     from provider_hub import floor, service, state
     from test_provider_hub_floor import FLOOR_COMMIT, SIGNED_FILES, _manifest, _tamper
@@ -160,11 +191,18 @@ def test_seed_startup_preserves_provider_choices(signed_seed, boot, smoke_calls,
     unavailable = refusal in ("unsigned", "missing_floor")
     if unavailable:
         catalog = floor.load_floor(signed_seed).signed_catalog()
-        catalog["providers"] = [entry for entry in catalog["providers"]
-                                if entry["manifest"]["provider_id"] != PROVIDERS[1]]
+        catalog["providers"] = [
+            entry
+            for entry in catalog["providers"]
+            if entry["manifest"]["provider_id"] != PROVIDERS[1]
+        ]
         catalog["providers"].append({"manifest": _manifest(provider_id=cached)})
         with monkeypatch.context() as refresh:
-            refresh.setattr(service, "_fetch_official_catalog", lambda *args, **kwargs: (catalog, FLOOR_COMMIT, None))
+            refresh.setattr(
+                service,
+                "_fetch_official_catalog",
+                lambda *args, **kwargs: (catalog, FLOOR_COMMIT, None),
+            )
             service.refresh_catalog(source_ids={"official"})
         published = state.load_state()["catalog_sources"]["official"]["provider_ids"]
         assert cached in published and translator in published
@@ -189,8 +227,15 @@ def test_seed_startup_preserves_provider_choices(signed_seed, boot, smoke_calls,
     if unavailable:
         enabled = [PROVIDERS[0], cached]
         disabled = [PROVIDERS[1]]
-        settings.general.enabled_providers = enabled + ["unknown_enabled", translator, retired]
-        settings.general.disabled_providers = disabled + ["unknown_disabled", translator]
+        settings.general.enabled_providers = enabled + [
+            "unknown_enabled",
+            translator,
+            retired,
+        ]
+        settings.general.disabled_providers = disabled + [
+            "unknown_disabled",
+            translator,
+        ]
         settings.set(retired, {"fixture": "retired"})
     try:
         start, providers = boot
@@ -209,24 +254,41 @@ def test_seed_startup_preserves_provider_choices(signed_seed, boot, smoke_calls,
 
 
 def test_unavailable_floor_prunes_allowlisted_non_provider_but_keeps_provider_and_absent_choices(
-    signed_seed, boot, smoke_calls, monkeypatch, tmp_path,
+    signed_seed,
+    boot,
+    smoke_calls,
+    monkeypatch,
+    tmp_path,
 ):
     from app.config import settings
     from provider_hub import floor, service, state
     from test_provider_hub_floor import FLOOR_COMMIT
 
     catalog = floor.load_floor(signed_seed).signed_catalog()
-    catalog["providers"] = [entry for entry in catalog["providers"]
-                            if entry["manifest"]["provider_id"] == "fansubs"]
-    translator = next(entry for entry in catalog["plugins"]
-                      if entry["manifest"]["id"] == "google_translate")
+    catalog["providers"] = [
+        entry
+        for entry in catalog["providers"]
+        if entry["manifest"]["provider_id"] == "fansubs"
+    ]
+    translator = next(
+        entry
+        for entry in catalog["plugins"]
+        if entry["manifest"]["id"] == "google_translate"
+    )
     translator["manifest"]["id"] = "bollynook"
     with monkeypatch.context() as refresh:
-        refresh.setattr(service, "_fetch_official_catalog", lambda *args, **kwargs: (catalog, FLOOR_COMMIT, None))
+        refresh.setattr(
+            service,
+            "_fetch_official_catalog",
+            lambda *args, **kwargs: (catalog, FLOOR_COMMIT, None),
+        )
         service.refresh_catalog(source_ids={"official"})
     entries = list(state.load_state()["catalog_entries"].values())
-    assert any(entry["provider_id"] == "bollynook" and entry["manifest"].get("kind") == "translator"
-               for entry in entries)
+    assert any(
+        entry["provider_id"] == "bollynook"
+        and entry["manifest"].get("kind") == "translator"
+        for entry in entries
+    )
     assert any(entry["provider_id"] == "fansubs" for entry in entries)
     assert all(entry["provider_id"] != "subtitlecat" for entry in entries)
     monkeypatch.setenv("BAZARR_CATALOG_FLOOR", str(tmp_path / "missing"))
@@ -248,16 +310,46 @@ def _search(provider_pool, provider_id, video=None):
     if video is None:
         video = Movie("Fixture.mkv", "Fixture")
         video.original_path = video.name
-    return provider_pool.list_subtitles_provider(provider_id, video, {Language("eng")}, detailed=True)
+    return provider_pool.list_subtitles_provider(
+        provider_id, video, {Language("eng")}, detailed=True
+    )
+
+
+class _StubGestdownSession:
+    def get(self, url, **kwargs):
+        raise AssertionError(f"Unexpected unmocked GET: {url}")
+
+    def close(self):
+        pass
 
 
 @pytest.fixture
 def discovered_gestdown_provider():
-    from subliminal_patch.extensions import provider_registry
-    from subliminal_patch.providers.gestdown import GestdownProvider
+    from subliminal.video import Episode
+    from subliminal_patch.providers import Provider
+    from subliminal_patch.subtitle import Subtitle
+    from subzero.language import Language
 
-    assert provider_registry["gestdown"] is GestdownProvider
-    return GestdownProvider
+    class _StubGestdownProvider(Provider):
+        provider_name = "gestdown"
+        languages = {Language("eng")}
+        video_types = (Episode,)
+        subtitle_class = Subtitle
+
+        def initialize(self):
+            self._session = _StubGestdownSession()
+
+        def terminate(self):
+            self._session.close()
+
+        def list_subtitles(self, video, languages):
+            response = self._session.get(
+                f"https://api.gestdown.info/shows/external/tvdb/{video.series_tvdb_id}"
+            )
+            response.raise_for_status()
+            return []
+
+    return _StubGestdownProvider
 
 
 def _write_fixture_file(path, data):
@@ -268,7 +360,14 @@ def _write_fixture_file(path, data):
 
 @pytest.mark.parametrize("refusal", ["unsigned", "kill_switch"])
 def test_normal_lookup_after_healthy_boot_and_recovery(
-    discovered_gestdown_provider, tmp_path, monkeypatch, keys, register_seed_translator, boot, resident_pool, refusal,
+    discovered_gestdown_provider,
+    tmp_path,
+    monkeypatch,
+    keys,
+    register_seed_translator,
+    boot,
+    resident_pool,
+    refusal,
 ):
     from requests import Response
     from subliminal.video import Episode
@@ -278,16 +377,18 @@ def test_normal_lookup_after_healthy_boot_and_recovery(
     from provider_hub import registry, releases, state
     from provider_hub.service import stage_enabled_providers_from_seed
     from subtitles.pool import _get_pool, _update_pool
-    from subliminal_patch.providers.gestdown import Session
     from test_provider_hub_floor import SIGNED_FILES, _tamper
 
     active = "gestdown"
     staged, disabled = PROVIDERS[:2]
     # The local fixture code has no I/O. Run real workers on hosts without Landlock too.
     monkeypatch.setattr(settings.general, "provider_hub_sandbox", False)
-    seed = _build_runtime_snapshot(tmp_path, monkeypatch, keys, provider_files={
-        name: PROVIDER_CODE for name in (active, staged, disabled)
-    })
+    seed = _build_runtime_snapshot(
+        tmp_path,
+        monkeypatch,
+        keys,
+        provider_files={name: PROVIDER_CODE for name in (active, staged, disabled)},
+    )
     start, providers = boot
     providers.register(active, discovered_gestdown_provider)
     settings.general.enabled_providers = [active]
@@ -296,10 +397,19 @@ def test_normal_lookup_after_healthy_boot_and_recovery(
     row = state.read_state_document()["installations"][active]
     assert row[releases.ACTIVE_SIGNED_SEED] is True
     assert Path(row["active_path"]).is_relative_to(seed)
-    video = Episode(str(tmp_path / "Fixture.S01E01.mkv"), "Fixture", 1, 1, title="Fixture", series_tvdb_id=123)
+    video = Episode(
+        str(tmp_path / "Fixture.S01E01.mkv"),
+        "Fixture",
+        1,
+        1,
+        title="Fixture",
+        series_tvdb_id=123,
+    )
     video.original_path = video.name
     pool = _get_pool("series")
-    assert [item.id for item in _search(pool, active, video).subtitles] == [f"{active}:Fixture"]
+    assert [item.id for item in _search(pool, active, video).subtitles] == [
+        f"{active}:Fixture"
+    ]
 
     settings.general.enabled_providers = [active, staged, disabled]
     assert stage_enabled_providers_from_seed() == [staged, disabled]
@@ -332,7 +442,7 @@ def test_normal_lookup_after_healthy_boot_and_recovery(
         assert finish.wait(20)
         return response
 
-    monkeypatch.setattr(Session, "get", rate_limited)
+    monkeypatch.setattr(_StubGestdownSession, "get", rate_limited)
     with ThreadPoolExecutor(max_workers=1) as executor:
         inflight = executor.submit(_search, pool, active, video)
         try:
@@ -353,12 +463,16 @@ def test_normal_lookup_after_healthy_boot_and_recovery(
     assert _search(pool, active, video).reason == "provider_excluded"
     assert state.load_state()["installations"][staged]["state"] == "active"
     assert state.load_state()["installations"][disabled]["state"] == "staged"
-    assert [item.id for item in _search(pool, staged, video).subtitles] == [f"{staged}:Fixture"]
+    assert [item.id for item in _search(pool, staged, video).subtitles] == [
+        f"{staged}:Fixture"
+    ]
     assert _search(pool, disabled, video).reason == "provider_excluded"
 
 
 @pytest.mark.parametrize("disabled", [True, False], ids=["disabled", "deselected"])
-def test_pending_seed_waits_for_provider_selection(signed_seed, boot, smoke_calls, disabled):
+def test_pending_seed_waits_for_provider_selection(
+    signed_seed, boot, smoke_calls, disabled
+):
     from app.config import settings
     from provider_hub import service, state
 
@@ -387,7 +501,12 @@ def test_pending_seed_waits_for_provider_selection(signed_seed, boot, smoke_call
 
 
 def test_marketplace_floor_install_keeps_legacy_fallback_and_digest_checks(
-    signed_seed, boot, resident_pool, smoke_calls, offline_provider_transport, monkeypatch,
+    signed_seed,
+    boot,
+    resident_pool,
+    smoke_calls,
+    offline_provider_transport,
+    monkeypatch,
 ):
     from requests import ConnectionError
 
@@ -407,7 +526,9 @@ def test_marketplace_floor_install_keeps_legacy_fallback_and_digest_checks(
     with monkeypatch.context() as refresh:
         refresh.setattr(service, "_fetch_official_catalog", offline)
         service.refresh_catalog(source_ids={"official"})
-    entry = next(row for row in service.list_catalog()["entries"] if row["provider_id"] == name)
+    entry = next(
+        row for row in service.list_catalog()["entries"] if row["provider_id"] == name
+    )
     service.install_catalog_entry("official", name, entry["version"])
     assert start()
     row = state.read_state_document()["installations"][name]
@@ -423,11 +544,15 @@ def test_marketplace_floor_install_keeps_legacy_fallback_and_digest_checks(
     _write_fixture_file(signature, _tamper(original))
     assert floor.load_floor().signed_catalog() is None
     assert start()
-    assert not state.load_state()["installations"][name].get(releases.ACTIVE_SIGNED_SEED)
+    assert not state.load_state()["installations"][name].get(
+        releases.ACTIVE_SIGNED_SEED
+    )
     assert [item.id for item in _search(pool, name).subtitles] == [f"{name}:Fixture"]
     _write_fixture_file(signature, original)
     assert start()
-    assert not state.load_state()["installations"][name].get(releases.ACTIVE_SIGNED_SEED)
+    assert not state.load_state()["installations"][name].get(
+        releases.ACTIVE_SIGNED_SEED
+    )
     assert [item.id for item in _search(pool, name).subtitles] == [f"{name}:Fixture"]
 
     _write_fixture_file(bundle / "provider.py", b"# changed fixture bundle\n")
@@ -441,14 +566,20 @@ def _search_all():
     pool = _get_pool("movie")
     try:
         for provider_id in PROVIDERS:
-            found, = _search(pool, provider_id).subtitles
+            (found,) = _search(pool, provider_id).subtitles
             assert found.id == f"{provider_id}:Fixture"
-        first, second, third = [pool.initialized_providers[name]._worker_slot[1] for name in PROVIDERS]
+        first, second, third = [
+            pool.initialized_providers[name]._worker_slot[1] for name in PROVIDERS
+        ]
         resident = pool.initialized_providers[PROVIDERS[0]]._worker_slot[0]
         status = resident.status()
         assert status["max_resident"] == status["resident"] == 2
         assert status["workers"][first]["state"] == "stopped"
-        assert status["workers"][second]["state"] == status["workers"][third]["state"] == "ready"
+        assert (
+            status["workers"][second]["state"]
+            == status["workers"][third]["state"]
+            == "ready"
+        )
     finally:
         pool.terminate()
     status = resident.status()
@@ -467,7 +598,11 @@ def resident_pool(monkeypatch):
 
 
 def test_seeded_searches_reuse_the_existing_lru_pool(
-    signed_seed, boot, smoke_calls, resident_pool, offline_provider_transport,
+    signed_seed,
+    boot,
+    smoke_calls,
+    resident_pool,
+    offline_provider_transport,
 ):
     start, _ = boot
     assert start()
@@ -475,7 +610,12 @@ def test_seeded_searches_reuse_the_existing_lru_pool(
 
 
 def test_lru_waits_for_the_normal_lookup_to_publish_backoff(
-    signed_seed, boot, smoke_calls, resident_pool, offline_provider_transport, monkeypatch,
+    signed_seed,
+    boot,
+    smoke_calls,
+    resident_pool,
+    offline_provider_transport,
+    monkeypatch,
 ):
     from app import get_providers
     from app.config import settings
@@ -532,7 +672,9 @@ def test_lru_waits_for_the_normal_lookup_to_publish_backoff(
     assert _search(lookup, failed).reason == "provider_excluded"
 
 
-def test_seeded_searches_start_real_offline_workers(signed_seed, provider_sandbox_probes, boot, resident_pool):
+def test_seeded_searches_start_real_offline_workers(
+    signed_seed, provider_sandbox_probes, boot, resident_pool
+):
     start, _ = boot
     assert start()
     _search_all()

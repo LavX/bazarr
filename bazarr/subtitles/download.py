@@ -28,7 +28,7 @@ from app.database import TableEpisodes, TableMovies, database, select, get_profi
 from app.jobs_queue import JobCancelled, JobFailed
 from utilities.path_mappings import path_mappings
 from utilities.helper import force_unicode, get_subtitle_destination_folder, get_target_folder
-from languages.get_languages import alpha3_from_alpha2
+from languages.get_languages import alpha3_from_alpha2, alpha3_from_language
 
 from .mismatch import clear_mismatch_for_video, report_release_type_mismatch
 from .pool import update_pools, _get_pool
@@ -107,8 +107,15 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
         subz_mods = get_subzero_mods(arr_instance_id)
         saved_any = False
 
-        if providers:
-            if job_id:
+        whisper_only = False
+        if not providers and fallback_allowed and not is_upgrade and not forced_minimum_score:
+            from . import whisper_runtime
+
+            if whisper_runtime.whisper_availability().get("available"):
+                whisper_only = True
+
+        if providers or whisper_only:
+            if providers and job_id:
                 from app.jobs_queue import jobs_queue as _jq
                 active_providers = [p for p in providers if p not in pool.discarded_providers]
                 _provider_count = len(active_providers)
@@ -150,35 +157,61 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                     # the providers actually have, and looking at them costs no
                     # extra provider request.
                     candidate_sink = []
-                    try:
-                        downloaded_subtitles = download_best_subtitles(videos={video},
-                                                                       languages={language},
-                                                                       pool_instance=pool,
-                                                                       min_score=int(min_score),
-                                                                       hearing_impaired=hi_required,
-                                                                       use_original_format=original_format in (1, "1", "True", True),
-                                                                       use_provider_priority=settings.general.use_provider_priority,
-                                                                       fallback_allowed=fallback_allowed,
-                                                                       candidate_sink=candidate_sink)
-                    except Exception as e:
-                        if isinstance(e, JobCancelled) and e.job_id == job_id:
-                            # The provider callback raised through the pool
-                            # because Stop was pressed on this job. That is
-                            # not a download failure, and swallowing it here
-                            # would run every remaining language and episode
-                            # of a stopped search. The pool is shared between
-                            # the jobs of a profile, so a different job's stop
-                            # arrives here as well; it keeps the handling
-                            # below, one failed episode.
-                            raise
-                        logging.exception(f'BAZARR Error downloading Subtitles for this file {path}: {repr(e)}')  # noqa: G004
-                        return None
+                    if providers:
+                        try:
+                            downloaded_subtitles = download_best_subtitles(videos={video},
+                                                                           languages={language},
+                                                                           pool_instance=pool,
+                                                                           min_score=int(min_score),
+                                                                           hearing_impaired=hi_required,  # pyright: ignore[reportArgumentType]
+                                                                           use_original_format=original_format in (1, "1", "True", True),
+                                                                           use_provider_priority=settings.general.use_provider_priority,
+                                                                           fallback_allowed=fallback_allowed,
+                                                                           candidate_sink=candidate_sink)
+                        except Exception as e:
+                            if isinstance(e, JobCancelled) and e.job_id == job_id:
+                                # The provider callback raised through the pool
+                                # because Stop was pressed on this job. That is
+                                # not a download failure, and swallowing it here
+                                # would run every remaining language and episode
+                                # of a stopped search. The pool is shared between
+                                # the jobs of a profile, so a different job's stop
+                                # arrives here as well; it keeps the handling
+                                # below, one failed episode.
+                                raise
+                            logging.exception(f'BAZARR Error downloading Subtitles for this file {path}: {repr(e)}')  # noqa: G004
+                            return None
+                    else:
+                        downloaded_subtitles = {}
+
+                    if (
+                        not downloaded_subtitles.get(video)
+                        and fallback_allowed
+                        and not is_upgrade
+                        and not forced_minimum_score
+                        and not getattr(language, "forced", False)
+                    ):
+                        from .manual import _JobStop
+                        from .whisper import whisper_fallback_subtitle
+
+                        whisper_audio_langs = None
+                        if audio_language and audio_language != "None":
+                            audio_code = alpha3_from_language(audio_language) or audio_language
+                            whisper_audio_langs = [audio_code]
+                        whisper_subs = whisper_fallback_subtitle(
+                            video,
+                            language,
+                            audio_languages=whisper_audio_langs,
+                            cancel=_JobStop(job_id) if job_id else None,
+                        )
+                        if whisper_subs:
+                            downloaded_subtitles[video] = whisper_subs
 
                     # An upgrade search raises the minimum above the score of
                     # the subtitle the user already has, so every candidate is
                     # "rejected" by construction and nothing is actually
                     # missing. Reporting a mismatch there would be pure noise.
-                    if not downloaded_subtitles.get(video) and not is_upgrade \
+                    if not downloaded_subtitles.get(video) and providers and not is_upgrade \
                             and not forced_minimum_score and source is None:
                         try:
                             report_release_type_mismatch(video, media_type, language,

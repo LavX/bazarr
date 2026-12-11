@@ -21,17 +21,17 @@ import logging
 import platform
 import threading
 
-CPUINFO_PATH = '/proc/cpuinfo'
+CPUINFO_PATH = "/proc/cpuinfo"
 
 # The flags numpy's x86-64-v2 baseline needs that older x86-64 CPUs lack.
-REQUIRED_CPU_FLAGS = ('sse4_2', 'popcnt')
+REQUIRED_CPU_FLAGS = ("sse4_2", "popcnt")
 
 # Sync engines that import numpy in process.
-NUMPY_SYNC_ENGINES = ('ffsubsync', 'autosubsync')
+NUMPY_SYNC_ENGINES = ("ffsubsync", "autosubsync")
 
-_FLAG_LABELS = {'sse4_2': 'SSE4.2', 'popcnt': 'POPCNT'}
+_FLAG_LABELS = {"sse4_2": "SSE4.2", "popcnt": "POPCNT"}
 
-_X86_64_MACHINES = ('x86_64', 'amd64')
+_X86_64_MACHINES = ("x86_64", "amd64")
 
 _lock = threading.Lock()
 _cached_missing_flags = None
@@ -46,10 +46,10 @@ def read_cpu_flags(cpuinfo_path=CPUINFO_PATH):
     included, and stopping there keeps this cheap on machines with many cores.
     """
     try:
-        with open(cpuinfo_path, 'r', encoding='utf-8', errors='replace') as cpuinfo:
+        with open(cpuinfo_path, "r", encoding="utf-8", errors="replace") as cpuinfo:
             for line in cpuinfo:
-                key, separator, value = line.partition(':')
-                if separator and key.strip().lower() == 'flags':
+                key, separator, value = line.partition(":")
+                if separator and key.strip().lower() == "flags":
                     return set(value.split())
     except (OSError, ValueError):
         return None
@@ -65,7 +65,7 @@ def missing_numpy_cpu_flags(cpuinfo_path=CPUINFO_PATH, system=None, machine=None
     try:
         system = system if system is not None else platform.system()
         machine = machine if machine is not None else platform.machine()
-        if system != 'Linux' or str(machine).lower() not in _X86_64_MACHINES:
+        if system != "Linux" or str(machine).lower() not in _X86_64_MACHINES:
             return []
         flags = read_cpu_flags(cpuinfo_path)
         if flags is None:
@@ -76,7 +76,7 @@ def missing_numpy_cpu_flags(cpuinfo_path=CPUINFO_PATH, system=None, machine=None
 
 
 def describe_flags(flags):
-    return ' and '.join(_FLAG_LABELS.get(flag, flag.upper()) for flag in flags)
+    return " and ".join(_FLAG_LABELS.get(flag, flag.upper()) for flag in flags)
 
 
 def numpy_cpu_missing_flags():
@@ -97,9 +97,11 @@ def log_cpu_check():
     missing = numpy_cpu_missing_flags()
     if missing:
         logging.warning(
-            'BAZARR this CPU lacks %s, which numpy needs. The numpy based sync engines (ffsubsync and '
-            'autosubsync) cannot run on this CPU and are left out of subtitle synchronization. ALASS does '
-            'not use numpy and still works.', describe_flags(missing))
+            "BAZARR this CPU lacks %s, which numpy needs. The numpy based sync engines (ffsubsync and "
+            "autosubsync) cannot run on this CPU and are left out of subtitle synchronization. ALASS does "
+            "not use numpy and still works.",
+            describe_flags(missing),
+        )
 
 
 def usable_sync_engines(engines):
@@ -119,6 +121,10 @@ def usable_sync_engines(engines):
             first = not _engines_logged
             _engines_logged = True
         if first:
-            logging.warning('BAZARR leaving %s out of subtitle synchronization: this CPU lacks %s, which numpy '
-                            'needs.', ' and '.join(dropped), describe_flags(missing))
+            logging.warning(
+                "BAZARR leaving %s out of subtitle synchronization: this CPU lacks %s, which numpy "
+                "needs.",
+                " and ".join(dropped),
+                describe_flags(missing),
+            )
     return kept

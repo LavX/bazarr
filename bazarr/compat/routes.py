@@ -1,5 +1,6 @@
 from __future__ import annotations
 from flask import Blueprint, request, jsonify, Response, g
+
 # Intra-package and intra-app imports MUST drop the `bazarr.` prefix - the
 # rest of bazarr resolves modules from `bazarr/` as sys.path root, and a
 # `bazarr.foo` import resolves to a SECOND module instance with its own
@@ -11,7 +12,9 @@ from utilities.url_guard import UnsafeURLError
 compat_stub_bp = Blueprint("compat_stub", __name__)
 
 
-@compat_stub_bp.route("/", defaults={"path": ""}, methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
+@compat_stub_bp.route(
+    "/", defaults={"path": ""}, methods=["GET", "POST", "PUT", "DELETE", "PATCH"]
+)
 @compat_stub_bp.route("/<path:path>", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
 def _all_disabled(path):
     return compat_error("disabled", 404, "compat-disabled")
@@ -76,10 +79,13 @@ def _display_download_quota(key_rec: dict) -> tuple[int, int, int]:
     OS-compat clients. Unlimited keys report the legacy downloads_per_window
     as a cosmetic ceiling so the plugin UI still shows a sensible number."""
     from app.config import settings
+
     d = limits.check(key_rec, "download")
     if d.window == "none":
         ceiling = int(settings.compat_endpoint.downloads_per_window)
-        reset = int(_time.time()) + int(settings.compat_endpoint.downloads_window_seconds)
+        reset = int(_time.time()) + int(
+            settings.compat_endpoint.downloads_window_seconds
+        )
         return ceiling, ceiling, reset
     return d.limit, max(0, d.remaining), d.reset_epoch
 
@@ -90,10 +96,12 @@ def _throttle_response(kind: str, decision):
     X-RateLimit-* headers plus the OS-style x-reason + reset_time_utc."""
     reset = int(decision.reset_epoch)
     retry_after = max(1, reset - int(_time.time()))
-    resp = jsonify({
-        "message": f"{kind} rate limit exceeded ({decision.window})",
-        "reset_time_utc": _iso_utc(reset),
-    })
+    resp = jsonify(
+        {
+            "message": f"{kind} rate limit exceeded ({decision.window})",
+            "reset_time_utc": _iso_utc(reset),
+        }
+    )
     resp.status_code = 429
     resp.headers["x-reason"] = "throttled"
     resp.headers["Retry-After"] = str(retry_after)
@@ -113,6 +121,7 @@ def _normalize_lang(lang):
     country_code = getattr(country, "alpha2", None) or ""
     if lang.alpha3 == "zho" and country_code.upper() == "CN":
         from subzero.language import Language
+
         return Language(lang.alpha3)
     return lang
 
@@ -125,9 +134,9 @@ def _resolve_tmdb_to_imdb(tmdb_id: str) -> str:
     """
     try:
         from app.database import database, select, TableMovies
+
         row = database.execute(
-            select(TableMovies.imdbId)
-            .where(TableMovies.tmdbId == str(tmdb_id))
+            select(TableMovies.imdbId).where(TableMovies.tmdbId == str(tmdb_id))
         ).first()
         if row and row[0]:
             return str(row[0])
@@ -137,8 +146,9 @@ def _resolve_tmdb_to_imdb(tmdb_id: str) -> str:
 
 
 def _iso_utc(epoch: int) -> str:
-    return _dt.datetime.fromtimestamp(epoch, _dt.timezone.utc)\
-                       .strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _dt.datetime.fromtimestamp(epoch, _dt.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
 
 
 compat_bp = Blueprint("compat", __name__)
@@ -153,6 +163,7 @@ def _enforce_runtime_disable():
     setting on every request and 503 if it has been disabled.
     """
     from app.config import settings
+
     if not bool(settings.compat_endpoint.enabled):
         return jsonify({"error": "compat endpoint disabled"}), 503
 
@@ -160,8 +171,12 @@ def _enforce_runtime_disable():
 @compat_bp.after_request
 def _strip_cors(resp):
     """Explicit CORS scope override (B4). No CORS for /api/v1/*."""
-    for h in ("Access-Control-Allow-Origin", "Access-Control-Allow-Credentials",
-              "Access-Control-Allow-Methods", "Access-Control-Allow-Headers"):
+    for h in (
+        "Access-Control-Allow-Origin",
+        "Access-Control-Allow-Credentials",
+        "Access-Control-Allow-Methods",
+        "Access-Control-Allow-Headers",
+    ):
         resp.headers.pop(h, None)
     return resp
 
@@ -180,7 +195,9 @@ def _infer_client_base(req) -> tuple[str, str]:
     on the same docker host) and masked the real bug - supervisor
     wasn't setting X-Forwarded-Host at all.
     """
-    scheme = (req.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip() or req.scheme
+    scheme = (req.headers.get("X-Forwarded-Proto") or "").split(",")[
+        0
+    ].strip() or req.scheme
     host = (req.headers.get("X-Forwarded-Host") or "").split(",")[0].strip() or req.host
     if not host:
         return "", ""
@@ -194,15 +211,18 @@ def login():
     base_url = host or request.host
     key_rec = _current_key()
     allowed, remaining, reset = _display_download_quota(key_rec)
-    user_data = M.user_info_response(remaining=remaining, allowed=allowed,
-                                      reset_iso=_iso_utc(reset))["data"]
+    user_data = M.user_info_response(
+        remaining=remaining, allowed=allowed, reset_iso=_iso_utc(reset)
+    )["data"]
     # Bind the JWT to the resolving key so /infos/user can attribute usage.
-    return jsonify({
-        "token": auth.mint_jwt({"kid": int(key_rec.get("id") or 0)}),
-        "status": 200,
-        "base_url": base_url,
-        "user": user_data,
-    })
+    return jsonify(
+        {
+            "token": auth.mint_jwt({"kid": int(key_rec.get("id") or 0)}),
+            "status": 200,
+            "base_url": base_url,
+            "user": user_data,
+        }
+    )
 
 
 @compat_bp.route("/logout", methods=["DELETE"])
@@ -211,7 +231,7 @@ def logout():
     """Validate the bearer JWT and revoke its jti. Unlike OS.com, which
     doesn't track token state, we keep a server-side jti denylist so a
     logged-out token stops working even before its own exp."""
-    bearer = (request.headers.get("Authorization") or "")
+    bearer = request.headers.get("Authorization") or ""
     # compat_auth already validated; decode again to grab jti/exp cleanly.
     ok, claims = auth.validate_jwt(bearer[7:] if bearer.startswith("Bearer ") else "")
     if ok:
@@ -230,6 +250,7 @@ def subtitles():
     from .sports import valid_moviehash
     from .service import SportsSelectionChanged
     from sportarr.hash_index import SportsIndexPending
+
     # A bare moviehash is admitted on purpose, so a sports client with no imdb
     # or tmdb id to offer can be served. A review flagged the cost of that on
     # an install with no sports library, where the request builds a nameless
@@ -240,14 +261,23 @@ def subtitles():
     # may appear while the request is in flight. Narrowing the gate to a
     # resolved match, to a configured library, or to use_sportarr each break
     # that contract, and this is an external API other clients speak.
-    if not imdb and not query_filename and not tmdb and not valid_moviehash(args.get("moviehash")):
-        return compat_error("imdb_id, tmdb_id, query, or valid moviehash required", 400, "bad-request")
+    if (
+        not imdb
+        and not query_filename
+        and not tmdb
+        and not valid_moviehash(args.get("moviehash"))
+    ):
+        return compat_error(
+            "imdb_id, tmdb_id, query, or valid moviehash required", 400, "bad-request"
+        )
     if not imdb and tmdb:
         imdb = _resolve_tmdb_to_imdb(tmdb)
     moviehash = args.get("moviehash") or None
     moviebytesize = args.get("moviebytesize", type=int)
     if moviebytesize is not None and moviebytesize <= 0:
-        return compat_error("moviebytesize must be a positive integer", 400, "bad-request")
+        return compat_error(
+            "moviebytesize must be a positive integer", 400, "bad-request"
+        )
     series_anidb_id = args.get("series_anidb_id", type=int)
     if series_anidb_id is None:
         series_anidb_id = args.get("anidb_id", type=int)
@@ -255,14 +285,21 @@ def subtitles():
     if series_anidb_episode_id is None:
         series_anidb_episode_id = args.get("anidb_episode_id", type=int)
     if series_anidb_id is not None and series_anidb_id <= 0:
-        return compat_error("series_anidb_id must be a positive integer", 400, "bad-request")
+        return compat_error(
+            "series_anidb_id must be a positive integer", 400, "bad-request"
+        )
     if series_anidb_episode_id is not None and series_anidb_episode_id <= 0:
-        return compat_error("series_anidb_episode_id must be a positive integer", 400, "bad-request")
+        return compat_error(
+            "series_anidb_episode_id must be a positive integer", 400, "bad-request"
+        )
     moviehash_match = args.get("moviehash_match") or None
     if moviehash_match and moviehash_match not in ("include", "only"):
         return compat_error("moviehash_match must be include|only", 400, "bad-request")
     from subzero.language import Language
-    requested_codes = [c.strip() for c in langs_s.split(",") if c.strip()] if langs_s else []
+
+    requested_codes = (
+        [c.strip() for c in langs_s.split(",") if c.strip()] if langs_s else []
+    )
     try:
         if requested_codes:
             langs = [_normalize_lang(Language.fromietf(c)) for c in requested_codes]
@@ -283,6 +320,7 @@ def subtitles():
 
     # Distribution Hub: meter + rate-limit search per API key (req #3, #5, #6).
     from app.config import settings
+
     key_rec = _current_key()
     # The request is admitted: meter it now, before the fanout. Metering on
     # admission (not on success) means a provider outage or empty result still
@@ -335,18 +373,27 @@ def subtitles():
     eff_timeout = max(5, min(120, int(raw_timeout))) if raw_timeout else None
 
     try:
-        result = service.search(imdb or "", season, episode, langs, media_type,
-                                query=query_filename, moviehash=moviehash,
-                                moviebytesize=moviebytesize,
-                                series_anidb_id=series_anidb_id,
-                                series_anidb_episode_id=series_anidb_episode_id,
-                                moviehash_match=moviehash_match,
-                                requested_languages=requested_codes,
-                                exclude_providers=eff_exclude or None,
-                                timeout_seconds=eff_timeout,
-                                only_providers=only_arg)
+        result = service.search(
+            imdb or "",
+            season,
+            episode,
+            langs,
+            media_type,
+            query=query_filename,
+            moviehash=moviehash,
+            moviebytesize=moviebytesize,
+            series_anidb_id=series_anidb_id,
+            series_anidb_episode_id=series_anidb_episode_id,
+            moviehash_match=moviehash_match,
+            requested_languages=requested_codes,
+            exclude_providers=eff_exclude or None,
+            timeout_seconds=eff_timeout,
+            only_providers=only_arg,
+        )
     except SportsIndexPending:
-        return compat_error("sports recording index is updating, retry", 503, "upstream")
+        return compat_error(
+            "sports recording index is updating, retry", 503, "upstream"
+        )
     except SportsSelectionChanged:
         # A purely local race: someone re-indexed the sports file while this
         # search was in flight. It shares 503 with a genuine provider outage
@@ -356,7 +403,9 @@ def subtitles():
         # would change the API those clients speak. The message is not part of
         # that contract, so say what actually happened rather than blaming
         # providers that were never asked.
-        return compat_error("sports selection changed during search, retry", 503, "upstream")
+        return compat_error(
+            "sports selection changed during search, retry", 503, "upstream"
+        )
     except Exception:
         return compat_error("upstream providers unavailable", 503, "upstream")
     page = max(1, args.get("page", default=1, type=int) or 1)
@@ -368,13 +417,15 @@ def subtitles():
     sliced = all_entries[start:end]
     total = len(all_entries)
     total_pages = max(1, (total + per_page - 1) // per_page) if per_page > 0 else 1
-    return jsonify({
-        "total_pages": total_pages,
-        "total_count": total,
-        "per_page": per_page,
-        "page": page,
-        "data": sliced,
-    })
+    return jsonify(
+        {
+            "total_pages": total_pages,
+            "total_count": total,
+            "per_page": per_page,
+            "page": page,
+            "data": sliced,
+        }
+    )
 
 
 @compat_bp.route("/download", methods=["POST"])
@@ -390,8 +441,7 @@ def download():
         return compat_error("file_id must be an integer", 400, "bad-request")
     sub_format = str(body.get("sub_format") or "srt").lower()
     if sub_format not in _SUPPORTED_SUB_FORMATS:
-        return compat_error(f"unsupported sub_format: {sub_format}",
-                            400, "bad-request")
+        return compat_error(f"unsupported sub_format: {sub_format}", 400, "bad-request")
 
     key_rec = _current_key()
 
@@ -403,7 +453,9 @@ def download():
     ok, fid_payload = auth.parse_file_id(fid_int)
     if not ok:
         return compat_error("subtitle not found", 404, "not_found")
-    fid_provider = "local" if fid_payload.get("kind") == "local" else fid_payload.get("p")
+    fid_provider = (
+        "local" if fid_payload.get("kind") == "local" else fid_payload.get("p")
+    )
     if not fid_provider or not _key_allows_provider(key_rec, fid_provider):
         return compat_error("subtitle not found", 404, "not_found")
 
@@ -418,8 +470,12 @@ def download():
         decision = limits.check(key_rec, "download")
         if not decision.allowed:
             _meter_blocked(key_rec, "download")
-            resp = jsonify({"message": "download quota exhausted",
-                            "reset_time_utc": _iso_utc(int(decision.reset_epoch))})
+            resp = jsonify(
+                {
+                    "message": "download quota exhausted",
+                    "reset_time_utc": _iso_utc(int(decision.reset_epoch)),
+                }
+            )
             resp.status_code = 406
             resp.headers["x-reason"] = "throttled"
             return resp
@@ -434,9 +490,9 @@ def download():
             base_host = request.host_url.rstrip("/")
         # Compute the post-consume remaining for the displayed quota.
         _allowed, remaining, reset = _display_download_quota(key_rec)
-        resp = service.download(fid_int, base_host=base_host,
-                                remaining=remaining,
-                                reset_iso=_iso_utc(reset))
+        resp = service.download(
+            fid_int, base_host=base_host, remaining=remaining, reset_iso=_iso_utc(reset)
+        )
     except FileNotFoundError:
         return compat_error("subtitle not found", 404, "not_found")
     return jsonify(resp)
@@ -465,6 +521,7 @@ def download_stream(stream_token):
     is treated as transient and retried forever.
     """
     import logging
+
     _log = logging.getLogger("bazarr.compat.routes")
     try:
         blob, ctype = service.serve_subtitle_content(stream_token)
@@ -489,8 +546,11 @@ def infos_user():
     Reports the resolved key's download quota (inspect-only, no consume)."""
     key_rec = _current_key()
     allowed, remaining, reset = _display_download_quota(key_rec)
-    return jsonify(M.user_info_response(remaining=remaining, allowed=allowed,
-                                          reset_iso=_iso_utc(reset)))
+    return jsonify(
+        M.user_info_response(
+            remaining=remaining, allowed=allowed, reset_iso=_iso_utc(reset)
+        )
+    )
 
 
 @compat_bp.route("/infos/languages", methods=["GET"])
@@ -521,6 +581,7 @@ def _key_reachable_providers(key_rec) -> list[str]:
     excluded_providers, intersected with allowed_providers when one is set. Used by
     the /providers discovery route."""
     from app.config import settings
+
     universe = service.available_providers()
     if bool(settings.compat_endpoint.serve_local_subs):
         universe = [*universe, "local"]
@@ -539,6 +600,7 @@ def _key_allows_provider(key_rec, provider: str) -> bool:
     provider fails later at fetch, and the security boundary here is the key's
     allow/exclude, not the live provider set."""
     from app.config import settings
+
     if provider == "local" and not bool(settings.compat_endpoint.serve_local_subs):
         return False
     excluded = {str(p).strip() for p in (key_rec.get("excluded_providers") or [])}

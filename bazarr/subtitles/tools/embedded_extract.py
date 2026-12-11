@@ -29,17 +29,31 @@ from subliminal_patch.score import MAX_SCORES
 from subzero.language import Language
 
 from app.config import settings
-from app.database import (TableArrInstances, TableEpisodes, TableHistory, TableHistoryMovie,
-                          TableHistorySports, TableMovies, TableShows, TableSportsEvents, database, select,
-                          update)
+from app.database import (
+    TableArrInstances,
+    TableEpisodes,
+    TableHistory,
+    TableHistoryMovie,
+    TableHistorySports,
+    TableMovies,
+    TableShows,
+    TableSportsEvents,
+    database,
+    select,
+    update,
+)
 from app.event_handler import event_stream
 from app.jobs_queue import JobFailed, jobs_queue
 from arr_instances.resolution import scoped
 from languages.custom_lang import CustomLanguage
 from languages.get_languages import alpha3_from_alpha2, language_from_alpha2
 from subtitles.new_subtitle import SubtitleFileExists, write_new_subtitle
-from subtitles.tools.embedded_streams import (OUTPUT_EXTENSIONS, TEXT_OUTPUT_EXTENSIONS, bitmap_family,
-                                              output_extensions)
+from subtitles.tools.embedded_streams import (
+    OUTPUT_EXTENSIONS,
+    TEXT_OUTPUT_EXTENSIONS,
+    bitmap_family,
+    output_extensions,
+)
 from utilities.helper import get_target_folder
 from utilities.path_mappings import path_mappings
 
@@ -73,16 +87,16 @@ class NotExtractable(ExtractionError):
 class EmbeddedTrack:
     """One embedded track as the row shows it, with where its video is."""
 
-    media_type: str          # "movie", "episode", "sports" or "source"
-    media_id: int            # radarrId, sonarrEpisodeId, or local sports/source id
+    media_type: str  # "movie", "episode", "sports" or "source"
+    media_id: int  # radarrId, sonarrEpisodeId, or local sports/source id
     arr_instance_id: int | None
-    language: str            # alpha2, as the row's language key starts
+    language: str  # alpha2, as the row's language key starts
     hi: bool
     forced: bool
-    video_path: str          # the local path, through the owner's mapping
-    db_path: str             # the path as the row stores it
+    video_path: str  # the local path, through the owner's mapping
+    db_path: str  # the path as the row stores it
     local_id: int
-    series_id: int | None    # sonarrSeriesId of an episode, or group_id of a source item
+    series_id: int | None  # sonarrSeriesId of an episode, or group_id of a source item
     title: str
     source_context: object = None
 
@@ -111,44 +125,90 @@ def _only_row(rows, not_found, id_label):
     return rows[0]
 
 
-def resolve_track(media_type, media_id, arr_instance_id, language, hi=False, forced=False):
+def resolve_track(
+    media_type, media_id, arr_instance_id, language, hi=False, forced=False
+):
     """The row behind a request, scoped to its owner.
 
     Raises TrackNotFound, or ExtractionError (400) for an upstream id two
     instances share when the request names no owner.
     """
     if media_type == "sports":
-        row = database.execute(scoped(
-            select(TableSportsEvents.id, TableSportsEvents.path, TableSportsEvents.arr_instance_id,
-                   TableSportsEvents.title)
-            # An enabled Sportarr owner only: its mapping has no global
-            # fallback and refuses a disabled one.
-            .join(TableArrInstances, TableSportsEvents.arr_instance_id == TableArrInstances.id)
-            .where(TableSportsEvents.id == media_id, TableArrInstances.kind == "sportarr",
-                   TableArrInstances.enabled == 1),
-            TableSportsEvents.arr_instance_id, arr_instance_id)).first()
+        row = database.execute(
+            scoped(
+                select(
+                    TableSportsEvents.id,
+                    TableSportsEvents.path,
+                    TableSportsEvents.arr_instance_id,
+                    TableSportsEvents.title,
+                )
+                # An enabled Sportarr owner only: its mapping has no global
+                # fallback and refuses a disabled one.
+                .join(
+                    TableArrInstances,
+                    TableSportsEvents.arr_instance_id == TableArrInstances.id,
+                )
+                .where(
+                    TableSportsEvents.id == media_id,
+                    TableArrInstances.kind == "sportarr",
+                    TableArrInstances.enabled == 1,
+                ),
+                TableSportsEvents.arr_instance_id,
+                arr_instance_id,
+            )
+        ).first()
         if not row:
             raise TrackNotFound("Sports event not found")
         owner = row.arr_instance_id
         local_id, series_id, title = row.id, None, row.title
     elif media_type == "episode":
-        row = _only_row(database.execute(scoped(
-            select(TableEpisodes.id, TableEpisodes.path, TableEpisodes.arr_instance_id,
-                   TableEpisodes.sonarrSeriesId, TableEpisodes.season, TableEpisodes.episode,
-                   TableShows.title)
-            .join(TableShows, TableEpisodes.series_id == TableShows.id, isouter=True)
-            .where(TableEpisodes.sonarrEpisodeId == media_id),
-            TableEpisodes.arr_instance_id, arr_instance_id)).all(),
-            "Episode not found", "Sonarr episode")
+        row = _only_row(
+            database.execute(
+                scoped(
+                    select(
+                        TableEpisodes.id,
+                        TableEpisodes.path,
+                        TableEpisodes.arr_instance_id,
+                        TableEpisodes.sonarrSeriesId,
+                        TableEpisodes.season,
+                        TableEpisodes.episode,
+                        TableShows.title,
+                    )
+                    .join(
+                        TableShows,
+                        TableEpisodes.series_id == TableShows.id,
+                        isouter=True,
+                    )
+                    .where(TableEpisodes.sonarrEpisodeId == media_id),
+                    TableEpisodes.arr_instance_id,
+                    arr_instance_id,
+                )
+            ).all(),
+            "Episode not found",
+            "Sonarr episode",
+        )
         owner = row.arr_instance_id
         local_id, series_id = row.id, row.sonarrSeriesId
-        title = f"{row.title or 'Episode'} S{row.season or 0:02d}E{row.episode or 0:02d}"
+        title = (
+            f"{row.title or 'Episode'} S{row.season or 0:02d}E{row.episode or 0:02d}"
+        )
     elif media_type == "movie":
-        row = _only_row(database.execute(scoped(
-            select(TableMovies.id, TableMovies.path, TableMovies.arr_instance_id, TableMovies.title)
-            .where(TableMovies.radarrId == media_id),
-            TableMovies.arr_instance_id, arr_instance_id)).all(),
-            "Movie not found", "Radarr movie")
+        row = _only_row(
+            database.execute(
+                scoped(
+                    select(
+                        TableMovies.id,
+                        TableMovies.path,
+                        TableMovies.arr_instance_id,
+                        TableMovies.title,
+                    ).where(TableMovies.radarrId == media_id),
+                    TableMovies.arr_instance_id,
+                    arr_instance_id,
+                )
+            ).all(),
+            "Movie not found",
+            "Radarr movie",
+        )
         owner = row.arr_instance_id
         local_id, series_id, title = row.id, None, row.title
     elif media_type == "source":
@@ -158,19 +218,40 @@ def resolve_track(media_type, media_id, arr_instance_id, language, hi=False, for
         try:
             source, _item = tool_item(media_id, arr_instance_id)
         except SourceToolError as error:
-            raise TrackNotFound(str(error)) if error.status == 404 else _extraction_error(str(error), error.status)
+            raise (
+                TrackNotFound(str(error))
+                if error.status == 404
+                else _extraction_error(str(error), error.status)
+            )
         return EmbeddedTrack(
-            media_type=media_type, media_id=source.item_id, arr_instance_id=None, language=language,
-            hi=bool(hi), forced=bool(forced), video_path=source.path, db_path=source.path,
-            local_id=source.item_id, series_id=source.group_id, title=source_item_title(source),
-            source_context=source)
+            media_type=media_type,
+            media_id=source.item_id,
+            arr_instance_id=None,
+            language=language,
+            hi=bool(hi),
+            forced=bool(forced),
+            video_path=source.path,
+            db_path=source.path,
+            local_id=source.item_id,
+            series_id=source.group_id,
+            title=source_item_title(source),
+            source_context=source,
+        )
     else:
         raise ExtractionError(f"Unknown media type: {media_type}")
     return EmbeddedTrack(
-        media_type=media_type, media_id=media_id, arr_instance_id=owner, language=language,
-        hi=bool(hi), forced=bool(forced),
+        media_type=media_type,
+        media_id=media_id,
+        arr_instance_id=owner,
+        language=language,
+        hi=bool(hi),
+        forced=bool(forced),
         video_path=path_mappings.path_replace_instance(row.path, owner, media_type),
-        db_path=row.path, local_id=local_id, series_id=series_id, title=title)
+        db_path=row.path,
+        local_id=local_id,
+        series_id=series_id,
+        title=title,
+    )
 
 
 def _subtitle_language(language, hi, forced):
@@ -190,22 +271,39 @@ def output_paths(video_path, language, hi, forced, extensions, create=False):
     """
     lang_obj = _subtitle_language(language, hi, forced)
     folder = get_target_folder(video_path, create=create) or os.path.dirname(video_path)
-    return [os.path.join(folder, os.path.basename(
-        get_subtitle_path(video_path, language=lang_obj, extension=extension,
-                          forced_tag=forced, hi_tag=hi)))
-            for extension in extensions]
+    return [
+        os.path.join(
+            folder,
+            os.path.basename(
+                get_subtitle_path(
+                    video_path,
+                    language=lang_obj,
+                    extension=extension,
+                    forced_tag=forced,
+                    hi_tag=hi,
+                )
+            ),
+        )
+        for extension in extensions
+    ]
 
 
 def twins(video_path, paths):
     """The same names next to the video, where the indexer also reads them."""
     folder = os.path.dirname(video_path)
-    return [os.path.join(folder, os.path.basename(path)) for path in paths
-            if os.path.dirname(path) != folder]
+    return [
+        os.path.join(folder, os.path.basename(path))
+        for path in paths
+        if os.path.dirname(path) != folder
+    ]
 
 
 def existing_output(video_path, paths):
     """The first of ``paths`` (or of its twins next to the video) already on disk."""
-    return next((path for path in (*paths, *twins(video_path, paths)) if os.path.isfile(path)), None)
+    return next(
+        (path for path in (*paths, *twins(video_path, paths)) if os.path.isfile(path)),
+        None,
+    )
 
 
 def single_language_taken(video_path, extensions):
@@ -221,7 +319,9 @@ def single_language_taken(video_path, extensions):
     ``.sub`` half of a VobSub pair. Looked up in the subtitle folder and next
     to the video, where the indexer reads both.
     """
-    if not settings.general.single_language or not set(extensions) & set(TEXT_OUTPUT_EXTENSIONS):
+    if not settings.general.single_language or not set(extensions) & set(
+        TEXT_OUTPUT_EXTENSIONS
+    ):
         return None
     stem = os.path.splitext(os.path.basename(video_path))[0].lower()
     beside = os.path.dirname(video_path)
@@ -230,8 +330,14 @@ def single_language_taken(video_path, extensions):
         folders.append(beside)
     for folder in folders:
         try:
-            entries = sorted((entry for entry in os.scandir(folder) if entry.is_file(follow_symlinks=False)),
-                             key=lambda entry: entry.name)
+            entries = sorted(
+                (
+                    entry
+                    for entry in os.scandir(folder)
+                    if entry.is_file(follow_symlinks=False)
+                ),
+                key=lambda entry: entry.name,
+            )
         except OSError:
             continue
         names = {entry.name.lower() for entry in entries}
@@ -251,9 +357,13 @@ def taken_output(track, extensions, extra=()):
     The names output_paths() gives, then ``extra``, each also next to the
     video, then a language-less subtitle in single-language mode.
     """
-    return (existing_output(track.video_path, output_paths(track.video_path, track.language, track.hi,
-                                                           track.forced, extensions) + list(extra))
-            or single_language_taken(track.video_path, extensions))
+    return existing_output(
+        track.video_path,
+        output_paths(
+            track.video_path, track.language, track.hi, track.forced, extensions
+        )
+        + list(extra),
+    ) or single_language_taken(track.video_path, extensions)
 
 
 def refuse_taken_name(track, extensions):
@@ -286,18 +396,31 @@ def _extract_files(track, codec, work_dir, text_only=False):
     collects the same track again): the names it would take are checked once
     the track is chosen, before ffmpeg runs.
     """
-    from subtitles.tools.translate.batch import (BitmapCopyFailed, extract_embedded_bitmap,
-                                                 extract_embedded_subtitle)
+    from subtitles.tools.translate.batch import (
+        BitmapCopyFailed,
+        extract_embedded_bitmap,
+        extract_embedded_subtitle,
+    )
 
     def copy_bitmap(copy_codec):
         try:
             return extract_embedded_bitmap(
-                track.video_path, track.language, track.media_type, work_dir, hi=track.hi, forced=track.forced,
-                arr_instance_id=track.arr_instance_id, codec=copy_codec,
-                before_copy=lambda family: refuse_taken_name(track, OUTPUT_EXTENSIONS[family]))
+                track.video_path,
+                track.language,
+                track.media_type,
+                work_dir,
+                hi=track.hi,
+                forced=track.forced,
+                arr_instance_id=track.arr_instance_id,
+                codec=copy_codec,
+                before_copy=lambda family: refuse_taken_name(
+                    track, OUTPUT_EXTENSIONS[family]
+                ),
+            )
         except BitmapCopyFailed as error:
             raise NotExtractable(
-                f"Could not extract the {track.label} track: ffmpeg could not copy it (see the log).") from error
+                f"Could not extract the {track.label} track: ffmpeg could not copy it (see the log)."
+            ) from error
 
     if not codec and not text_only:
         files = copy_bitmap("dvb_subtitle")
@@ -305,9 +428,16 @@ def _extract_files(track, codec, work_dir, text_only=False):
             return output_extensions(_family_of(files)), files
     if not bitmap_family(codec):
         # A text codec picks between text tracks of one language key.
-        text = extract_embedded_subtitle(track.video_path, track.language, track.media_type,
-                                         hi=track.hi, forced=track.forced,
-                                         arr_instance_id=track.arr_instance_id, exact=True, codec=codec)
+        text = extract_embedded_subtitle(
+            track.video_path,
+            track.language,
+            track.media_type,
+            hi=track.hi,
+            forced=track.forced,
+            arr_instance_id=track.arr_instance_id,
+            exact=True,
+            codec=codec,
+        )
         if text:
             return TEXT_OUTPUT_EXTENSIONS, [text]
         if codec:
@@ -316,21 +446,26 @@ def _extract_files(track, codec, work_dir, text_only=False):
             # ASS row) is not the track the row stands for.
             raise NotExtractable(
                 f"The {track.label} track was stored as {codec}, and the file no longer has a text "
-                f"track of that codec. Extract to file will not substitute a different track.")
+                f"track of that codec. Extract to file will not substitute a different track."
+            )
     if text_only:
         raise NotExtractable(
             f"The {track.label} track could not be read as text, and the tools need text. If it is "
-            f"image-based, Extract to file copies it out as it is, for players.")
+            f"image-based, Extract to file copies it out as it is, for players."
+        )
     files = copy_bitmap(codec)
     if files:
         return output_extensions(_family_of(files)), files
     raise NotExtractable(
         f"Could not extract the {track.label} track. The language track was not found, or ffmpeg "
-        f"could not read it (see the log).")
+        f"could not read it (see the log)."
+    )
 
 
 def _family_of(files):
-    return {".sup": "pgs", ".idx": "vobsub", ".mks": "dvbsub"}[os.path.splitext(files[0])[1]]
+    return {".sup": "pgs", ".idx": "vobsub", ".mks": "dvbsub"}[
+        os.path.splitext(files[0])[1]
+    ]
 
 
 def _source_score(track):
@@ -341,41 +476,77 @@ def _source_score(track):
         from media_sources import repository
         from media_sources.db import handle
 
-        kind = track.source_context.kind if track.source_context is not None else "movie"
-        row_language = (track.language + (":hi" if track.hi else "") + (":forced" if track.forced else ""))
-        score = handle().execute(
-            select(repository.History.c.score)
-            .where(repository.History.c.item_id == track.local_id,
-                   repository.History.c.language == embedded_history_language(row_language),
-                   repository.History.c.action == 7)
-            .order_by(repository.History.c.timestamp.desc(), repository.History.c.id.desc())
-        ).scalar()
+        kind = (
+            track.source_context.kind if track.source_context is not None else "movie"
+        )
+        row_language = (
+            track.language
+            + (":hi" if track.hi else "")
+            + (":forced" if track.forced else "")
+        )
+        score = (
+            handle()
+            .execute(
+                select(repository.History.c.score)
+                .where(
+                    repository.History.c.item_id == track.local_id,
+                    repository.History.c.language
+                    == embedded_history_language(row_language),
+                    repository.History.c.action == 7,
+                )
+                .order_by(
+                    repository.History.c.timestamp.desc(),
+                    repository.History.c.id.desc(),
+                )
+            )
+            .scalar()
+        )
         return score or MAX_SCORES["episode" if kind == "episode" else "movie"]
     if track.media_type == "sports":
-        table, where = TableHistorySports, [TableHistorySports.event_id == track.local_id]
+        table, where = (
+            TableHistorySports,
+            [TableHistorySports.event_id == track.local_id],
+        )
     elif track.media_type == "episode":
         table, where = TableHistory, [TableHistory.sonarrEpisodeId == track.media_id]
     else:
         table, where = TableHistoryMovie, [TableHistoryMovie.radarrId == track.media_id]
     # The track's own row, recorded under the code embedded_history_language() gives it.
     row_language = embedded_history_language(
-        track.language + (":hi" if track.hi else "") + (":forced" if track.forced else ""))
-    score = database.execute(scoped(
-        select(table.score).where(*where, table.language == row_language, table.action == 7)
-        .order_by(table.timestamp.desc()),
-        table.arr_instance_id, track.arr_instance_id)).scalar()
+        track.language
+        + (":hi" if track.hi else "")
+        + (":forced" if track.forced else "")
+    )
+    score = database.execute(
+        scoped(
+            select(table.score)
+            .where(*where, table.language == row_language, table.action == 7)
+            .order_by(table.timestamp.desc()),
+            table.arr_instance_id,
+            track.arr_instance_id,
+        )
+    ).scalar()
     return score or MAX_SCORES["episode" if track.media_type == "episode" else "movie"]
 
 
-def log_extracted(track, subtitle_path, *, provider=PROVIDER, description=None, sports_context=None,
-                  score=None):
+def log_extracted(
+    track,
+    subtitle_path,
+    *,
+    provider=PROVIDER,
+    description=None,
+    sports_context=None,
+    score=None,
+):
     """Record history action 8 for a file written from ``track``.
 
     ``score`` defaults to the track's own embedded score. The row is also
     the file's extraction lineage, which keeps the upgrade job off it.
     """
     score = _source_score(track) if score is None else score
-    description = description or f"{track.label} subtitles extracted from the video file."
+    description = (
+        description or f"{track.label} subtitles extracted from the video file."
+    )
     kind = "sports" if track.media_type == "sports" else track.media_type
     reverse = path_mappings.path_replace_reverse_instance
     if track.media_type == "source":
@@ -384,40 +555,79 @@ def log_extracted(track, subtitle_path, *, provider=PROVIDER, description=None, 
         from subtitles.processing import ProcessSubtitlesResult
 
         result = ProcessSubtitlesResult(
-            message=description, reversed_path=track.db_path, downloaded_language_code2=track.language,
-            downloaded_provider=provider, score=score, forced=track.forced, subtitle_id=None,
-            reversed_subtitles_path=subtitle_path, hearing_impaired=track.hi)
+            message=description,
+            reversed_path=track.db_path,
+            downloaded_language_code2=track.language,
+            downloaded_provider=provider,
+            score=score,
+            forced=track.forced,
+            subtitle_id=None,
+            reversed_subtitles_path=subtitle_path,
+            hearing_impaired=track.hi,
+        )
         with source_transaction() as connection:
-            history_log_source(EXTRACTED, track.source_context, result, fake_provider=provider, fake_score=score,
-                               target=connection)
+            history_log_source(
+                EXTRACTED,
+                track.source_context,
+                result,
+                fake_provider=provider,
+                fake_score=score,
+                target=connection,
+            )
         return
     if track.media_type == "sports":
         from sportarr.subtitles import sports_history
 
-        result = SimpleNamespace(message=description, path=sports_context.original_path,
-                                 language_code=track.language_code, provider=provider, score=score,
-                                 subs_id=None, subs_path=reverse(subtitle_path, track.arr_instance_id, kind),
-                                 matched=[], not_matched=[])
+        result = SimpleNamespace(
+            message=description,
+            path=sports_context.original_path,
+            language_code=track.language_code,
+            provider=provider,
+            score=score,
+            subs_id=None,
+            subs_path=reverse(subtitle_path, track.arr_instance_id, kind),
+            matched=[],
+            not_matched=[],
+        )
         sports_history(database, sports_context, result, action=EXTRACTED)
         database.commit()
         return
     from subtitles.processing import ProcessSubtitlesResult
 
     result = ProcessSubtitlesResult(
-        message=description, reversed_path=track.db_path, downloaded_language_code2=track.language,
-        downloaded_provider=provider, score=score, forced=track.forced, subtitle_id=None,
+        message=description,
+        reversed_path=track.db_path,
+        downloaded_language_code2=track.language,
+        downloaded_provider=provider,
+        score=score,
+        forced=track.forced,
+        subtitle_id=None,
         reversed_subtitles_path=reverse(subtitle_path, track.arr_instance_id, kind),
-        hearing_impaired=track.hi)
+        hearing_impaired=track.hi,
+    )
     if track.media_type == "episode":
         from sonarr.history import history_log
 
-        history_log(EXTRACTED, track.series_id, track.media_id, result, fake_provider=provider,
-                    fake_score=score, arr_instance_id=track.arr_instance_id)
+        history_log(
+            EXTRACTED,
+            track.series_id,
+            track.media_id,
+            result,
+            fake_provider=provider,
+            fake_score=score,
+            arr_instance_id=track.arr_instance_id,
+        )
     else:
         from radarr.history import history_log_movie
 
-        history_log_movie(EXTRACTED, track.media_id, result, fake_provider=provider, fake_score=score,
-                          arr_instance_id=track.arr_instance_id)
+        history_log_movie(
+            EXTRACTED,
+            track.media_id,
+            result,
+            fake_provider=provider,
+            fake_score=score,
+            arr_instance_id=track.arr_instance_id,
+        )
 
 
 def reindex(track):
@@ -436,25 +646,38 @@ def reindex(track):
             store_subtitles_sports(track.local_id, track.arr_instance_id)
         except Exception:
             # The file is written and published; the next index lists it.
-            logger.exception("BAZARR could not index sports event %s after extracting a track",
-                             track.local_id)
+            logger.exception(
+                "BAZARR could not index sports event %s after extracting a track",
+                track.local_id,
+            )
         event_stream(type="sports", action="update", payload=track.local_id)
     elif track.media_type == "episode":
         from subtitles.indexer.series import store_subtitles
 
         # The video did not change, so its cached probe still holds.
-        store_subtitles(track.db_path, track.video_path, arr_instance_id=track.arr_instance_id)
+        store_subtitles(
+            track.db_path, track.video_path, arr_instance_id=track.arr_instance_id
+        )
         event_stream(type="series", payload=track.series_id)
         event_stream(type="episode", payload=track.local_id)
     else:
         from subtitles.indexer.movies import store_subtitles_movie
 
-        store_subtitles_movie(track.db_path, track.video_path, arr_instance_id=track.arr_instance_id)
+        store_subtitles_movie(
+            track.db_path, track.video_path, arr_instance_id=track.arr_instance_id
+        )
         event_stream(type="movie", payload=track.local_id)
 
 
-def publish_new_subtitle(track, outputs, *, provider=PROVIDER, description=None, publication_guard=None,
-                         sports_context=None):
+def publish_new_subtitle(
+    track,
+    outputs,
+    *,
+    provider=PROVIDER,
+    description=None,
+    publication_guard=None,
+    sports_context=None,
+):
     """Write ``outputs`` ([(path, bytes or source file)]) for ``track``, log action 8, index again.
 
     Raises SubtitleFileExists when a file of that name is already there, or,
@@ -462,19 +685,40 @@ def publish_new_subtitle(track, outputs, *, provider=PROVIDER, description=None,
     """
     destinations = [path for path, _data in outputs]
     extensions = [os.path.splitext(path)[1] for path in destinations]
-    paths = write_new_subtitle(track.video_path, outputs, track.media_type, track.arr_instance_id,
-                               operation="extract", publication_guard=publication_guard,
-                               also_check=twins(track.video_path, destinations),
-                               also_refuse=lambda: single_language_taken(track.video_path, extensions),
-                               source=track.source_context)
-    log_extracted(track, paths[0], provider=provider, description=description,
-                  sports_context=sports_context)
+    paths = write_new_subtitle(
+        track.video_path,
+        outputs,
+        track.media_type,
+        track.arr_instance_id,
+        operation="extract",
+        publication_guard=publication_guard,
+        also_check=twins(track.video_path, destinations),
+        also_refuse=lambda: single_language_taken(track.video_path, extensions),
+        source=track.source_context,
+    )
+    log_extracted(
+        track,
+        paths[0],
+        provider=provider,
+        description=description,
+        sports_context=sports_context,
+    )
     reindex(track)
     return paths
 
 
-def materialise_embedded_track(media_type, media_id, arr_instance_id, language, hi=False, forced=False,
-                               codec=None, *, text_only=False, cancel=None):
+def materialise_embedded_track(
+    media_type,
+    media_id,
+    arr_instance_id,
+    language,
+    hi=False,
+    forced=False,
+    codec=None,
+    *,
+    text_only=False,
+    cancel=None,
+):
     """Extract one embedded track to a new subtitle file next to its video.
 
     Returns the written paths (the .idx first for VobSub). Raises
@@ -503,8 +747,12 @@ def publication_scope(track, cancel=None):
         @contextmanager
         def guard(output_path):
             try:
-                with manual_source_publication(track.source_context, output_path, ownership_index,
-                                               reject_native_owner=True):
+                with manual_source_publication(
+                    track.source_context,
+                    output_path,
+                    ownership_index,
+                    reject_native_owner=True,
+                ):
                     yield
             except SubtitleDestinationChanged as error:
                 raise _extraction_error(str(error), 409) from error
@@ -517,7 +765,11 @@ def publication_scope(track, cancel=None):
     from sportarr.subtitles import sports_manual_operation
 
     with sports_manual_operation(track.local_id, track.arr_instance_id, cancel) as (
-            context, _validate, guard, video_path):
+        context,
+        _validate,
+        guard,
+        video_path,
+    ):
         yield replace(track, video_path=video_path), guard, context
 
 
@@ -534,28 +786,53 @@ def _materialise(track, codec, guard, sports_context, text_only):
     work_dir = tempfile.mkdtemp(prefix=".bitmap-", dir=extracted_subtitles_dir())
     try:
         extensions, files = _extract_files(track, codec, work_dir, text_only)
-        destinations = output_paths(track.video_path, track.language, track.hi, track.forced, extensions,
-                                    create=True)
-        return publish_new_subtitle(track, list(zip(destinations, files)), publication_guard=guard,
-                                    sports_context=sports_context)
+        destinations = output_paths(
+            track.video_path,
+            track.language,
+            track.hi,
+            track.forced,
+            extensions,
+            create=True,
+        )
+        return publish_new_subtitle(
+            track,
+            list(zip(destinations, files)),
+            publication_guard=guard,
+            sports_context=sports_context,
+        )
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
-def extract_embedded_track(media_type, media_id, arr_instance_id, language, hi=False, forced=False,
-                           codec=None, label=None, job_id=None):
+def extract_embedded_track(
+    media_type,
+    media_id,
+    arr_instance_id,
+    language,
+    hi=False,
+    forced=False,
+    codec=None,
+    label=None,
+    job_id=None,
+):
     """Extract to file, as a queued job. Returns the job id when it queues one."""
     if not job_id:
         # No local may be assigned before this call: the queue re-invokes the
         # function with the frame's locals.
-        return jobs_queue.add_job_from_function(f"Extract to file: {label or language.upper()}",
-                                                is_progress=False, return_existing=True)
+        return jobs_queue.add_job_from_function(
+            f"Extract to file: {label or language.upper()}",
+            is_progress=False,
+            return_existing=True,
+        )
     try:
-        written = materialise_embedded_track(media_type, media_id, arr_instance_id, language, hi, forced,
-                                             codec)
+        written = materialise_embedded_track(
+            media_type, media_id, arr_instance_id, language, hi, forced, codec
+        )
     except (ExtractionError, SubtitleFileExists) as error:
         raise JobFailed(str(error)) from error
-    jobs_queue.update_job_name(job_id=job_id, new_job_name=f"Extracted {os.path.basename(written[0])}")
+    jobs_queue.update_job_name(
+        job_id=job_id, new_job_name=f"Extracted {os.path.basename(written[0])}"
+    )
     return written
 
 
@@ -574,8 +851,12 @@ def tool_name(action):
     if action == "sync":
         return "Sync"
     base = action.split("(", 1)[0]
-    return MOD_LABELS.get(base) or {"shift_offset": "Adjust Times", "change_FPS": "Change Frame Rate",
-                                     "two_point_fit": "Two-Point Fit", "color": "Add Color"}.get(base, base)
+    return MOD_LABELS.get(base) or {
+        "shift_offset": "Adjust Times",
+        "change_FPS": "Change Frame Rate",
+        "two_point_fit": "Two-Point Fit",
+        "color": "Add Color",
+    }.get(base, base)
 
 
 def tool_output_paths(track, action):
@@ -590,14 +871,33 @@ def tool_output_paths(track, action):
 
     if not has_remove_hi([action]):
         return []
-    language = None if settings.general.single_language else _subtitle_language(track.language, False, False)
-    folder = get_target_folder(track.video_path, create=False) or os.path.dirname(track.video_path)
-    name = os.path.basename(get_subtitle_path(track.video_path, language=language, extension=".srt"))
+    language = (
+        None
+        if settings.general.single_language
+        else _subtitle_language(track.language, False, False)
+    )
+    folder = get_target_folder(track.video_path, create=False) or os.path.dirname(
+        track.video_path
+    )
+    name = os.path.basename(
+        get_subtitle_path(track.video_path, language=language, extension=".srt")
+    )
     return [os.path.join(folder, name)]
 
 
-def run_tool_on_embedded_track(action, media_type, media_id, arr_instance_id, language, hi=False,
-                               forced=False, options=None, label=None, job_id=None, codec=None):
+def run_tool_on_embedded_track(
+    action,
+    media_type,
+    media_id,
+    arr_instance_id,
+    language,
+    hi=False,
+    forced=False,
+    options=None,
+    label=None,
+    job_id=None,
+    codec=None,
+):
     """Extract a text track to a file, then run the tool the user picked on that file.
 
     One job, named after the tool; extraction is its first step. The tool
@@ -606,18 +906,27 @@ def run_tool_on_embedded_track(action, media_type, media_id, arr_instance_id, la
     tracks of one language key.
     """
     if not job_id:
-        return jobs_queue.add_job_from_function(f"{tool_name(action)}: {label or language.upper()}",
-                                                is_progress=True, return_existing=True)
-    jobs_queue.update_job_progress(job_id=job_id, progress_message="Extracting the embedded subtitle track")
+        return jobs_queue.add_job_from_function(
+            f"{tool_name(action)}: {label or language.upper()}",
+            is_progress=True,
+            return_existing=True,
+        )
+    jobs_queue.update_job_progress(
+        job_id=job_id, progress_message="Extracting the embedded subtitle track"
+    )
     try:
-        track = resolve_track(media_type, media_id, arr_instance_id, language, hi, forced)
+        track = resolve_track(
+            media_type, media_id, arr_instance_id, language, hi, forced
+        )
         subtitle_path = materialise_track(track, codec, text_only=True)[0]
     except (ExtractionError, SubtitleFileExists) as error:
         raise JobFailed(str(error)) from error
     # The request checked this name; a file may have appeared since. The mod
     # checks it again under its own lock and never replaces it.
-    replaced = existing_output(track.video_path,
-                               [path for path in tool_output_paths(track, action) if path != subtitle_path])
+    replaced = existing_output(
+        track.video_path,
+        [path for path in tool_output_paths(track, action) if path != subtitle_path],
+    )
     if replaced:
         raise JobFailed(_taken_by_another_file(replaced, subtitle_path))
     if action == "sync":
@@ -635,14 +944,24 @@ def run_tool_on_embedded_track(action, media_type, media_id, arr_instance_id, la
         source_tool = SourceSubtitleTool.capture(track.source_context, sidecar)
     try:
         output_path = apply_subtitle_mods(
-            language=track.language, subtitle_path=subtitle_path, mods=[action], video_path=track.video_path,
+            language=track.language,
+            subtitle_path=subtitle_path,
+            mods=[action],
+            video_path=track.video_path,
             media_type=track.media_type,
-            media_id=track.local_id if track.media_type in ("sports", "source") else track.media_id,
-            job_id=job_id, arr_instance_id=track.arr_instance_id, never_replace=True,
-            source_tool=source_tool)
+            media_id=track.local_id
+            if track.media_type in ("sports", "source")
+            else track.media_id,
+            job_id=job_id,
+            arr_instance_id=track.arr_instance_id,
+            never_replace=True,
+            source_tool=source_tool,
+        )
     except JobFailed as failure:
         if isinstance(failure.__cause__, SubtitleFileExists):
-            raise JobFailed(_taken_by_another_file(failure.__cause__.path, subtitle_path)) from failure.__cause__
+            raise JobFailed(
+                _taken_by_another_file(failure.__cause__.path, subtitle_path)
+            ) from failure.__cause__
         raise
     # A tool that saves under another name (Remove HI) carried the
     # extraction's lineage to it inside the mod, under its locks.
@@ -652,10 +971,16 @@ def run_tool_on_embedded_track(action, media_type, media_id, arr_instance_id, la
 # The history actions that put a file at a path, or remove it; an extraction
 # is the file's lineage while it is the newest of them (subtitles.upgrade).
 _FILE_WRITING_ACTIONS = (0, 1, 2, 3, 4, 6, EXTRACTED)
-_HISTORY_TABLES = {"movie": TableHistoryMovie, "episode": TableHistory, "sports": TableHistorySports}
+_HISTORY_TABLES = {
+    "movie": TableHistoryMovie,
+    "episode": TableHistory,
+    "sports": TableHistorySports,
+}
 
 
-def carry_extraction_lineage(media_type, arr_instance_id, video_path, from_path, to_path, tool_label):
+def carry_extraction_lineage(
+    media_type, arr_instance_id, video_path, from_path, to_path, tool_label
+):
     """Move the extraction row of ``from_path`` to ``to_path`` when the file there was extracted.
 
     For a tool that saved its result under another name and dropped the file
@@ -675,79 +1000,147 @@ def carry_extraction_lineage(media_type, arr_instance_id, video_path, from_path,
         history = repository.History
         with source_transaction() as connection:
             row = connection.execute(
-                select(history.c.id, history.c.action, history.c.language, history.c.description)
-                .where(history.c.video_path == video_path, history.c.subtitles_path == from_path,
-                       history.c.action.in_(_FILE_WRITING_ACTIONS))
-                .order_by(history.c.timestamp.desc(), history.c.id.desc()).limit(1)
+                select(
+                    history.c.id,
+                    history.c.action,
+                    history.c.language,
+                    history.c.description,
+                )
+                .where(
+                    history.c.video_path == video_path,
+                    history.c.subtitles_path == from_path,
+                    history.c.action.in_(_FILE_WRITING_ACTIONS),
+                )
+                .order_by(history.c.timestamp.desc(), history.c.id.desc())
+                .limit(1)
             ).first()
             if row is None or row.action != EXTRACTED:
                 return False
-            connection.execute(update(history).where(history.c.id == row.id).values(
-                subtitles_path=to_path, language=(row.language or "").split(":")[0], timestamp=datetime.now(),
-                description=f"{(row.description or '').rstrip('.')}, then {tool_label}."))
+            connection.execute(
+                update(history)
+                .where(history.c.id == row.id)
+                .values(
+                    subtitles_path=to_path,
+                    language=(row.language or "").split(":")[0],
+                    timestamp=datetime.now(),
+                    description=f"{(row.description or '').rstrip('.')}, then {tool_label}.",
+                )
+            )
         return True
     table = _HISTORY_TABLES.get(media_type)
     if table is None:
         return False
     reverse = path_mappings.path_replace_reverse_instance
-    db_video, db_from, db_to = (reverse(path, arr_instance_id, media_type)
-                                for path in (video_path, from_path, to_path))
-    row = database.execute(scoped(
-        select(table.id, table.action, table.language, table.description)
-        .where(table.video_path == db_video, table.subtitles_path == db_from,
-               table.action.in_(_FILE_WRITING_ACTIONS))
-        .order_by(table.timestamp.desc(), table.id.desc()).limit(1),
-        table.arr_instance_id, arr_instance_id)).first()
+    db_video, db_from, db_to = (
+        reverse(path, arr_instance_id, media_type)
+        for path in (video_path, from_path, to_path)
+    )
+    row = database.execute(
+        scoped(
+            select(table.id, table.action, table.language, table.description)
+            .where(
+                table.video_path == db_video,
+                table.subtitles_path == db_from,
+                table.action.in_(_FILE_WRITING_ACTIONS),
+            )
+            .order_by(table.timestamp.desc(), table.id.desc())
+            .limit(1),
+            table.arr_instance_id,
+            arr_instance_id,
+        )
+    ).first()
     if row is None or row.action != EXTRACTED:
         return False
-    database.execute(update(table).where(table.id == row.id).values(
-        subtitles_path=db_to, language=(row.language or "").split(":")[0], timestamp=datetime.now(),
-        description=f"{(row.description or '').rstrip('.')}, then {tool_label}."))
+    database.execute(
+        update(table)
+        .where(table.id == row.id)
+        .values(
+            subtitles_path=db_to,
+            language=(row.language or "").split(":")[0],
+            timestamp=datetime.now(),
+            description=f"{(row.description or '').rstrip('.')}, then {tool_label}.",
+        )
+    )
     database.commit()
     return True
 
 
 def _taken_by_another_file(taken, subtitle_path):
-    return (f"A subtitle file named {os.path.basename(taken)} already exists. Use the tool on that file's "
-            f"row instead. {os.path.basename(subtitle_path)} was extracted and kept.")
+    return (
+        f"A subtitle file named {os.path.basename(taken)} already exists. Use the tool on that file's "
+        f"row instead. {os.path.basename(subtitle_path)} was extracted and kept."
+    )
 
 
 def _sync(track, subtitle_path, options, job_id):
     from subtitles.sync import sync_subtitles
 
     arguments = dict(
-        srt_path=subtitle_path, srt_lang=track.language, hi=track.hi, forced=track.forced,
-        percent_score=0, job_id=job_id, force_sync=True, arr_instance_id=track.arr_instance_id,
+        srt_path=subtitle_path,
+        srt_lang=track.language,
+        hi=track.hi,
+        forced=track.forced,
+        percent_score=0,
+        job_id=job_id,
+        force_sync=True,
+        arr_instance_id=track.arr_instance_id,
         max_offset_seconds=options.get("max_offset_seconds"),
-        no_fix_framerate=bool(options.get("no_fix_framerate")), gss=bool(options.get("gss")),
-        output_mode=options.get("output_mode"), enabled_engines=options.get("enabled_engines"))
+        no_fix_framerate=bool(options.get("no_fix_framerate")),
+        gss=bool(options.get("gss")),
+        output_mode=options.get("output_mode"),
+        enabled_engines=options.get("enabled_engines"),
+    )
     if track.media_type == "source":
         from media_sources import repository
         from media_sources.subtitle_tools import SourceSubtitleTool, indexed_sidecar
 
         item = repository.get_item(track.local_id)
         sidecar = indexed_sidecar(track.source_context, item, path=subtitle_path)
-        source_tool, reference = SourceSubtitleTool.capture_sync(track.source_context, item, sidecar,
-                                                               options.get("reference"))
+        source_tool, reference = SourceSubtitleTool.capture_sync(
+            track.source_context, item, sidecar, options.get("reference")
+        )
         return sync_subtitles(
-            video_path=track.video_path, reference=reference, return_job_id=False,
-            source=track.source_context, source_tool=source_tool, **arguments)
+            video_path=track.video_path,
+            reference=reference,
+            return_job_id=False,
+            source=track.source_context,
+            source_tool=source_tool,
+            **arguments,
+        )
     if track.media_type == "sports":
         from sportarr.subtitles import sports_manual_operation
 
         with sports_manual_operation(track.local_id, track.arr_instance_id) as (
-                context, validate, guard, video_path):
-            return sync_subtitles(video_path=video_path, reference=options.get("reference") or video_path,
-                                  context=context, validate=validate, publication_guard=guard, **arguments)
+            context,
+            validate,
+            guard,
+            video_path,
+        ):
+            return sync_subtitles(
+                video_path=video_path,
+                reference=options.get("reference") or video_path,
+                context=context,
+                validate=validate,
+                publication_guard=guard,
+                **arguments,
+            )
     from api.subtitles.subtitles import postprocess_subtitles
 
     episode = track.media_type == "episode"
     metadata = SimpleNamespace(sonarrSeriesId=track.series_id)
     return sync_subtitles(
-        video_path=track.video_path, reference=options.get("reference") or track.video_path,
+        video_path=track.video_path,
+        reference=options.get("reference") or track.video_path,
         sonarr_series_id=track.series_id if episode else None,
         sonarr_episode_id=track.media_id if episode else None,
         radarr_id=None if episode else track.media_id,
-        callback=lambda: postprocess_subtitles(subtitle_path, track.video_path, track.media_type, metadata,
-                                               track.media_id, arr_instance_id=track.arr_instance_id),
-        **arguments)
+        callback=lambda: postprocess_subtitles(
+            subtitle_path,
+            track.video_path,
+            track.media_type,
+            metadata,
+            track.media_id,
+            arr_instance_id=track.arr_instance_id,
+        ),
+        **arguments,
+    )

@@ -30,8 +30,18 @@ def _shim():
 def test_a_stream_without_codec_long_name_gets_one():
     probe = {
         "streams": [
-            {"index": 0, "codec_long_name": "AV1", "codec_type": "video", "duration": "1421.0"},
-            {"index": 1, "codec_long_name": "Opus", "codec_type": "audio", "channels": 2},
+            {
+                "index": 0,
+                "codec_long_name": "AV1",
+                "codec_type": "video",
+                "duration": "1421.0",
+            },
+            {
+                "index": 1,
+                "codec_long_name": "Opus",
+                "codec_type": "audio",
+                "channels": 2,
+            },
             {"index": 2, "codec_type": "attachment"},
         ],
         "format": {"duration": "1421.0"},
@@ -39,12 +49,20 @@ def test_a_stream_without_codec_long_name_gets_one():
 
     patched = json.loads(_shim().patch_ffprobe_json(json.dumps(probe)))
 
-    assert [s.get("codec_long_name") for s in patched["streams"]] == ["AV1", "Opus", "unknown"]
+    assert [s.get("codec_long_name") for s in patched["streams"]] == [
+        "AV1",
+        "Opus",
+        "unknown",
+    ]
     assert patched["format"] == {"duration": "1421.0"}
 
 
 def test_streams_that_already_name_their_codec_are_untouched():
-    probe = {"streams": [{"index": 0, "codec_long_name": "TrueType font", "codec_type": "attachment"}]}
+    probe = {
+        "streams": [
+            {"index": 0, "codec_long_name": "TrueType font", "codec_type": "attachment"}
+        ]
+    }
 
     assert json.loads(_shim().patch_ffprobe_json(json.dumps(probe))) == probe
 
@@ -58,7 +76,9 @@ def test_output_that_is_not_json_is_passed_through_verbatim():
 def test_json_without_a_streams_array_is_passed_through():
     text = json.dumps({"format": {"duration": "10.0"}})
 
-    assert json.loads(_shim().patch_ffprobe_json(text)) == {"format": {"duration": "10.0"}}
+    assert json.loads(_shim().patch_ffprobe_json(text)) == {
+        "format": {"duration": "10.0"}
+    }
 
 
 def _run_shim(args, real_ffprobe):
@@ -66,7 +86,9 @@ def _run_shim(args, real_ffprobe):
     env["BAZARR_ALASS_REAL_FFPROBE"] = real_ffprobe
     return subprocess.run(
         [sys.executable, _shim().__file__, *args],
-        capture_output=True, text=True, env=env,
+        capture_output=True,
+        text=True,
+        env=env,
     )
 
 
@@ -93,26 +115,55 @@ def test_the_shim_fills_the_field_when_ffprobe_is_run_for_json(tmp_path):
     assert json.loads(done.stdout)["streams"][0]["codec_long_name"] == "unknown"
 
 
-@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
-                    reason="needs ffmpeg and ffprobe to build the reproduction file")
+@pytest.mark.skipif(
+    not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+    reason="needs ffmpeg and ffprobe to build the reproduction file",
+)
 def test_a_real_octet_stream_attachment_survives_the_shim(tmp_path):
     """The end to end shape of the bug, built rather than committed as a fixture."""
     attachment = tmp_path / "blob.bin"
     attachment.write_bytes(b"\x00\x01\x02\x03")
     mkv = tmp_path / "episode.mkv"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y",
-         "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5",
-         "-f", "lavfi", "-i", "sine=duration=1",
-         "-attach", str(attachment), "-metadata:s:t:0", "mimetype=application/octet-stream",
-         "-c:v", "libx264", "-c:a", "aac", str(mkv)],
-        check=True, capture_output=True,
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=64x64:rate=5",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=1",
+            "-attach",
+            str(attachment),
+            "-metadata:s:t:0",
+            "mimetype=application/octet-stream",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(mkv),
+        ],
+        check=True,
+        capture_output=True,
     )
 
-    args = ["-v", "error", "-show_entries",
-            "format=duration:stream=index,codec_long_name,channels,duration,codec_type",
-            "-of", "json", str(mkv)]
-    raw = subprocess.run(["ffprobe", *args], capture_output=True, text=True, check=True).stdout
+    args = [
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration:stream=index,codec_long_name,channels,duration,codec_type",
+        "-of",
+        "json",
+        str(mkv),
+    ]
+    raw = subprocess.run(
+        ["ffprobe", *args], capture_output=True, text=True, check=True
+    ).stdout
     assert any("codec_long_name" not in s for s in json.loads(raw)["streams"]), (
         "this ffprobe build names every stream, so the reproduction is not reproducing"
     )
@@ -158,20 +209,29 @@ def _alass_call(calls):
 def test_alass_is_run_against_the_shim(recorded_alass_run, tmp_path, no_fix_framerate):
     syncer, calls = recorded_alass_run
 
-    syncer._run_external_engine(engine="alass", output_path=tmp_path / "out.srt",
-                                video_path=str(tmp_path / "video.mkv"), no_fix_framerate=no_fix_framerate)
+    syncer._run_external_engine(
+        engine="alass",
+        output_path=tmp_path / "out.srt",
+        video_path=str(tmp_path / "video.mkv"),
+        no_fix_framerate=no_fix_framerate,
+    )
 
     call = _alass_call(calls)
     env = call["env"]
     assert env is not None
     assert env["BAZARR_ALASS_REAL_FFPROBE"] == "/usr/bin/ffprobe"
     launcher = env["ALASS_FFPROBE_PATH"]
-    assert os.access(launcher, os.X_OK), f"{launcher} is not executable, alass cannot run it"
+    assert os.access(launcher, os.X_OK), (
+        f"{launcher} is not executable, alass cannot run it"
+    )
     # The rest of the environment is alass's own, not a two-variable replacement for it.
     assert env["PATH"] == os.environ["PATH"]
     assert call["command"] == [
-        "/usr/bin/alass", str(tmp_path / "video.mkv"), str(tmp_path / "sub.srt"),
-        str(tmp_path / "out.srt"), *(["-g"] if no_fix_framerate else []),
+        "/usr/bin/alass",
+        str(tmp_path / "video.mkv"),
+        str(tmp_path / "sub.srt"),
+        str(tmp_path / "out.srt"),
+        *(["-g"] if no_fix_framerate else []),
     ]
 
 
@@ -186,7 +246,9 @@ def test_the_launcher_really_runs_the_shim(tmp_path):
 
     launcher = _shim().ensure_launcher()
     env = dict(os.environ, BAZARR_ALASS_REAL_FFPROBE=str(fake))
-    done = subprocess.run([launcher, "-of", "json", "x.mkv"], capture_output=True, text=True, env=env)
+    done = subprocess.run(
+        [launcher, "-of", "json", "x.mkv"], capture_output=True, text=True, env=env
+    )
 
     assert json.loads(done.stdout)["streams"][0]["codec_long_name"] == "unknown"
 
@@ -195,7 +257,9 @@ def test_the_launcher_really_runs_the_shim(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the launcher is a POSIX shell script")
-def test_the_launcher_never_lands_in_a_directory_someone_else_prepared(monkeypatch, tmp_path):
+def test_the_launcher_never_lands_in_a_directory_someone_else_prepared(
+    monkeypatch, tmp_path
+):
     """A predictable path under /tmp can be pre-created world-writable by
     another user on a shared host. makedirs(exist_ok=True) would accept it, and
     that user could then swap the file between our write and alass execing it,
@@ -216,7 +280,9 @@ def test_the_launcher_never_lands_in_a_directory_someone_else_prepared(monkeypat
         f"{directory} is writable by someone other than us"
     )
     assert os.stat(directory).st_uid == os.getuid()
-    assert not os.path.exists(hostile / "ffprobe"), "the launcher landed in the directory someone else prepared"
+    assert not os.path.exists(hostile / "ffprobe"), (
+        "the launcher landed in the directory someone else prepared"
+    )
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the launcher is a POSIX shell script")
@@ -227,10 +293,14 @@ def test_an_install_path_with_spaces_still_produces_a_working_launcher(tmp_path)
     awkward = tmp_path / "my programs" / "shim dir"
     awkward.mkdir(parents=True)
     shim_copy = awkward / "alass_ffprobe_shim.py"
-    shim_copy.write_text(open(_shim().__file__, encoding="utf-8").read(), encoding="utf-8")
+    shim_copy.write_text(
+        open(_shim().__file__, encoding="utf-8").read(), encoding="utf-8"
+    )
 
     launcher = awkward / "ffprobe"
-    launcher.write_text(_shim().launcher_script(sys.executable, str(shim_copy)), encoding="utf-8")
+    launcher.write_text(
+        _shim().launcher_script(sys.executable, str(shim_copy)), encoding="utf-8"
+    )
     launcher.chmod(0o700)
 
     probe = {"streams": [{"index": 0, "codec_type": "attachment"}]}
@@ -238,14 +308,20 @@ def test_an_install_path_with_spaces_still_produces_a_working_launcher(tmp_path)
     fake.write_text(f"#!/bin/sh\ncat <<'EOF'\n{json.dumps(probe)}\nEOF\n")
     fake.chmod(0o755)
 
-    done = subprocess.run([str(launcher), "-of", "json", "x.mkv"], capture_output=True, text=True,
-                          env=dict(os.environ, BAZARR_ALASS_REAL_FFPROBE=str(fake)))
+    done = subprocess.run(
+        [str(launcher), "-of", "json", "x.mkv"],
+        capture_output=True,
+        text=True,
+        env=dict(os.environ, BAZARR_ALASS_REAL_FFPROBE=str(fake)),
+    )
 
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["streams"][0]["codec_long_name"] == "unknown"
 
 
-def test_alass_runs_unshimmed_when_ffprobe_cannot_be_found(recorded_alass_run, monkeypatch, tmp_path):
+def test_alass_runs_unshimmed_when_ffprobe_cannot_be_found(
+    recorded_alass_run, monkeypatch, tmp_path
+):
     """get_binary raises rather than returning a falsy value when it cannot
     find a binary. An install running alass off an inherited PATH worked before
     the shim existed and has to keep working."""
@@ -259,8 +335,12 @@ def test_alass_runs_unshimmed_when_ffprobe_cannot_be_found(recorded_alass_run, m
 
     monkeypatch.setattr(module, "get_binary", raising)
 
-    syncer._run_external_engine(engine="alass", output_path=tmp_path / "out.srt",
-                                video_path=str(tmp_path / "video.mkv"), no_fix_framerate=False)
+    syncer._run_external_engine(
+        engine="alass",
+        output_path=tmp_path / "out.srt",
+        video_path=str(tmp_path / "video.mkv"),
+        no_fix_framerate=False,
+    )
 
     env = _alass_call(calls)["env"]
     assert "ALASS_FFPROBE_PATH" not in env
@@ -268,7 +348,9 @@ def test_alass_runs_unshimmed_when_ffprobe_cannot_be_found(recorded_alass_run, m
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the launcher is a POSIX shell script")
-def test_a_noexec_temp_directory_is_not_where_the_launcher_ends_up(monkeypatch, tmp_path):
+def test_a_noexec_temp_directory_is_not_where_the_launcher_ends_up(
+    monkeypatch, tmp_path
+):
     """A temp filesystem mounted noexec is ordinary hardening. The launcher can
     be written and marked executable there and still fail to run, which would
     turn every alass sync into a permission error instead of the unshimmed
@@ -281,7 +363,9 @@ def test_a_noexec_temp_directory_is_not_where_the_launcher_ends_up(monkeypatch, 
 
     monkeypatch.setattr(shim, "_LAUNCHER_PATH", None, raising=False)
     monkeypatch.setattr(shim.tempfile, "gettempdir", lambda: str(noexec))
-    monkeypatch.setattr(shim, "_writable_directories", lambda: [str(noexec), str(usable)])
+    monkeypatch.setattr(
+        shim, "_writable_directories", lambda: [str(noexec), str(usable)]
+    )
 
     real_run = shim.subprocess.run
 
@@ -294,7 +378,9 @@ def test_a_noexec_temp_directory_is_not_where_the_launcher_ends_up(monkeypatch, 
 
     launcher = shim.ensure_launcher()
 
-    assert launcher is not None, "no usable directory was found even though one was offered"
+    assert launcher is not None, (
+        "no usable directory was found even though one was offered"
+    )
     assert launcher.startswith(str(usable))
 
 
@@ -312,20 +398,31 @@ def test_no_launcher_at_all_when_nothing_can_execute(monkeypatch, tmp_path):
     assert shim.ensure_launcher() is None
 
 
-@pytest.mark.skipif(os.name != "posix", reason="Windows installs no launcher, so the override is left untouched")
-def test_an_operator_configured_ffprobe_override_is_kept(recorded_alass_run, monkeypatch, tmp_path):
+@pytest.mark.skipif(
+    os.name != "posix",
+    reason="Windows installs no launcher, so the override is left untouched",
+)
+def test_an_operator_configured_ffprobe_override_is_kept(
+    recorded_alass_run, monkeypatch, tmp_path
+):
     """ALASS_FFPROBE_PATH in the environment is someone's deliberate choice of
     ffprobe, and alass honoured it before the shim existed. The shim runs it
     rather than replacing it."""
     monkeypatch.setenv("ALASS_FFPROBE_PATH", "/opt/custom/ffprobe")
     syncer, calls = recorded_alass_run
 
-    syncer._run_external_engine(engine="alass", output_path=tmp_path / "out.srt",
-                                video_path=str(tmp_path / "video.mkv"), no_fix_framerate=False)
+    syncer._run_external_engine(
+        engine="alass",
+        output_path=tmp_path / "out.srt",
+        video_path=str(tmp_path / "video.mkv"),
+        no_fix_framerate=False,
+    )
 
     env = _alass_call(calls)["env"]
     assert env["BAZARR_ALASS_REAL_FFPROBE"] == "/opt/custom/ffprobe"
-    assert env["ALASS_FFPROBE_PATH"] != "/opt/custom/ffprobe", "the shim never got in front of it"
+    assert env["ALASS_FFPROBE_PATH"] != "/opt/custom/ffprobe", (
+        "the shim never got in front of it"
+    )
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the launcher is a POSIX shell script")
@@ -335,8 +432,12 @@ def test_the_self_test_needs_no_external_program(tmp_path):
     disables the shim on a whole platform."""
     launcher = _shim().ensure_launcher()
 
-    done = subprocess.run([launcher, _shim().SELFTEST_ARG], capture_output=True, text=True,
-                          env={k: v for k, v in os.environ.items() if k != "PATH"})
+    done = subprocess.run(
+        [launcher, _shim().SELFTEST_ARG],
+        capture_output=True,
+        text=True,
+        env={k: v for k, v in os.environ.items() if k != "PATH"},
+    )
 
     assert done.returncode == 0, done.stderr
 
@@ -348,15 +449,20 @@ def test_a_failed_install_leaves_no_directory_behind(monkeypatch, tmp_path):
     shim = _shim()
     monkeypatch.setattr(shim, "_LAUNCHER_PATH", None, raising=False)
     monkeypatch.setattr(shim, "_writable_directories", lambda: [str(tmp_path)])
-    monkeypatch.setattr(shim.subprocess, "run",
-                        lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "denied")))
+    monkeypatch.setattr(
+        shim.subprocess,
+        "run",
+        lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "denied")),
+    )
 
     assert shim.ensure_launcher() is None
     assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the launcher is a POSIX shell script")
-def test_installing_reclaims_the_launcher_directories_we_left_behind(monkeypatch, tmp_path):
+def test_installing_reclaims_the_launcher_directories_we_left_behind(
+    monkeypatch, tmp_path
+):
     """The path lives in process memory and Bazarr exits with os._exit, so
     nothing removes the directory on shutdown. Without a sweep, every restart
     that syncs with alass leaves another one under config/cache forever."""
@@ -372,7 +478,9 @@ def test_installing_reclaims_the_launcher_directories_we_left_behind(monkeypatch
 
     assert all(installed), "the launcher could not be installed at all"
     remaining = [entry for entry in tmp_path.iterdir() if entry.is_dir()]
-    assert len(remaining) == 1, f"three installs left {len(remaining)} directories behind"
+    assert len(remaining) == 1, (
+        f"three installs left {len(remaining)} directories behind"
+    )
     assert os.path.dirname(installed[-1]) == str(remaining[0])
 
 
@@ -411,8 +519,9 @@ def test_a_launcher_another_process_still_holds_is_not_swept(monkeypatch, tmp_pa
     try:
         shim.ensure_launcher()
         assert theirs.is_dir(), (
-            'another running Bazarr lost its launcher mid-sync because this one '
-            'could not tell a live directory from an abandoned one')
+            "another running Bazarr lost its launcher mid-sync because this one "
+            "could not tell a live directory from an abandoned one"
+        )
     finally:
         os.close(held)
 
@@ -431,7 +540,7 @@ def test_a_launcher_whose_process_is_gone_is_swept(monkeypatch, tmp_path):
 
     shim.ensure_launcher()
 
-    assert not abandoned.exists(), 'an abandoned launcher directory was left behind'
+    assert not abandoned.exists(), "an abandoned launcher directory was left behind"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the claim is an flock")
@@ -444,12 +553,15 @@ def test_the_launcher_this_process_installed_is_claimed(monkeypatch, tmp_path):
 
     assert launcher, "the launcher could not be installed at all"
     assert shim._is_claimed(os.path.dirname(launcher)), (
-        'the directory alass is about to exec from is not protected from the '
-        'next sweep on this host')
+        "the directory alass is about to exec from is not protected from the "
+        "next sweep on this host"
+    )
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the claim is an flock")
-def test_a_directory_is_never_visible_to_a_sweep_before_it_is_claimed(monkeypatch, tmp_path):
+def test_a_directory_is_never_visible_to_a_sweep_before_it_is_claimed(
+    monkeypatch, tmp_path
+):
     """mkdtemp creates the directory; the claim comes after it.
 
     The sweep matches on the name prefix, so between those two steps another
@@ -458,6 +570,7 @@ def test_a_directory_is_never_visible_to_a_sweep_before_it_is_claimed(monkeypatc
     to be built under a name the sweep ignores and moved in once it is held.
     """
     from provider_hub import worker as _unused  # noqa: F401  (keeps import order stable)
+
     shim = _shim()
 
     monkeypatch.setattr(shim, "_LAUNCHER_PATH", None, raising=False)
@@ -468,11 +581,14 @@ def test_a_directory_is_never_visible_to_a_sweep_before_it_is_claimed(monkeypatc
 
     def _claim_watching_what_the_sweep_would_see(directory):
         # Everything a concurrent _sweep() would consider fair game right now.
-        seen.append([
-            entry for entry in os.listdir(tmp_path)
-            if entry.startswith(shim.LAUNCHER_PREFIX)
-            and not shim._is_claimed(os.path.join(tmp_path, entry))
-        ])
+        seen.append(
+            [
+                entry
+                for entry in os.listdir(tmp_path)
+                if entry.startswith(shim.LAUNCHER_PREFIX)
+                and not shim._is_claimed(os.path.join(tmp_path, entry))
+            ]
+        )
         return real_claim(directory)
 
     monkeypatch.setattr(shim, "_claim", _claim_watching_what_the_sweep_would_see)
@@ -482,11 +598,14 @@ def test_a_directory_is_never_visible_to_a_sweep_before_it_is_claimed(monkeypatc
     assert launcher, "the launcher could not be installed at all"
     assert seen and seen[0] == [], (
         f"an unclaimed launcher directory was already visible to the sweep: "
-        f"{seen[0]!r}. A concurrent install would have deleted it.")
+        f"{seen[0]!r}. A concurrent install would have deleted it."
+    )
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the claim is an flock")
-def test_a_staging_directory_left_by_a_crash_is_eventually_reclaimed(monkeypatch, tmp_path):
+def test_a_staging_directory_left_by_a_crash_is_eventually_reclaimed(
+    monkeypatch, tmp_path
+):
     """Staging is invisible to the sweep, so the leak has to be bounded somehow.
 
     A staging directory exists for two syscalls. One sitting unclaimed for an
@@ -508,5 +627,6 @@ def test_a_staging_directory_left_by_a_crash_is_eventually_reclaimed(monkeypatch
 
     assert fresh.is_dir(), (
         "a staging directory young enough to be mid-install was removed, which "
-        "is the race staging exists to avoid")
+        "is the race staging exists to avoid"
+    )
     assert not abandoned.exists(), "an abandoned staging directory leaked"

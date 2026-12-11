@@ -1,9 +1,15 @@
 """Language normalization for translation requests: every Bazarr language, custom code and retired code."""
+
 import pytest
 
 from subtitles.tools.translate.runtime.request import (
-    AUTO_DETECT, LanguageSpec, UnsupportedLanguage, normalize_language, normalize_request_languages,
-    normalize_source_language)
+    AUTO_DETECT,
+    LanguageSpec,
+    UnsupportedLanguage,
+    normalize_language,
+    normalize_request_languages,
+    normalize_source_language,
+)
 
 # Bazarr's codes and their neighbours, as an engine must receive them.
 # (input, tag, name, script, rtl)
@@ -77,15 +83,42 @@ def test_hebrew_is_never_sent_as_the_retired_iw():
 
 def test_a_profile_name_replaces_only_the_display_name():
     spec = normalize_language("zt", "Traditional Chinese")
-    assert (spec.code, spec.name, spec.script) == ("zh-TW", "Traditional Chinese", "Hant")
+    assert (spec.code, spec.name, spec.script) == (
+        "zh-TW",
+        "Traditional Chinese",
+        "Hant",
+    )
 
 
 def test_the_wire_form_carries_the_four_facts():
-    assert normalize_language("he").to_wire() == {"code": "he", "name": "Hebrew", "script": "Hebr", "rtl": True}
+    assert normalize_language("he").to_wire() == {
+        "code": "he",
+        "name": "Hebrew",
+        "script": "Hebr",
+        "rtl": True,
+    }
 
 
-@pytest.mark.parametrize("bad", ["", "   ", None, 5, "x", "e n", "english", "123", "zz", "zzz", "en-", "en-x-y",
-                                 "en-US-POSIX", "e1", "../x"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "   ",
+        None,
+        5,
+        "x",
+        "e n",
+        "english",
+        "123",
+        "zz",
+        "zzz",
+        "en-",
+        "en-x-y",
+        "en-US-POSIX",
+        "e1",
+        "../x",
+    ],
+)
 def test_something_that_is_not_a_language_is_refused(bad):
     with pytest.raises(UnsupportedLanguage):
         normalize_language(bad)
@@ -98,8 +131,15 @@ def test_the_source_can_be_auto_detected():
     assert normalize_source_language("de").code == "de"
     source, target = normalize_request_languages(None, "zt")
     assert (source.code, target.code) == (AUTO_DETECT, "zh-TW")
-    source, target = normalize_request_languages("he", "ea", source_name="Hebrew", target_name="Spanish (Latino)")
-    assert (source.code, source.rtl, target.code, target.name) == ("he", True, "es-419", "Spanish (Latino)")
+    source, target = normalize_request_languages(
+        "he", "ea", source_name="Hebrew", target_name="Spanish (Latino)"
+    )
+    assert (source.code, source.rtl, target.code, target.name) == (
+        "he",
+        True,
+        "es-419",
+        "Spanish (Latino)",
+    )
 
 
 def test_every_bazarr_standard_language_reaches_the_engine_as_a_valid_tag():
@@ -115,7 +155,9 @@ def test_every_bazarr_standard_language_reaches_the_engine_as_a_valid_tag():
         seen += 1
         spec = normalize_language(alpha2)
         assert spec.code == special.get(alpha2, alpha2), alpha2
-        assert isinstance(spec, LanguageSpec) and spec.name and isinstance(spec.rtl, bool)
+        assert (
+            isinstance(spec, LanguageSpec) and spec.name and isinstance(spec.rtl, bool)
+        )
         assert spec.code != "iw"
         assert normalize_language(language.alpha_3).code == spec.code, language.alpha_3
         bibliographic = getattr(language, "bibliographic", None)
@@ -128,10 +170,17 @@ def test_every_right_to_left_language_is_flagged_and_no_other_is():
     import pycountry
 
     rtl = {"ar", "ckb", "dv", "fa", "he", "ks", "ps", "sd", "ug", "ur", "yi"}
-    flagged = {language.alpha_2 for language in pycountry.languages
-               if getattr(language, "alpha_2", None) and normalize_language(language.alpha_2).rtl}
-    assert flagged == rtl & {language.alpha_2 for language in pycountry.languages
-                             if getattr(language, "alpha_2", None)}
+    flagged = {
+        language.alpha_2
+        for language in pycountry.languages
+        if getattr(language, "alpha_2", None)
+        and normalize_language(language.alpha_2).rtl
+    }
+    assert flagged == rtl & {
+        language.alpha_2
+        for language in pycountry.languages
+        if getattr(language, "alpha_2", None)
+    }
     assert {"ar", "he", "fa", "ur", "yi", "dv", "ps", "sd", "ug"} <= flagged
 
 
@@ -161,7 +210,9 @@ def test_the_regional_tag_a_translated_file_is_named_with_is_the_tag_an_engine_r
     from app import database  # noqa: F401
     from languages.custom_lang import LatinAmericanSpanish
 
-    assert normalize_language("ea").code == LatinAmericanSpanish.regional_tag == "es-419"
+    assert (
+        normalize_language("ea").code == LatinAmericanSpanish.regional_tag == "es-419"
+    )
 
 
 def test_the_module_does_not_reach_for_the_old_services_or_the_database():
@@ -169,7 +220,13 @@ def test_the_module_does_not_reach_for_the_old_services_or_the_database():
     from pathlib import Path
 
     runtime = Path(__file__).parents[2] / "bazarr/subtitles/tools/translate/runtime"
-    forbidden = ("subtitles.tools.translate.services", "app.database", "app.config", "languages", "app.jobs_queue")
+    forbidden = (
+        "subtitles.tools.translate.services",
+        "app.database",
+        "app.config",
+        "languages",
+        "app.jobs_queue",
+    )
     for name in ("request.py", "output_checks.py"):
         tree = ast.parse((runtime / name).read_text(encoding="utf-8"))
         for node in ast.walk(tree):

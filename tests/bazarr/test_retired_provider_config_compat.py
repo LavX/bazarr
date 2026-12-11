@@ -185,7 +185,13 @@ class _AdoptedProvider:
     pass
 
 
+class _SurvivingProvider:
+    pass
+
+
 provider_registry.register(ADOPTED, _AdoptedProvider)
+for _surviving in SURVIVING:
+    provider_registry.register(_surviving, _SurvivingProvider)
 
 # The real startup path, not a copy of it: registers Provider Hub plugins, strips
 # ids with no provider class out of enabled_providers, drops the config sections
@@ -300,17 +306,19 @@ def legacy_install(tmp_path_factory):
     script.write_text(CHILD_SCRIPT, encoding="utf-8")
 
     env = dict(os.environ)
-    env.update({
-        "BAZARR_REPO_ROOT": REPO_ROOT,
-        "EXPECTED_CONFIG_DIR": str(tmp_path),
-        "RETIRED_PROVIDERS": json.dumps(RETIRED_PROVIDERS),
-        "SURVIVING_PROVIDERS": json.dumps(SURVIVING_PROVIDERS),
-        "ADOPTED_RETIRED_PROVIDER": ADOPTED_RETIRED_PROVIDER,
-        "SZ_USER_AGENT": "test",
-        "BAZARR_VERSION": "test",
-        "NO_CLI": "false",
-        "PATH": os.pathsep.join([str(stub_bin), env.get("PATH", "")]),
-    })
+    env.update(
+        {
+            "BAZARR_REPO_ROOT": REPO_ROOT,
+            "EXPECTED_CONFIG_DIR": str(tmp_path),
+            "RETIRED_PROVIDERS": json.dumps(RETIRED_PROVIDERS),
+            "SURVIVING_PROVIDERS": json.dumps(SURVIVING_PROVIDERS),
+            "ADOPTED_RETIRED_PROVIDER": ADOPTED_RETIRED_PROVIDER,
+            "SZ_USER_AGENT": "test",
+            "BAZARR_VERSION": "test",
+            "NO_CLI": "false",
+            "PATH": os.pathsep.join([str(stub_bin), env.get("PATH", "")]),
+        }
+    )
 
     proc = subprocess.run(
         [sys.executable, str(script), "-c", str(tmp_path)],
@@ -326,11 +334,11 @@ def legacy_install(tmp_path_factory):
     )
 
     marker = "__RESULT__"
-    line = next(
-        (ln for ln in proc.stdout.splitlines() if ln.startswith(marker)), None
+    line = next((ln for ln in proc.stdout.splitlines() if ln.startswith(marker)), None)
+    assert line is not None, (
+        f"child produced no result\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     )
-    assert line is not None, f"child produced no result\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-    return json.loads(line[len(marker):]), tmp_path
+    return json.loads(line[len(marker) :]), tmp_path
 
 
 @pytest.mark.parametrize("retired", RETIRED_PROVIDERS)
@@ -377,11 +385,13 @@ def test_retired_provider_keeps_no_credential_plumbing(legacy_install, retired):
     result, _ = legacy_install
     assert retired not in result["retired_provider_auth_keys"]
     assert not [
-        name for name in result["retired_config_validator_names"]
+        name
+        for name in result["retired_config_validator_names"]
         if name.split(".")[0] == retired
     ]
     assert not [
-        path for path in result["retired_secret_registry_paths"]
+        path
+        for path in result["retired_secret_registry_paths"]
         if path.split(".")[0] == retired
     ]
 
@@ -431,15 +441,21 @@ def test_config_is_rewritten_without_the_retired_provider(legacy_install, retire
     import yaml
 
     _, tmp_path = legacy_install
-    on_disk = yaml.safe_load((tmp_path / "config" / "config.yaml").read_text(encoding="utf-8"))
+    on_disk = yaml.safe_load(
+        (tmp_path / "config" / "config.yaml").read_text(encoding="utf-8")
+    )
     assert retired not in on_disk["general"]["enabled_providers"]
 
 
-def test_config_rewrite_keeps_the_surviving_providers_and_other_sections(legacy_install):
+def test_config_rewrite_keeps_the_surviving_providers_and_other_sections(
+    legacy_install,
+):
     import yaml
 
     _, tmp_path = legacy_install
-    on_disk = yaml.safe_load((tmp_path / "config" / "config.yaml").read_text(encoding="utf-8"))
+    on_disk = yaml.safe_load(
+        (tmp_path / "config" / "config.yaml").read_text(encoding="utf-8")
+    )
     assert on_disk["general"]["enabled_providers"] == SURVIVING_PROVIDERS
     # Unrelated sections must not be collateral damage of the rewrite.
     assert on_disk["sonarr"]["ip"] == "192.0.2.9"
@@ -455,13 +471,17 @@ def test_stale_retired_section_is_dropped_from_disk(legacy_install, retired):
     import yaml
 
     _, tmp_path = legacy_install
-    on_disk = yaml.safe_load((tmp_path / "config" / "config.yaml").read_text(encoding="utf-8"))
+    on_disk = yaml.safe_load(
+        (tmp_path / "config" / "config.yaml").read_text(encoding="utf-8")
+    )
 
     assert retired not in on_disk
 
 
 @pytest.mark.parametrize("retired", RETIRED_PROVIDERS)
-def test_stale_retired_section_is_not_served_by_the_settings_api(legacy_install, retired):
+def test_stale_retired_section_is_not_served_by_the_settings_api(
+    legacy_install, retired
+):
     # get_settings() walks every section in settings.as_dict(), so a section that
     # survives startup is one /api/system/settings keeps handing out, credential
     # and all, with no UI left to clear it.
@@ -512,7 +532,9 @@ def test_adopted_retired_section_survives_with_its_credentials(legacy_install):
     from secret_store.crypto import is_encrypted
 
     result, tmp_path = legacy_install
-    on_disk = yaml.safe_load((tmp_path / "config" / "config.yaml").read_text(encoding="utf-8"))
+    on_disk = yaml.safe_load(
+        (tmp_path / "config" / "config.yaml").read_text(encoding="utf-8")
+    )
 
     assert is_encrypted(on_disk[ADOPTED_RETIRED_PROVIDER]["username"])
     assert is_encrypted(on_disk[ADOPTED_RETIRED_PROVIDER]["password"])

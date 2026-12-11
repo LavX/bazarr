@@ -16,7 +16,9 @@ def _migration():
     path = Path(__file__).parents[2] / (
         "migrations/versions/b2c9e741a605_ai_translated_history.py"
     )
-    spec = importlib.util.spec_from_file_location("ai_translated_history_migration", path)
+    spec = importlib.util.spec_from_file_location(
+        "ai_translated_history_migration", path
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -33,17 +35,27 @@ def _exercise(connection):
     with Operations.context(context):
         migration.upgrade()
     for table in TABLES:
-        column = next(c for c in sa.inspect(connection).get_columns(table)
-                      if c["name"] == "ai_translated")
+        column = next(
+            c
+            for c in sa.inspect(connection).get_columns(table)
+            if c["name"] == "ai_translated"
+        )
         assert column["nullable"] is True
         assert column["default"] is None
-        assert connection.execute(sa.text(f"SELECT ai_translated FROM {table} WHERE id=1")).scalar() is None
-        connection.execute(sa.text(
-            f"INSERT INTO {table} (id, ai_translated) VALUES (2, true), (3, false)"
-        ))
-        assert connection.execute(sa.text(
-            f"SELECT ai_translated FROM {table} WHERE id=2"
-        )).scalar() in (True, 1)
+        assert (
+            connection.execute(
+                sa.text(f"SELECT ai_translated FROM {table} WHERE id=1")
+            ).scalar()
+            is None
+        )
+        connection.execute(
+            sa.text(
+                f"INSERT INTO {table} (id, ai_translated) VALUES (2, true), (3, false)"
+            )
+        )
+        assert connection.execute(
+            sa.text(f"SELECT ai_translated FROM {table} WHERE id=2")
+        ).scalar() in (True, 1)
     with Operations.context(context):
         migration.downgrade()
     for table in TABLES:
@@ -62,7 +74,9 @@ def _exercise(connection):
     with Operations.context(context):
         migration.upgrade()
     for table in TABLES:
-        assert [c["name"] for c in sa.inspect(connection).get_columns(table)].count("ai_translated") == 1
+        assert [c["name"] for c in sa.inspect(connection).get_columns(table)].count(
+            "ai_translated"
+        ) == 1
 
 
 def test_sqlite_ai_history_migration(tmp_path):

@@ -25,12 +25,16 @@ def _library(tmp_path, monkeypatch, name):
 
 
 def test_scan_video_movie(tmp_path, monkeypatch):
-    result = core.scan_video(_library(tmp_path, monkeypatch, "Taxi Driver 1976 Bluray 720p x264.mkv"))
+    result = core.scan_video(
+        _library(tmp_path, monkeypatch, "Taxi Driver 1976 Bluray 720p x264.mkv")
+    )
     assert isinstance(result, core.Movie)
 
 
 def test_scan_video_episode(tmp_path, monkeypatch):
-    result = core.scan_video(_library(tmp_path, monkeypatch, "The Wire S01E01 Bluray 720p x264.mkv"))
+    result = core.scan_video(
+        _library(tmp_path, monkeypatch, "The Wire S01E01 Bluray 720p x264.mkv")
+    )
     assert isinstance(result, core.Episode)
 
 
@@ -46,8 +50,9 @@ def _names(pool):
     provider priority reads that order. These tests are about membership, and
     test_pool_keeps_its_providers_ordered_and_unique covers the rest.
     """
-    assert len(set(pool.providers)) == len(pool.providers), \
+    assert len(set(pool.providers)) == len(pool.providers), (
         f"duplicate provider names: {pool.providers}"
+    )
     return set(pool.providers)
 
 
@@ -235,14 +240,18 @@ def test_a_subtitle_mapped_to_another_language_is_not_downloaded(stub_provider, 
     """spa was requested and language_equals maps it to eng, so what comes back
     is an English subtitle. download_best_subtitles must not hand that to a
     caller who asked for Spanish, whatever it scores."""
-    pool = _pool([
-        (core.Language("spa", "MX"), core.Language("eng")),
-        (core.Language("spa"), core.Language("eng")),
-    ])
+    pool = _pool(
+        [
+            (core.Language("spa", "MX"), core.Language("eng")),
+            (core.Language("spa"), core.Language("eng")),
+        ]
+    )
 
     subs = pool.list_subtitles(movies["dune"], {core.Language("spa")})
 
-    assert not pool.download_best_subtitles(subs, movies["dune"], {core.Language("spa")})
+    assert not pool.download_best_subtitles(
+        subs, movies["dune"], {core.Language("spa")}
+    )
 
 
 def test_language_hook_none_keeps_requested_languages(monkeypatch, movies):
@@ -306,6 +315,7 @@ def test_language_hook_excludes_configured_languages(monkeypatch, movies):
 
 # ---- list_subtitles_prioritized: exhaustive flag behavior ----
 
+
 def _make_fake_subtitle(language):
     """Why: list_subtitles_prioritized requires real-looking subtitle objects
     (filters out anything lacking get_matches) and reads ``subtitle.language.alpha3``.
@@ -354,13 +364,13 @@ def test_list_subtitles_prioritized_early_exit_when_not_exhaustive(
             return [sub_a]
         return []  # provider_b would return something too, but we should never get here
 
-    monkeypatch.setattr(
-        core.SZProviderPool, "list_subtitles_provider", fake_list
-    )
+    monkeypatch.setattr(core.SZProviderPool, "list_subtitles_provider", fake_list)
 
     video = MagicMock()
     result = two_provider_pool.list_subtitles_prioritized(
-        video, {lang}, min_score=80,
+        video,
+        {lang},
+        min_score=80,
         compute_score=_fixed_score(100),  # above min_score -> satisfied
     )
 
@@ -390,13 +400,13 @@ def test_list_subtitles_prioritized_no_early_exit_when_exhaustive(
             return [sub_a]
         return [sub_b]
 
-    monkeypatch.setattr(
-        core.SZProviderPool, "list_subtitles_provider", fake_list
-    )
+    monkeypatch.setattr(core.SZProviderPool, "list_subtitles_provider", fake_list)
 
     video = MagicMock()
     result = two_provider_pool.list_subtitles_prioritized(
-        video, {lang}, min_score=80,
+        video,
+        {lang},
+        min_score=80,
         compute_score=_fixed_score(100),
         exhaustive=True,
     )
@@ -425,13 +435,16 @@ def test_list_subtitles_prioritized_report_stop_shape(two_provider_pool, monkeyp
     video = MagicMock()
 
     satisfied = two_provider_pool.list_subtitles_prioritized(
-        video, {lang}, min_score=80, compute_score=_fixed_score(100), report_stop=True)
+        video, {lang}, min_score=80, compute_score=_fixed_score(100), report_stop=True
+    )
     assert satisfied == ([sub_a], "provider_a")
 
     unsatisfied = two_provider_pool.list_subtitles_prioritized(
-        video, {lang}, min_score=80, compute_score=_fixed_score(10), report_stop=True)
+        video, {lang}, min_score=80, compute_score=_fixed_score(10), report_stop=True
+    )
     assert unsatisfied == ([sub_a, sub_b], None)
 
     plain = two_provider_pool.list_subtitles_prioritized(
-        video, {lang}, min_score=80, compute_score=_fixed_score(100))
+        video, {lang}, min_score=80, compute_score=_fixed_score(100)
+    )
     assert plain == [sub_a]

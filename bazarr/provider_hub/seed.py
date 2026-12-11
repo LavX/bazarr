@@ -1,5 +1,6 @@
 # coding=utf-8
 """Build and read the catalog floor's immutable, target-specific runtime."""
+
 from __future__ import annotations
 
 import hashlib
@@ -23,7 +24,14 @@ from typing import Any
 from . import revocation
 from .bundle import BundleValidationError, verify_bundle_tree
 from .bundled_wheels import verified_wheels_dir
-from .compatibility import AVAILABLE_RUNTIMES, HostFacts, current_host, evaluate, evaluate_runtime, host_platform
+from .compatibility import (
+    AVAILABLE_RUNTIMES,
+    HostFacts,
+    current_host,
+    evaluate,
+    evaluate_runtime,
+    host_platform,
+)
 from .kinds.translator import TRANSLATOR_KIND_API, TranslatorKind
 from .manifest import (
     BUNDLE_MANIFEST_FILE,
@@ -75,8 +83,10 @@ def signed_provider_ids() -> frozenset[str] | None:
     if signed is None:
         return None
     return frozenset(
-        plugin_id for entry in signed["providers"]
-        if isinstance(entry, dict) and (plugin_id := manifest_provider_id(entry.get("manifest")))
+        plugin_id
+        for entry in signed["providers"]
+        if isinstance(entry, dict)
+        and (plugin_id := manifest_provider_id(entry.get("manifest")))
     )
 
 
@@ -89,16 +99,28 @@ class Release:
 
 
 def _bundle_path(root: Path, manifest: ValidatedManifest) -> Path:
-    return root / BUNDLE_DIR / manifest.provider_id / manifest.version / manifest.source_commit
+    return (
+        root
+        / BUNDLE_DIR
+        / manifest.provider_id
+        / manifest.version
+        / manifest.source_commit
+    )
 
 
 def _catalog_manifests(
-    document: dict[str, Any], repo: str, commit: str, *, signed: bool,
+    document: dict[str, Any],
+    repo: str,
+    commit: str,
+    *,
+    signed: bool,
 ) -> Iterable[tuple[dict[str, Any], bool]]:
     """The catalog manifests admitted to the image runtime."""
     # Prefer the signed bundled wheel closure if the dependency set is
     # shared with a legacy provider that would otherwise go to the index.
-    lists = [("plugins", True), ("providers", False)] if signed else [("providers", False)]
+    lists = (
+        [("plugins", True), ("providers", False)] if signed else [("providers", False)]
+    )
     for name, plugin in lists:
         for entry in document.get(name, []):
             raw = entry["manifest"]
@@ -106,20 +128,39 @@ def _catalog_manifests(
             if plugin and plugin_id not in SEEDED_PLUGIN_IDS:
                 continue
             if not plugin and plugin_id in SEEDED_PLUGIN_IDS:
-                raise SeedError(f"seeded translator {plugin_id} must be in the signed plugins list")
+                raise SeedError(
+                    f"seeded translator {plugin_id} must be in the signed plugins list"
+                )
             origin = raw.get("source", {})
             if origin.get("repo") != repo:
                 raise SeedError(f"{plugin_id} is outside the pinned catalog repository")
-            yield {**raw, "source": {**origin, "type": origin.get("type", "github"),
-                                     "commit": commit, "trusted": True}}, plugin
+            yield (
+                {
+                    **raw,
+                    "source": {
+                        **origin,
+                        "type": origin.get("type", "github"),
+                        "commit": commit,
+                        "trusted": True,
+                    },
+                },
+                plugin,
+            )
 
 
-def _validate(raw: dict[str, Any], plugin: bool, *, building: bool) -> ValidatedManifest:
+def _validate(
+    raw: dict[str, Any], plugin: bool, *, building: bool
+) -> ValidatedManifest:
     if plugin:
         if building:
             validated = validate_plugin_bundle(raw, check_reserved_sections=False)
-            if validated.kind != "translator" or validated.api_version != TRANSLATOR_KIND_API:
-                raise ManifestValidationError(f"this is not a {TRANSLATOR_KIND_API} manifest")
+            if (
+                validated.kind != "translator"
+                or validated.api_version != TRANSLATOR_KIND_API
+            ):
+                raise ManifestValidationError(
+                    f"this is not a {TRANSLATOR_KIND_API} manifest"
+                )
         else:
             validated = TranslatorKind().validate_manifest(raw, trusted=True)
         envelope = parse_plugin_manifest(raw)
@@ -127,7 +168,9 @@ def _validate(raw: dict[str, Any], plugin: bool, *, building: bool) -> Validated
             raise SeedError(f"{validated.provider_id} does not declare a Python worker")
         return validated
     if raw.get("schema_version") != 1:
-        raise SeedError("a provider in the seed must use the legacy provider catalog schema")
+        raise SeedError(
+            "a provider in the seed must use the legacy provider catalog schema"
+        )
     return validate_provider_bundle(raw) if building else validate_manifest(raw)
 
 
@@ -137,8 +180,11 @@ def _file_sha(path: Path) -> str:
 
 
 def _seed_host(version: str | None = None) -> HostFacts:
-    return HostFacts(version if version is not None else os.environ.get("BAZARR_VERSION"),
-                     host_platform(), AVAILABLE_RUNTIMES)
+    return HostFacts(
+        version if version is not None else os.environ.get("BAZARR_VERSION"),
+        host_platform(),
+        AVAILABLE_RUNTIMES,
+    )
 
 
 def _interpreter_facts() -> dict[str, Any]:
@@ -164,7 +210,10 @@ def _tree_digest(root: Path) -> str:
             content_hash = _file_sha(path)
         else:
             raise SeedError(f"unexpected seeded environment entry: {path}")
-        entry = json.dumps((path.relative_to(root).as_posix(), mode, content_hash), separators=(",", ":"))
+        entry = json.dumps(
+            (path.relative_to(root).as_posix(), mode, content_hash),
+            separators=(",", ":"),
+        )
         digest.update(entry.encode("utf-8") + b"\n")
     return digest.hexdigest()
 
@@ -181,7 +230,11 @@ def _make_read_only(root: Path, *, executable: bool = False) -> None:
 
 
 def _install_environment(
-    manifest: ValidatedManifest, path: Path, wheelhouse: Path | None, *, offline: bool,
+    manifest: ValidatedManifest,
+    path: Path,
+    wheelhouse: Path | None,
+    *,
+    offline: bool,
 ) -> None:
     # Install from the target platform's interpreter. A copied interpreter keeps
     # the image free of symlinks and a pip-less environment has no installer at boot.
@@ -193,41 +246,79 @@ def _install_environment(
         with tempfile.TemporaryDirectory(prefix="catalog-wheels-") as temp:
             requirements = Path(temp) / "requirements.txt"
             requirements.write_text(
-                "".join(f"{line}\n" for line in sorted(r.pip_line for r in manifest.dependency_requirements)),
+                "".join(
+                    f"{line}\n"
+                    for line in sorted(
+                        r.pip_line for r in manifest.dependency_requirements
+                    )
+                ),
                 encoding="utf-8",
             )
             pip = [
-                sys.executable, "-I", "-m", "pip", "--python", str(python_executable(path)),
-                "--disable-pip-version-check", "install", "--no-compile",
-                "--require-hashes", "-r", str(requirements),
+                sys.executable,
+                "-I",
+                "-m",
+                "pip",
+                "--python",
+                str(python_executable(path)),
+                "--disable-pip-version-check",
+                "install",
+                "--no-compile",
+                "--require-hashes",
+                "-r",
+                str(requirements),
             ]
             if wheelhouse is not None:
                 # Bundled metadata was already checked for a complete closure.
-                pip.extend(("--only-binary=:all:", "--no-index", "--no-deps", "--find-links", str(wheelhouse)))
+                pip.extend(
+                    (
+                        "--only-binary=:all:",
+                        "--no-index",
+                        "--no-deps",
+                        "--find-links",
+                        str(wheelhouse),
+                    )
+                )
             else:
                 pip.append("--prefer-binary")
                 if offline:
                     pip.append("--no-index")
             subprocess.run(
-                pip, check=True, env={"PATH": os.environ.get("PATH", ""), "PIP_CONFIG_FILE": os.devnull},
+                pip,
+                check=True,
+                env={"PATH": os.environ.get("PATH", ""), "PIP_CONFIG_FILE": os.devnull},
             )
     (path / COMPLETE_MARKER).touch()
     _make_read_only(path, executable=True)
 
 
 def build(
-    root: Path, *, repo: str, commit: str, catalog: bytes, signed_catalog: bytes | None,
-    files: Mapping[str, bytes], offline: bool = False, require_translators: bool | None = None,
+    root: Path,
+    *,
+    repo: str,
+    commit: str,
+    catalog: bytes,
+    signed_catalog: bytes | None,
+    files: Mapping[str, bytes],
+    offline: bool = False,
+    require_translators: bool | None = None,
 ) -> bytes:
     """Derive an index and runtime tree from a snapshot the lock builder verified."""
     if not root.is_dir() or root.is_symlink() or any(root.iterdir()):
         raise SeedError("the runtime seed destination must be a new empty directory")
     document = json.loads(signed_catalog if signed_catalog is not None else catalog)
-    revocations = revocation.parse(document.get(revocation.FIELD_NAME)) if signed_catalog is not None else ()
+    revocations = (
+        revocation.parse(document.get(revocation.FIELD_NAME))
+        if signed_catalog is not None
+        else ()
+    )
     manifests = [
         (raw, plugin)
-        for raw, plugin in _catalog_manifests(document, repo, commit, signed=signed_catalog is not None)
-        if revocation.lookup(revocations, manifest_provider_id(raw), raw.get("version")) is None
+        for raw, plugin in _catalog_manifests(
+            document, repo, commit, signed=signed_catalog is not None
+        )
+        if revocation.lookup(revocations, manifest_provider_id(raw), raw.get("version"))
+        is None
     ]
     host = _seed_host()
     compatible_manifests = []
@@ -237,19 +328,35 @@ def build(
         if compatible:
             compatible_manifests.append((manifest, plugin))
         else:
-            logger.info("Skipping seed release %s %s: %s", manifest.provider_id, manifest.version, reason)
+            logger.info(
+                "Skipping seed release %s %s: %s",
+                manifest.provider_id,
+                manifest.version,
+                reason,
+            )
     must_seed_translators = (
         require_translators
         if require_translators is not None
         else (
             repo.casefold() == "lavx/bazarr-plugin-catalog"
-            or bool(signed_catalog is not None and isinstance(document.get("plugins"), list) and document["plugins"])
+            or bool(
+                signed_catalog is not None
+                and isinstance(document.get("plugins"), list)
+                and document["plugins"]
+            )
         )
     )
-    if signed_catalog is not None and must_seed_translators and not any(
-        plugin and manifest.provider_id == GOOGLE_PLUGIN_ID for manifest, plugin in compatible_manifests
+    if (
+        signed_catalog is not None
+        and must_seed_translators
+        and not any(
+            plugin and manifest.provider_id == GOOGLE_PLUGIN_ID
+            for manifest, plugin in compatible_manifests
+        )
     ):
-        raise SeedError(f"the signed catalog has no usable {GOOGLE_PLUGIN_ID} release for this target")
+        raise SeedError(
+            f"the signed catalog has no usable {GOOGLE_PLUGIN_ID} release for this target"
+        )
     environments: dict[str, str] = {}
     releases = []
     skipped = []
@@ -259,7 +366,9 @@ def build(
         raw = manifest.raw
         release_key = manifest.provider_id, manifest.version
         if release_key in seen:
-            raise SeedError(f"duplicate seed release: {manifest.provider_id} {manifest.version}")
+            raise SeedError(
+                f"duplicate seed release: {manifest.provider_id} {manifest.version}"
+            )
         seen.add(release_key)
         key = environment_fingerprint(manifest)
         if key in skipped_envs:
@@ -275,10 +384,15 @@ def build(
         verify_bundle_tree(manifest, bundle)
         # The copy is for parity with config installations. Its contents are
         # never used as authority for starting a seeded worker.
-        (bundle / BUNDLE_MANIFEST_FILE).write_text(json.dumps(raw, sort_keys=True), encoding="utf-8")
+        (bundle / BUNDLE_MANIFEST_FILE).write_text(
+            json.dumps(raw, sort_keys=True), encoding="utf-8"
+        )
         wheelhouse = verified_wheels_dir(manifest, bundle)
-        if plugin and manifest.dependency_requirements and wheelhouse is None and (
-            offline or manifest.provider_id == GOOGLE_PLUGIN_ID
+        if (
+            plugin
+            and manifest.dependency_requirements
+            and wheelhouse is None
+            and (offline or manifest.provider_id == GOOGLE_PLUGIN_ID)
         ):
             raise SeedError(f"{manifest.provider_id} has no bundled wheels")
         if key not in environments:
@@ -287,7 +401,9 @@ def build(
                 _install_environment(manifest, env, wheelhouse, offline=offline)
             except subprocess.CalledProcessError as error:
                 if signed_catalog is not None:
-                    raise SeedError(f"could not install wheels for {manifest.provider_id}") from error
+                    raise SeedError(
+                        f"could not install wheels for {manifest.provider_id}"
+                    ) from error
                 # The unsigned transitional pin still advertises these on the
                 # legacy catalog. The signed release requires every wheel set.
                 skipped_envs.add(key)
@@ -297,13 +413,22 @@ def build(
                 continue
             environments[key] = _tree_digest(env)
         _make_read_only(bundle)
-        releases.append({"manifest": raw, "bundle_sha256": manifest.bundle_sha256, "environment": key})
+        releases.append(
+            {
+                "manifest": raw,
+                "bundle_sha256": manifest.bundle_sha256,
+                "environment": key,
+            }
+        )
     # The inner trees already have their final modes. Seal their ancestors.
     for path in [*root.rglob("*"), root]:
         if not path.is_symlink() and path.is_dir():
             path.chmod(0o555)
     if skipped:
-        logger.warning("The unsigned floor has no runnable wheel closure for: %s", ", ".join(sorted(set(skipped))))
+        logger.warning(
+            "The unsigned floor has no runnable wheel closure for: %s",
+            ", ".join(sorted(set(skipped))),
+        )
     index = {
         "index_version": INDEX_VERSION,
         "source_commit": commit,
@@ -324,13 +449,21 @@ def _index(snapshot) -> dict[str, Any]:
     if index.get("source_commit") != snapshot.commit:
         raise SeedError("the runtime seed is for another catalog commit")
     if index.get("interpreter") != _interpreter_facts():
-        raise SeedError("the runtime seed is for another Python interpreter or architecture")
-    if not isinstance(index.get("environments"), dict) or not isinstance(index.get("releases"), list):
-        raise SeedError("the runtime seed index has no environment or release inventory")
+        raise SeedError(
+            "the runtime seed is for another Python interpreter or architecture"
+        )
+    if not isinstance(index.get("environments"), dict) or not isinstance(
+        index.get("releases"), list
+    ):
+        raise SeedError(
+            "the runtime seed index has no environment or release inventory"
+        )
     return index
 
 
-def check_image_interpreter(root: Path, version: str | None = None, *, require_translators: bool | None = None) -> None:
+def check_image_interpreter(
+    root: Path, version: str | None = None, *, require_translators: bool | None = None
+) -> None:
     """Check the final interpreter and signed runtimes against the build stage."""
     from .floor import load_floor
 
@@ -339,12 +472,16 @@ def check_image_interpreter(root: Path, version: str | None = None, *, require_t
         raise SeedError("the image has no catalog floor")
     index = _index(snapshot)
     seeded_entries = [
-        entry for entry in index["releases"] if manifest_provider_id(entry["manifest"]) in SEEDED_PLUGIN_IDS
+        entry
+        for entry in index["releases"]
+        if manifest_provider_id(entry["manifest"]) in SEEDED_PLUGIN_IDS
     ]
     signed = snapshot.signed_catalog()
     if signed is None:
         if seeded_entries:
-            raise SeedError("the seeded translator runtime has no verified signed catalog")
+            raise SeedError(
+                "the seeded translator runtime has no verified signed catalog"
+            )
         return
     if version is not None and host_version_key(version) is None:
         raise SeedError("the signed runtime seed needs a valid Bazarr+ version")
@@ -352,13 +489,22 @@ def check_image_interpreter(root: Path, version: str | None = None, *, require_t
     revocations = revocation.parse(signed.get(revocation.FIELD_NAME))
     signed_plugins = [
         raw
-        for raw, plugin in _catalog_manifests(signed, snapshot.repo, snapshot.commit, signed=True)
-        if plugin and revocation.lookup(revocations, manifest_provider_id(raw), raw.get("version")) is None
+        for raw, plugin in _catalog_manifests(
+            signed, snapshot.repo, snapshot.commit, signed=True
+        )
+        if plugin
+        and revocation.lookup(
+            revocations, manifest_provider_id(raw), raw.get("version")
+        )
+        is None
     ]
     must_have_translators = (
         require_translators
         if require_translators is not None
-        else (snapshot.repo.casefold() == "lavx/bazarr-plugin-catalog" or bool(signed.get("plugins")))
+        else (
+            snapshot.repo.casefold() == "lavx/bazarr-plugin-catalog"
+            or bool(signed.get("plugins"))
+        )
     )
     if not must_have_translators:
         return
@@ -372,22 +518,29 @@ def check_image_interpreter(root: Path, version: str | None = None, *, require_t
             if manifest_provider_id(raw) != required_id:
                 continue
             for entry in seeded_entries:
-                if (manifest_provider_id(entry["manifest"]) == required_id
-                        and _same_manifest(raw, entry["manifest"])
-                        and evaluate_runtime(parse_plugin_manifest(raw), host)[0]):
+                if (
+                    manifest_provider_id(entry["manifest"]) == required_id
+                    and _same_manifest(raw, entry["manifest"])
+                    and evaluate_runtime(parse_plugin_manifest(raw), host)[0]
+                ):
                     matched = True
                     break
             if matched:
                 break
         if not matched:
-            raise SeedError(f"the image has no {required_id} release compatible with its Bazarr+ version")
+            raise SeedError(
+                f"the image has no {required_id} release compatible with its Bazarr+ version"
+            )
 
 
 def _same_manifest(left: dict[str, Any], right: dict[str, Any]) -> bool:
     # Refresh may supply catalog_url from the official source's configuration.
     # Repo, commit, source path and every executable declaration must match.
     def comparable(raw):
-        return {**raw, "source": {k: v for k, v in raw["source"].items() if k != "catalog_url"}}
+        return {
+            **raw,
+            "source": {k: v for k, v in raw["source"].items() if k != "catalog_url"},
+        }
 
     try:
         return comparable(left) == comparable(right)
@@ -395,7 +548,13 @@ def _same_manifest(left: dict[str, Any], right: dict[str, Any]) -> bool:
         return False
 
 
-def _seed_release(snapshot, index: dict[str, Any], entry: dict[str, Any], raw: dict[str, Any], plugin: bool) -> Release:
+def _seed_release(
+    snapshot,
+    index: dict[str, Any],
+    entry: dict[str, Any],
+    raw: dict[str, Any],
+    plugin: bool,
+) -> Release:
     manifest = _validate(raw, plugin, building=False)
     compatible, reason = evaluate(parse_plugin_manifest(raw), _seed_host())
     if not compatible:
@@ -407,10 +566,18 @@ def _seed_release(snapshot, index: dict[str, Any], entry: dict[str, Any], raw: d
     key = environment_fingerprint(manifest)
     environment = runtime_root / SHARED_ENV_DIR / key
     interpreter = validated_interpreter(runtime_root, python_executable(environment))
-    if (bundle is None or interpreter is None or not interpreter.is_file()
-            or interpreter.is_symlink() or not os.access(interpreter, os.X_OK)):
+    if (
+        bundle is None
+        or interpreter is None
+        or not interpreter.is_file()
+        or interpreter.is_symlink()
+        or not os.access(interpreter, os.X_OK)
+    ):
         raise SeedError("the runtime seed has no bundle or interpreter")
-    if entry.get("bundle_sha256") != manifest.bundle_sha256 or entry.get("environment") != key:
+    if (
+        entry.get("bundle_sha256") != manifest.bundle_sha256
+        or entry.get("environment") != key
+    ):
         raise SeedError("the runtime seed entry does not match the catalog manifest")
     verify_bundle_tree(manifest, bundle)
     if _tree_digest(environment) != index["environments"].get(key):
@@ -434,9 +601,12 @@ def _floor_snapshots(plugin_id: str) -> Iterable[Any]:
 
 
 def _seed_releases(
-    plugin_id: str, revocations: tuple[revocation.Revocation, ...],
-    exact_version: str | None = None, requested: dict[str, Any] | None = None,
-    *, require_signed: bool = False,
+    plugin_id: str,
+    revocations: tuple[revocation.Revocation, ...],
+    exact_version: str | None = None,
+    requested: dict[str, Any] | None = None,
+    *,
+    require_signed: bool = False,
 ) -> Iterable[Release]:
     from .floor import FloorError
 
@@ -450,16 +620,21 @@ def _seed_releases(
             manifests = {
                 raw["version"]: (raw, plugin)
                 for raw, plugin in _catalog_manifests(
-                    document, snapshot.repo, snapshot.commit, signed=signed is not None)
+                    document, snapshot.repo, snapshot.commit, signed=signed is not None
+                )
                 if manifest_provider_id(raw) == plugin_id
                 and (exact_version is None or raw["version"] == exact_version)
                 and (requested is None or _same_manifest(raw, requested))
                 and revocation.lookup(revocations, plugin_id, raw["version"]) is None
             }
             matching = sorted(
-                (entry for entry in index["releases"] if isinstance(entry, dict)
-                 and manifest_provider_id(entry.get("manifest")) == plugin_id
-                 and entry["manifest"].get("version") in manifests),
+                (
+                    entry
+                    for entry in index["releases"]
+                    if isinstance(entry, dict)
+                    and manifest_provider_id(entry.get("manifest")) == plugin_id
+                    and entry["manifest"].get("version") in manifests
+                ),
                 key=lambda entry: version_key(entry["manifest"]["version"]),
                 reverse=True,
             )
@@ -470,14 +645,27 @@ def _seed_releases(
             raw, plugin = manifests[entry["manifest"]["version"]]
             try:
                 if not _same_manifest(entry["manifest"], raw):
-                    raise SeedError("the runtime seed manifest does not match the catalog")
+                    raise SeedError(
+                        "the runtime seed manifest does not match the catalog"
+                    )
                 yield _seed_release(snapshot, index, entry, raw, plugin)
-            except (BundleValidationError, ManifestValidationError, OSError, SeedError) as error:
-                logger.warning("The catalog runtime seed for %s %s is not used: %s", plugin_id, raw["version"], error)
+            except (
+                BundleValidationError,
+                ManifestValidationError,
+                OSError,
+                SeedError,
+            ) as error:
+                logger.warning(
+                    "The catalog runtime seed for %s %s is not used: %s",
+                    plugin_id,
+                    raw["version"],
+                    error,
+                )
 
 
 def runtime_refusal(
-    raw: dict[str, Any], revocations: tuple[revocation.Revocation, ...] | None = None,
+    raw: dict[str, Any],
+    revocations: tuple[revocation.Revocation, ...] | None = None,
 ) -> str | None:
     """Check rules that apply equally to config and image releases."""
     if revocations is None:
@@ -490,7 +678,11 @@ def runtime_refusal(
         return "the release was revoked by the official catalog"
     # Config may hold an OCI service. Only image releases are confined to the
     # Python worker runtime supplied by the seed builder.
-    host = _seed_host() if (plugin.artifact, plugin.process) in AVAILABLE_RUNTIMES else current_host()
+    host = (
+        _seed_host()
+        if (plugin.artifact, plugin.process) in AVAILABLE_RUNTIMES
+        else current_host()
+    )
     compatible, reason = evaluate_runtime(plugin, host)
     return None if compatible else reason
 
@@ -512,24 +704,40 @@ def select_release(
     config = None
     if config_candidate is not None:
         manifest, bundle_path, python_path = config_candidate
-        if manifest.provider_id == plugin_id and (requested is None or _same_manifest(manifest.raw, requested)):
+        if manifest.provider_id == plugin_id and (
+            requested is None or _same_manifest(manifest.raw, requested)
+        ):
             try:
                 refusal = runtime_refusal(manifest.raw, revocations)
                 if refusal:
                     raise SeedError(refusal)
                 bundle = validated_bundle_path(config_root, bundle_path)
                 interpreter = validated_interpreter(config_root, python_path)
-                if (bundle is not None and interpreter is not None and interpreter.is_file()
-                        and os.access(interpreter, os.X_OK) and _adoptable(interpreter.parent.parent, manifest)):
+                if (
+                    bundle is not None
+                    and interpreter is not None
+                    and interpreter.is_file()
+                    and os.access(interpreter, os.X_OK)
+                    and _adoptable(interpreter.parent.parent, manifest)
+                ):
                     verify_bundle_tree(manifest, bundle)
                     config = Release(manifest, bundle, interpreter, False)
             except (OSError, ValueError) as error:
-                logger.warning("The config release for %s is not usable: %s", plugin_id, error)
+                logger.warning(
+                    "The config release for %s is not usable: %s", plugin_id, error
+                )
     if config is not None and usable is not None and not usable(config):
         config = None
-    seeded = _seed_releases(plugin_id, revocations, requested=requested, require_signed=require_signed)
-    seed = next((release for release in seeded if usable is None or usable(release)), None)
-    if config is not None and (seed is None or version_key(config.manifest.version) >= version_key(seed.manifest.version)):
+    seeded = _seed_releases(
+        plugin_id, revocations, requested=requested, require_signed=require_signed
+    )
+    seed = next(
+        (release for release in seeded if usable is None or usable(release)), None
+    )
+    if config is not None and (
+        seed is None
+        or version_key(config.manifest.version) >= version_key(seed.manifest.version)
+    ):
         return config
     return seed
 
@@ -552,7 +760,11 @@ def resolve_paths(
     revocations = revocation.runtime_entries()
     refusal = runtime_refusal(manifest, revocations)
     if refusal:
-        logger.warning("The runtime for %s is not used: %s", manifest_provider_id(manifest), refusal)
+        logger.warning(
+            "The runtime for %s is not used: %s",
+            manifest_provider_id(manifest),
+            refusal,
+        )
         return None
     if not require_signed and bundle is not None and interpreter is not None:
         return bundle, interpreter
@@ -562,9 +774,14 @@ def resolve_paths(
     version = manifest.get("version")
     if not plugin_id or not isinstance(version, str):
         return None
-    for release in _seed_releases(plugin_id, revocations, version, require_signed=require_signed):
-        if (_same_manifest(manifest, release.manifest.raw)
-                and Path(bundle_path) == release.bundle and Path(python_path) == release.interpreter):
+    for release in _seed_releases(
+        plugin_id, revocations, version, require_signed=require_signed
+    ):
+        if (
+            _same_manifest(manifest, release.manifest.raw)
+            and Path(bundle_path) == release.bundle
+            and Path(python_path) == release.interpreter
+        ):
             return release.bundle, release.interpreter
     return None
 

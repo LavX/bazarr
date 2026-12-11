@@ -17,7 +17,11 @@ def get_translator_auth_headers(encryption_key=None):
     is an answer of its own, encryption off, and does not fall back to the saved
     key.
     """
-    key = settings.translator.openrouter_encryption_key if encryption_key is None else encryption_key
+    key = (
+        settings.translator.openrouter_encryption_key
+        if encryption_key is None
+        else encryption_key
+    )
     if not key:
         return {}
     token = hmac.new(

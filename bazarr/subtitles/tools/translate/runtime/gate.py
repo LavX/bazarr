@@ -20,6 +20,7 @@ in memory: the driver sets them again at boot, so nothing needs a table.
 Each closed answer carries a cause for the notice that names it. The gate never raises: a configuration that
 cannot even be read is just another closed gate with the reason why.
 """
+
 from __future__ import annotations
 
 import logging
@@ -41,8 +42,10 @@ REASONS = {
     ENGINE_MISSING: "The selected translator no longer exists",
     AWAITING_INSTALL: "The selected translator is waiting to be installed",
     SIDECAR_DRAIN: "The selected translator is paused until the old translator service has stopped",
-    WORKERS_UNBOUND: ("The selected translator is not available yet: the worker that runs translator plugins "
-                      "is not set up in this build"),
+    WORKERS_UNBOUND: (
+        "The selected translator is not available yet: the worker that runs translator plugins "
+        "is not set up in this build"
+    ),
 }
 
 
@@ -99,10 +102,19 @@ class GateHolds:
         with self._lock:
             return bool(self._drain or self._drain_plugins)
 
-    def paused(self, instance_id: int, plugin_id: str | None = None, *, serving_plugin_id: str | None = None) -> bool:
+    def paused(
+        self,
+        instance_id: int,
+        plugin_id: str | None = None,
+        *,
+        serving_plugin_id: str | None = None,
+    ) -> bool:
         with self._lock:
-            return (instance_id in self._drain or plugin_id in self._drain_plugins
-                    or serving_plugin_id in self._drain_plugins)
+            return (
+                instance_id in self._drain
+                or plugin_id in self._drain_plugins
+                or serving_plugin_id in self._drain_plugins
+            )
 
     def clear(self) -> None:
         with self._lock:
@@ -136,11 +148,19 @@ def _route_paused(store, instance, holds: GateHolds, connection=None) -> bool:
         return holds.paused(instance.id, connection.plugin_id)
     if not holds.has_drain_pauses():
         return False
-    usable = [item for item in store.list_connections(instance.id) if store.connection_usable(item)]
-    return bool(usable) and all(holds.paused(instance.id, item.plugin_id) for item in usable)
+    usable = [
+        item
+        for item in store.list_connections(instance.id)
+        if store.connection_usable(item)
+    ]
+    return bool(usable) and all(
+        holds.paused(instance.id, item.plugin_id) for item in usable
+    )
 
 
-def engine_state(store, instance, holds: GateHolds | None = None, workers=None, *, connection=None) -> GateResult:
+def engine_state(
+    store, instance, holds: GateHolds | None = None, workers=None, *, connection=None
+) -> GateResult:
     """Whether one engine instance can take a job right now, and why not.
 
     ``workers`` is the worker port the dispatcher will use; the default is the bound one. An engine that runs
@@ -152,13 +172,19 @@ def engine_state(store, instance, holds: GateHolds | None = None, workers=None, 
 
     holds = holds or HOLDS
     if holds.awaiting_install(instance.id):
-        return GateResult(False, REASONS[AWAITING_INSTALL], AWAITING_INSTALL, instance.id)
+        return GateResult(
+            False, REASONS[AWAITING_INSTALL], AWAITING_INSTALL, instance.id
+        )
     if _route_paused(store, instance, holds, connection):
         return GateResult(False, REASONS[SIDECAR_DRAIN], SIDECAR_DRAIN, instance.id)
-    if legacy_engines.legacy_engine_for(instance.plugin_id) is None and not workers_module.is_bound(workers):
+    if legacy_engines.legacy_engine_for(
+        instance.plugin_id
+    ) is None and not workers_module.is_bound(workers):
         return GateResult(False, REASONS[WORKERS_UNBOUND], WORKERS_UNBOUND, instance.id)
     if not store.instance_configured(instance):
-        return GateResult(False, why_not_configured(store, instance), NOT_CONFIGURED, instance.id)
+        return GateResult(
+            False, why_not_configured(store, instance), NOT_CONFIGURED, instance.id
+        )
     return GateResult(True, "", "", instance.id)
 
 
@@ -176,7 +202,9 @@ def drain_blocks(store, holds: GateHolds, pin: int | None = None) -> bool:
         if kind == "connection":
             connection = store.get_connection(instance_id, fresh=True)
             instance_id = connection.instance_id if connection is not None else None
-    instance = store.get_instance(instance_id, fresh=True) if instance_id is not None else None
+    instance = (
+        store.get_instance(instance_id, fresh=True) if instance_id is not None else None
+    )
     if instance is None:
         return False
     if pin is not None and connection is None:
@@ -201,8 +229,13 @@ def evaluate(store=None, holds: GateHolds | None = None, workers=None) -> GateRe
             return GateResult(False, REASONS[ENGINE_MISSING], ENGINE_MISSING, engine_id)
         return engine_state(store, instance, holds, workers)
     except Exception as error:
-        logger.error("BAZARR cannot read the translator configuration, so nothing can be translated: %s", error)
-        return GateResult(False, f"The translator configuration cannot be read: {error}", UNREADABLE)
+        logger.error(
+            "BAZARR cannot read the translator configuration, so nothing can be translated: %s",
+            error,
+        )
+        return GateResult(
+            False, f"The translator configuration cannot be read: {error}", UNREADABLE
+        )
 
 
 PICK_MISSING = "The back end that was picked no longer exists"
@@ -211,7 +244,9 @@ PICK_ENGINE_MISSING = "The engine that was picked no longer exists"
 PICK_ENGINE_HAS_BACKENDS = "The engine that was picked has back ends: pick one of them"
 
 
-def pinned_gate(pin: int, store=None, holds: GateHolds | None = None, workers=None) -> GateResult:
+def pinned_gate(
+    pin: int, store=None, holds: GateHolds | None = None, workers=None
+) -> GateResult:
     """The gate for a manual pick: one back end, or one engine with no back ends, whatever engine is selected.
 
     ``pin`` is what ``pick.pin_value`` made. It asks what the dispatcher asks of a pinned job. For a back end:
@@ -234,10 +269,16 @@ def pinned_gate(pin: int, store=None, holds: GateHolds | None = None, workers=No
             if instance is None:
                 return GateResult(False, PICK_ENGINE_MISSING, ENGINE_MISSING)
             if store.list_connections(instance.id):
-                return GateResult(False, PICK_ENGINE_HAS_BACKENDS, NOT_CONFIGURED, instance.id)
+                return GateResult(
+                    False, PICK_ENGINE_HAS_BACKENDS, NOT_CONFIGURED, instance.id
+                )
             return engine_state(store, instance, holds, workers)
         connection = store.get_connection(target, fresh=True)
-        instance = store.get_instance(connection.instance_id, fresh=True) if connection is not None else None
+        instance = (
+            store.get_instance(connection.instance_id, fresh=True)
+            if connection is not None
+            else None
+        )
         if connection is None or instance is None:
             return GateResult(False, PICK_MISSING, ENGINE_MISSING)
         state = engine_state(store, instance, holds, workers, connection=connection)
@@ -247,8 +288,13 @@ def pinned_gate(pin: int, store=None, holds: GateHolds | None = None, workers=No
             return GateResult(False, PICK_UNUSABLE, NOT_CONFIGURED, instance.id)
         return GateResult(True, "", "", instance.id)
     except Exception as error:
-        logger.error("BAZARR cannot read the translator configuration, so nothing can be translated: %s", error)
-        return GateResult(False, f"The translator configuration cannot be read: {error}", UNREADABLE)
+        logger.error(
+            "BAZARR cannot read the translator configuration, so nothing can be translated: %s",
+            error,
+        )
+        return GateResult(
+            False, f"The translator configuration cannot be read: {error}", UNREADABLE
+        )
 
 
 def translation_gate(store=None, holds: GateHolds | None = None, workers=None):

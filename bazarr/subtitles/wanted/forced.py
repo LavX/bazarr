@@ -442,7 +442,15 @@ def run_forced_search(episode, job_id=None, cancel=None, fallback_allowed=None):
     must both be on.
     """
     if fallback_allowed is None:
-        fallback_allowed = bool(settings.general.use_whisper_fallback and settings.general.use_whisper_fallback_series)
+        from ..whisper import resolve_whisper_fallback
+
+        fallback_allowed = resolve_whisper_fallback(
+            'series',
+            series_override=getattr(episode, 'series_whisper_fallback', None),
+            item_override=getattr(episode, 'whisper_fallback', None),
+            default_global=bool(settings.general.use_whisper_fallback and settings.general.use_whisper_fallback_series),
+            settings_obj=settings,
+        )
     return _run(episode, profile_id=episode.profileId, media_type='series', job_id=job_id, cancel=cancel,
                 fallback_allowed=fallback_allowed)
 
@@ -540,15 +548,32 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
                 # Whisper is the costliest source and the one that is not a provider's answer: it runs only for
                 # a language every applicable provider answered cleanly, never in place of a candidate that was
                 # skipped and could still be fetched on the next run.
-                if fallback_allowed and answered and not holds and fallback_candidates:
-                    downloaded = pool.download_fallback_subtitles(fallback_candidates, video, {language},
-                                                                  hearing_impaired=download_options[
-                                                                      'hearing_impaired'],
-                                                                  use_original_format=download_options[
-                                                                      'use_original_format'])
-                    if not downloaded:
-                        # A transcription that timed out or found the provider busy is not an answer either.
-                        holds = holds + run.download_holds(fallback_candidates)
+                if fallback_allowed and answered and not holds:
+                    if fallback_candidates:
+                        downloaded = pool.download_fallback_subtitles(fallback_candidates, video, {language},
+                                                                      hearing_impaired=download_options[
+                                                                          'hearing_impaired'],
+                                                                      use_original_format=download_options[
+                                                                          'use_original_format'])
+                        if not downloaded:
+                            # A transcription that timed out or found the provider busy is not an answer either.
+                            holds = holds + run.download_holds(fallback_candidates)
+                    else:
+                        from ..whisper import whisper_fallback_subtitle
+
+                        try:
+                            downloaded = whisper_fallback_subtitle(
+                                video,
+                                language,
+                                audio_languages=audio_language_list,
+                                cancel=cancel if cancel is not None else stop,
+                                raise_on_error=True,
+                            )
+                        except JobCancelled:
+                            raise
+                        except Exception:
+                            holds = holds + ['whisper_error']
+                            downloaded = []
         except JobCancelled as error:
             if error.job_id == job_id:
                 raise

@@ -109,7 +109,7 @@ RUNTIME_REQUIREMENTS = {
     "babelfish": ("babelfish", "==0.6.1"),
     "bs4": ("beautifulsoup4", "==4.15.0"),
     "cachetools": ("cachetools", ">=7.2.6"),
-    "certifi": ("certifi", "==2026.7.22"),
+    "certifi": ("certifi", "==2026.10.18"),
     "chardet": ("chardet", "==7.7.0"),
     "charset_normalizer": ("charset-normalizer", "==3.5.2"),
     "click_option_group": ("click-option-group", ">=0.5.9"),
@@ -118,9 +118,9 @@ RUNTIME_REQUIREMENTS = {
     "dateutil": ("python-dateutil", "==2.9.0.post0"),
     "deathbycaptcha": ("deathbycaptcha-official", "==4.7.1"),
     "deep_translator": ("deep-translator", "==1.11.4"),
-    "dns": ("dnspython", "==2.8.0"),
+    "dns": ("dnspython", "==2.9.2"),
     "dogpile": ("dogpile.cache", "==1.5.0"),
-    "dynaconf": ("dynaconf", "==3.3.5"),
+    "dynaconf": ("dynaconf", "==3.2.13"),
     "emoji": ("emoji", "==2.16.0"),
     "enzyme": ("enzyme", "==0.5.2"),
     "fcache": ("fcache", "==0.6.0"),
@@ -144,7 +144,10 @@ RUNTIME_REQUIREMENTS = {
     "json_tricks": ("json_tricks", "==3.17.3"),
     "knowit": ("knowit", "==0.7.0"),
     "lxml": ("lxml", ">=6.1.3"),
-    "msgpack": ("msgpack", "==1.2.3"),  # signalrcore over-pins ==1.1.2; we install signalrcore --no-deps
+    "msgpack": (
+        "msgpack",
+        "==1.2.3",
+    ),  # signalrcore over-pins ==1.1.2; we install signalrcore --no-deps
     "numpy": ("numpy", ">=2.5.4,<2.6.0"),
     "PIL": ("Pillow", ">=13.0.0"),
     "plexapi": ("plexapi", ">=4.18.3"),
@@ -156,7 +159,7 @@ RUNTIME_REQUIREMENTS = {
     "rarfile": ("rarfile", "==4.5"),
     "requests": ("requests", "==2.34.2"),
     "retry": ("retry", "==0.9.2"),
-    "semver": ("semver", "==3.1.0"),
+    "semver": ("semver", "==3.1.3"),
     "signalrcore": ("signalrcore", "==1.0.2"),
     "six": ("six", "==1.17.0"),
     "sqlalchemy": ("sqlalchemy", "==2.1.4"),
@@ -186,16 +189,14 @@ WINDOWS_RUNTIME_REQUIREMENTS = {
 # install them runs without that feature, which then reports itself
 # unavailable.
 OPTIONAL_RUNTIME_REQUIREMENTS = {
-    # OCR of bitmap subtitle tracks. tesserocr 2.11.0 needs cysignals 1.12.6
+    # OCR of bitmap subtitle tracks. tesserocr needs cysignals 1.12.6
     # or later without saying so (see requirements.txt).
     "cysignals": ("cysignals", ">=1.12.6"),
-    "tesserocr": ("tesserocr", "==2.11.0"),
+    "tesserocr": ("tesserocr", "==2.13.0"),
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-FORBIDDEN_RUNTIME_ORIGINS = (
-    REPO_ROOT / "custom_libs",
-)
+FORBIDDEN_RUNTIME_ORIGINS = (REPO_ROOT / "custom_libs",)
 
 UNVENDORED_RUNTIME_IMPORTS = {
     "signalrcore",
@@ -229,10 +230,17 @@ def _satisfies_spec(installed_version, spec):
             from pip._vendor.packaging.specifiers import SpecifierSet
             from pip._vendor.packaging.version import InvalidVersion, Version
         except ModuleNotFoundError as error:
-            if error.name not in ("pip", "pip._vendor", "pip._vendor.packaging",
-                                  "pip._vendor.packaging.specifiers", "pip._vendor.packaging.version"):
+            if error.name not in (
+                "pip",
+                "pip._vendor",
+                "pip._vendor.packaging",
+                "pip._vendor.packaging.specifiers",
+                "pip._vendor.packaging.version",
+            ):
                 raise
-            logging.warning("BAZARR cannot verify runtime versions because packaging and pip's parser are unavailable.")
+            logging.warning(
+                "BAZARR cannot verify runtime versions because packaging and pip's parser are unavailable."
+            )
             return False
 
     requirement = SpecifierSet(spec)
@@ -307,7 +315,10 @@ def _canonical_name(name):
 
 def split_requirement_lines(text):
     """requirements.txt as (required lines, optional lines)."""
-    optional_names = {_canonical_name(distribution) for distribution, _ in OPTIONAL_RUNTIME_REQUIREMENTS.values()}
+    optional_names = {
+        _canonical_name(distribution)
+        for distribution, _ in OPTIONAL_RUNTIME_REQUIREMENTS.values()
+    }
     required, optional = [], []
     for line in text.splitlines():
         match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line)
@@ -319,8 +330,13 @@ def split_requirement_lines(text):
 
 
 def _requirements_file(lines):
-    handle = tempfile.NamedTemporaryFile("w", suffix=".txt", prefix="bazarr-requirements-", delete=False,
-                                         encoding="utf-8")
+    handle = tempfile.NamedTemporaryFile(
+        "w",
+        suffix=".txt",
+        prefix="bazarr-requirements-",
+        delete=False,
+        encoding="utf-8",
+    )
     with handle:
         handle.write("\n".join(lines) + "\n")
     return handle.name
@@ -330,27 +346,41 @@ def _install_optional_requirements(lines, base_command):
     for line in lines:
         path = _requirements_file([line])
         try:
-            subprocess.check_output(base_command + ["-r", path], stderr=subprocess.STDOUT)
+            subprocess.check_output(
+                base_command + ["-r", path], stderr=subprocess.STDOUT
+            )
         except subprocess.CalledProcessError as error:
-            logging.warning("BAZARR could not install the optional requirement %s, so the feature that "
-                            "needs it stays unavailable on this system: %s",
-                            line.split(";", 1)[0].strip(), error.stdout)
+            logging.warning(
+                "BAZARR could not install the optional requirement %s, so the feature that "
+                "needs it stays unavailable on this system: %s",
+                line.split(";", 1)[0].strip(),
+                error.stdout,
+            )
         finally:
             os.remove(path)
 
 
 def install_requirements(missing_modules=None):
     if importlib.util.find_spec("pip") is None:
-        logging.info("BAZARR unable to install requirements because pip is not installed.")
+        logging.info(
+            "BAZARR unable to install requirements because pip is not installed."
+        )
         return False
 
     if os.path.expanduser("~") == "/":
-        logging.info("BAZARR unable to install requirements because the user has no home directory.")
+        logging.info(
+            "BAZARR unable to install requirements because the user has no home directory."
+        )
         return False
 
-    logging.info("BAZARR installing requirements. Missing imports: %s", ", ".join(missing_modules or []))
+    logging.info(
+        "BAZARR installing requirements. Missing imports: %s",
+        ", ".join(missing_modules or []),
+    )
 
-    requirements_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "requirements.txt")
+    requirements_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "requirements.txt"
+    )
     with open(requirements_path, encoding="utf-8") as handle:
         required_lines, optional_lines = split_requirement_lines(handle.read())
     base_command = [
@@ -407,7 +437,9 @@ def restart_after_requirements_install():
         try:
             Path(restart_file).touch()
         except Exception:
-            logging.exception("BAZARR cannot create restart file after installing requirements.")
+            logging.exception(
+                "BAZARR cannot create restart file after installing requirements."
+            )
         else:
             os._exit(EXIT_NORMAL)
 

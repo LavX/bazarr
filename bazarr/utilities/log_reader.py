@@ -44,16 +44,16 @@ BLOCK_SIZE = 256 * 1024
 DEFAULT_LIMIT = 500
 MAX_LIMIT = 5000
 
-LEVEL_NUMBERS = {'DEBUG': 10, 'INFO': 20, 'WARNING': 30, 'ERROR': 40, 'CRITICAL': 50}
+LEVEL_NUMBERS = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}
 LEVEL_CHOICES = tuple(name.lower() for name in LEVEL_NUMBERS)
 
-_RECORD_START = re.compile(rb'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}')
-_NUMBERED_LEVEL = re.compile(r'Level (\d+)')
-_LF = b'|\n'
-_CRLF = b'|\r\n'
+_RECORD_START = re.compile(rb"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
+_NUMBERED_LEVEL = re.compile(r"Level (\d+)")
+_LF = b"|\n"
+_CRLF = b"|\r\n"
 # The level of the lines that come before the file's first record, which have
 # always been shown together as one entry of their own.
-_ORPHAN_LEVEL = b'ERROR'
+_ORPHAN_LEVEL = b"ERROR"
 
 
 class StoredFilter:
@@ -66,11 +66,11 @@ class StoredFilter:
     is recorded in ``errors`` so the reader is told the log is not filtered.
     """
 
-    def __init__(self, include='', exclude='', ignore_case=False, use_regex=False):
+    def __init__(self, include="", exclude="", ignore_case=False, use_regex=False):
         self.errors = []
         self.signature = (include, exclude, bool(ignore_case), bool(use_regex))
-        self._include = self._compile('include', include, ignore_case, use_regex)
-        self._exclude = self._compile('exclude', exclude, ignore_case, use_regex)
+        self._include = self._compile("include", include, ignore_case, use_regex)
+        self._exclude = self._compile("exclude", exclude, ignore_case, use_regex)
 
     def _compile(self, name, pattern, ignore_case, use_regex):
         if not pattern:
@@ -83,7 +83,9 @@ class StoredFilter:
                 # to hold raises OverflowError and very deep nesting raises
                 # RecursionError. The endpoint caught every one of them before.
                 message = str(error) or type(error).__name__
-                self.errors.append({'filter': name, 'pattern': pattern, 'message': message})
+                self.errors.append(
+                    {"filter": name, "pattern": pattern, "message": message}
+                )
                 return None
         if ignore_case:
             folded = pattern.casefold()
@@ -114,7 +116,7 @@ class _Contains:
 
     def __init__(self, contains):
         try:
-            self._needle = contains.encode('ascii').lower()
+            self._needle = contains.encode("ascii").lower()
             self._ascii = True
         except UnicodeEncodeError:
             self._needle = contains.casefold()
@@ -126,7 +128,7 @@ class _Contains:
     def test(self, raw):
         if self._ascii:
             return self._needle in raw.lower()
-        return self._needle in raw.decode('utf-8', 'replace').casefold()
+        return self._needle in raw.decode("utf-8", "replace").casefold()
 
 
 @dataclass
@@ -138,6 +140,7 @@ class LogPage:
 @dataclass
 class _Known:
     """What an earlier request counted below one record of a file."""
+
     anchor: int
     digest: bytes
     counts: Counter
@@ -200,7 +203,7 @@ def level_number(name):
 
 
 def _level_name(level_field):
-    return level_field.rstrip().decode('utf-8', 'replace')
+    return level_field.rstrip().decode("utf-8", "replace")
 
 
 def _level_field(line):
@@ -213,21 +216,21 @@ def _level_field(line):
     """
     if not _RECORD_START.match(line):
         return None
-    first = line.find(b'|')
+    first = line.find(b"|")
     if first < 0:
         return None
-    second = line.find(b'|', first + 1)
-    if second < 0 or line.find(b'|', second + 1) < 0:
+    second = line.find(b"|", first + 1)
+    if second < 0 or line.find(b"|", second + 1) < 0:
         return None
-    return line[first + 1:second]
+    return line[first + 1 : second]
 
 
 def _text(raw):
-    text = raw.decode('utf-8', 'replace')
-    if '\r' in text:
+    text = raw.decode("utf-8", "replace")
+    if "\r" in text:
         # The endpoint used to read the file in text mode, which turns a
         # Windows line ending into "\n" before anything else sees it.
-        text = text.replace('\r\n', '\n')
+        text = text.replace("\r\n", "\n")
     return text
 
 
@@ -253,7 +256,7 @@ def _iter_blocks(f, end, delimiter, block_size, stop=0):
     # Chunks, in file order, of the line that continues into the block below.
     pending = deque()
     # Its first bytes, enough to see a delimiter split across two blocks.
-    pending_head = b''
+    pending_head = b""
     tail = True
     while pos > stop:
         size = min(block_size, pos - stop)
@@ -269,7 +272,7 @@ def _iter_blocks(f, end, delimiter, block_size, stop=0):
         if pos > stop and delimiter not in probe:
             pending_head = probe[:reach]
             continue
-        buf = b''.join(pending)
+        buf = b"".join(pending)
         pending.clear()
         lines = buf.split(delimiter)
         if pos > stop:
@@ -288,16 +291,24 @@ def _to_entry(header, continuations):
     """
     lines = [_text(raw).strip() for raw in continuations]
     if header is None:
-        return {'timestamp': None, 'type': 'ERROR', 'message': 'See exception',
-                'exception': '\n'.join(lines)}
-    fields = _text(header).split('|')
+        return {
+            "timestamp": None,
+            "type": "ERROR",
+            "message": "See exception",
+            "exception": "\n".join(lines),
+        }
+    fields = _text(header).split("|")
     exception = None
-    if len(fields) > 4 and fields[4] != '\n':
-        exception = fields[4].strip('\'').replace('  ', '\u2003\u2003')
+    if len(fields) > 4 and fields[4] != "\n":
+        exception = fields[4].strip("'").replace("  ", "\u2003\u2003")
     if lines:
-        exception = '\n'.join(([exception] if exception else []) + lines)
-    return {'timestamp': fields[0], 'type': fields[1].rstrip(), 'message': fields[3],
-            'exception': exception}
+        exception = "\n".join(([exception] if exception else []) + lines)
+    return {
+        "timestamp": fields[0],
+        "type": fields[1].rstrip(),
+        "message": fields[3],
+        "exception": exception,
+    }
 
 
 class _Page:
@@ -389,10 +400,17 @@ def _scan(f, lo, hi, delimiter, block_size, stored, contains, page=None, count=F
     pending_any = False
     pending_match = False
     try:
-        for lines_end, lines, tail, buf in _iter_blocks(f, hi, delimiter, block_size, stop=lo):
+        for lines_end, lines, tail, buf in _iter_blocks(
+            f, hi, delimiter, block_size, stop=lo
+        ):
             if not count and matched >= wanted:
                 return counts, anchor
-            if test is not None and not pending_match and not need_anchor and not test(buf):
+            if (
+                test is not None
+                and not pending_match
+                and not need_anchor
+                and not test(buf)
+            ):
                 # No line here contains the needle and nothing above is waiting
                 # on a record here, so no record in this block matches. Its
                 # first lines can still belong to a matching record below.
@@ -419,14 +437,14 @@ def _scan(f, lo, hi, delimiter, block_size, stored, contains, page=None, count=F
                     continue
                 if match(line):
                     # _level_field, inline.
-                    first = line.find(b'|')
+                    first = line.find(b"|")
                     if first < 0:
                         continue
-                    second = line.find(b'|', first + 1)
-                    if second < 0 or line.find(b'|', second + 1) < 0:
+                    second = line.find(b"|", first + 1)
+                    if second < 0 or line.find(b"|", second + 1) < 0:
                         continue
                     if test is None or pending_match or test(line):
-                        level = line[first + 1:second]
+                        level = line[first + 1 : second]
                         if counts is not None:
                             counts[level] += 1
                         if page is not None:
@@ -442,8 +460,11 @@ def _scan(f, lo, hi, delimiter, block_size, stored, contains, page=None, count=F
                     if need_anchor and not (tail and index == len(lines) - 1):
                         # The newest complete record: everything below it is
                         # final, so a count below it stays true as the file grows.
-                        start = lines_end - sum(len(later) for later in lines[index:]) \
+                        start = (
+                            lines_end
+                            - sum(len(later) for later in lines[index:])
                             - width * (len(lines) - 1 - index)
+                        )
                         anchor = (start, _digest(line), counts.copy())
                         need_anchor = False
                     if pending:
@@ -507,11 +528,20 @@ def _selected_total(page, counts):
 
 
 def _open_log(path):
-    return open(path, 'rb')
+    return open(path, "rb")
 
 
-def read_log_page(path, limit=DEFAULT_LIMIT, offset=0, level=None, contains='', stored=None,
-                  cache=None, block_size=BLOCK_SIZE, baseline_total=None):
+def read_log_page(
+    path,
+    limit=DEFAULT_LIMIT,
+    offset=0,
+    level=None,
+    contains="",
+    stored=None,
+    cache=None,
+    block_size=BLOCK_SIZE,
+    baseline_total=None,
+):
     """Return one page of log entries, newest first, and how many match in total.
 
     ``level`` is a minimum severity name. ``contains`` is a case-insensitive
@@ -545,8 +575,13 @@ def read_log_page(path, limit=DEFAULT_LIMIT, offset=0, level=None, contains='', 
         if end == 0:
             return LogPage()
         delimiter = _detect_delimiter(f, end)
-        key = (status.st_dev, status.st_ino, delimiter, stored.signature,
-               contains_test.key if contains_test is not None else None)
+        key = (
+            status.st_dev,
+            status.st_ino,
+            delimiter,
+            stored.signature,
+            contains_test.key if contains_test is not None else None,
+        )
 
         def names(raw_counts):
             counted = Counter()
@@ -564,8 +599,10 @@ def read_log_page(path, limit=DEFAULT_LIMIT, offset=0, level=None, contains='', 
             # The count below a remembered record, if that record is still the
             # same line at the same place.
             known = cache.get(key) if cache is not None else None
-            if known is not None and not (known.anchor < end and _is_line_at(
-                    f, known.anchor, end, delimiter, known.digest)):
+            if known is not None and not (
+                known.anchor < end
+                and _is_line_at(f, known.anchor, end, delimiter, known.digest)
+            ):
                 cache.discard(key)
                 known = None
             floor = known.anchor if known is not None else 0
@@ -575,8 +612,17 @@ def read_log_page(path, limit=DEFAULT_LIMIT, offset=0, level=None, contains='', 
             # page is gathered on the same walk, unless it has to be shifted
             # by a total that is only known once the walk ends.
             shifting = baseline_total is not None
-            raw_counts, anchor = _scan(f, floor, end, delimiter, block_size, stored, contains_test,
-                                       page=None if shifting else page, count=True)
+            raw_counts, anchor = _scan(
+                f,
+                floor,
+                end,
+                delimiter,
+                block_size,
+                stored,
+                contains_test,
+                page=None if shifting else page,
+                count=True,
+            )
             counts = names(raw_counts)
             below = Counter()
             if known is not None:
@@ -594,11 +640,29 @@ def read_log_page(path, limit=DEFAULT_LIMIT, offset=0, level=None, contains='', 
                 page.offset += max(0, total - baseline_total)
                 page.wanted = min(page.offset + limit, total)
                 if page.offset < page.wanted:
-                    _scan(f, 0, end, delimiter, block_size, stored, contains_test, page=page)
+                    _scan(
+                        f,
+                        0,
+                        end,
+                        delimiter,
+                        block_size,
+                        stored,
+                        contains_test,
+                        page=page,
+                    )
             elif known is not None:
                 page.wanted = min(page.wanted, total)
                 if page.offset < page.wanted:
-                    _scan(f, 0, floor, delimiter, block_size, stored, contains_test, page=page)
+                    _scan(
+                        f,
+                        0,
+                        floor,
+                        delimiter,
+                        block_size,
+                        stored,
+                        contains_test,
+                        page=page,
+                    )
         except _FileShrank:
             # What was read is right, but the page and the total may be short,
             # so the count is not remembered.

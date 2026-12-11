@@ -76,5 +76,3 @@ const FrameRateForm: FunctionComponent<Props> = ({ selections, onSubmit }) => {
 export const FrameRateModal = withModal(FrameRateForm, "frame-rate-tool", {
   title: "Change Frame Rate",
 });
-
-export default FrameRateForm;

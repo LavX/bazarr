@@ -42,7 +42,7 @@ from app.database import (
     TableShows,
 )
 
-pytestmark = pytest.mark.usefixtures('languages_loaded')
+pytestmark = pytest.mark.usefixtures("languages_loaded")
 
 # The reported listing: 134 raw points out of the 180 a movie can score, which
 # the history API renders as 74.44%.
@@ -62,8 +62,8 @@ EPISODE_TRANSLATED_SCORE = 180
 # does not answer. With the variable set, as CI sets it, an unusable server or
 # a missing driver fails, so the lane cannot go quietly green.
 _PG_URL = os.environ.get(
-    "BAZARR_PG_TEST_URL",
-    "postgresql+psycopg2://postgres:test@127.0.0.1:55432/bazarr")
+    "BAZARR_PG_TEST_URL", "postgresql+psycopg2://postgres:test@127.0.0.1:55432/bazarr"
+)
 
 
 def _fresh_engine(backend):
@@ -76,7 +76,9 @@ def _fresh_engine(backend):
                 conn.execute(text("SELECT 1"))
         except Exception as exc:  # pragma: no cover - environment dependent
             if os.environ.get("BAZARR_PG_TEST_URL"):
-                pytest.fail(f"BAZARR_PG_TEST_URL is set, but PostgreSQL is not usable: {exc}")
+                pytest.fail(
+                    f"BAZARR_PG_TEST_URL is set, but PostgreSQL is not usable: {exc}"
+                )
             pytest.skip(f"PostgreSQL not reachable at the default URL: {exc}")
         # Fresh schema per test so repeated runs do not accumulate rows.
         with engine.begin() as conn:
@@ -144,9 +146,15 @@ def upgrade_db(request, monkeypatch):
 
     monkeypatch.setattr(upgrade, "jobs_queue", _JobsQueue())
 
-    session.execute(insert(TableLanguagesProfiles).values(
-        profileId=1, name="Dutch", items="[]", cutoff=None, originalFormat=None,
-    ))
+    session.execute(
+        insert(TableLanguagesProfiles).values(
+            profileId=1,
+            name="Dutch",
+            items="[]",
+            cutoff=None,
+            originalFormat=None,
+        )
+    )
 
     try:
         yield session
@@ -193,20 +201,22 @@ def _listing_result(video_path):
 
 
 def _seed_movie(db, subtitles, missing="['nl:hi']"):
-    db.execute(insert(TableMovies).values(
-        id=30,
-        arr_instance_id=2,
-        path="/movies/roofman/roofman.mkv",
-        radarrId=30,
-        title="Roofman",
-        tmdbId="100",
-        profileId=1,
-        audio_language="[]",
-        sceneName="Roofman.2025.1080p",
-        missing_subtitles=missing,
-        failedAttempts=None,
-        subtitles=subtitles,
-    ))
+    db.execute(
+        insert(TableMovies).values(
+            id=30,
+            arr_instance_id=2,
+            path="/movies/roofman/roofman.mkv",
+            radarrId=30,
+            title="Roofman",
+            tmdbId="100",
+            profileId=1,
+            audio_language="[]",
+            sceneName="Roofman.2025.1080p",
+            missing_subtitles=missing,
+            failedAttempts=None,
+            subtitles=subtitles,
+        )
+    )
 
 
 def _movie_row(db, **overrides):
@@ -224,8 +234,13 @@ def _movie_row(db, **overrides):
 def _first_translation(db, now):
     """The translator's row: action 6, the profile's HI variant, 50%."""
     _movie_row(
-        db, id=101, action=6, language="nl:hi", provider=None,
-        score=TRANSLATED_SCORE, timestamp=now - timedelta(hours=40),
+        db,
+        id=101,
+        action=6,
+        language="nl:hi",
+        provider=None,
+        score=TRANSLATED_SCORE,
+        timestamp=now - timedelta(hours=40),
         subtitles_path="/movies/roofman/roofman.mkv.nl.hi.srt",
         description="English subtitles translated to Dutch.",
     )
@@ -234,8 +249,13 @@ def _first_translation(db, now):
 def _provider_replacement(db, now):
     """The upgrade's own row: the provider listing, plain ``nl``."""
     _movie_row(
-        db, id=102, action=3, language="nl", provider="opensubtitlescom",
-        score=LISTING_SCORE, timestamp=now - timedelta(hours=28),
+        db,
+        id=102,
+        action=3,
+        language="nl",
+        provider="opensubtitlescom",
+        score=LISTING_SCORE,
+        timestamp=now - timedelta(hours=28),
         subtitles_path="/movies/roofman/roofman.mkv.nl.srt",
         description="Dutch subtitles upgraded from opensubtitlescom with a score of 74.44%.",
     )
@@ -244,8 +264,13 @@ def _provider_replacement(db, now):
 def _second_translation(db, now):
     """The wanted scan's row, written after the upgrade removed the file."""
     _movie_row(
-        db, id=103, action=6, language="nl:hi", provider=None,
-        score=TRANSLATED_SCORE, timestamp=now - timedelta(hours=16),
+        db,
+        id=103,
+        action=6,
+        language="nl:hi",
+        provider=None,
+        score=TRANSLATED_SCORE,
+        timestamp=now - timedelta(hours=16),
         subtitles_path="/movies/roofman/roofman.mkv.nl.hi.srt",
         description="English subtitles translated to Dutch.",
     )
@@ -279,21 +304,27 @@ def test_the_same_listing_is_not_downloaded_twice_for_a_movie(upgrade_db, monkey
     from subtitles import upgrade
 
     now = datetime.now()
-    _seed_movie(upgrade_db, (
-        '[["nl", "/movies/roofman/roofman.mkv.nl.srt", 4321],'
-        ' ["nl:hi", "/movies/roofman/roofman.mkv.nl.hi.srt", 1234]]'))
+    _seed_movie(
+        upgrade_db,
+        (
+            '[["nl", "/movies/roofman/roofman.mkv.nl.srt", 4321],'
+            ' ["nl:hi", "/movies/roofman/roofman.mkv.nl.hi.srt", 1234]]'
+        ),
+    )
     _first_translation(upgrade_db, now)
 
     provider = _FakeProvider(_listing_result("/movies/roofman/roofman.mkv"))
     monkeypatch.setattr(upgrade, "generate_subtitles", provider)
     notifications = []
-    monkeypatch.setattr(upgrade, "send_notifications_movie",
-                        lambda *a, **k: notifications.append(a))
+    monkeypatch.setattr(
+        upgrade, "send_notifications_movie", lambda *a, **k: notifications.append(a)
+    )
 
     upgrade.upgrade_movies_subtitles(job_id="job-1")
 
-    assert provider.bars == [TRANSLATED_SCORE + 1], \
+    assert provider.bars == [TRANSLATED_SCORE + 1], (
         "the translation is the baseline and the search runs against it"
+    )
     assert len(notifications) == 1, "the first replacement is the user visible event"
 
     # What the two writers leave behind: the upgrade's action-3 row for the
@@ -306,8 +337,9 @@ def test_the_same_listing_is_not_downloaded_twice_for_a_movie(upgrade_db, monkey
     upgrade.upgrade_movies_subtitles(job_id="job-1")
 
     assert notifications == [], "the same listing must not be downloaded again"
-    assert provider.bars[1:] == [LISTING_SCORE + 1], \
+    assert provider.bars[1:] == [LISTING_SCORE + 1], (
         "the provider row is the baseline now, and its bar is above the listing"
+    )
 
 
 def test_a_translated_row_no_provider_ever_replaced_is_still_a_candidate(upgrade_db):
@@ -319,7 +351,9 @@ def test_a_translated_row_no_provider_ever_replaced_is_still_a_candidate(upgrade
     from subtitles.upgrade import get_upgradable_movies_subtitles
 
     now = datetime.now()
-    _seed_movie(upgrade_db, '[["nl:hi", "/movies/roofman/roofman.mkv.nl.hi.srt", 1234]]')
+    _seed_movie(
+        upgrade_db, '[["nl:hi", "/movies/roofman/roofman.mkv.nl.hi.srt", 1234]]'
+    )
     _first_translation(upgrade_db, now)
 
     assert get_upgradable_movies_subtitles() == {101: None}
@@ -329,24 +363,47 @@ def test_a_translated_row_no_provider_ever_replaced_is_still_a_candidate(upgrade
 # Series: the same shape, same defect, one row set per episode.
 # --------------------------------------------------------------------------
 
+
 def _seed_episode(db, subtitles='[["nl", "/series/show/s01e01.mkv.nl.srt", 4321]]'):
-    db.execute(insert(TableShows).values(
-        id=10, arr_instance_id=1, sonarrSeriesId=10, path="/series/show",
-        title="Show", profileId=1,
-    ))
-    db.execute(insert(TableEpisodes).values(
-        id=20, series_id=10, arr_instance_id=1, episode=1, monitored="True",
-        path="/series/show/s01e01.mkv", season=1, sonarrEpisodeId=20,
-        sonarrSeriesId=10, title="Pilot", audio_language="[]",
-        sceneName="Show.S01E01.1080p", missing_subtitles="['nl:hi']",
-        failedAttempts=None, subtitles=subtitles,
-    ))
+    db.execute(
+        insert(TableShows).values(
+            id=10,
+            arr_instance_id=1,
+            sonarrSeriesId=10,
+            path="/series/show",
+            title="Show",
+            profileId=1,
+        )
+    )
+    db.execute(
+        insert(TableEpisodes).values(
+            id=20,
+            series_id=10,
+            arr_instance_id=1,
+            episode=1,
+            monitored="True",
+            path="/series/show/s01e01.mkv",
+            season=1,
+            sonarrEpisodeId=20,
+            sonarrSeriesId=10,
+            title="Pilot",
+            audio_language="[]",
+            sceneName="Show.S01E01.1080p",
+            missing_subtitles="['nl:hi']",
+            failedAttempts=None,
+            subtitles=subtitles,
+        )
+    )
 
 
 def _episode_row(db, **overrides):
     values = dict(
-        arr_instance_id=1, series_id=10, episode_id=20, sonarrSeriesId=10,
-        sonarrEpisodeId=20, video_path="/series/show/s01e01.mkv",
+        arr_instance_id=1,
+        series_id=10,
+        episode_id=20,
+        sonarrSeriesId=10,
+        sonarrEpisodeId=20,
+        video_path="/series/show/s01e01.mkv",
         score_out_of=360,
     )
     values.update(overrides)
@@ -359,20 +416,35 @@ def test_a_replaced_translation_is_not_the_episode_upgrade_baseline(upgrade_db):
     now = datetime.now()
     _seed_episode(upgrade_db)
     _episode_row(
-        upgrade_db, id=201, action=6, language="nl:hi", provider=None,
-        score=EPISODE_TRANSLATED_SCORE, timestamp=now - timedelta(hours=40),
+        upgrade_db,
+        id=201,
+        action=6,
+        language="nl:hi",
+        provider=None,
+        score=EPISODE_TRANSLATED_SCORE,
+        timestamp=now - timedelta(hours=40),
         subtitles_path="/series/show/s01e01.mkv.nl.hi.srt",
         description="English subtitles translated to Dutch.",
     )
     _episode_row(
-        upgrade_db, id=202, action=3, language="nl", provider="opensubtitlescom",
-        score=268, timestamp=now - timedelta(hours=28),
+        upgrade_db,
+        id=202,
+        action=3,
+        language="nl",
+        provider="opensubtitlescom",
+        score=268,
+        timestamp=now - timedelta(hours=28),
         subtitles_path="/series/show/s01e01.mkv.nl.srt",
         description="Dutch subtitles upgraded from opensubtitlescom with a score of 74.44%.",
     )
     _episode_row(
-        upgrade_db, id=203, action=6, language="nl:hi", provider=None,
-        score=EPISODE_TRANSLATED_SCORE, timestamp=now - timedelta(hours=16),
+        upgrade_db,
+        id=203,
+        action=6,
+        language="nl:hi",
+        provider=None,
+        score=EPISODE_TRANSLATED_SCORE,
+        timestamp=now - timedelta(hours=16),
         subtitles_path="/series/show/s01e01.mkv.nl.hi.srt",
         description="English subtitles translated to Dutch.",
     )
@@ -392,11 +464,14 @@ def test_a_replaced_translation_is_not_the_episode_upgrade_baseline(upgrade_db):
     ],
 )
 def test_ai_provider_row_inside_upgrade_window_is_an_upgrade_candidate(
-        upgrade_db, media, ai_translated, score_offset, expected, monkeypatch):
+    upgrade_db, media, ai_translated, score_offset, expected, monkeypatch
+):
     """With a positive penalty, AI rows remain candidates at and above max."""
     from subtitles import upgrade
 
-    monkeypatch.setattr(upgrade.settings.general, "ai_translated_score_penalty", 1, raising=False)
+    monkeypatch.setattr(
+        upgrade.settings.general, "ai_translated_score_penalty", 1, raising=False
+    )
     from subtitles.upgrade import (
         get_upgradable_episode_subtitles,
         get_upgradable_movies_subtitles,
@@ -406,8 +481,13 @@ def test_ai_provider_row_inside_upgrade_window_is_an_upgrade_candidate(
     if media == "movie":
         _seed_movie(upgrade_db, '[["nl", "/movies/roofman/roofman.mkv.nl.srt", 4321]]')
         _movie_row(
-            upgrade_db, id=301, action=1, language="nl", provider="subdl",
-            score=MOVIE_MAX_SCORE - score_offset, timestamp=now,
+            upgrade_db,
+            id=301,
+            action=1,
+            language="nl",
+            provider="subdl",
+            score=MOVIE_MAX_SCORE - score_offset,
+            timestamp=now,
             subtitles_path="/movies/roofman/roofman.mkv.nl.srt",
             description="Dutch subtitles downloaded from subdl.",
             ai_translated=ai_translated,
@@ -416,26 +496,39 @@ def test_ai_provider_row_inside_upgrade_window_is_an_upgrade_candidate(
     else:
         _seed_episode(upgrade_db)
         _episode_row(
-            upgrade_db, id=302, action=1, language="nl", provider="subdl",
-            score=360 - score_offset, timestamp=now,
+            upgrade_db,
+            id=302,
+            action=1,
+            language="nl",
+            provider="subdl",
+            score=360 - score_offset,
+            timestamp=now,
             subtitles_path="/series/show/s01e01.mkv.nl.srt",
             description="Dutch subtitles downloaded from subdl.",
             ai_translated=ai_translated,
         )
         selected = get_upgradable_episode_subtitles()
 
-    assert (bool(selected), set(selected)) == ((expected, {301 if media == "movie" else 302})
-                                                if expected else (False, set()))
+    assert (bool(selected), set(selected)) == (
+        (expected, {301 if media == "movie" else 302}) if expected else (False, set())
+    )
 
 
-def _seed_provider_upgrade_candidate(db, media, score, ai_translated=True, timestamp=None):
+def _seed_provider_upgrade_candidate(
+    db, media, score, ai_translated=True, timestamp=None
+):
     timestamp = timestamp or datetime.now()
     if media == "movie":
         candidate_id = 303
         _seed_movie(db, '[["nl", "/movies/roofman/roofman.mkv.nl.srt", 4321]]')
         _movie_row(
-            db, id=candidate_id, action=1, language="nl", provider="subdl",
-            score=score, timestamp=timestamp,
+            db,
+            id=candidate_id,
+            action=1,
+            language="nl",
+            provider="subdl",
+            score=score,
+            timestamp=timestamp,
             subtitles_path="/movies/roofman/roofman.mkv.nl.srt",
             description="Dutch subtitles downloaded from subdl.",
             ai_translated=ai_translated,
@@ -444,8 +537,13 @@ def _seed_provider_upgrade_candidate(db, media, score, ai_translated=True, times
         candidate_id = 304
         _seed_episode(db)
         _episode_row(
-            db, id=candidate_id, action=1, language="nl", provider="subdl",
-            score=score, timestamp=timestamp,
+            db,
+            id=candidate_id,
+            action=1,
+            language="nl",
+            provider="subdl",
+            score=score,
+            timestamp=timestamp,
             subtitles_path="/series/show/s01e01.mkv.nl.srt",
             description="Dutch subtitles downloaded from subdl.",
             ai_translated=ai_translated,
@@ -459,20 +557,27 @@ def _selected_upgrade_candidates(media):
         get_upgradable_movies_subtitles,
     )
 
-    return (get_upgradable_movies_subtitles() if media == "movie"
-            else get_upgradable_episode_subtitles())
+    return (
+        get_upgradable_movies_subtitles()
+        if media == "movie"
+        else get_upgradable_episode_subtitles()
+    )
 
 
 @pytest.mark.parametrize("media", ["episode", "movie"])
 @pytest.mark.parametrize("score_offset", [1, 0, -42])
 def test_high_score_ai_provider_rows_keep_legacy_exclusion_when_penalty_is_zero(
-        upgrade_db, monkeypatch, media, score_offset):
+    upgrade_db, monkeypatch, media, score_offset
+):
     from subtitles import upgrade
 
-    monkeypatch.setattr(upgrade.settings.general, "ai_translated_score_penalty", 0, raising=False)
+    monkeypatch.setattr(
+        upgrade.settings.general, "ai_translated_score_penalty", 0, raising=False
+    )
     score_out_of = MOVIE_MAX_SCORE if media == "movie" else 360
     _seed_provider_upgrade_candidate(
-        upgrade_db, media, score=score_out_of - score_offset, ai_translated=True)
+        upgrade_db, media, score=score_out_of - score_offset, ai_translated=True
+    )
 
     assert _selected_upgrade_candidates(media) == {}
 
@@ -480,30 +585,43 @@ def test_high_score_ai_provider_rows_keep_legacy_exclusion_when_penalty_is_zero(
 @pytest.mark.parametrize("media", ["episode", "movie"])
 @pytest.mark.parametrize("penalty", [None, "10", True, -1, 101, "missing"])
 def test_invalid_or_missing_ai_penalty_keeps_legacy_score_filter(
-        upgrade_db, monkeypatch, media, penalty):
+    upgrade_db, monkeypatch, media, penalty
+):
     from subtitles import upgrade
 
     if penalty == "missing":
-        monkeypatch.delattr(upgrade.settings.general, "ai_translated_score_penalty", raising=False)
+        monkeypatch.delattr(
+            upgrade.settings.general, "ai_translated_score_penalty", raising=False
+        )
     else:
-        monkeypatch.setattr(upgrade.settings.general, "ai_translated_score_penalty", penalty, raising=False)
+        monkeypatch.setattr(
+            upgrade.settings.general,
+            "ai_translated_score_penalty",
+            penalty,
+            raising=False,
+        )
     score_out_of = MOVIE_MAX_SCORE if media == "movie" else 360
     _seed_provider_upgrade_candidate(
-        upgrade_db, media, score=score_out_of - 1, ai_translated=True)
+        upgrade_db, media, score=score_out_of - 1, ai_translated=True
+    )
 
     assert _selected_upgrade_candidates(media) == {}
 
 
 @pytest.mark.parametrize("media", ["episode", "movie"])
 def test_ai_candidate_becomes_eligible_when_penalty_changes_from_zero(
-        upgrade_db, monkeypatch, media):
+    upgrade_db, monkeypatch, media
+):
     from subtitles import upgrade
 
     general_settings = upgrade.settings.general
-    monkeypatch.setattr(general_settings, "ai_translated_score_penalty", 0, raising=False)
+    monkeypatch.setattr(
+        general_settings, "ai_translated_score_penalty", 0, raising=False
+    )
     score_out_of = MOVIE_MAX_SCORE if media == "movie" else 360
     candidate_id = _seed_provider_upgrade_candidate(
-        upgrade_db, media, score=score_out_of, ai_translated=True)
+        upgrade_db, media, score=score_out_of, ai_translated=True
+    )
 
     assert _selected_upgrade_candidates(media) == {}
 
@@ -513,31 +631,42 @@ def test_ai_candidate_becomes_eligible_when_penalty_changes_from_zero(
 
 @pytest.mark.parametrize("media", ["episode", "movie"])
 def test_ai_candidate_remains_inside_the_existing_upgrade_time_window(
-        upgrade_db, monkeypatch, media):
+    upgrade_db, monkeypatch, media
+):
     from subtitles import upgrade
 
-    monkeypatch.setattr(upgrade.settings.general, "ai_translated_score_penalty", 1, raising=False)
+    monkeypatch.setattr(
+        upgrade.settings.general, "ai_translated_score_penalty", 1, raising=False
+    )
     score_out_of = MOVIE_MAX_SCORE if media == "movie" else 360
     _seed_provider_upgrade_candidate(
-        upgrade_db, media, score=score_out_of + 42, ai_translated=True,
-        timestamp=datetime.now() - timedelta(days=366))
+        upgrade_db,
+        media,
+        score=score_out_of + 42,
+        ai_translated=True,
+        timestamp=datetime.now() - timedelta(days=366),
+    )
 
     assert _selected_upgrade_candidates(media) == {}
 
 
 @pytest.mark.parametrize("media", ["episode", "movie"])
 def test_human_subtitle_must_beat_hash_inflated_ai_history_score(
-        upgrade_db, monkeypatch, media):
+    upgrade_db, monkeypatch, media
+):
     """A selected AI row keeps its stored score as the replacement floor."""
     from subtitles import upgrade
 
-    monkeypatch.setattr(upgrade.settings.general, "ai_translated_score_penalty", 1, raising=False)
+    monkeypatch.setattr(
+        upgrade.settings.general, "ai_translated_score_penalty", 1, raising=False
+    )
     score_out_of = MOVIE_MAX_SCORE if media == "movie" else 360
     ai_score = score_out_of + 42
     _seed_provider_upgrade_candidate(upgrade_db, media, score=ai_score)
 
-    path = ("/movies/roofman/roofman.mkv" if media == "movie"
-            else "/series/show/s01e01.mkv")
+    path = (
+        "/movies/roofman/roofman.mkv" if media == "movie" else "/series/show/s01e01.mkv"
+    )
     listing = _listing_result(path)
     listing.score = ai_score + 1
     provider = _FakeProvider(listing, listing_score=ai_score)
@@ -547,22 +676,28 @@ def test_human_subtitle_must_beat_hash_inflated_ai_history_score(
     if media == "movie":
         run_upgrade = upgrade.upgrade_movies_subtitles
         monkeypatch.setattr(
-            upgrade, "send_notifications_movie", lambda *a, **k: notifications.append(a))
+            upgrade, "send_notifications_movie", lambda *a, **k: notifications.append(a)
+        )
     else:
         run_upgrade = upgrade.upgrade_episodes_subtitles
         monkeypatch.setattr(upgrade, "history_log", lambda *a, **k: None)
         monkeypatch.setattr(
-            upgrade, "send_notifications", lambda *a, **k: notifications.append(a))
+            upgrade, "send_notifications", lambda *a, **k: notifications.append(a)
+        )
 
     run_upgrade(job_id="job-1")
 
-    assert notifications == [], "a human subtitle tied with the stored AI score must not replace it"
+    assert notifications == [], (
+        "a human subtitle tied with the stored AI score must not replace it"
+    )
 
     # The first raw score above the stored integer score is accepted.
     provider.listing_score = ai_score + 1
     run_upgrade(job_id="job-1")
 
-    assert len(notifications) == 1, "a human subtitle above the stored AI score must replace it"
+    assert len(notifications) == 1, (
+        "a human subtitle above the stored AI score must replace it"
+    )
 
     provider.listing_score = ai_score + 2
     run_upgrade(job_id="job-1")
@@ -577,33 +712,48 @@ def test_human_subtitle_must_beat_hash_inflated_ai_history_score(
 # back. The language is not really missing once a real subtitle covers it.
 # --------------------------------------------------------------------------
 
+
 def _wanted_movie_env(upgrade_db, monkeypatch):
     """_wanted_movie with everything but the translation decision stubbed."""
     from subtitles.wanted import movies as wanted
 
     monkeypatch.setattr(wanted, "database", upgrade_db)
     monkeypatch.setattr(
-        wanted, "get_profiles_list",
+        wanted,
+        "get_profiles_list",
         lambda profile_id=None: {
-            "items": [{"language": "nl", "hi": "True", "forced": "False",
-                       "translate_from": "en"}]
-        })
+            "items": [
+                {
+                    "language": "nl",
+                    "hi": "True",
+                    "forced": "False",
+                    "translate_from": "en",
+                }
+            ]
+        },
+    )
     monkeypatch.setattr(wanted, "get_audio_profile_languages", lambda *a, **k: [])
     monkeypatch.setattr(wanted, "is_search_active", lambda **k: False)
     monkeypatch.setattr(wanted.path_mappings, "path_replace_movie", lambda p: p)
     monkeypatch.setattr(wanted.path_mappings, "path_replace", lambda p: p)
     monkeypatch.setattr(wanted, "generate_subtitles", lambda *a, **k: [])
     monkeypatch.setattr(
-        wanted, "settings",
-        SimpleNamespace(general=SimpleNamespace(use_whisper_fallback=False),
-                       translator=SimpleNamespace(min_source_score=90)))
+        wanted,
+        "settings",
+        SimpleNamespace(
+            general=SimpleNamespace(use_whisper_fallback=False),
+            translator=SimpleNamespace(min_source_score=90),
+        ),
+    )
     monkeypatch.setattr(
-        wanted, "jobs_queue",
-        SimpleNamespace(_is_an_existing_job=lambda **k: False))
+        wanted, "jobs_queue", SimpleNamespace(_is_an_existing_job=lambda **k: False)
+    )
 
     queued = []
-    monkeypatch.setattr("subtitles.tools.translate.main.translate_subtitles_file",
-                        lambda **k: queued.append(k))
+    monkeypatch.setattr(
+        "subtitles.tools.translate.main.translate_subtitles_file",
+        lambda **k: queued.append(k),
+    )
     return wanted, queued
 
 
@@ -619,8 +769,13 @@ def _wanted_movie_base(upgrade_db, tmp_path, subtitles):
     english.write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n")
     _seed_movie(upgrade_db, subtitles)
     _movie_row(
-        upgrade_db, id=100, action=1, language="en", provider="opensubtitlescom",
-        score=MOVIE_MAX_SCORE, timestamp=now - timedelta(hours=60),
+        upgrade_db,
+        id=100,
+        action=1,
+        language="en",
+        provider="opensubtitlescom",
+        score=MOVIE_MAX_SCORE,
+        timestamp=now - timedelta(hours=60),
         subtitles_path=str(english),
         description="English subtitles downloaded from opensubtitlescom with a score of 100%.",
     )
@@ -628,7 +783,8 @@ def _wanted_movie_base(upgrade_db, tmp_path, subtitles):
 
 
 def test_wanted_scan_keeps_a_movie_quiet_when_a_provider_file_covers_the_language(
-        upgrade_db, monkeypatch, tmp_path):
+    upgrade_db, monkeypatch, tmp_path
+):
     """The upgrade deleted the translated file and left a real one behind.
 
     Re-translating here is what hands the next upgrade a 50% baseline, so the
@@ -638,32 +794,45 @@ def test_wanted_scan_keeps_a_movie_quiet_when_a_provider_file_covers_the_languag
     wanted, queued = _wanted_movie_env(upgrade_db, monkeypatch)
     provider_file = tmp_path / "roofman.mkv.nl.srt"
     provider_file.write_text("1\n00:00:01,000 --> 00:00:02,000\nHallo\n")
-    _wanted_movie_base(upgrade_db, tmp_path, (
-        f'[["en", "{tmp_path / "roofman.mkv.en.srt"}", 999],'
-        f' ["nl", "{provider_file}", 4321]]'))
+    _wanted_movie_base(
+        upgrade_db,
+        tmp_path,
+        (
+            f'[["en", "{tmp_path / "roofman.mkv.en.srt"}", 999],'
+            f' ["nl", "{provider_file}", 4321]]'
+        ),
+    )
     _provider_replacement(upgrade_db, datetime.now())
 
     movie = upgrade_db.execute(
-        TableMovies.__table__.select().where(TableMovies.id == 30)).first()
+        TableMovies.__table__.select().where(TableMovies.id == 30)
+    ).first()
     wanted._wanted_movie(movie, [])
 
     assert queued == [], "the language is served, so nothing needs translating"
 
 
 def test_wanted_scan_still_translates_while_no_provider_file_covers_the_language(
-        upgrade_db, monkeypatch, tmp_path):
+    upgrade_db, monkeypatch, tmp_path
+):
     """The guard must not swallow a language that really is missing.
 
     Only the translated file was ever there, and the upgrade removed it: the
     language is missing again and the translation has to be re-queued.
     """
     wanted, queued = _wanted_movie_env(upgrade_db, monkeypatch)
-    _wanted_movie_base(upgrade_db, tmp_path, (
-        f'[["en", "{tmp_path / "roofman.mkv.en.srt"}", 999],'
-        f' ["nl:hi", "{tmp_path / "roofman.mkv.nl.hi.srt"}", 1234]]'))
+    _wanted_movie_base(
+        upgrade_db,
+        tmp_path,
+        (
+            f'[["en", "{tmp_path / "roofman.mkv.en.srt"}", 999],'
+            f' ["nl:hi", "{tmp_path / "roofman.mkv.nl.hi.srt"}", 1234]]'
+        ),
+    )
 
     movie = upgrade_db.execute(
-        TableMovies.__table__.select().where(TableMovies.id == 30)).first()
+        TableMovies.__table__.select().where(TableMovies.id == 30)
+    ).first()
     wanted._wanted_movie(movie, [])
 
     assert len(queued) == 1, "the translated file is gone, so translate again"
@@ -675,28 +844,42 @@ def _wanted_episode_env(upgrade_db, monkeypatch):
 
     monkeypatch.setattr(wanted, "database", upgrade_db)
     monkeypatch.setattr(
-        wanted, "get_profiles_list",
+        wanted,
+        "get_profiles_list",
         lambda profile_id=None: {
-            "items": [{"language": "nl", "hi": "True", "forced": "False",
-                       "translate_from": "en"}]
-        })
+            "items": [
+                {
+                    "language": "nl",
+                    "hi": "True",
+                    "forced": "False",
+                    "translate_from": "en",
+                }
+            ]
+        },
+    )
     monkeypatch.setattr(wanted, "get_audio_profile_languages", lambda *a, **k: [])
     monkeypatch.setattr(wanted, "is_search_active", lambda **k: False)
     monkeypatch.setattr(wanted.path_mappings, "path_replace_movie", lambda p: p)
     monkeypatch.setattr(wanted.path_mappings, "path_replace", lambda p: p)
     monkeypatch.setattr(wanted, "generate_subtitles", lambda *a, **k: [])
     monkeypatch.setattr(
-        wanted, "settings",
-        SimpleNamespace(general=SimpleNamespace(use_whisper_fallback=False),
-                       translator=SimpleNamespace(min_source_score=90)))
+        wanted,
+        "settings",
+        SimpleNamespace(
+            general=SimpleNamespace(use_whisper_fallback=False),
+            translator=SimpleNamespace(min_source_score=90),
+        ),
+    )
     monkeypatch.setattr(
-        wanted, "jobs_queue",
-        SimpleNamespace(_is_an_existing_job=lambda **k: False))
+        wanted, "jobs_queue", SimpleNamespace(_is_an_existing_job=lambda **k: False)
+    )
     monkeypatch.setattr(wanted, "get_providers", lambda: ["opensubtitlescom"])
 
     queued = []
-    monkeypatch.setattr("subtitles.tools.translate.main.translate_subtitles_file",
-                        lambda **k: queued.append(k))
+    monkeypatch.setattr(
+        "subtitles.tools.translate.main.translate_subtitles_file",
+        lambda **k: queued.append(k),
+    )
     return wanted, queued
 
 
@@ -706,30 +889,51 @@ def _wanted_episode_base(upgrade_db, tmp_path, subtitles):
     english.write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n")
     _seed_episode(upgrade_db, subtitles)
     _episode_row(
-        upgrade_db, id=200, action=1, language="en", provider="opensubtitlescom",
-        score=360, timestamp=now - timedelta(hours=60),
+        upgrade_db,
+        id=200,
+        action=1,
+        language="en",
+        provider="opensubtitlescom",
+        score=360,
+        timestamp=now - timedelta(hours=60),
         subtitles_path=str(english),
         description="English subtitles downloaded from opensubtitlescom with a score of 100%.",
     )
     _episode_row(
-        upgrade_db, id=201, action=6, language="nl:hi", provider=None,
-        score=EPISODE_TRANSLATED_SCORE, timestamp=now - timedelta(hours=40),
+        upgrade_db,
+        id=201,
+        action=6,
+        language="nl:hi",
+        provider=None,
+        score=EPISODE_TRANSLATED_SCORE,
+        timestamp=now - timedelta(hours=40),
         subtitles_path=str(tmp_path / "s01e01.mkv.nl.hi.srt"),
         description="English subtitles translated to Dutch.",
     )
 
 
 def test_wanted_scan_keeps_an_episode_quiet_when_a_provider_file_covers_the_language(
-        upgrade_db, monkeypatch, tmp_path):
+    upgrade_db, monkeypatch, tmp_path
+):
     wanted, queued = _wanted_episode_env(upgrade_db, monkeypatch)
     provider_file = tmp_path / "s01e01.mkv.nl.srt"
     provider_file.write_text("1\n00:00:01,000 --> 00:00:02,000\nHallo\n")
-    _wanted_episode_base(upgrade_db, tmp_path, (
-        f'[["en", "{tmp_path / "s01e01.mkv.en.srt"}", 999],'
-        f' ["nl", "{provider_file}", 4321]]'))
+    _wanted_episode_base(
+        upgrade_db,
+        tmp_path,
+        (
+            f'[["en", "{tmp_path / "s01e01.mkv.en.srt"}", 999],'
+            f' ["nl", "{provider_file}", 4321]]'
+        ),
+    )
     _episode_row(
-        upgrade_db, id=202, action=3, language="nl", provider="opensubtitlescom",
-        score=268, timestamp=datetime.now() - timedelta(hours=28),
+        upgrade_db,
+        id=202,
+        action=3,
+        language="nl",
+        provider="opensubtitlescom",
+        score=268,
+        timestamp=datetime.now() - timedelta(hours=28),
         subtitles_path=str(provider_file),
         description="Dutch subtitles upgraded from opensubtitlescom with a score of 74.44%.",
     )
@@ -740,52 +944,78 @@ def test_wanted_scan_keeps_an_episode_quiet_when_a_provider_file_covers_the_lang
 
 
 def test_wanted_scan_still_translates_an_episode_with_no_provider_file(
-        upgrade_db, monkeypatch, tmp_path):
+    upgrade_db, monkeypatch, tmp_path
+):
     wanted, queued = _wanted_episode_env(upgrade_db, monkeypatch)
-    _wanted_episode_base(upgrade_db, tmp_path, (
-        f'[["en", "{tmp_path / "s01e01.mkv.en.srt"}", 999],'
-        f' ["nl:hi", "{tmp_path / "s01e01.mkv.nl.hi.srt"}", 1234]]'))
+    _wanted_episode_base(
+        upgrade_db,
+        tmp_path,
+        (
+            f'[["en", "{tmp_path / "s01e01.mkv.en.srt"}", 999],'
+            f' ["nl:hi", "{tmp_path / "s01e01.mkv.nl.hi.srt"}", 1234]]'
+        ),
+    )
 
     wanted.wanted_download_subtitles(20)
 
     assert len(queued) == 1, "the translated file is gone, so translate again"
 
+
 def test_wanted_scan_holds_a_zero_score_movie_source_to_the_threshold(
-        upgrade_db, monkeypatch, tmp_path):
+    upgrade_db, monkeypatch, tmp_path
+):
     """A stored score of 0 is a real score, not a missing history row, so it
     has to fail a positive minimum source score instead of passing it."""
     wanted, queued = _wanted_movie_env(upgrade_db, monkeypatch)
-    _wanted_movie_base(upgrade_db, tmp_path, (
-        f'[["en", "{tmp_path / "roofman.mkv.en.srt"}", 999],'
-        f' ["nl:hi", "{tmp_path / "roofman.mkv.nl.hi.srt"}", 1234]]'))
-    upgrade_db.execute(TableHistoryMovie.__table__.update()
-                       .where(TableHistoryMovie.id == 100).values(score=0))
+    _wanted_movie_base(
+        upgrade_db,
+        tmp_path,
+        (
+            f'[["en", "{tmp_path / "roofman.mkv.en.srt"}", 999],'
+            f' ["nl:hi", "{tmp_path / "roofman.mkv.nl.hi.srt"}", 1234]]'
+        ),
+    )
+    upgrade_db.execute(
+        TableHistoryMovie.__table__.update()
+        .where(TableHistoryMovie.id == 100)
+        .values(score=0)
+    )
 
     movie = upgrade_db.execute(
-        TableMovies.__table__.select().where(TableMovies.id == 30)).first()
+        TableMovies.__table__.select().where(TableMovies.id == 30)
+    ).first()
     wanted._wanted_movie(movie, [])
 
     assert queued == [], "a 0% source is below the 90% threshold"
 
 
 def test_wanted_scan_holds_a_zero_score_episode_source_to_the_threshold(
-        upgrade_db, monkeypatch, tmp_path):
+    upgrade_db, monkeypatch, tmp_path
+):
     wanted, queued = _wanted_episode_env(upgrade_db, monkeypatch)
-    _wanted_episode_base(upgrade_db, tmp_path, (
-        f'[["en", "{tmp_path / "s01e01.mkv.en.srt"}", 999],'
-        f' ["nl:hi", "{tmp_path / "s01e01.mkv.nl.hi.srt"}", 1234]]'))
-    upgrade_db.execute(TableHistory.__table__.update()
-                       .where(TableHistory.id == 200).values(score=0))
+    _wanted_episode_base(
+        upgrade_db,
+        tmp_path,
+        (
+            f'[["en", "{tmp_path / "s01e01.mkv.en.srt"}", 999],'
+            f' ["nl:hi", "{tmp_path / "s01e01.mkv.nl.hi.srt"}", 1234]]'
+        ),
+    )
+    upgrade_db.execute(
+        TableHistory.__table__.update().where(TableHistory.id == 200).values(score=0)
+    )
 
     wanted.wanted_download_subtitles(20)
 
     assert queued == [], "a 0% source is below the 90% threshold"
+
 
 # --------------------------------------------------------------------------
 # Which indexed file counts as covering the language. This decides whether the
 # scan stays quiet, so it has to agree with how list_missing_subtitles reads the
 # same entries, or the two disagree about whether the language is missing.
 # --------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize(
     "code, exists, is_translated, expected",
@@ -807,7 +1037,8 @@ def test_wanted_scan_holds_a_zero_score_episode_source_to_the_threshold(
     ],
 )
 def test_provider_file_on_disk_reads_a_variant_the_way_the_indexer_does(
-        tmp_path, code, exists, is_translated, expected):
+    tmp_path, code, exists, is_translated, expected
+):
     from subtitles.wanted.utils import _provider_file_on_disk
 
     translated = str(tmp_path / "roofman.mkv.nl.hi.srt")
@@ -821,17 +1052,28 @@ def test_provider_file_on_disk_reads_a_variant_the_way_the_indexer_does(
     assert _provider_file_on_disk(subtitles, "nl", translated_path) is expected
 
 
-def test_the_same_listing_is_not_downloaded_twice_for_an_episode(upgrade_db, monkeypatch):
+def test_the_same_listing_is_not_downloaded_twice_for_an_episode(
+    upgrade_db, monkeypatch
+):
     """The movie acceptance test, on the episode path: two passes, one download."""
     from subtitles import upgrade
 
     now = datetime.now()
-    _seed_episode(upgrade_db, (
-        '[["nl", "/series/show/s01e01.mkv.nl.srt", 4321],'
-        ' ["nl:hi", "/series/show/s01e01.mkv.nl.hi.srt", 1234]]'))
+    _seed_episode(
+        upgrade_db,
+        (
+            '[["nl", "/series/show/s01e01.mkv.nl.srt", 4321],'
+            ' ["nl:hi", "/series/show/s01e01.mkv.nl.hi.srt", 1234]]'
+        ),
+    )
     _episode_row(
-        upgrade_db, id=201, action=6, language="nl:hi", provider=None,
-        score=EPISODE_TRANSLATED_SCORE, timestamp=now - timedelta(hours=40),
+        upgrade_db,
+        id=201,
+        action=6,
+        language="nl:hi",
+        provider=None,
+        score=EPISODE_TRANSLATED_SCORE,
+        timestamp=now - timedelta(hours=40),
         subtitles_path="/series/show/s01e01.mkv.nl.hi.srt",
         description="English subtitles translated to Dutch.",
     )
@@ -842,23 +1084,36 @@ def test_the_same_listing_is_not_downloaded_twice_for_an_episode(upgrade_db, mon
     monkeypatch.setattr(upgrade, "generate_subtitles", provider)
     monkeypatch.setattr(upgrade, "history_log", lambda *a, **k: None)
     notifications = []
-    monkeypatch.setattr(upgrade, "send_notifications",
-                        lambda *a, **k: notifications.append(a))
+    monkeypatch.setattr(
+        upgrade, "send_notifications", lambda *a, **k: notifications.append(a)
+    )
 
     upgrade.upgrade_episodes_subtitles(job_id="job-1")
 
-    assert provider.bars == [EPISODE_TRANSLATED_SCORE + 1], "the translation is the baseline"
+    assert provider.bars == [EPISODE_TRANSLATED_SCORE + 1], (
+        "the translation is the baseline"
+    )
     assert len(notifications) == 1
 
     _episode_row(
-        upgrade_db, id=202, action=3, language="nl", provider="opensubtitlescom",
-        score=EPISODE_LISTING_SCORE, timestamp=now - timedelta(hours=28),
+        upgrade_db,
+        id=202,
+        action=3,
+        language="nl",
+        provider="opensubtitlescom",
+        score=EPISODE_LISTING_SCORE,
+        timestamp=now - timedelta(hours=28),
         subtitles_path="/series/show/s01e01.mkv.nl.srt",
         description="Dutch subtitles upgraded from opensubtitlescom with a score of 74.44%.",
     )
     _episode_row(
-        upgrade_db, id=203, action=6, language="nl:hi", provider=None,
-        score=EPISODE_TRANSLATED_SCORE, timestamp=now - timedelta(hours=16),
+        upgrade_db,
+        id=203,
+        action=6,
+        language="nl:hi",
+        provider=None,
+        score=EPISODE_TRANSLATED_SCORE,
+        timestamp=now - timedelta(hours=16),
         subtitles_path="/series/show/s01e01.mkv.nl.hi.srt",
         description="English subtitles translated to Dutch.",
     )
@@ -867,8 +1122,9 @@ def test_the_same_listing_is_not_downloaded_twice_for_an_episode(upgrade_db, mon
     upgrade.upgrade_episodes_subtitles(job_id="job-1")
 
     assert notifications == [], "the same listing must not be downloaded again"
-    assert provider.bars[1:] == [EPISODE_LISTING_SCORE + 1], \
+    assert provider.bars[1:] == [EPISODE_LISTING_SCORE + 1], (
         "the provider row is the baseline now, and its bar is above the listing"
+    )
 
 
 def test_override_does_not_reopen_upgrade_loop(upgrade_db, monkeypatch):
@@ -891,13 +1147,16 @@ def test_override_does_not_reopen_upgrade_loop(upgrade_db, monkeypatch):
     _second_translation(upgrade_db, now)
     monkeypatch.setattr(score_override, "event_stream", lambda **kwargs: None)
     # The user pins the provider subtitle at 40 percent.
-    set_score_override(upgrade_db, "movie", 30, "/movies/roofman/roofman.mkv.nl.srt", 40)
+    set_score_override(
+        upgrade_db, "movie", 30, "/movies/roofman/roofman.mkv.nl.srt", 40
+    )
 
     provider = _FakeProvider(_listing_result("/movies/roofman/roofman.mkv"))
     monkeypatch.setattr(upgrade, "generate_subtitles", provider)
     notifications = []
-    monkeypatch.setattr(upgrade, "send_notifications_movie",
-                        lambda *a, **k: notifications.append(a))
+    monkeypatch.setattr(
+        upgrade, "send_notifications_movie", lambda *a, **k: notifications.append(a)
+    )
 
     assert get_upgradable_movies_subtitles() == {}
 
@@ -907,34 +1166,49 @@ def test_override_does_not_reopen_upgrade_loop(upgrade_db, monkeypatch):
     assert notifications == []
 
 
-def test_override_keeps_the_library_markers_off_a_pinned_movie_and_episode(upgrade_db, monkeypatch):
+def test_override_keeps_the_library_markers_off_a_pinned_movie_and_episode(
+    upgrade_db, monkeypatch
+):
     """The Movies and Series markers agree with the job: a subtitle whose score
     the user pinned is neither marked for upgrade nor offered to the upgrade."""
     from api.subtitles import batch
     from api.subtitles.batch import get_upgradable_media_ids
     from subtitles import score_override
     from subtitles.score_override import set_score_override
-    from subtitles.upgrade import get_upgradable_episode_subtitles, get_upgradable_movies_subtitles
+    from subtitles.upgrade import (
+        get_upgradable_episode_subtitles,
+        get_upgradable_movies_subtitles,
+    )
 
     now = datetime.now()
     _seed_movie(upgrade_db, '[["nl", "/movies/roofman/roofman.mkv.nl.srt", 4321]]')
     _provider_replacement(upgrade_db, now)
     _seed_episode(upgrade_db)
     _episode_row(
-        upgrade_db, id=102, action=3, language="nl", provider="opensubtitlescom",
-        score=EPISODE_LISTING_SCORE, timestamp=now - timedelta(hours=28),
+        upgrade_db,
+        id=102,
+        action=3,
+        language="nl",
+        provider="opensubtitlescom",
+        score=EPISODE_LISTING_SCORE,
+        timestamp=now - timedelta(hours=28),
         subtitles_path="/series/show/s01e01.mkv.nl.srt",
         description="Dutch subtitles upgraded from opensubtitlescom with a score of 74.44%.",
     )
     monkeypatch.setattr(batch, "database", upgrade_db)
-    monkeypatch.setattr(batch, "settings", SimpleNamespace(general=SimpleNamespace(
-        upgrade_subs=True, use_sportarr=False)))
+    monkeypatch.setattr(
+        batch,
+        "settings",
+        SimpleNamespace(general=SimpleNamespace(upgrade_subs=True, use_sportarr=False)),
+    )
 
     assert get_upgradable_media_ids()["movies"] == [30]
     assert get_upgradable_media_ids()["series"] == [10]
 
     monkeypatch.setattr(score_override, "event_stream", lambda **kwargs: None)
-    set_score_override(upgrade_db, "movie", 30, "/movies/roofman/roofman.mkv.nl.srt", 40)
+    set_score_override(
+        upgrade_db, "movie", 30, "/movies/roofman/roofman.mkv.nl.srt", 40
+    )
     set_score_override(upgrade_db, "episode", 20, "/series/show/s01e01.mkv.nl.srt", 40)
 
     candidates = get_upgradable_media_ids()

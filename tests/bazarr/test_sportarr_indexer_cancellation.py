@@ -37,8 +37,8 @@ if '-version' in sys.argv:
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
 # Written under another name and renamed, so the test never sees the marker
 # before its content: it waits for exists() and then parses the file.
-Path({str(marker) + '.part'!r}).write_text(json.dumps({{'probe': os.getpid(), 'descendant': child.pid, 'worker': os.getppid(), 'inherited_secret': 'SPORTARR_TEST_SECRET' in os.environ, 'inherited_pythonpath': 'PYTHONPATH' in os.environ, 'inherited_config': any(key in os.environ for key in ('POSTGRES_ENABLED', 'POSTGRES_PASSWORD', 'BAZARR_CONFIG_DIR', 'HTTP_PROXY')), 'cwd': os.getcwd()}}))
-os.replace({str(marker) + '.part'!r}, {str(marker)!r})
+Path({str(marker) + ".part"!r}).write_text(json.dumps({{'probe': os.getpid(), 'descendant': child.pid, 'worker': os.getppid(), 'inherited_secret': 'SPORTARR_TEST_SECRET' in os.environ, 'inherited_pythonpath': 'PYTHONPATH' in os.environ, 'inherited_config': any(key in os.environ for key in ('POSTGRES_ENABLED', 'POSTGRES_PASSWORD', 'BAZARR_CONFIG_DIR', 'HTTP_PROXY')), 'cwd': os.getcwd()}}))
+os.replace({str(marker) + ".part"!r}, {str(marker)!r})
 try:
     deadline = time.monotonic() + 15
     while not Path({str(release)!r}).exists() and time.monotonic() < deadline:
@@ -252,7 +252,7 @@ def test_manager_replaces_owner_while_analysis_is_blocked(indexed_library, monke
     # The manager refuses to hold a stream while the master toggle is off. This
     # test exercises the owner-replacement lifecycle underneath that gate, so
     # it states the precondition a configured install would have.
-    monkeypatch.setattr(settings.general, 'use_sportarr', True)
+    monkeypatch.setattr(settings.general, "use_sportarr", True)
 
     _, path = indexed_library
     marker, release = blocked_probe(path, monkeypatch)
@@ -299,7 +299,9 @@ def test_manager_replaces_owner_while_analysis_is_blocked(indexed_library, monke
         ):
             assert not os.path.exists(f"/proc/{pid}")
         eventually(lambda: bool(ast.literal_eval(row(session, 61).subtitles)))
-        assert ["fr", None, None, "subrip"] in ast.literal_eval(row(session, 61).subtitles)
+        assert ["fr", None, None, "subrip"] in ast.literal_eval(
+            row(session, 61).subtitles
+        )
     finally:
         release.touch()
         manager.stop()
@@ -450,8 +452,8 @@ def test_native_analysis_stall_cannot_strand_descendants(indexed_library, monkey
 import json, os, subprocess, sys, time
 from pathlib import Path
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
-Path({str(marker) + '.part'!r}).write_text(json.dumps({{'analysis': os.getppid(), 'probe': os.getpid(), 'descendant': child.pid}}))
-os.replace({str(marker) + '.part'!r}, {str(marker)!r})
+Path({str(marker) + ".part"!r}).write_text(json.dumps({{'analysis': os.getppid(), 'probe': os.getpid(), 'descendant': child.pid}}))
+os.replace({str(marker) + ".part"!r}, {str(marker)!r})
 time.sleep(30)
 """
     (package / "api.py").write_text(f"""

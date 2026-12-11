@@ -8,7 +8,7 @@ apscheduler==3.11.3
 babelfish==0.6.1
 beautifulsoup4==4.15.0
 cachetools>=7.2.6
-certifi==2026.7.22
+certifi==2026.10.18
 chardet==7.7.0
 charset-normalizer==3.5.2
 click-option-group>=0.5.9
@@ -20,9 +20,9 @@ cloudscraper<=1.2.71
 cryptography>=50.0.2
 deathbycaptcha-official==4.7.1
 deep-translator==1.11.4
-dnspython==2.8.0
+dnspython==2.9.2
 dogpile.cache==1.5.0
-dynaconf==3.3.5
+dynaconf==3.2.13
 emoji==2.16.0
 enzyme==0.5.2
 fcache==0.6.0
@@ -59,7 +59,7 @@ PyYAML>=6.0.3
 rarfile==4.5
 requests==2.34.2
 retry==0.9.2
-semver==3.1.0
+semver==3.1.3
 # signalrcore==1.0.2 is installed with --no-deps (Dockerfile, ci.yml,
 # bazarr/app/requirements.py). Its metadata hard-pins the vulnerable
 # msgpack==1.1.2 (GHSA-6v7p-g79w-8964), but its only runtime dep is msgpack,
@@ -79,15 +79,14 @@ subliminal[rar]==2.7.1
 # 24.2 to 25.3 raise InvalidVersion when a marker compares it. Nor can it see
 # musl or a 32-bit userland on a 64-bit ARM kernel, so a hand-run pip install
 # on those stops at these lines (README gives the fallback).
-# tesserocr 2.11.0 asks for any cysignals but imports a C function that only
-# 1.12.6 and later export, hence the floor. 1.12.6 has Linux wheels for x86_64
-# only, so on aarch64 pip compiles it, which needs a C compiler and the Python
-# headers (the image's builder stage has both). No --only-binary on this line:
-# pip applies that option to the whole install, whatever the marker says.
+# tesserocr needs cysignals >=1.12.6. On Linux x86_64/aarch64, cysignals 1.13.1
+# publishes cp313-cp315 wheels (1.12.6 builds from source on aarch64 for 3.12).
+# No --only-binary on the cysignals line: pip applies that option to the whole
+# install, whatever the marker says.
 # bazarr/app/requirements.py installs these lines after the required set and
 # carries on without OCR if they fail.
 cysignals>=1.12.6; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64")
-tesserocr==2.11.0; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64") --only-binary=tesserocr
+tesserocr==2.13.0; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64") --only-binary=tesserocr
 tld==0.13.2
 tomlkit>=0.15.1
 tzlocal==5.4.4

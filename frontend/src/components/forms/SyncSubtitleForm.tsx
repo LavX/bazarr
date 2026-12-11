@@ -302,5 +302,3 @@ export const SyncSubtitleModal = withModal(SyncSubtitleForm, "sync-subtitle", {
   title: "Sync Subtitle Options",
   size: "lg",
 });
-
-export default SyncSubtitleForm;

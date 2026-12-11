@@ -5,6 +5,7 @@ The environment key is a fingerprint of the dependency set. Environments built
 before sharing existed are adopted where they are, boot never runs pip, and an
 environment is removed only when no installation points at it.
 """
+
 import os
 import shutil
 import subprocess
@@ -27,7 +28,11 @@ REQ_B = SimpleNamespace(pip_line="beta==2.0 --hash=sha256:" + "b" * 64)
 
 
 def _manifest(provider_id, requirements, version="1.0.0"):
-    return SimpleNamespace(provider_id=provider_id, version=version, dependency_requirements=tuple(requirements))
+    return SimpleNamespace(
+        provider_id=provider_id,
+        version=version,
+        dependency_requirements=tuple(requirements),
+    )
 
 
 @pytest.fixture
@@ -50,13 +55,16 @@ def no_subprocess(monkeypatch):
     return calls
 
 
-def _legacy_env(root, provider_id, requirements, version="1.0.0", old_fp="0ldf1ngerprint0"):
+def _legacy_env(
+    root, provider_id, requirements, version="1.0.0", old_fp="0ldf1ngerprint0"
+):
     """An environment as the per-provider layout left it on disk."""
     env = root / "envs" / provider_id / version / old_fp
     (env / "bin").mkdir(parents=True)
     (env / "bin" / "python").write_text("", encoding="utf-8")
     (env / "pyvenv.cfg").write_text(
-        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n", encoding="utf-8"
+        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n",
+        encoding="utf-8",
     )
     if requirements:
         (env / "requirements.txt").write_text(
@@ -69,7 +77,13 @@ def _hub_bundle(provider_id="alpha"):
     """A bundle directory where the hub keeps them, for the hub the test state file belongs to."""
     import os
 
-    path = Path(os.environ["BAZARR_PROVIDER_HUB_STATE"]).parent / "bundles" / provider_id / "1.0.0" / "c"
+    path = (
+        Path(os.environ["BAZARR_PROVIDER_HUB_STATE"]).parent
+        / "bundles"
+        / provider_id
+        / "1.0.0"
+        / "c"
+    )
     path.mkdir(parents=True, exist_ok=True)
     return str(path)
 
@@ -90,7 +104,9 @@ def _row(provider_id, env=None, requirements=(), active_path=None):
 
 def _validate(row, staged):
     lines = row["manifest"]["requirements"]
-    return _manifest(row["provider_id"], [SimpleNamespace(pip_line=line) for line in lines])
+    return _manifest(
+        row["provider_id"], [SimpleNamespace(pip_line=line) for line in lines]
+    )
 
 
 def _never_probe(manifest, bundle, python):
@@ -114,7 +130,9 @@ def test_old_environment_is_adopted_in_place(hub, no_subprocess):
     env = _legacy_env(hub, "alpha", [REQ_A])
     _state_with(_row("alpha", env, [REQ_A]))
 
-    summary = env_registry.reconcile_environments(validate=_validate, probe=_never_probe)
+    summary = env_registry.reconcile_environments(
+        validate=_validate, probe=_never_probe
+    )
 
     state = load_state()
     fingerprint = environment_fingerprint(_manifest("alpha", [REQ_A]))
@@ -156,18 +174,26 @@ def test_two_plugins_with_the_same_dependencies_share_one_environment(hub, monke
 
     first_path = environment.install(_manifest("alpha", [REQ_A]))
     state = load_state()
-    env_registry.register_environment(state, environment_fingerprint(_manifest("alpha", [REQ_A])), first_path)
+    env_registry.register_environment(
+        state, environment_fingerprint(_manifest("alpha", [REQ_A])), first_path
+    )
     save_state(state)
     pip_installs_after_first = [c for c in calls if c[1:4] == ["-m", "pip", "install"]]
     calls.clear()
 
-    second_path = environment.install(_manifest("beta_plugin", [REQ_A], version="7.1.0"))
+    second_path = environment.install(
+        _manifest("beta_plugin", [REQ_A], version="7.1.0")
+    )
 
     assert second_path == first_path
     assert first_path.parent == hub / "shared_envs"
     assert len(pip_installs_after_first) == 1
     # The second plugin runs no venv creation and no pip install, only a local consistency check.
-    assert [c for c in calls if c[1:3] == ["-m", "venv"] or c[1:4] == ["-m", "pip", "install"]] == []
+    assert [
+        c
+        for c in calls
+        if c[1:3] == ["-m", "venv"] or c[1:4] == ["-m", "pip", "install"]
+    ] == []
 
 
 def test_different_dependencies_get_a_separate_environment(hub, monkeypatch):
@@ -186,7 +212,9 @@ def test_different_dependencies_get_a_separate_environment(hub, monkeypatch):
 
     first = environment.install(_manifest("alpha", [REQ_A]))
     state = load_state()
-    env_registry.register_environment(state, environment_fingerprint(_manifest("alpha", [REQ_A])), first)
+    env_registry.register_environment(
+        state, environment_fingerprint(_manifest("alpha", [REQ_A])), first
+    )
     save_state(state)
     calls.clear()
 
@@ -195,15 +223,21 @@ def test_different_dependencies_get_a_separate_environment(hub, monkeypatch):
     assert second != first
     # The first environment's interpreter is never used to install anything.
     first_python = str(first / "bin" / "python")
-    assert [c for c in calls if c[0] == first_python and c[1:4] == ["-m", "pip", "install"]] == []
-    assert (first / "requirements.txt").read_text(encoding="utf-8").strip() == REQ_A.pip_line
+    assert [
+        c for c in calls if c[0] == first_python and c[1:4] == ["-m", "pip", "install"]
+    ] == []
+    assert (first / "requirements.txt").read_text(
+        encoding="utf-8"
+    ).strip() == REQ_A.pip_line
 
 
 def test_missing_environment_is_flagged_at_boot_without_pip(hub, no_subprocess):
     gone = hub / "envs" / "alpha" / "1.0.0" / "missing"
     _state_with(_row("alpha", gone, [REQ_A]), _row("noenv", None, []))
 
-    summary = env_registry.reconcile_environments(validate=_validate, probe=_never_probe)
+    summary = env_registry.reconcile_environments(
+        validate=_validate, probe=_never_probe
+    )
 
     state = load_state()
     for provider_id in ("alpha", "noenv"):
@@ -229,7 +263,9 @@ def test_flag_clears_when_the_environment_is_back(hub, no_subprocess):
     assert row["last_error"] is None
 
 
-def test_duplicate_environment_is_repointed_only_after_the_probe_passes(hub, no_subprocess):
+def test_duplicate_environment_is_repointed_only_after_the_probe_passes(
+    hub, no_subprocess
+):
     first = _legacy_env(hub, "alpha", [REQ_A], old_fp="fp1")
     second = _legacy_env(hub, "beta_plugin", [REQ_A], old_fp="fp2")
     _state_with(_row("alpha", first, [REQ_A]), _row("beta_plugin", second, [REQ_A]))
@@ -243,7 +279,9 @@ def test_duplicate_environment_is_repointed_only_after_the_probe_passes(hub, no_
     state = load_state()
     assert probed == [("beta_plugin", first / "bin" / "python")]
     assert summary["repointed"] == ["beta_plugin"]
-    assert state["installations"]["beta_plugin"]["python_path"] == str(first / "bin" / "python")
+    assert state["installations"]["beta_plugin"]["python_path"] == str(
+        first / "bin" / "python"
+    )
     # Repointing deletes nothing at boot; the old directory waits for the cleanup.
     assert second.exists()
     removed = env_registry.cleanup_environments(hub)
@@ -260,11 +298,15 @@ def test_old_environment_is_kept_when_the_probe_fails(hub, no_subprocess):
     def failing_probe(manifest, bundle, python):
         raise RuntimeError("import failed")
 
-    summary = env_registry.reconcile_environments(validate=_validate, probe=failing_probe)
+    summary = env_registry.reconcile_environments(
+        validate=_validate, probe=failing_probe
+    )
 
     state = load_state()
     assert summary["kept"] == ["beta_plugin"]
-    assert state["installations"]["beta_plugin"]["python_path"] == str(second / "bin" / "python")
+    assert state["installations"]["beta_plugin"]["python_path"] == str(
+        second / "bin" / "python"
+    )
     assert env_registry.cleanup_environments(hub) == []
     assert second.exists()
 
@@ -277,7 +319,10 @@ def test_cleanup_removes_only_unreferenced_environments(hub):
         (env / "bin").mkdir(parents=True)
         (env / "bin" / "python").write_text("", encoding="utf-8")
     state = load_state()
-    state["plugin_envs"] = {name: {"path": str(hub / "shared_envs" / name)} for name in ("kept", "orphan", "pinned")}
+    state["plugin_envs"] = {
+        name: {"path": str(hub / "shared_envs" / name)}
+        for name in ("kept", "orphan", "pinned")
+    }
     state["installations"] = {"alpha": _row("alpha", kept, [])}
     state["installations"]["alpha"]["staged_python_path"] = None
     save_state(state)
@@ -291,13 +336,17 @@ def test_cleanup_removes_only_unreferenced_environments(hub):
 
     # The pin is gone with its scope, and a staged reference counts as a reference.
     state = load_state()
-    state["installations"]["alpha"]["staged_python_path"] = str(pinned / "bin" / "python")
+    state["installations"]["alpha"]["staged_python_path"] = str(
+        pinned / "bin" / "python"
+    )
     save_state(state)
     assert env_registry.cleanup_environments(hub) == []
     state["installations"]["alpha"]["staged_python_path"] = None
     state["installations"]["alpha"]["python_path"] = None
     save_state(state)
-    assert sorted(env_registry.cleanup_environments(hub)) == sorted([str(kept), str(pinned)])
+    assert sorted(env_registry.cleanup_environments(hub)) == sorted(
+        [str(kept), str(pinned)]
+    )
     assert load_state()["plugin_envs"] == {}
 
 
@@ -313,11 +362,16 @@ def _fake_run_that_builds(calls):
     return fake_run
 
 
-@pytest.mark.parametrize("failure", [
-    subprocess.CalledProcessError(1, "pip"),
-    subprocess.TimeoutExpired("pip", 60),
-])
-def test_a_broken_shared_environment_is_replaced_never_modified(hub, monkeypatch, failure):
+@pytest.mark.parametrize(
+    "failure",
+    [
+        subprocess.CalledProcessError(1, "pip"),
+        subprocess.TimeoutExpired("pip", 60),
+    ],
+)
+def test_a_broken_shared_environment_is_replaced_never_modified(
+    hub, monkeypatch, failure
+):
     manifest = _manifest("alpha", [REQ_A])
     old = hub / "shared_envs" / "recorded"
     (old / "bin").mkdir(parents=True)
@@ -345,8 +399,13 @@ def test_a_broken_shared_environment_is_replaced_never_modified(hub, monkeypatch
     assert built.parent == hub / "shared_envs"
     assert built.name.startswith(environment_fingerprint(manifest) + "-")
     # The live environment only ever saw the consistency check.
-    assert [c[1:] for c in calls if c[0] == str(old / "bin" / "python")] == [["-m", "pip", "check"]]
-    assert any(c[0] == str(built / "bin" / "python") and c[1:4] == ["-m", "pip", "install"] for c in calls)
+    assert [c[1:] for c in calls if c[0] == str(old / "bin" / "python")] == [
+        ["-m", "pip", "check"]
+    ]
+    assert any(
+        c[0] == str(built / "bin" / "python") and c[1:4] == ["-m", "pip", "install"]
+        for c in calls
+    )
 
     # Recording the new one frees the old one for the next cleanup.
     state = load_state()
@@ -357,11 +416,15 @@ def test_a_broken_shared_environment_is_replaced_never_modified(hub, monkeypatch
     assert built.exists()
 
 
-def test_a_recorded_directory_without_an_interpreter_is_never_rebuilt_in_place(hub, monkeypatch):
+def test_a_recorded_directory_without_an_interpreter_is_never_rebuilt_in_place(
+    hub, monkeypatch
+):
     manifest = _manifest("alpha", [REQ_A])
     gone = hub / "shared_envs" / "recorded"
     (gone / "lib").mkdir(parents=True)
-    (gone / "lib" / "package.py").write_text("running workers may still import this", encoding="utf-8")
+    (gone / "lib" / "package.py").write_text(
+        "running workers may still import this", encoding="utf-8"
+    )
     state = load_state()
     state["plugin_envs"] = {environment_fingerprint(manifest): {"path": str(gone)}}
     save_state(state)
@@ -376,10 +439,14 @@ def test_a_recorded_directory_without_an_interpreter_is_never_rebuilt_in_place(h
     assert (built / "bin" / "python").exists()
     # The original directory is exactly as it was: nothing was built into it.
     assert sorted(path.name for path in gone.rglob("*")) == ["lib", "package.py"]
-    assert not any(str(gone) in call or str(gone / "bin" / "python") in call for call in calls)
+    assert not any(
+        str(gone) in call or str(gone / "bin" / "python") in call for call in calls
+    )
 
 
-def test_two_concurrent_first_installs_of_one_dependency_set_build_once(hub, monkeypatch):
+def test_two_concurrent_first_installs_of_one_dependency_set_build_once(
+    hub, monkeypatch
+):
     import threading
     import time
 
@@ -421,7 +488,11 @@ def test_two_concurrent_first_installs_of_one_dependency_set_build_once(hub, mon
         thread.join(10)
 
     assert not errors
-    assert results["one"] == results["two"] == hub / "shared_envs" / environment_fingerprint(manifest_one)
+    assert (
+        results["one"]
+        == results["two"]
+        == hub / "shared_envs" / environment_fingerprint(manifest_one)
+    )
     pip_installs = [call for call in calls if call[1:4] == ["-m", "pip", "install"]]
     venv_creations = [call for call in calls if call[1:3] == ["-m", "venv"]]
     assert len(pip_installs) == 1
@@ -439,7 +510,10 @@ def test_an_unfinished_canonical_directory_is_not_built_into(hub, monkeypatch):
     built = PluginEnvironment(hub).install(manifest)
 
     assert built != canonical
-    assert not any(str(canonical) in call or str(canonical / "bin" / "python") in call for call in calls)
+    assert not any(
+        str(canonical) in call or str(canonical / "bin" / "python") in call
+        for call in calls
+    )
 
 
 def test_a_recorded_path_outside_the_hub_is_ignored(hub, tmp_path, monkeypatch):
@@ -485,12 +559,19 @@ def test_fingerprint_depends_on_architecture_and_abi(monkeypatch):
     manifest = _manifest("alpha", [REQ_A])
     here = environment_fingerprint(manifest)
     real_machine = platform.machine()
-    monkeypatch.setattr(platform, "machine", lambda: "riscv64" if real_machine != "riscv64" else "x86_64")
+    monkeypatch.setattr(
+        platform,
+        "machine",
+        lambda: "riscv64" if real_machine != "riscv64" else "x86_64",
+    )
     assert environment_fingerprint(manifest) != here
     monkeypatch.undo()
     real = sysconfig.get_config_var
-    monkeypatch.setattr(sysconfig, "get_config_var",
-                        lambda name: "cpython-314t-other" if name == "SOABI" else real(name))
+    monkeypatch.setattr(
+        sysconfig,
+        "get_config_var",
+        lambda name: "cpython-314t-other" if name == "SOABI" else real(name),
+    )
     assert environment_fingerprint(manifest) != here
 
 
@@ -500,7 +581,9 @@ def _elf_python(env, machine):
     (env / "bin" / "python").write_bytes(bytes(header))
 
 
-def test_an_environment_built_for_another_architecture_is_not_adopted(hub, no_subprocess, monkeypatch):
+def test_an_environment_built_for_another_architecture_is_not_adopted(
+    hub, no_subprocess, monkeypatch
+):
     import platform
 
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
@@ -534,8 +617,12 @@ def _plain_env(path):
     return path
 
 
-@pytest.mark.parametrize("parent", ["envs/plugin", "shared_envs", "envs", "envs/plugin/1.0.0"])
-def test_a_registry_entry_naming_a_parent_directory_removes_nothing_beneath_it(hub, parent):
+@pytest.mark.parametrize(
+    "parent", ["envs/plugin", "shared_envs", "envs", "envs/plugin/1.0.0"]
+)
+def test_a_registry_entry_naming_a_parent_directory_removes_nothing_beneath_it(
+    hub, parent
+):
     referenced = _plain_env(hub / "envs" / "plugin" / "1.0.0" / "fp")
     pinned = _plain_env(hub / "shared_envs" / "pinned")
     state = load_state()
@@ -565,7 +652,9 @@ def test_an_unreferenced_parent_entry_is_not_a_deletable_environment(hub):
     assert (hub / "envs" / "plugin").is_dir()
 
 
-def test_the_legacy_sweep_does_not_follow_a_symlinked_ancestor_out_of_the_hub(hub, tmp_path):
+def test_the_legacy_sweep_does_not_follow_a_symlinked_ancestor_out_of_the_hub(
+    hub, tmp_path
+):
     outside = tmp_path / "elsewhere"
     victim = _plain_env(outside / "1.0.0" / "fp")
     (hub / "envs").mkdir()
@@ -719,7 +808,9 @@ def test_a_reuse_check_that_spends_the_budget_stops_the_install(hub, monkeypatch
     assert [c[0] for c in calls] == [str(old / "bin" / "python")]
 
 
-def test_an_environment_with_packages_is_not_adopted_as_an_empty_one(hub, no_subprocess):
+def test_an_environment_with_packages_is_not_adopted_as_an_empty_one(
+    hub, no_subprocess
+):
     mispointed = _legacy_env(hub, "alpha", [REQ_A])
     bare = _legacy_env(hub, "beta_plugin", [])
     _state_with(_row("alpha", mispointed, []), _row("beta_plugin", bare, []))
@@ -769,8 +860,12 @@ def test_cleanup_deletes_nothing_when_the_state_cannot_be_read(hub, document):
         assert state_file.read_text(encoding="utf-8") == document
 
 
-@pytest.mark.parametrize("document", [item for item in MALFORMED_STATES if item is not None])
-def test_a_stopped_install_keeps_a_recorded_environment_when_the_state_cannot_be_read(hub, document):
+@pytest.mark.parametrize(
+    "document", [item for item in MALFORMED_STATES if item is not None]
+)
+def test_a_stopped_install_keeps_a_recorded_environment_when_the_state_cannot_be_read(
+    hub, document
+):
     recorded = _plain_env(hub / "shared_envs" / "recorded")
     (hub / "state.json").write_text(document, encoding="utf-8")
 
@@ -784,14 +879,20 @@ def test_boot_reconcile_leaves_an_unreadable_state_alone(hub, no_subprocess, doc
     _legacy_env(hub, "alpha", [REQ_A])
     (hub / "state.json").write_text(document, encoding="utf-8")
 
-    summary = env_registry.reconcile_environments(validate=_validate, probe=_never_probe)
+    summary = env_registry.reconcile_environments(
+        validate=_validate, probe=_never_probe
+    )
 
     assert summary == {"adopted": [], "repointed": [], "needs_repair": [], "kept": []}
     assert (hub / "state.json").read_text(encoding="utf-8") == document
 
 
 CORRUPT_ROOTS = [
-    "null", "[]", '"text"', "42", "{not json",
+    "null",
+    "[]",
+    '"text"',
+    "42",
+    "{not json",
     "{}",
     '{"catalog_entries": {}, "jobs": [], "plugin_envs": {}}',
     '{"installations": null, "jobs": []}',
@@ -800,7 +901,9 @@ CORRUPT_ROOTS = [
 
 
 @pytest.mark.parametrize("document", CORRUPT_ROOTS)
-def test_a_writer_never_overwrites_an_unreadable_state_and_cleanup_then_deletes_nothing(hub, document):
+def test_a_writer_never_overwrites_an_unreadable_state_and_cleanup_then_deletes_nothing(
+    hub, document
+):
     from provider_hub.state import StateCorruptError, corrupt_copies, mutate_state
 
     shared, legacy = _two_environments(hub)
@@ -820,7 +923,9 @@ def test_a_writer_never_overwrites_an_unreadable_state_and_cleanup_then_deletes_
     assert copies[0].exists()
 
 
-def test_a_recreated_empty_state_does_not_unlock_cleanup_while_a_damaged_copy_is_kept(hub):
+def test_a_recreated_empty_state_does_not_unlock_cleanup_while_a_damaged_copy_is_kept(
+    hub,
+):
     from provider_hub.state import corrupt_copies, mutate_state
 
     shared, legacy = _two_environments(hub)
@@ -839,10 +944,14 @@ def test_a_recreated_empty_state_does_not_unlock_cleanup_while_a_damaged_copy_is
     # Once an operator has removed the copy, cleanup works again.
     for copy in corrupt_copies():
         copy.unlink()
-    assert sorted(env_registry.cleanup_environments(hub)) == sorted([str(shared), str(legacy)])
+    assert sorted(env_registry.cleanup_environments(hub)) == sorted(
+        [str(shared), str(legacy)]
+    )
 
 
-def test_a_missing_state_file_starts_from_the_default_and_the_recovery_path_keeps_a_copy(hub):
+def test_a_missing_state_file_starts_from_the_default_and_the_recovery_path_keeps_a_copy(
+    hub,
+):
     from provider_hub.state import corrupt_copies, mutate_state
 
     mutate_state(lambda state: state.update(marker=1))
@@ -864,7 +973,9 @@ def test_boot_reconcile_and_cleanup_do_not_turn_a_document_without_an_inventory_
     shared, legacy = _two_environments(hub)
     (hub / "state.json").write_text(document, encoding="utf-8")
 
-    summary = env_registry.reconcile_environments(validate=_validate, probe=_never_probe)
+    summary = env_registry.reconcile_environments(
+        validate=_validate, probe=_never_probe
+    )
     removed = env_registry.cleanup_environments(hub)
 
     assert summary == {"adopted": [], "repointed": [], "needs_repair": [], "kept": []}
@@ -874,7 +985,9 @@ def test_boot_reconcile_and_cleanup_do_not_turn_a_document_without_an_inventory_
     assert (shared / "bin" / "python").exists() and (legacy / "bin" / "python").exists()
 
 
-def test_a_symlinked_environment_container_is_never_reused_or_built_into(hub, tmp_path, monkeypatch):
+def test_a_symlinked_environment_container_is_never_reused_or_built_into(
+    hub, tmp_path, monkeypatch
+):
     manifest = _manifest("alpha", [REQ_A])
     outside = tmp_path / "elsewhere"
     canonical = outside / environment_fingerprint(manifest)
@@ -883,7 +996,11 @@ def test_a_symlinked_environment_container_is_never_reused_or_built_into(hub, tm
     recorded = _plain_env(outside / "recorded")
     (hub / "shared_envs").symlink_to(outside, target_is_directory=True)
     state = load_state()
-    state["plugin_envs"] = {environment_fingerprint(manifest): {"path": str(hub / "shared_envs" / "recorded")}}
+    state["plugin_envs"] = {
+        environment_fingerprint(manifest): {
+            "path": str(hub / "shared_envs" / "recorded")
+        }
+    }
     save_state(state)
     calls = []
     monkeypatch.setattr(venvmod.subprocess, "run", _fake_run_that_builds(calls))
@@ -893,51 +1010,73 @@ def test_a_symlinked_environment_container_is_never_reused_or_built_into(hub, tm
 
     # Neither the finished environment outside the hub nor the recorded one was used or touched.
     assert calls == []
-    assert sorted(path.name for path in outside.iterdir()) == sorted([canonical.name, recorded.name])
+    assert sorted(path.name for path in outside.iterdir()) == sorted(
+        [canonical.name, recorded.name]
+    )
 
 
-def test_boot_reconcile_ignores_an_interpreter_outside_the_hub(hub, tmp_path, no_subprocess):
+def test_boot_reconcile_ignores_an_interpreter_outside_the_hub(
+    hub, tmp_path, no_subprocess
+):
     outside_root = tmp_path / "elsewhere"
     outside = _legacy_env(outside_root, "alpha", [REQ_A])
     _state_with(_row("alpha", outside, [REQ_A]))
 
-    summary = env_registry.reconcile_environments(validate=_validate, probe=_never_probe)
+    summary = env_registry.reconcile_environments(
+        validate=_validate, probe=_never_probe
+    )
 
     assert summary == {"adopted": [], "repointed": [], "needs_repair": [], "kept": []}
     state = load_state()
     assert state["plugin_envs"] == {}
-    assert state["installations"]["alpha"]["python_path"] == str(outside / "bin" / "python")
+    assert state["installations"]["alpha"]["python_path"] == str(
+        outside / "bin" / "python"
+    )
 
 
-def test_boot_reconcile_ignores_an_interpreter_reached_through_a_symlink(hub, tmp_path, no_subprocess):
+def test_boot_reconcile_ignores_an_interpreter_reached_through_a_symlink(
+    hub, tmp_path, no_subprocess
+):
     outside = _legacy_env(tmp_path / "elsewhere", "alpha", [REQ_A])
     (hub / "envs").symlink_to(tmp_path / "elsewhere" / "envs", target_is_directory=True)
     through_link = hub / "envs" / "alpha" / "1.0.0" / "0ldf1ngerprint0"
     assert (through_link / "bin" / "python").exists()
     _state_with(_row("alpha", through_link, [REQ_A]))
 
-    summary = env_registry.reconcile_environments(validate=_validate, probe=_never_probe)
+    summary = env_registry.reconcile_environments(
+        validate=_validate, probe=_never_probe
+    )
 
     assert summary["adopted"] == [] and load_state()["plugin_envs"] == {}
     assert (outside / "bin" / "python").exists()
 
 
-def test_boot_reconcile_never_probes_or_adopts_a_recorded_environment_outside_the_hub(hub, tmp_path, no_subprocess):
+def test_boot_reconcile_never_probes_or_adopts_a_recorded_environment_outside_the_hub(
+    hub, tmp_path, no_subprocess
+):
     outside = _legacy_env(tmp_path / "elsewhere", "recorded", [REQ_A])
     inside = _legacy_env(hub, "alpha", [REQ_A])
     state = load_state()
-    state["plugin_envs"] = {environment_fingerprint(_manifest("alpha", [REQ_A])): {"path": str(outside)}}
+    state["plugin_envs"] = {
+        environment_fingerprint(_manifest("alpha", [REQ_A])): {"path": str(outside)}
+    }
     state["installations"] = {"alpha": _row("alpha", inside, [REQ_A])}
     save_state(state)
 
-    summary = env_registry.reconcile_environments(validate=_validate, probe=_never_probe)
+    summary = env_registry.reconcile_environments(
+        validate=_validate, probe=_never_probe
+    )
 
     # The record outside the hub is not trusted as the shared environment; the hub's own one is adopted.
     assert summary["adopted"] == ["alpha"]
-    assert load_state()["plugin_envs"] == {environment_fingerprint(_manifest("alpha", [REQ_A])): {"path": str(inside)}}
+    assert load_state()["plugin_envs"] == {
+        environment_fingerprint(_manifest("alpha", [REQ_A])): {"path": str(inside)}
+    }
 
 
-def test_an_interpreter_outside_the_hub_is_not_run_by_the_test_activation_or_registration(hub, tmp_path, monkeypatch):
+def test_an_interpreter_outside_the_hub_is_not_run_by_the_test_activation_or_registration(
+    hub, tmp_path, monkeypatch
+):
     from provider_hub import service
     from provider_hub.registry import register_active_provider_classes
     from provider_hub.state import active_installations
@@ -947,10 +1086,19 @@ def test_an_interpreter_outside_the_hub_is_not_run_by_the_test_activation_or_reg
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     row = {
-        "provider_id": "examplehub", "name": "Example", "active_version": "1.0.0", "active_path": str(bundle),
-        "python_path": str(outside / "bin" / "python"), "state": "active", "pending_restart": False,
-        "manifest": plugin_manifest(dependencies={"requirements": []}), "config": {}, "last_error": None,
-        "staged_version": "1.1.0", "staged_path": str(bundle), "staged_python_path": str(outside / "bin" / "python"),
+        "provider_id": "examplehub",
+        "name": "Example",
+        "active_version": "1.0.0",
+        "active_path": str(bundle),
+        "python_path": str(outside / "bin" / "python"),
+        "state": "active",
+        "pending_restart": False,
+        "manifest": plugin_manifest(dependencies={"requirements": []}),
+        "config": {},
+        "last_error": None,
+        "staged_version": "1.1.0",
+        "staged_path": str(bundle),
+        "staged_python_path": str(outside / "bin" / "python"),
     }
     state = load_state()
     state["installations"] = {"examplehub": row}
@@ -972,8 +1120,13 @@ def test_an_interpreter_outside_the_hub_is_not_run_by_the_test_activation_or_reg
     state["installations"] = {"examplehub": row}
     save_state(state)
     service.activate_staged_installations()
-    assert load_state()["installations"]["examplehub"]["python_path"] == str(outside / "bin" / "python")
-    assert "hub's environments" in load_state()["installations"]["examplehub"]["last_error"]
+    assert load_state()["installations"]["examplehub"]["python_path"] == str(
+        outside / "bin" / "python"
+    )
+    assert (
+        "hub's environments"
+        in load_state()["installations"]["examplehub"]["last_error"]
+    )
 
 
 def _venv_like(env, target):
@@ -990,7 +1143,10 @@ def test_the_normal_venv_symlinks_of_an_interpreter_are_accepted(hub):
 
     from provider_hub.venv import interpreter_inside_hub
 
-    env = _venv_like(hub / "shared_envs" / "fp", os.path.realpath(getattr(sys, "_base_executable", sys.executable)))
+    env = _venv_like(
+        hub / "shared_envs" / "fp",
+        os.path.realpath(getattr(sys, "_base_executable", sys.executable)),
+    )
     assert interpreter_inside_hub(hub, env / "bin" / "python") is True
 
     inside = hub / "shared_envs" / "inside"
@@ -1000,7 +1156,9 @@ def test_the_normal_venv_symlinks_of_an_interpreter_are_accepted(hub):
     assert interpreter_inside_hub(hub, inside / "bin" / "python") is True
 
 
-def test_an_interpreter_symlink_leading_outside_the_hub_and_the_host_python_is_refused(hub, tmp_path):
+def test_an_interpreter_symlink_leading_outside_the_hub_and_the_host_python_is_refused(
+    hub, tmp_path
+):
     from provider_hub.venv import interpreter_inside_hub
 
     outside = tmp_path / "elsewhere" / "python"
@@ -1021,7 +1179,9 @@ def test_an_interpreter_symlink_leading_outside_the_hub_and_the_host_python_is_r
     assert interpreter_inside_hub(hub, detour / "bin" / "python") is False
 
 
-def test_a_symlinked_bin_directory_is_refused_everywhere_an_interpreter_would_run(hub, tmp_path, no_subprocess, monkeypatch):
+def test_a_symlinked_bin_directory_is_refused_everywhere_an_interpreter_would_run(
+    hub, tmp_path, no_subprocess, monkeypatch
+):
     from provider_hub.venv import interpreter_inside_hub
 
     external = _plain_env(tmp_path / "elsewhere" / "env")
@@ -1029,13 +1189,16 @@ def test_a_symlinked_bin_directory_is_refused_everywhere_an_interpreter_would_ru
     env.mkdir(parents=True)
     (env / "bin").symlink_to(external / "bin", target_is_directory=True)
     (env / "pyvenv.cfg").write_text(
-        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n", encoding="utf-8"
+        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n",
+        encoding="utf-8",
     )
     assert interpreter_inside_hub(hub, env / "bin" / "python") is False
 
     # Boot reconcile neither adopts it nor probes it.
     _state_with(_row("alpha", env, []))
-    summary = env_registry.reconcile_environments(validate=_validate, probe=_never_probe)
+    summary = env_registry.reconcile_environments(
+        validate=_validate, probe=_never_probe
+    )
     assert summary["adopted"] == [] and load_state()["plugin_envs"] == {}
 
     # A recorded environment with such a bin is not reused: the install builds a new directory instead.
@@ -1051,7 +1214,9 @@ def test_a_symlinked_bin_directory_is_refused_everywhere_an_interpreter_would_ru
     assert (external / "bin" / "python").exists()
 
 
-def test_a_directory_link_inside_the_environment_cannot_carry_the_interpreter_outside(hub, tmp_path):
+def test_a_directory_link_inside_the_environment_cannot_carry_the_interpreter_outside(
+    hub, tmp_path
+):
     from provider_hub.venv import interpreter_inside_hub
 
     outside = tmp_path / "elsewhere"
@@ -1087,8 +1252,14 @@ def test_a_directory_link_inside_the_environment_cannot_carry_the_interpreter_ou
     assert interpreter_inside_hub(hub, plain / "bin" / "python") is True
 
 
-def test_a_dotdot_after_a_directory_link_cannot_make_an_outside_interpreter_look_inside(hub, tmp_path):
-    from provider_hub.venv import interpreter_inside_hub, path_inside_hub, validated_interpreter
+def test_a_dotdot_after_a_directory_link_cannot_make_an_outside_interpreter_look_inside(
+    hub, tmp_path
+):
+    from provider_hub.venv import (
+        interpreter_inside_hub,
+        path_inside_hub,
+        validated_interpreter,
+    )
 
     outside = tmp_path / "elsewhere"
     victim = _plain_env(outside / "victim")
@@ -1120,7 +1291,9 @@ def test_a_dotdot_after_a_directory_link_cannot_make_an_outside_interpreter_look
     assert interpreter_inside_hub(hub, plain / "bin" / "python") is False
 
 
-def test_a_stored_interpreter_with_dotdot_is_never_run_by_the_test_reconcile_or_cleanup(hub, tmp_path, monkeypatch, no_subprocess):
+def test_a_stored_interpreter_with_dotdot_is_never_run_by_the_test_reconcile_or_cleanup(
+    hub, tmp_path, monkeypatch, no_subprocess
+):
     from provider_hub import service
     from provider_hub.registry import register_active_provider_classes
     from provider_hub.state import active_installations
@@ -1135,9 +1308,16 @@ def test_a_stored_interpreter_with_dotdot_is_never_run_by_the_test_reconcile_or_
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     row = {
-        "provider_id": "examplehub", "name": "Example", "active_version": "1.0.0", "active_path": str(bundle),
-        "python_path": stored, "state": "active", "pending_restart": False,
-        "manifest": plugin_manifest(dependencies={"requirements": []}), "config": {}, "last_error": None,
+        "provider_id": "examplehub",
+        "name": "Example",
+        "active_version": "1.0.0",
+        "active_path": str(bundle),
+        "python_path": stored,
+        "state": "active",
+        "pending_restart": False,
+        "manifest": plugin_manifest(dependencies={"requirements": []}),
+        "config": {},
+        "last_error": None,
     }
     state = load_state()
     state["installations"] = {"examplehub": row}
@@ -1152,7 +1332,9 @@ def test_a_stored_interpreter_with_dotdot_is_never_run_by_the_test_reconcile_or_
     assert result["ok"] is False and "hub's environments" in result["message"]
     assert register_active_provider_classes(active_installations()) == []
 
-    summary = env_registry.reconcile_environments(validate=_validate, probe=_never_probe)
+    summary = env_registry.reconcile_environments(
+        validate=_validate, probe=_never_probe
+    )
     assert summary["adopted"] == [] and summary["repointed"] == []
     assert env_registry.cleanup_environments(hub) == []
     assert (victim / "bin" / "python").exists()
@@ -1164,7 +1346,9 @@ def _bundle_with_cache(path):
     return path
 
 
-def test_a_bundle_path_outside_the_hubs_bundles_is_refused_and_nothing_under_it_is_touched(hub, tmp_path, monkeypatch):
+def test_a_bundle_path_outside_the_hubs_bundles_is_refused_and_nothing_under_it_is_touched(
+    hub, tmp_path, monkeypatch
+):
     from provider_hub import service
     from provider_hub.venv import validated_bundle_path
     from test_provider_hub import _manifest as plugin_manifest
@@ -1174,7 +1358,9 @@ def test_a_bundle_path_outside_the_hubs_bundles_is_refused_and_nothing_under_it_
     _bundle_with_cache(real)
     # A symlinked component: bundles/examplehub points at an outside directory.
     linked_root = _bundle_with_cache(tmp_path / "linked-target" / "1.0.0" / "c")
-    (hub / "bundles" / "linked").symlink_to(tmp_path / "linked-target", target_is_directory=True)
+    (hub / "bundles" / "linked").symlink_to(
+        tmp_path / "linked-target", target_is_directory=True
+    )
     through_link = hub / "bundles" / "linked" / "1.0.0" / "c"
     # A ``..`` that steps through a link before collapsing.
     dotdot = f"{hub}/bundles/linked/../elsewhere"
@@ -1194,9 +1380,16 @@ def test_a_bundle_path_outside_the_hubs_bundles_is_refused_and_nothing_under_it_
     env = _plain_env(hub / "envs" / "examplehub" / "1.0.0" / "fp")
     for refused in (outside, through_link):
         row = {
-            "provider_id": "examplehub", "name": "Example", "active_version": "1.0.0", "active_path": str(refused),
-            "python_path": str(env / "bin" / "python"), "state": "active", "pending_restart": False,
-            "manifest": plugin_manifest(dependencies={"requirements": []}), "config": {}, "last_error": None,
+            "provider_id": "examplehub",
+            "name": "Example",
+            "active_version": "1.0.0",
+            "active_path": str(refused),
+            "python_path": str(env / "bin" / "python"),
+            "state": "active",
+            "pending_restart": False,
+            "manifest": plugin_manifest(dependencies={"requirements": []}),
+            "config": {},
+            "last_error": None,
         }
         state = load_state()
         state["installations"] = {"examplehub": row}
@@ -1209,10 +1402,14 @@ def test_a_bundle_path_outside_the_hubs_bundles_is_refused_and_nothing_under_it_
         result = service.test_provider_connection("examplehub")
         assert result["ok"] is False and "hub's bundles" in result["message"]
         assert load_state()["installations"]["examplehub"]["needs_repair"] is True
-        assert (outside / "__pycache__").exists() and (linked_root / "__pycache__").exists()
+        assert (outside / "__pycache__").exists() and (
+            linked_root / "__pycache__"
+        ).exists()
 
 
-def test_boot_flags_an_installation_whose_bundle_is_outside_the_hub_and_registers_nothing(hub, tmp_path, no_subprocess):
+def test_boot_flags_an_installation_whose_bundle_is_outside_the_hub_and_registers_nothing(
+    hub, tmp_path, no_subprocess
+):
     from provider_hub.registry import register_active_provider_classes
     from provider_hub.state import active_installations
 
@@ -1220,7 +1417,9 @@ def test_boot_flags_an_installation_whose_bundle_is_outside_the_hub_and_register
     env = _legacy_env(hub, "alpha", [])
     _state_with(_row("alpha", env, [], active_path=str(outside)))
 
-    summary = env_registry.reconcile_environments(validate=_validate, probe=_never_probe)
+    summary = env_registry.reconcile_environments(
+        validate=_validate, probe=_never_probe
+    )
 
     assert summary["needs_repair"] == ["alpha"]
     assert load_state()["installations"]["alpha"]["needs_repair"] is True
@@ -1276,7 +1475,9 @@ def _unreadable_reads(monkeypatch, entry, failures):
     return seen
 
 
-def test_a_process_unreadable_once_and_then_readable_does_not_block_cleanup(tmp_path, monkeypatch):
+def test_a_process_unreadable_once_and_then_readable_does_not_block_cleanup(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     seen = _unreadable_reads(monkeypatch, entry, failures=1)
 
@@ -1284,7 +1485,9 @@ def test_a_process_unreadable_once_and_then_readable_does_not_block_cleanup(tmp_
     assert seen["count"] == 2
 
 
-def test_a_process_unreadable_once_and_then_gone_does_not_block_cleanup(tmp_path, monkeypatch):
+def test_a_process_unreadable_once_and_then_gone_does_not_block_cleanup(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     real_readlink = venvmod.os.readlink
     seen = {"count": 0}
@@ -1305,7 +1508,9 @@ def test_a_process_unreadable_once_and_then_gone_does_not_block_cleanup(tmp_path
     assert not entry.exists()
 
 
-def test_a_process_unreadable_once_and_then_exited_with_a_lookup_error_does_not_block_cleanup(tmp_path, monkeypatch):
+def test_a_process_unreadable_once_and_then_exited_with_a_lookup_error_does_not_block_cleanup(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     real_readlink = venvmod.os.readlink
     seen = {"count": 0}
@@ -1326,7 +1531,9 @@ def test_a_process_unreadable_once_and_then_exited_with_a_lookup_error_does_not_
     assert not entry.exists()
 
 
-def test_a_lookup_error_for_a_pid_whose_entry_is_still_there_still_blocks_cleanup(tmp_path, monkeypatch):
+def test_a_lookup_error_for_a_pid_whose_entry_is_still_there_still_blocks_cleanup(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     real_readlink = venvmod.os.readlink
     seen = {"count": 0}
@@ -1334,7 +1541,11 @@ def test_a_lookup_error_for_a_pid_whose_entry_is_still_there_still_blocks_cleanu
     def readlink(path, *args, **kwargs):
         if str(path) == str(entry / "exe"):
             seen["count"] += 1
-            raise PermissionError(13, "Permission denied") if seen["count"] == 1 else ProcessLookupError(3, "No such process")
+            raise (
+                PermissionError(13, "Permission denied")
+                if seen["count"] == 1
+                else ProcessLookupError(3, "No such process")
+            )
         return real_readlink(path, *args, **kwargs)
 
     monkeypatch.setattr(venvmod.os, "readlink", readlink)
@@ -1343,7 +1554,9 @@ def test_a_lookup_error_for_a_pid_whose_entry_is_still_there_still_blocks_cleanu
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_an_io_error_on_a_descriptor_after_a_denied_first_look_keeps_the_process_in_use(tmp_path, monkeypatch):
+def test_an_io_error_on_a_descriptor_after_a_denied_first_look_keeps_the_process_in_use(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     (entry / "fd" / "7").symlink_to("/anywhere")
     real_readlink = venvmod.os.readlink
@@ -1364,7 +1577,9 @@ def test_an_io_error_on_a_descriptor_after_a_denied_first_look_keeps_the_process
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_a_process_unreadable_once_and_then_failing_for_another_reason_still_blocks_cleanup(tmp_path, monkeypatch):
+def test_a_process_unreadable_once_and_then_failing_for_another_reason_still_blocks_cleanup(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     real_readlink = venvmod.os.readlink
     seen = {"count": 0}
@@ -1372,7 +1587,11 @@ def test_a_process_unreadable_once_and_then_failing_for_another_reason_still_blo
     def readlink(path, *args, **kwargs):
         if str(path) == str(entry / "exe"):
             seen["count"] += 1
-            raise PermissionError(13, "Permission denied") if seen["count"] == 1 else OSError(24, "Too many open files")
+            raise (
+                PermissionError(13, "Permission denied")
+                if seen["count"] == 1
+                else OSError(24, "Too many open files")
+            )
         return real_readlink(path, *args, **kwargs)
 
     monkeypatch.setattr(venvmod.os, "readlink", readlink)
@@ -1381,7 +1600,9 @@ def test_a_process_unreadable_once_and_then_failing_for_another_reason_still_blo
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_a_missing_file_in_a_process_that_is_still_there_still_blocks_cleanup(tmp_path, monkeypatch):
+def test_a_missing_file_in_a_process_that_is_still_there_still_blocks_cleanup(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     real_readlink = venvmod.os.readlink
     seen = {"count": 0}
@@ -1389,7 +1610,11 @@ def test_a_missing_file_in_a_process_that_is_still_there_still_blocks_cleanup(tm
     def readlink(path, *args, **kwargs):
         if str(path) == str(entry / "exe"):
             seen["count"] += 1
-            raise PermissionError(13, "Permission denied") if seen["count"] == 1 else FileNotFoundError(2, "No such file")
+            raise (
+                PermissionError(13, "Permission denied")
+                if seen["count"] == 1
+                else FileNotFoundError(2, "No such file")
+            )
         return real_readlink(path, *args, **kwargs)
 
     monkeypatch.setattr(venvmod.os, "readlink", readlink)
@@ -1398,7 +1623,9 @@ def test_a_missing_file_in_a_process_that_is_still_there_still_blocks_cleanup(tm
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_a_process_that_turns_readable_and_uses_the_directory_still_blocks_cleanup(tmp_path, monkeypatch):
+def test_a_process_that_turns_readable_and_uses_the_directory_still_blocks_cleanup(
+    tmp_path, monkeypatch
+):
     env = tmp_path / "env"
     env.mkdir()
     proc, entry = _fake_proc(tmp_path)
@@ -1409,7 +1636,9 @@ def test_a_process_that_turns_readable_and_uses_the_directory_still_blocks_clean
     assert venvmod.processes_using_directory(env, proc=str(proc)) is True
 
 
-def test_a_denied_descriptor_is_unresolved_on_the_retry_and_keeps_the_process_in_use(tmp_path, monkeypatch):
+def test_a_denied_descriptor_is_unresolved_on_the_retry_and_keeps_the_process_in_use(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     (entry / "fd" / "7").symlink_to("/anywhere")
     real_readlink = venvmod.os.readlink
@@ -1430,7 +1659,9 @@ def test_a_denied_descriptor_is_unresolved_on_the_retry_and_keeps_the_process_in
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_a_descriptor_denied_on_the_first_look_is_retried_and_dropped_once_readable(tmp_path, monkeypatch):
+def test_a_descriptor_denied_on_the_first_look_is_retried_and_dropped_once_readable(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     (entry / "fd" / "7").symlink_to("/anywhere")
     real_readlink = venvmod.os.readlink
@@ -1450,7 +1681,9 @@ def test_a_descriptor_denied_on_the_first_look_is_retried_and_dropped_once_reada
     assert seen["count"] == 2
 
 
-def test_a_process_whose_entry_cannot_be_checked_after_a_missing_file_still_blocks_cleanup(tmp_path, monkeypatch):
+def test_a_process_whose_entry_cannot_be_checked_after_a_missing_file_still_blocks_cleanup(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     real_readlink = venvmod.os.readlink
     real_lstat = venvmod.os.lstat
@@ -1459,7 +1692,11 @@ def test_a_process_whose_entry_cannot_be_checked_after_a_missing_file_still_bloc
     def readlink(path, *args, **kwargs):
         if str(path) == str(entry / "exe"):
             seen["count"] += 1
-            raise PermissionError(13, "Permission denied") if seen["count"] == 1 else FileNotFoundError(2, "No such file")
+            raise (
+                PermissionError(13, "Permission denied")
+                if seen["count"] == 1
+                else FileNotFoundError(2, "No such file")
+            )
         return real_readlink(path, *args, **kwargs)
 
     def lstat(path, *args, **kwargs):
@@ -1495,7 +1732,9 @@ def _failing_exe(monkeypatch, entry, errors):
     return reads
 
 
-def test_an_io_error_on_the_first_look_is_retried_and_dropped_once_readable(tmp_path, monkeypatch):
+def test_an_io_error_on_the_first_look_is_retried_and_dropped_once_readable(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     reads = _failing_exe(monkeypatch, entry, [OSError(5, "Input/output error")])
 
@@ -1510,14 +1749,18 @@ def test_an_io_error_that_persists_keeps_the_process_in_use(tmp_path, monkeypatc
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_a_missing_file_on_the_first_look_in_a_live_process_keeps_it_in_use(tmp_path, monkeypatch):
+def test_a_missing_file_on_the_first_look_in_a_live_process_keeps_it_in_use(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     _failing_exe(monkeypatch, entry, [FileNotFoundError(2, "No such file")] * 10)
 
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_a_process_whose_entry_vanished_on_the_first_look_is_dropped(tmp_path, monkeypatch):
+def test_a_process_whose_entry_vanished_on_the_first_look_is_dropped(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     real_readlink = venvmod.os.readlink
 
@@ -1533,11 +1776,15 @@ def test_a_process_whose_entry_vanished_on_the_first_look_is_dropped(tmp_path, m
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is False
 
 
-def test_an_unreadable_process_that_began_before_this_one_is_not_counted(tmp_path, monkeypatch):
+def test_an_unreadable_process_that_began_before_this_one_is_not_counted(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     mine = proc / str(os.getpid())
     mine.mkdir()
-    (mine / "stat").write_text(f"{os.getpid()} (pytest) S " + "0 " * 18 + "99999999999999999 0\n")
+    (mine / "stat").write_text(
+        f"{os.getpid()} (pytest) S " + "0 " * 18 + "99999999999999999 0\n"
+    )
     _failing_exe(monkeypatch, entry, [OSError(5, "Input/output error")] * 10)
     (entry / "stat").write_text(f"{entry.name} (old) S " + "0 " * 18 + "1 0\n")
 
@@ -1546,7 +1793,9 @@ def test_an_unreadable_process_that_began_before_this_one_is_not_counted(tmp_pat
 
 def _zombie(entry, threads=()):
     """Make the fake process a zombie leader, with the given other thread ids still listed."""
-    (entry / "stat").write_text(f"{entry.name} (true) Z " + "0 " * 18 + "99999999999999 0\n")
+    (entry / "stat").write_text(
+        f"{entry.name} (true) Z " + "0 " * 18 + "99999999999999 0\n"
+    )
     for tid in (entry.name, *threads):
         (entry / "task" / tid).mkdir(parents=True)
 
@@ -1554,7 +1803,9 @@ def _zombie(entry, threads=()):
 def test_a_fully_exited_zombie_does_not_block_cleanup(tmp_path, monkeypatch):
     proc, entry = _fake_proc(tmp_path)
     _zombie(entry)
-    reads = _failing_exe(monkeypatch, entry, [FileNotFoundError(2, "No such file")] * 10)
+    reads = _failing_exe(
+        monkeypatch, entry, [FileNotFoundError(2, "No such file")] * 10
+    )
 
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is False
     assert reads["count"] == 1
@@ -1568,7 +1819,9 @@ def test_a_zombie_leader_with_a_live_thread_still_blocks_cleanup(tmp_path, monke
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_a_zombie_replaced_by_a_live_process_between_the_reads_keeps_the_pid_in_use(tmp_path, monkeypatch):
+def test_a_zombie_replaced_by_a_live_process_between_the_reads_keeps_the_pid_in_use(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     _zombie(entry)
     real_listdir = venvmod.os.listdir
@@ -1577,7 +1830,9 @@ def test_a_zombie_replaced_by_a_live_process_between_the_reads_keeps_the_pid_in_
         listed = real_listdir(path, *args, **kwargs)
         if str(path) == str(entry / "task"):
             # reaped, and the pid taken by a live single-threaded process
-            (entry / "stat").write_text(f"{entry.name} (python) S " + "0 " * 18 + "88888888888888 0\n")
+            (entry / "stat").write_text(
+                f"{entry.name} (python) S " + "0 " * 18 + "88888888888888 0\n"
+            )
         return listed
 
     monkeypatch.setattr(venvmod.os, "listdir", listdir)
@@ -1586,7 +1841,9 @@ def test_a_zombie_replaced_by_a_live_process_between_the_reads_keeps_the_pid_in_
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_a_pid_reused_again_and_again_by_other_zombies_keeps_the_pid_in_use(tmp_path, monkeypatch):
+def test_a_pid_reused_again_and_again_by_other_zombies_keeps_the_pid_in_use(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     _zombie(entry)
     real_listdir = venvmod.os.listdir
@@ -1595,8 +1852,14 @@ def test_a_pid_reused_again_and_again_by_other_zombies_keeps_the_pid_in_use(tmp_
     def listdir(path, *args, **kwargs):
         listed = real_listdir(path, *args, **kwargs)
         if str(path) == str(entry / "task"):
-            looks["count"] += 1  # a different zombie holds the pid after every task listing
-            (entry / "stat").write_text(f"{entry.name} (true) Z " + "0 " * 18 + f"{88888888888888 + looks['count']} 0\n")
+            looks["count"] += (
+                1  # a different zombie holds the pid after every task listing
+            )
+            (entry / "stat").write_text(
+                f"{entry.name} (true) Z "
+                + "0 " * 18
+                + f"{88888888888888 + looks['count']} 0\n"
+            )
         return listed
 
     monkeypatch.setattr(venvmod.os, "listdir", listdir)
@@ -1629,7 +1892,9 @@ def _failing_entry_stat(monkeypatch, entry, error=None, uid=None):
     monkeypatch.setattr(venvmod.os, "stat", stat)
 
 
-def test_a_failed_ownership_lookup_on_a_live_unreadable_process_keeps_it_in_use(tmp_path, monkeypatch):
+def test_a_failed_ownership_lookup_on_a_live_unreadable_process_keeps_it_in_use(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     _failing_entry_stat(monkeypatch, entry, error=OSError(5, "Input/output error"))
     _failing_exe(monkeypatch, entry, [PermissionError(13, "Permission denied")] * 10)
@@ -1637,31 +1902,43 @@ def test_a_failed_ownership_lookup_on_a_live_unreadable_process_keeps_it_in_use(
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_a_failed_ownership_lookup_on_a_process_that_reads_clean_does_not_block_cleanup(tmp_path, monkeypatch):
+def test_a_failed_ownership_lookup_on_a_process_that_reads_clean_does_not_block_cleanup(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     _failing_entry_stat(monkeypatch, entry, error=OSError(5, "Input/output error"))
 
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is False
 
 
-def test_a_first_entry_permission_error_is_retried_and_still_blocks_if_unreadable(tmp_path, monkeypatch):
+def test_a_first_entry_permission_error_is_retried_and_still_blocks_if_unreadable(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
-    _failing_entry_stat(monkeypatch, entry, error=PermissionError(13, "Permission denied"))
+    _failing_entry_stat(
+        monkeypatch, entry, error=PermissionError(13, "Permission denied")
+    )
     _failing_exe(monkeypatch, entry, [PermissionError(13, "Permission denied")] * 10)
 
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_a_first_entry_permission_error_on_a_process_that_then_reads_clean_is_dropped(tmp_path, monkeypatch):
+def test_a_first_entry_permission_error_on_a_process_that_then_reads_clean_is_dropped(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
-    _failing_entry_stat(monkeypatch, entry, error=PermissionError(13, "Permission denied"))
+    _failing_entry_stat(
+        monkeypatch, entry, error=PermissionError(13, "Permission denied")
+    )
     reads = _failing_exe(monkeypatch, entry, [PermissionError(13, "Permission denied")])
 
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is False
     assert reads["count"] == 2
 
 
-def test_an_unreadable_process_confirmed_to_belong_to_someone_else_is_not_counted(tmp_path, monkeypatch):
+def test_an_unreadable_process_confirmed_to_belong_to_someone_else_is_not_counted(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     _failing_entry_stat(monkeypatch, entry, uid=os.getuid() + 1)
     _failing_exe(monkeypatch, entry, [PermissionError(13, "Permission denied")] * 10)
@@ -1669,7 +1946,9 @@ def test_an_unreadable_process_confirmed_to_belong_to_someone_else_is_not_counte
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is False
 
 
-def test_an_unreadable_start_time_counts_the_process_as_possibly_newer(tmp_path, monkeypatch):
+def test_an_unreadable_start_time_counts_the_process_as_possibly_newer(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     mine = proc / str(os.getpid())
     mine.mkdir()
@@ -1688,14 +1967,20 @@ def _stat_line(pid, comm="true", state="S", flags=0, start=99999999999999):
 
 def test_a_newer_kernel_thread_does_not_block_cleanup(tmp_path, monkeypatch):
     proc, entry = _fake_proc(tmp_path)
-    (entry / "stat").write_text(_stat_line(entry.name, comm="kworker/0:1", flags=0x00200040))
-    reads = _failing_exe(monkeypatch, entry, [FileNotFoundError(2, "No such file")] * 10)
+    (entry / "stat").write_text(
+        _stat_line(entry.name, comm="kworker/0:1", flags=0x00200040)
+    )
+    reads = _failing_exe(
+        monkeypatch, entry, [FileNotFoundError(2, "No such file")] * 10
+    )
 
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is False
     assert reads["count"] == 1
 
 
-def test_an_unreadable_stat_with_a_missing_exe_still_blocks_cleanup(tmp_path, monkeypatch):
+def test_an_unreadable_stat_with_a_missing_exe_still_blocks_cleanup(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     (entry / "stat").unlink()
     (entry / "stat").mkdir()
@@ -1704,7 +1989,9 @@ def test_an_unreadable_stat_with_a_missing_exe_still_blocks_cleanup(tmp_path, mo
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is True
 
 
-def test_a_command_name_with_parentheses_does_not_confuse_the_flags(tmp_path, monkeypatch):
+def test_a_command_name_with_parentheses_does_not_confuse_the_flags(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     tricky = "x) S 1 1 1 0 -1 2097152 0 (y"
     _failing_exe(monkeypatch, entry, [FileNotFoundError(2, "No such file")] * 20)
@@ -1718,8 +2005,13 @@ def test_a_command_name_with_parentheses_does_not_confuse_the_flags(tmp_path, mo
     assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc)) is False
 
 
-@pytest.mark.parametrize("error", [FileNotFoundError(2, "No such file"), NotADirectoryError(20, "Not a directory")])
-def test_no_proc_at_all_leaves_the_decision_to_the_other_safeguards(tmp_path, monkeypatch, error):
+@pytest.mark.parametrize(
+    "error",
+    [FileNotFoundError(2, "No such file"), NotADirectoryError(20, "Not a directory")],
+)
+def test_no_proc_at_all_leaves_the_decision_to_the_other_safeguards(
+    tmp_path, monkeypatch, error
+):
     def refuse(_proc):
         raise error
 
@@ -1728,8 +2020,17 @@ def test_no_proc_at_all_leaves_the_decision_to_the_other_safeguards(tmp_path, mo
     assert venvmod.processes_using_directory(tmp_path / "env") is None
 
 
-@pytest.mark.parametrize("error", [OSError(24, "Too many open files"), OSError(12, "Out of memory"), PermissionError(13, "denied")])
-def test_a_proc_that_cannot_be_listed_right_now_counts_as_in_use(tmp_path, monkeypatch, error):
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError(24, "Too many open files"),
+        OSError(12, "Out of memory"),
+        PermissionError(13, "denied"),
+    ],
+)
+def test_a_proc_that_cannot_be_listed_right_now_counts_as_in_use(
+    tmp_path, monkeypatch, error
+):
     def refuse(_proc):
         raise error
 
@@ -1738,18 +2039,31 @@ def test_a_proc_that_cannot_be_listed_right_now_counts_as_in_use(tmp_path, monke
     assert venvmod.processes_using_directory(tmp_path / "env") is True
 
 
-def test_a_process_that_stayed_unreadable_is_not_waited_for_again_in_the_same_pass(tmp_path, monkeypatch):
+def test_a_process_that_stayed_unreadable_is_not_waited_for_again_in_the_same_pass(
+    tmp_path, monkeypatch
+):
     proc, entry = _fake_proc(tmp_path)
     seen = _unreadable_reads(monkeypatch, entry, failures=10**6)
     stuck = set()
 
-    assert venvmod.processes_using_directory(tmp_path / "one", proc=str(proc), stuck=stuck) is True
+    assert (
+        venvmod.processes_using_directory(tmp_path / "one", proc=str(proc), stuck=stuck)
+        is True
+    )
     assert len(seen["sleeps"]) == venvmod._UNREADABLE_RETRIES and len(stuck) == 1
-    assert venvmod.processes_using_directory(tmp_path / "two", proc=str(proc), stuck=stuck) is True
+    assert (
+        venvmod.processes_using_directory(tmp_path / "two", proc=str(proc), stuck=stuck)
+        is True
+    )
     assert len(seen["sleeps"]) == venvmod._UNREADABLE_RETRIES  # no new wait
 
     # A fresh pass starts from nothing and looks again.
-    assert venvmod.processes_using_directory(tmp_path / "three", proc=str(proc), stuck=set()) is True
+    assert (
+        venvmod.processes_using_directory(
+            tmp_path / "three", proc=str(proc), stuck=set()
+        )
+        is True
+    )
     assert len(seen["sleeps"]) == 2 * venvmod._UNREADABLE_RETRIES
 
 
@@ -1758,10 +2072,15 @@ def test_a_stuck_pid_that_became_readable_is_judged_afresh(tmp_path, monkeypatch
     _unreadable_reads(monkeypatch, entry, failures=0)
     stuck = {(entry.name, 99999999999999)}
 
-    assert venvmod.processes_using_directory(tmp_path / "env", proc=str(proc), stuck=stuck) is False
+    assert (
+        venvmod.processes_using_directory(tmp_path / "env", proc=str(proc), stuck=stuck)
+        is False
+    )
 
 
-def test_a_cleanup_pass_shares_one_stuck_set_and_the_next_pass_starts_over(hub, monkeypatch):
+def test_a_cleanup_pass_shares_one_stuck_set_and_the_next_pass_starts_over(
+    hub, monkeypatch
+):
     seen = []
 
     def scan(directory, proc="/proc", stuck=None):
@@ -1824,7 +2143,9 @@ def test_the_real_scan_still_counts_an_unreadable_descendant_of_the_test_run(tmp
         else:
             pytest.skip("this runner can read the files of a non-dumpable process")
         if os.stat(f"/proc/{pid}").st_uid != os.getuid():
-            pytest.skip("the entry of a non-dumpable process is not owned by the runner here")
+            pytest.skip(
+                "the entry of a non-dumpable process is not owned by the runner here"
+            )
         assert venvmod.processes_using_directory(tmp_path / "env") is True
     finally:
         child.kill()
@@ -1836,7 +2157,15 @@ def test_an_unreadable_process_of_someone_elses_session_is_not_a_candidate(tmp_p
     ready = tmp_path / "ready"
     # Started through a shell that exits at once, so nothing of ours is its parent.
     subprocess.run(
-        ["sh", "-c", '"$0" -c "$1" "$2" >/dev/null 2>&1 &', sys.executable, _NON_DUMPABLE, str(ready)], check=True
+        [
+            "sh",
+            "-c",
+            '"$0" -c "$1" "$2" >/dev/null 2>&1 &',
+            sys.executable,
+            _NON_DUMPABLE,
+            str(ready),
+        ],
+        check=True,
     )
     stray = _wait_for_pid(ready)
     try:
@@ -1853,7 +2182,9 @@ def test_an_unreadable_process_of_someone_elses_session_is_not_a_candidate(tmp_p
             pass
 
 
-def test_boot_reconcile_never_points_a_row_at_an_environment_a_cleanup_is_deleting(hub, no_subprocess, monkeypatch):
+def test_boot_reconcile_never_points_a_row_at_an_environment_a_cleanup_is_deleting(
+    hub, no_subprocess, monkeypatch
+):
     """The cleanup commits its plan, reconcile tries to write a reference, then the deletion runs."""
     import threading
 
@@ -1884,7 +2215,10 @@ def test_boot_reconcile_never_points_a_row_at_an_environment_a_cleanup_is_deleti
     monkeypatch.setattr(env_registry.shutil, "rmtree", slow_rmtree)
     summaries = []
     reconciler = threading.Thread(
-        target=lambda: summaries.append(env_registry.reconcile_environments(validate=_validate, probe=probe)))
+        target=lambda: summaries.append(
+            env_registry.reconcile_environments(validate=_validate, probe=probe)
+        )
+    )
     reconciler.start()
     assert probing.wait(60)
     cleaner = threading.Thread(target=lambda: env_registry.cleanup_environments(hub))
@@ -1901,4 +2235,6 @@ def test_boot_reconcile_never_points_a_row_at_an_environment_a_cleanup_is_deleti
     row = load_state()["installations"]["beta_plugin"]
     assert row["python_path"] == str(second / "bin" / "python")
     assert Path(row["python_path"]).exists()
-    assert summaries == [{"adopted": [], "repointed": [], "needs_repair": [], "kept": []}]
+    assert summaries == [
+        {"adopted": [], "repointed": [], "needs_repair": [], "kept": []}
+    ]

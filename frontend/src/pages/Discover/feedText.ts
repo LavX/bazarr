@@ -6,7 +6,7 @@
  * reader is only scanning for freshness. The exact stamp is still there for
  * anyone who wants it, printed in full inside each freshness disclosure.
  */
-export function plural(count: number, one: string, many = one + "s"): string {
+function plural(count: number, one: string, many = one + "s"): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 

@@ -4,6 +4,7 @@
 A kind says what is in a library and whether that answer is complete. Everything after enumeration, the
 upsert, gone detection, the root guard, indexing and search, is shared.
 """
+
 from dataclasses import dataclass, field
 from typing import Callable, Iterator, Optional, Protocol
 
@@ -15,6 +16,7 @@ class UnknownSourceKind(ValueError):
 @dataclass(frozen=True)
 class Problem:
     """Something wrong with a library as configured. ``code`` is machine readable, ``message`` is for the user."""
+
     code: str
     message: str
 
@@ -28,6 +30,7 @@ class SourceHealth:
 @dataclass(frozen=True)
 class IdentityHints:
     """What a kind knows about an item or a group without parsing a file name. A folder kind gives none."""
+
     title: Optional[str] = None
     year: Optional[int] = None
     season: Optional[int] = None
@@ -43,6 +46,7 @@ class IdentityHints:
 @dataclass(frozen=True)
 class DiscoveredFile:
     """One video file a listing returned. The path is the Bazarr-visible one, as found."""
+
     path: str
     size: int
     mtime_ns: int
@@ -60,6 +64,7 @@ class Listing:
     stopped on a cancel leaves it False, and nothing is deleted on the strength of an incomplete listing.
     ``problems`` collects what the walk could not read, one line each.
     """
+
     files: Iterator[DiscoveredFile]
     complete: bool = False
     problems: list = field(default_factory=list)
@@ -88,9 +93,17 @@ class SourceKind(Protocol):
     #: kind that keys its groups by the server's own id has no directories to follow.
     groups_are_directories: bool
 
-    def validate_library(self, source, library) -> list[Problem]: ...
+    def validate_library(self, source, library, *, roots=None) -> list[Problem]: ...
 
-    def enumerate(self, source, library, cancel: Optional[Callable[[], None]] = None) -> Listing: ...
+    def enumerate(
+        self,
+        source,
+        library,
+        cancel: Optional[Callable[[], None]] = None,
+        *,
+        roots=None,
+        revision=None,
+    ) -> Listing: ...
 
     def health(self, source) -> SourceHealth: ...
 
@@ -98,13 +111,16 @@ class SourceKind(Protocol):
 
 
 def get_kind(name, target=None) -> SourceKind:
-    if name == 'folder':
+    if name == "folder":
         from .folder import FolderKind
+
         return FolderKind()
-    if name == 'jellyfin':
+    if name == "jellyfin":
         from .jellyfin import JellyfinKind
+
         return JellyfinKind(target)
-    if name == 'emby':
+    if name == "emby":
         from .emby import EmbyKind
+
         return EmbyKind(target)
     raise UnknownSourceKind(f"No media source kind named {name!r} is available")

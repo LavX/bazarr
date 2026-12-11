@@ -47,34 +47,64 @@ def _movie_row(**over):
 
 def test_totals_sum_across_series_movies_and_sports(schema_session, monkeypatch):
     from api.history import metrics
-    from app.database import (TableArrInstances, TableHistorySports,
-                              TableSportsEvents, TableSportsLeagues)
+    from app.database import (
+        TableArrInstances,
+        TableHistorySports,
+        TableSportsEvents,
+        TableSportsLeagues,
+    )
 
     monkeypatch.setattr(metrics, "database", schema_session)
     # Sports history carries a composite FK to the owning event and league.
-    schema_session.add(TableArrInstances(
-        id=1, kind="sportarr", stable_key="s1", name="Sportarr", port=1867,
-    ))
+    schema_session.add(
+        TableArrInstances(
+            id=1,
+            kind="sportarr",
+            stable_key="s1",
+            name="Sportarr",
+            port=1867,
+        )
+    )
     schema_session.flush()
-    schema_session.add(TableSportsLeagues(
-        id=1, arr_instance_id=1, sportarrLeagueId=1, title="League",
-    ))
+    schema_session.add(
+        TableSportsLeagues(
+            id=1,
+            arr_instance_id=1,
+            sportarrLeagueId=1,
+            title="League",
+        )
+    )
     schema_session.flush()
-    schema_session.add(TableSportsEvents(
-        id=1, arr_instance_id=1, league_id=1, sportarrEventId=1, file_id=1,
-        path="/sports/a.mkv", title="Event",
-    ))
+    schema_session.add(
+        TableSportsEvents(
+            id=1,
+            arr_instance_id=1,
+            league_id=1,
+            sportarrEventId=1,
+            file_id=1,
+            path="/sports/a.mkv",
+            title="Event",
+        )
+    )
     schema_session.flush()
 
     schema_session.add(_episode_row())
     schema_session.add(_episode_row())
     schema_session.add(_movie_row())
-    schema_session.add(TableHistorySports(
-        arr_instance_id=1, league_id=1, event_id=1, action=1,
-        description="downloaded", language="en", provider="provider-a",
-        score=180, score_out_of=180,
-        timestamp=datetime.now() - timedelta(days=1),
-    ))
+    schema_session.add(
+        TableHistorySports(
+            arr_instance_id=1,
+            league_id=1,
+            event_id=1,
+            action=1,
+            description="downloaded",
+            language="en",
+            provider="provider-a",
+            score=180,
+            score_out_of=180,
+            timestamp=datetime.now() - timedelta(days=1),
+        )
+    )
     schema_session.flush()
 
     body = _call(metrics)
@@ -85,7 +115,9 @@ def test_totals_sum_across_series_movies_and_sports(schema_session, monkeypatch)
     assert body["totals"]["downloads"] == 4
 
 
-def test_provider_leaderboard_normalises_score_across_tables(schema_session, monkeypatch):
+def test_provider_leaderboard_normalises_score_across_tables(
+    schema_session, monkeypatch
+):
     """A perfect episode (360/360) and a perfect movie (180/180) are both 100%.
 
     Averaging the raw score would report 270, which is meaningless.
@@ -118,7 +150,9 @@ def test_provider_leaderboard_is_ordered_by_downloads(schema_session, monkeypatc
     assert [p["provider"] for p in body["byProvider"]][:2] == ["busy", "quiet"]
 
 
-def test_a_zero_score_download_still_counts_towards_quality(schema_session, monkeypatch):
+def test_a_zero_score_download_still_counts_towards_quality(
+    schema_session, monkeypatch
+):
     """score_out_of is NULL whenever score is falsy, which includes a real 0.
 
     Filtering those rows out would silently drop the worst matches and bias
@@ -142,9 +176,9 @@ def test_score_histogram_buckets_by_ten_percent(schema_session, monkeypatch):
     from api.history import metrics
 
     monkeypatch.setattr(metrics, "database", schema_session)
-    schema_session.add(_episode_row(score=36, score_out_of=360))    # 10% -> bucket 1
-    schema_session.add(_episode_row(score=180, score_out_of=360))   # 50% -> bucket 5
-    schema_session.add(_episode_row(score=360, score_out_of=360))   # 100% -> bucket 10
+    schema_session.add(_episode_row(score=36, score_out_of=360))  # 10% -> bucket 1
+    schema_session.add(_episode_row(score=180, score_out_of=360))  # 50% -> bucket 5
+    schema_session.add(_episode_row(score=360, score_out_of=360))  # 100% -> bucket 10
     schema_session.flush()
 
     body = _call(metrics)
@@ -186,7 +220,9 @@ def test_language_breakdown_groups_by_language(schema_session, monkeypatch):
     assert counts == {"en": 2, "hu": 1}
 
 
-def test_action_breakdown_separates_automatic_manual_and_upgrade(schema_session, monkeypatch):
+def test_action_breakdown_separates_automatic_manual_and_upgrade(
+    schema_session, monkeypatch
+):
     from api.history import metrics
 
     monkeypatch.setattr(metrics, "database", schema_session)
@@ -209,10 +245,14 @@ def test_provider_reliability_reports_blacklist_rate(schema_session, monkeypatch
     monkeypatch.setattr(metrics, "database", schema_session)
     for _ in range(4):
         schema_session.add(_episode_row(provider="flaky"))
-    schema_session.add(TableBlacklist(
-        language="en", provider="flaky", subs_id="x",
-        timestamp=datetime.now() - timedelta(days=1),
-    ))
+    schema_session.add(
+        TableBlacklist(
+            language="en",
+            provider="flaky",
+            subs_id="x",
+            timestamp=datetime.now() - timedelta(days=1),
+        )
+    )
     schema_session.flush()
 
     body = _call(metrics)
@@ -253,7 +293,9 @@ def test_embedded_scans_are_excluded_by_default(schema_session, monkeypatch):
     assert [p["provider"] for p in body["byProvider"]] == ["provider-a"]
 
 
-def test_an_unknown_timeframe_is_rejected_rather_than_crashing(schema_session, monkeypatch):
+def test_an_unknown_timeframe_is_rejected_rather_than_crashing(
+    schema_session, monkeypatch
+):
     from api.history import metrics
 
     monkeypatch.setattr(metrics, "database", schema_session)
@@ -263,7 +305,9 @@ def test_an_unknown_timeframe_is_rejected_rather_than_crashing(schema_session, m
     assert result[1] == 400
 
 
-def test_a_non_numeric_action_is_rejected_rather_than_crashing(schema_session, monkeypatch):
+def test_a_non_numeric_action_is_rejected_rather_than_crashing(
+    schema_session, monkeypatch
+):
     from api.history import metrics
 
     monkeypatch.setattr(metrics, "database", schema_session)
@@ -295,18 +339,36 @@ def _sports_event(session):
     """The owner, league and event a sports history or blacklist row needs."""
     from app.database import TableArrInstances, TableSportsEvents, TableSportsLeagues
 
-    session.add(TableArrInstances(
-        id=1, kind="sportarr", stable_key="s1", name="Sportarr", port=1867,
-    ))
+    session.add(
+        TableArrInstances(
+            id=1,
+            kind="sportarr",
+            stable_key="s1",
+            name="Sportarr",
+            port=1867,
+        )
+    )
     session.flush()
-    session.add(TableSportsLeagues(
-        id=1, arr_instance_id=1, sportarrLeagueId=1, title="League",
-    ))
+    session.add(
+        TableSportsLeagues(
+            id=1,
+            arr_instance_id=1,
+            sportarrLeagueId=1,
+            title="League",
+        )
+    )
     session.flush()
-    session.add(TableSportsEvents(
-        id=1, arr_instance_id=1, league_id=1, sportarrEventId=1, file_id=1,
-        path="/sports/a.mkv", title="Event",
-    ))
+    session.add(
+        TableSportsEvents(
+            id=1,
+            arr_instance_id=1,
+            league_id=1,
+            sportarrEventId=1,
+            file_id=1,
+            path="/sports/a.mkv",
+            title="Event",
+        )
+    )
     session.flush()
 
 
@@ -329,7 +391,9 @@ def test_a_language_filter_includes_its_variants(schema_session, monkeypatch):
     assert body["totals"]["downloads"] == 3
 
 
-def test_the_activity_chart_counts_the_same_language_variants(schema_session, monkeypatch):
+def test_the_activity_chart_counts_the_same_language_variants(
+    schema_session, monkeypatch
+):
     """The chart sits under the metrics tiles, so both must read one population."""
     from api.history import stats
 
@@ -348,7 +412,9 @@ def test_the_activity_chart_counts_the_same_language_variants(schema_session, mo
     assert sum(day["count"] for day in body["movies"]) == 1
 
 
-def test_sports_exclusions_count_towards_provider_reliability(schema_session, monkeypatch):
+def test_sports_exclusions_count_towards_provider_reliability(
+    schema_session, monkeypatch
+):
     """Sports downloads are in the denominator, so their exclusions belong in
     the numerator. Without them a sports provider always read 0%."""
     from api.history import metrics
@@ -357,17 +423,31 @@ def test_sports_exclusions_count_towards_provider_reliability(schema_session, mo
     monkeypatch.setattr(metrics, "database", schema_session)
     _sports_event(schema_session)
     for _ in range(2):
-        schema_session.add(TableHistorySports(
-            arr_instance_id=1, league_id=1, event_id=1, action=1,
-            description="downloaded", language="en", provider="sporty",
-            score=180, score_out_of=180,
+        schema_session.add(
+            TableHistorySports(
+                arr_instance_id=1,
+                league_id=1,
+                event_id=1,
+                action=1,
+                description="downloaded",
+                language="en",
+                provider="sporty",
+                score=180,
+                score_out_of=180,
+                timestamp=datetime.now() - timedelta(days=1),
+            )
+        )
+    schema_session.add(
+        TableBlacklistSports(
+            arr_instance_id=1,
+            league_id=1,
+            event_id=1,
+            language="en",
+            provider="sporty",
+            subs_id="x",
             timestamp=datetime.now() - timedelta(days=1),
-        ))
-    schema_session.add(TableBlacklistSports(
-        arr_instance_id=1, league_id=1, event_id=1, language="en",
-        provider="sporty", subs_id="x",
-        timestamp=datetime.now() - timedelta(days=1),
-    ))
+        )
+    )
     schema_session.flush()
 
     body = _call(metrics)
@@ -377,7 +457,9 @@ def test_sports_exclusions_count_towards_provider_reliability(schema_session, mo
     assert sporty["ratePct"] == 50.0
 
 
-def test_blacklist_rate_is_narrowed_to_the_selected_language(schema_session, monkeypatch):
+def test_blacklist_rate_is_narrowed_to_the_selected_language(
+    schema_session, monkeypatch
+):
     """One English download against several Hungarian exclusions read as a
     rate far above 100% while viewing English."""
     from api.history import metrics
@@ -387,10 +469,14 @@ def test_blacklist_rate_is_narrowed_to_the_selected_language(schema_session, mon
     schema_session.add(_episode_row(provider="flaky", language="en"))
     schema_session.add(_episode_row(provider="flaky", language="en:hi"))
     for language in ("en:hi", "hu", "hu", "hu"):
-        schema_session.add(TableBlacklist(
-            language=language, provider="flaky", subs_id=f"x-{language}",
-            timestamp=datetime.now() - timedelta(days=1),
-        ))
+        schema_session.add(
+            TableBlacklist(
+                language=language,
+                provider="flaky",
+                subs_id=f"x-{language}",
+                timestamp=datetime.now() - timedelta(days=1),
+            )
+        )
     schema_session.flush()
 
     body = _call(metrics, "?language=en")
@@ -410,10 +496,14 @@ def test_reliability_is_unavailable_for_a_single_action(schema_session, monkeypa
     monkeypatch.setattr(metrics, "database", schema_session)
     schema_session.add(_episode_row(provider="flaky", action=1))
     schema_session.add(_episode_row(provider="flaky", action=2))
-    schema_session.add(TableBlacklist(
-        language="en", provider="flaky", subs_id="x",
-        timestamp=datetime.now() - timedelta(days=1),
-    ))
+    schema_session.add(
+        TableBlacklist(
+            language="en",
+            provider="flaky",
+            subs_id="x",
+            timestamp=datetime.now() - timedelta(days=1),
+        )
+    )
     schema_session.flush()
 
     body = _call(metrics, "?action=1")
@@ -422,15 +512,21 @@ def test_reliability_is_unavailable_for_a_single_action(schema_session, monkeypa
     assert body["totals"]["downloads"] == 1
 
 
-def test_unscored_downloads_do_not_weigh_on_a_provider_average(schema_session, monkeypatch):
+def test_unscored_downloads_do_not_weigh_on_a_provider_average(
+    schema_session, monkeypatch
+):
     """AVG skips a NULL score but COUNT(*) does not, so weighting each table's
     average by its row count let unscored rows outvote the scored ones."""
     from api.history import metrics
 
     monkeypatch.setattr(metrics, "database", schema_session)
-    schema_session.add(_episode_row(provider="alpha", score=360, score_out_of=360))  # 100%
+    schema_session.add(
+        _episode_row(provider="alpha", score=360, score_out_of=360)
+    )  # 100%
     for _ in range(9):
-        schema_session.add(_episode_row(provider="alpha", score=None, score_out_of=None))
+        schema_session.add(
+            _episode_row(provider="alpha", score=None, score_out_of=None)
+        )
     schema_session.add(_movie_row(provider="alpha", score=90, score_out_of=180))  # 50%
     schema_session.flush()
 
@@ -441,7 +537,9 @@ def test_unscored_downloads_do_not_weigh_on_a_provider_average(schema_session, m
     assert alpha["avgScorePct"] == 75.0
 
 
-def test_a_provider_with_only_unscored_downloads_has_no_average(schema_session, monkeypatch):
+def test_a_provider_with_only_unscored_downloads_has_no_average(
+    schema_session, monkeypatch
+):
     from api.history import metrics
 
     monkeypatch.setattr(metrics, "database", schema_session)
@@ -472,7 +570,9 @@ def test_unscored_downloads_are_left_out_of_the_histogram(schema_session, monkey
     assert sum(counts.values()) == 1
 
 
-def test_sports_only_providers_are_offered_to_the_statistics_filter(schema_session, monkeypatch):
+def test_sports_only_providers_are_offered_to_the_statistics_filter(
+    schema_session, monkeypatch
+):
     """The provider selector read only the episode and movie history, so a
     provider that only ever delivered sports subtitles showed on the
     leaderboard but could not be picked as a filter."""
@@ -483,11 +583,18 @@ def test_sports_only_providers_are_offered_to_the_statistics_filter(schema_sessi
     _sports_event(schema_session)
     schema_session.add(_movie_row(provider="moviesonly"))
     for provider in ("sportsonly", "manual"):
-        schema_session.add(TableHistorySports(
-            arr_instance_id=1, league_id=1, event_id=1, action=1,
-            description="downloaded", language="en", provider=provider,
-            timestamp=datetime.now() - timedelta(days=1),
-        ))
+        schema_session.add(
+            TableHistorySports(
+                arr_instance_id=1,
+                league_id=1,
+                event_id=1,
+                action=1,
+                description="downloaded",
+                language="en",
+                provider=provider,
+                timestamp=datetime.now() - timedelta(days=1),
+            )
+        )
     schema_session.flush()
 
     app = Flask(__name__)

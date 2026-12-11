@@ -7,6 +7,7 @@ Fernet-encrypted settings, so the key is encrypted here on write via
 ``secret_store.encrypt_secret`` and decrypted on read via ``decrypt_secret``.
 API-facing callers use :func:`to_safe_dict`, which never carries the key.
 """
+
 import logging
 import re
 from datetime import datetime
@@ -86,16 +87,35 @@ class ArrInstanceRepository:
             return decrypt_secret(row.api_key or "")
         except ValueError:
             import logging
+
             logging.error(
                 "Cannot decrypt API key for %s instance id=%s (master key changed?); "
-                "re-enter the key in Settings.", row.kind, instance_id)
+                "re-enter the key in Settings.",
+                row.kind,
+                instance_id,
+            )
             return None
 
     # ----------------------------------------------------------------- writes
-    def create(self, kind, name, *, api_key="", ip="127.0.0.1", port=None,
-               base_url="/", ssl=False, verify_ssl=False, http_timeout=60,
-               enabled=True, is_default=None, stable_key=None,
-               options=None, path_mappings=None, schedule=None):
+    def create(
+        self,
+        kind,
+        name,
+        *,
+        api_key="",
+        ip="127.0.0.1",
+        port=None,
+        base_url="/",
+        ssl=False,
+        verify_ssl=False,
+        http_timeout=60,
+        enabled=True,
+        is_default=None,
+        stable_key=None,
+        options=None,
+        path_mappings=None,
+        schedule=None,
+    ):
         from secret_store import encrypt_secret
 
         if kind not in VALID_KINDS:
@@ -126,7 +146,11 @@ class ArrInstanceRepository:
         # well do while an instance is added. Read before the transaction, a
         # create committing meanwhile would take the same id and fail this one
         # as a duplicate.
-        new_id = self._unused_id() if self._session.get_bind().dialect.name == 'sqlite' else None
+        new_id = (
+            self._unused_id()
+            if self._session.get_bind().dialect.name == "sqlite"
+            else None
+        )
 
         # The demote + insert is one unit so a failed insert (e.g. a
         # stable_key conflict) cannot strand the kind with a demoted-but-not-
@@ -160,7 +184,7 @@ class ArrInstanceRepository:
                 row.id = new_id
             self._session.add(row)
             self._session.flush()
-        if kind == 'sportarr':
+        if kind == "sportarr":
             self._refresh_ownership_triggers()
         return row
 
@@ -183,9 +207,14 @@ class ArrInstanceRepository:
         columns = [TableArrInstances.id]
         if TableArrInstanceRetiredIds.__tablename__ in existing:
             columns.append(TableArrInstanceRetiredIds.id)
-        columns += [table.c.arr_instance_id for table in Base.metadata.tables.values()
-                    if 'arr_instance_id' in table.c and table.name in existing]
-        highest = union_all(*(select(func.max(column).label('id')) for column in columns)).subquery()
+        columns += [
+            table.c.arr_instance_id
+            for table in Base.metadata.tables.values()
+            if "arr_instance_id" in table.c and table.name in existing
+        ]
+        highest = union_all(
+            *(select(func.max(column).label("id")) for column in columns)
+        ).subquery()
         return select(func.coalesce(func.max(highest.c.id), 0) + 1).scalar_subquery()
 
     def _retire_id(self, session, instance_id):
@@ -195,11 +224,25 @@ class ArrInstanceRepository:
             session.add(TableArrInstanceRetiredIds(id=instance_id))
             session.flush()
 
-    def update(self, instance_id, *, name=_UNSET, enabled=_UNSET,
-               is_default=_UNSET, ip=_UNSET, port=_UNSET, base_url=_UNSET,
-               ssl=_UNSET, verify_ssl=_UNSET, http_timeout=_UNSET,
-               api_key=_UNSET, clear_api_key=False, options=_UNSET,
-               path_mappings=_UNSET, schedule=_UNSET):
+    def update(
+        self,
+        instance_id,
+        *,
+        name=_UNSET,
+        enabled=_UNSET,
+        is_default=_UNSET,
+        ip=_UNSET,
+        port=_UNSET,
+        base_url=_UNSET,
+        ssl=_UNSET,
+        verify_ssl=_UNSET,
+        http_timeout=_UNSET,
+        api_key=_UNSET,
+        clear_api_key=False,
+        options=_UNSET,
+        path_mappings=_UNSET,
+        schedule=_UNSET,
+    ):
         """Update mutable fields. ``kind`` and ``stable_key`` are immutable.
 
         API-key policy: ``clear_api_key=True`` wipes the key; otherwise a
@@ -237,6 +280,7 @@ class ArrInstanceRepository:
             row.api_key = ""
         elif api_key is not _UNSET and api_key:
             from secret_store import encrypt_secret
+
             row.api_key = encrypt_secret(api_key)
 
         # Persist the plain field updates first (durable under AUTOCOMMIT); the
@@ -274,14 +318,20 @@ class ArrInstanceRepository:
         """
         if self.get_default(kind) is not None:
             return
-        candidates = self._session.execute(
-            select(TableArrInstances)
-            .where(TableArrInstances.kind == kind, TableArrInstances.enabled == 1)
-            .order_by(TableArrInstances.id)
-        ).scalars().all()
+        candidates = (
+            self._session.execute(
+                select(TableArrInstances)
+                .where(TableArrInstances.kind == kind, TableArrInstances.enabled == 1)
+                .order_by(TableArrInstances.id)
+            )
+            .scalars()
+            .all()
+        )
         if not candidates:
             return
-        chosen = next((c for c in candidates if c.id != demoted_id), None) or candidates[0]
+        chosen = (
+            next((c for c in candidates if c.id != demoted_id), None) or candidates[0]
+        )
         chosen.is_default = 1
         self._session.flush()
 
@@ -329,9 +379,10 @@ class ArrInstanceRepository:
         row = self.get(instance_id)
         if row is None:
             return False
-        if row.kind == 'sportarr':
+        if row.kind == "sportarr":
             from sqlalchemy import delete
             from sportarr.db import sports_transaction
+
             with sports_transaction(self._session) as session:
                 # The FK cascade removes this owner's metadata, never media files.
                 # Release-type mismatches are not part of it: the link is a plain
@@ -340,12 +391,25 @@ class ArrInstanceRepository:
                 from sqlalchemy import select as _select
                 from app.database import TableSportsLeagues
                 from sportarr.sync.leagues import forget_league_event_mismatches
-                forget_league_event_mismatches(session, instance_id, session.execute(
-                    _select(TableSportsLeagues.id).where(
-                        TableSportsLeagues.arr_instance_id == instance_id)).scalars().all())
-                session.execute(delete(TableArrInstances).where(TableArrInstances.id == instance_id))
+
+                forget_league_event_mismatches(
+                    session,
+                    instance_id,
+                    session.execute(
+                        _select(TableSportsLeagues.id).where(
+                            TableSportsLeagues.arr_instance_id == instance_id
+                        )
+                    )
+                    .scalars()
+                    .all(),
+                )
+                session.execute(
+                    delete(TableArrInstances).where(TableArrInstances.id == instance_id)
+                )
                 self._retire_id(session, instance_id)
-                ArrInstanceRepository(session)._reconcile_default('sportarr', demoted_id=instance_id)
+                ArrInstanceRepository(session)._reconcile_default(
+                    "sportarr", demoted_id=instance_id
+                )
                 session.flush()
             self._session.expire_all()
             self._refresh_ownership_triggers()
@@ -381,22 +445,29 @@ class ArrInstanceRepository:
 
         if row.kind not in ("sonarr", "radarr"):
             return False
-        return self._session.execute(
-            select(func.count()).select_from(TableArrInstances)
-            .where(TableArrInstances.kind == row.kind)).scalar_one() == 1
+        return (
+            self._session.execute(
+                select(func.count())
+                .select_from(TableArrInstances)
+                .where(TableArrInstances.kind == row.kind)
+            ).scalar_one()
+            == 1
+        )
 
     def owned_row_counts(self, instance_id):
         """How many rows of each kind deleting this instance's library removes."""
         from sqlalchemy import func
 
         counts = dict.fromkeys(
-            ("series", "episodes", "movies", "history", "blacklist", "root_folders"), 0)
+            ("series", "episodes", "movies", "history", "blacklist", "root_folders"), 0
+        )
         row = self.get(instance_id)
         if row is None:
             return counts
         for name, model, clause in self._library(row)[1]:
             counts[name] += self._session.execute(
-                select(func.count()).select_from(model).where(clause)).scalar_one()
+                select(func.count()).select_from(model).where(clause)
+            ).scalar_one()
         return counts
 
     def _library(self, row):
@@ -417,28 +488,48 @@ class ArrInstanceRepository:
         from sqlalchemy import and_, or_, true
 
         from app.database import (
-            TableBlacklist, TableBlacklistMovie, TableEpisodes, TableHistory,
-            TableHistoryMovie, TableMovies, TableMoviesRootfolder, TableReleaseTypeMismatch,
-            TableShows, TableShowsRootfolder,
+            TableBlacklist,
+            TableBlacklistMovie,
+            TableEpisodes,
+            TableHistory,
+            TableHistoryMovie,
+            TableMovies,
+            TableMoviesRootfolder,
+            TableReleaseTypeMismatch,
+            TableShows,
+            TableShowsRootfolder,
         )
+
         instance_id = row.id
         whole_kind = self.last_of_kind(row)
         shows = select(TableShows.id).where(TableShows.arr_instance_id == instance_id)
-        episode_clause = or_(TableEpisodes.arr_instance_id == instance_id,
-                             TableEpisodes.series_id.in_(shows))
+        episode_clause = or_(
+            TableEpisodes.arr_instance_id == instance_id,
+            TableEpisodes.series_id.in_(shows),
+        )
         episodes = select(TableEpisodes.id).where(episode_clause)
-        movies = select(TableMovies.id).where(TableMovies.arr_instance_id == instance_id)
+        movies = select(TableMovies.id).where(
+            TableMovies.arr_instance_id == instance_id
+        )
 
         def of(kind, clause):
             return true() if whole_kind and row.kind == kind else clause
 
         def episode_linked(model):
-            return of("sonarr", or_(model.arr_instance_id == instance_id,
-                                    model.series_id.in_(shows), model.episode_id.in_(episodes)))
+            return of(
+                "sonarr",
+                or_(
+                    model.arr_instance_id == instance_id,
+                    model.series_id.in_(shows),
+                    model.episode_id.in_(episodes),
+                ),
+            )
 
         def movie_linked(model):
-            return of("radarr", or_(model.arr_instance_id == instance_id,
-                                    model.movie_id.in_(movies)))
+            return of(
+                "radarr",
+                or_(model.arr_instance_id == instance_id, model.movie_id.in_(movies)),
+            )
 
         # The mismatch link is a plain integer to a local media id, not a
         # foreign key, so nothing else removes these, and SQLite reuses a
@@ -446,23 +537,40 @@ class ArrInstanceRepository:
         mismatch = TableReleaseTypeMismatch
         mismatches = or_(
             mismatch.arr_instance_id == instance_id,
-            and_(mismatch.media_type == 'series', mismatch.media_id.in_(episodes)),
-            and_(mismatch.media_type == 'movie', mismatch.media_id.in_(movies)))
+            and_(mismatch.media_type == "series", mismatch.media_id.in_(episodes)),
+            and_(mismatch.media_type == "movie", mismatch.media_id.in_(movies)),
+        )
         if whole_kind:
-            mismatches = or_(mismatches, mismatch.media_type == (
-                'series' if row.kind == 'sonarr' else 'movie'))
+            mismatches = or_(
+                mismatches,
+                mismatch.media_type == ("series" if row.kind == "sonarr" else "movie"),
+            )
         return mismatches, (
             ("history", TableHistory, episode_linked(TableHistory)),
             ("history", TableHistoryMovie, movie_linked(TableHistoryMovie)),
             ("blacklist", TableBlacklist, episode_linked(TableBlacklist)),
             ("blacklist", TableBlacklistMovie, movie_linked(TableBlacklistMovie)),
             ("episodes", TableEpisodes, of("sonarr", episode_clause)),
-            ("series", TableShows, of("sonarr", TableShows.arr_instance_id == instance_id)),
-            ("movies", TableMovies, of("radarr", TableMovies.arr_instance_id == instance_id)),
-            ("root_folders", TableShowsRootfolder,
-             of("sonarr", TableShowsRootfolder.arr_instance_id == instance_id)),
-            ("root_folders", TableMoviesRootfolder,
-             of("radarr", TableMoviesRootfolder.arr_instance_id == instance_id)),
+            (
+                "series",
+                TableShows,
+                of("sonarr", TableShows.arr_instance_id == instance_id),
+            ),
+            (
+                "movies",
+                TableMovies,
+                of("radarr", TableMovies.arr_instance_id == instance_id),
+            ),
+            (
+                "root_folders",
+                TableShowsRootfolder,
+                of("sonarr", TableShowsRootfolder.arr_instance_id == instance_id),
+            ),
+            (
+                "root_folders",
+                TableMoviesRootfolder,
+                of("radarr", TableMoviesRootfolder.arr_instance_id == instance_id),
+            ),
         )
 
     def _remove_library(self, row):
@@ -474,13 +582,19 @@ class ArrInstanceRepository:
         whole removal as one ownership change rather than one per row."""
         from sqlalchemy import delete, update
 
-        from app.database import (TableEmbeddedTrackHidden, TableEpisodes, TableHistory,
-                                  TableHistoryMovie, TableMovies, TableReleaseTypeMismatch)
+        from app.database import (
+            TableEmbeddedTrackHidden,
+            TableEpisodes,
+            TableHistory,
+            TableHistoryMovie,
+            TableMovies,
+            TableReleaseTypeMismatch,
+        )
         from app.ownership_revision import owner_rows_deleted_in_bulk
 
         mismatches, tables = self._library(row)
         clauses = {model: clause for _name, model, clause in tables}
-        media = TableEpisodes if row.kind == 'sonarr' else TableMovies
+        media = TableEpisodes if row.kind == "sonarr" else TableMovies
 
         def doomed(model):
             # correlate(None): inside an UPDATE of the same table it would
@@ -492,9 +606,13 @@ class ArrInstanceRepository:
         # The hidden-track records point at the media rows with a plain integer,
         # not a foreign key, and SQLite reuses a deleted id, so a record left
         # behind would hide a track on an unrelated new item.
-        statements.append(delete(TableEmbeddedTrackHidden).where(
-            TableEmbeddedTrackHidden.media_type == ('episode' if row.kind == 'sonarr' else 'movie'),
-            TableEmbeddedTrackHidden.media_id.in_(doomed(media))))
+        statements.append(
+            delete(TableEmbeddedTrackHidden).where(
+                TableEmbeddedTrackHidden.media_type
+                == ("episode" if row.kind == "sonarr" else "movie"),
+                TableEmbeddedTrackHidden.media_id.in_(doomed(media)),
+            )
+        )
         # A history row outside the library can still name one inside it as
         # the entry it upgraded: a legacy row with no owner and no media link.
         # The link has no delete rule, so it would fail the whole removal. The
@@ -502,14 +620,20 @@ class ArrInstanceRepository:
         # set's own too, because they go with their rows a statement later
         # anyway, and a NOT IN to spare them reads the whole set once per row
         # on PostgreSQL when it does not fit in memory.
-        statements += [update(model).where(model.upgradedFromId.in_(doomed(model)))
-                       .values(upgradedFromId=None)
-                       for model in (TableHistory, TableHistoryMovie)]
+        statements += [
+            update(model)
+            .where(model.upgradedFromId.in_(doomed(model)))
+            .values(upgradedFromId=None)
+            for model in (TableHistory, TableHistoryMovie)
+        ]
         statements += [delete(model).where(clause) for _name, model, clause in tables]
-        with owner_rows_deleted_in_bulk(self._session.connection(),
-                                        {media.__tablename__: doomed(media)}):
+        with owner_rows_deleted_in_bulk(
+            self._session.connection(), {media.__tablename__: doomed(media)}
+        ):
             for statement in statements:
-                self._session.execute(statement.execution_options(synchronize_session=False))
+                self._session.execute(
+                    statement.execution_options(synchronize_session=False)
+                )
             self._session.flush()
 
     def _refresh_ownership_triggers(self):
@@ -542,9 +666,13 @@ class ArrInstanceRepository:
         create or delete into an error. The next startup reinstalls, and a
         publication installs them itself if it finds none at all.
         """
-        from app.ownership_revision import (install_ownership_revision, ownership_triggers_match,
-                                            sportarr_in_use)
+        from app.ownership_revision import (
+            install_ownership_revision,
+            ownership_triggers_match,
+            sportarr_in_use,
+        )
         from sportarr.db import sports_transaction
+
         try:
             with sports_transaction(self._session) as session:
                 connection = session.connection()
@@ -552,7 +680,9 @@ class ArrInstanceRepository:
                     return
                 install_ownership_revision(connection)
         except Exception:
-            logging.exception('BAZARR could not refresh the subtitle ownership triggers')
+            logging.exception(
+                "BAZARR could not refresh the subtitle ownership triggers"
+            )
 
     def _has_owned_rows(self, row):
         """Whether a plain delete has to refuse: any row the library removal
@@ -561,8 +691,11 @@ class ArrInstanceRepository:
 
         return any(
             self._session.execute(
-                select(literal(1)).select_from(model).where(clause).limit(1)).first() is not None
-            for _name, model, clause in self._library(row)[1])
+                select(literal(1)).select_from(model).where(clause).limit(1)
+            ).first()
+            is not None
+            for _name, model, clause in self._library(row)[1]
+        )
 
     def _unique_stable_key(self, kind, base):
         candidate = base
@@ -586,12 +719,18 @@ def to_safe_dict(row):
     # longer track the Connections and Scheduler settings.
     from sportarr.settings import read_sports_overrides
     from utilities.path_mappings import read_sports_mappings
+
     return {
-        **({"sports_settings": read_sports_overrides(row),
-            # inherit=False for the same reason sports_settings serves the raw
-            # override: the UI reads a present value as an instance override.
-            "path_mappings": read_sports_mappings(row.path_mappings, inherit=False)}
-           if row.kind == "sportarr" else {}),
+        **(
+            {
+                "sports_settings": read_sports_overrides(row),
+                # inherit=False for the same reason sports_settings serves the raw
+                # override: the UI reads a present value as an instance override.
+                "path_mappings": read_sports_mappings(row.path_mappings, inherit=False),
+            }
+            if row.kind == "sportarr"
+            else {}
+        ),
         "id": row.id,
         "kind": row.kind,
         "stable_key": row.stable_key,

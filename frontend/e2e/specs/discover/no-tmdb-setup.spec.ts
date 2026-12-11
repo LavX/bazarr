@@ -5,6 +5,7 @@
  * Nothing here changes the instance.
  */
 import { expect, test } from "@e2e/fixtures";
+import { expectAccessible } from "@e2e/lib/a11y";
 import { openDiscover } from "@e2e/lib/discover";
 
 /** The feeds come from TMDB, over the real network. */
@@ -94,6 +95,7 @@ test.describe(
       for (const copy of SETUP_COPY) {
         await expect(page.getByText(copy)).toHaveCount(0);
       }
+      await expectAccessible(page, { label: "Discover feeds" });
     });
   },
 );

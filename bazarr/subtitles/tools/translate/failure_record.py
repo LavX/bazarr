@@ -30,9 +30,18 @@ def _now():
     return time.time()
 
 
-def _key(arr_instance_id, media_type, media_id, from_lang, to_lang, forced, hi, source_created_at):
+def _key(
+    arr_instance_id,
+    media_type,
+    media_id,
+    from_lang,
+    to_lang,
+    forced,
+    hi,
+    source_created_at,
+):
     key = (arr_instance_id, media_type, media_id, from_lang, to_lang, forced, hi)
-    if media_type != 'source':
+    if media_type != "source":
         return key
     if source_created_at is None:
         from media_sources.repository import get_item
@@ -42,22 +51,58 @@ def _key(arr_instance_id, media_type, media_id, from_lang, to_lang, forced, hi, 
     return (*key, source_created_at)
 
 
-def record_failed_translation(arr_instance_id, media_type, media_id, from_lang, to_lang, forced, hi,
-                              *, source_created_at=None):
+def record_failed_translation(
+    arr_instance_id,
+    media_type,
+    media_id,
+    from_lang,
+    to_lang,
+    forced,
+    hi,
+    *,
+    source_created_at=None,
+):
     """Remember that translating this variant of this item failed, until it expires.
 
     Called from the translation job's failure path, so an item a scan keeps
     seeing missing stops being offered a job that dies the same way.
     """
-    key = _key(arr_instance_id, media_type, media_id, from_lang, to_lang, forced, hi, source_created_at)
+    key = _key(
+        arr_instance_id,
+        media_type,
+        media_id,
+        from_lang,
+        to_lang,
+        forced,
+        hi,
+        source_created_at,
+    )
     with _lock:
         _failures[key] = _now()
 
 
-def translation_recently_failed(arr_instance_id, media_type, media_id, from_lang, to_lang, forced, hi,
-                                *, source_created_at=None):
+def translation_recently_failed(
+    arr_instance_id,
+    media_type,
+    media_id,
+    from_lang,
+    to_lang,
+    forced,
+    hi,
+    *,
+    source_created_at=None,
+):
     """Whether this variant of this item failed to translate within the expiry window."""
-    key = _key(arr_instance_id, media_type, media_id, from_lang, to_lang, forced, hi, source_created_at)
+    key = _key(
+        arr_instance_id,
+        media_type,
+        media_id,
+        from_lang,
+        to_lang,
+        forced,
+        hi,
+        source_created_at,
+    )
     with _lock:
         failed_at = _failures.get(key)
         if failed_at is None:
@@ -68,10 +113,28 @@ def translation_recently_failed(arr_instance_id, media_type, media_id, from_lang
         return True
 
 
-def clear_failed_translation(arr_instance_id, media_type, media_id, from_lang, to_lang, forced, hi,
-                             *, source_created_at=None):
+def clear_failed_translation(
+    arr_instance_id,
+    media_type,
+    media_id,
+    from_lang,
+    to_lang,
+    forced,
+    hi,
+    *,
+    source_created_at=None,
+):
     """Forget one failure, because that variant's translation succeeded."""
-    key = _key(arr_instance_id, media_type, media_id, from_lang, to_lang, forced, hi, source_created_at)
+    key = _key(
+        arr_instance_id,
+        media_type,
+        media_id,
+        from_lang,
+        to_lang,
+        forced,
+        hi,
+        source_created_at,
+    )
     with _lock:
         _failures.pop(key, None)
 

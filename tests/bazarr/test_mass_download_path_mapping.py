@@ -50,16 +50,24 @@ def episode_module(monkeypatch):
 
     monkeypatch.setattr(module.database, "execute", lambda *a, **k: _Result(unindexed))
     monkeypatch.setattr(module.jobs_queue, "update_job_progress", lambda **k: None)
-    monkeypatch.setattr(module.path_mappings, "path_replace",
-                        lambda path: path.replace("/tv/", "/mnt/series/"))
-    monkeypatch.setattr(module.path_mappings, "path_replace_movie",
-                        lambda path: path.replace("/tv/", "/mnt/movies/"))
     monkeypatch.setattr(
-        module.path_mappings, "path_replace_instance",
+        module.path_mappings,
+        "path_replace",
+        lambda path: path.replace("/tv/", "/mnt/series/"),
+    )
+    monkeypatch.setattr(
+        module.path_mappings,
+        "path_replace_movie",
+        lambda path: path.replace("/tv/", "/mnt/movies/"),
+    )
+    monkeypatch.setattr(
+        module.path_mappings,
+        "path_replace_instance",
         # What the real helper does: the instance's own mapping when it has one,
         # the global mapping for its media type otherwise.
         lambda path, arr_instance_id, media_type: (
-            path.replace("/tv/", "/mnt/instance7/") if arr_instance_id == 7
+            path.replace("/tv/", "/mnt/instance7/")
+            if arr_instance_id == 7
             else path.replace("/tv/", f"/mnt/{media_type}/")
         ),
     )
@@ -67,36 +75,56 @@ def episode_module(monkeypatch):
     return module, unindexed
 
 
-def test_reindexing_an_episode_uses_the_series_path_mapping(episode_module, monkeypatch):
+def test_reindexing_an_episode_uses_the_series_path_mapping(
+    episode_module, monkeypatch
+):
     module, unindexed = episode_module
     indexed = []
-    monkeypatch.setattr(module, "store_subtitles",
-                        lambda path, mapped, **kw: indexed.append((path, mapped, kw.get("arr_instance_id"))))
+    monkeypatch.setattr(
+        module,
+        "store_subtitles",
+        lambda path, mapped, **kw: indexed.append(
+            (path, mapped, kw.get("arr_instance_id"))
+        ),
+    )
 
     # The episode file is not on this machine, so the call stops right after the
     # re-index. That is the whole region under test.
     with pytest.raises(OSError):
         module.episode_download_subtitles(1, job_id=1, job_sub_function=True)
 
-    assert indexed == [(unindexed.path, "/mnt/series/Show/Season 1/Show.S01E01.mkv", None)]
+    assert indexed == [
+        (unindexed.path, "/mnt/series/Show/Season 1/Show.S01E01.mkv", None)
+    ]
 
 
 def test_the_owning_instance_path_mapping_wins(episode_module, monkeypatch):
     module, unindexed = episode_module
     unindexed.arr_instance_id = 7
     indexed = []
-    monkeypatch.setattr(module, "store_subtitles",
-                        lambda path, mapped, **kw: indexed.append((path, mapped, kw.get("arr_instance_id"))))
+    monkeypatch.setattr(
+        module,
+        "store_subtitles",
+        lambda path, mapped, **kw: indexed.append(
+            (path, mapped, kw.get("arr_instance_id"))
+        ),
+    )
 
     with pytest.raises(OSError):
         module.episode_download_subtitles(1, job_id=1, job_sub_function=True)
 
-    assert indexed == [(unindexed.path, "/mnt/instance7/Show/Season 1/Show.S01E01.mkv", 7)]
+    assert indexed == [
+        (unindexed.path, "/mnt/instance7/Show/Season 1/Show.S01E01.mkv", 7)
+    ]
 
 
-def test_episode_search_returns_the_job_id_to_track_its_completion(episode_module, monkeypatch):
+def test_episode_search_returns_the_job_id_to_track_its_completion(
+    episode_module, monkeypatch
+):
     module, _ = episode_module
     monkeypatch.setattr(module, "_episode_series_title", lambda *_: "Show")
-    monkeypatch.setattr(module.jobs_queue, "feed_jobs_pending_queue", lambda *args, **kwargs: 73)
+    monkeypatch.setattr(
+        module.jobs_queue, "feed_jobs_pending_queue", lambda *args, **kwargs: 73
+    )
 
     assert module.episode_download_subtitles(1, arr_instance_id=7) == 73

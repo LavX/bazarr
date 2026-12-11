@@ -257,8 +257,9 @@ def test_manual_api_requires_owner_and_returns_refreshed_event(
     from sportarr import manual_jobs
 
     searches = []
-    monkeypatch.setattr(routes, "queue_sports_search",
-                        lambda *args: searches.append(args) or 2)
+    monkeypatch.setattr(
+        routes, "queue_sports_search", lambda *args: searches.append(args) or 2
+    )
     response = client.post(
         "/api/sports/events/61/search",
         json={"language": "en", "arr_instance_id": 1},
@@ -268,9 +269,14 @@ def test_manual_api_requires_owner_and_returns_refreshed_event(
     assert searches == [(61, "en", False, False, 1)]
     published = []
     with monkeypatch.context() as inline:
-        inline.setattr(manual_jobs, "jobs_queue", SimpleNamespace(
-            update_job_progress=lambda **kwargs: True,
-            publish_job_result=lambda job_id, rows: published.append(rows) or True))
+        inline.setattr(
+            manual_jobs,
+            "jobs_queue",
+            SimpleNamespace(
+                update_job_progress=lambda **kwargs: True,
+                publish_job_result=lambda job_id, rows: published.append(rows) or True,
+            ),
+        )
         inline.setattr(manual_jobs.activity, "register", lambda *args, **kwargs: None)
         manual_jobs.run_sports_search_job(*searches[0], job_id=2)
     assert published and published[0]
@@ -301,8 +307,11 @@ def test_manual_api_requires_owner_and_returns_refreshed_event(
     # The download is a queued job now: the route answers 202 with its id, and
     # the publication outcome is the job's result. Run it inline.
     queued = []
-    monkeypatch.setattr(routes, "sports_manually_download_subtitle",
-                        lambda *args: queued.append(args) or 3)
+    monkeypatch.setattr(
+        routes,
+        "sports_manually_download_subtitle",
+        lambda *args: queued.append(args) or 3,
+    )
     monkeypatch.setattr(manual_jobs, "database", session)
     monkeypatch.setattr(manual_jobs, "event_stream", lambda **kwargs: None)
     candidate = published[0][0]
@@ -348,8 +357,13 @@ def test_owner_mods_postprocessing_and_no_native_notifications(
 
     def record_publication(event):
         published.append(
-            (event.media_type, event.video_path, event.operation,
-             event.arr_instance_id, event.subtitle_path)
+            (
+                event.media_type,
+                event.video_path,
+                event.operation,
+                event.arr_instance_id,
+                event.subtitle_path,
+            )
         )
 
     monkeypatch.setattr(events, "notify_subtitle_mutation", record_publication)
@@ -394,11 +408,17 @@ def test_owner_mods_postprocessing_and_no_native_notifications(
     # post-processing write would only queue a second full library scan.
     assert published == [
         (
-            "sports", str(folder / "1/event.mkv"), "download", 1,
+            "sports",
+            str(folder / "1/event.mkv"),
+            "download",
+            1,
             str(folder / "1/event.en.srt"),
         ),
         (
-            "sports", str(folder / "2/event.mkv"), "download", 2,
+            "sports",
+            str(folder / "2/event.mkv"),
+            "download",
+            2,
             str(folder / "2/event.en.srt"),
         ),
     ]
@@ -908,7 +928,9 @@ def test_overwrite_cleanup_releases_owner_transaction_before_library_lookup(
         # The initial download already ran its own cleanup. Give the overwrite
         # a real generated sibling so its cleanup needs the library lookup.
         obsolete.write_bytes(obsolete_bytes)
-        content = Path(self.srtin).read_bytes().replace(b"Sporting event", b"Published sync")
+        content = (
+            Path(self.srtin).read_bytes().replace(b"Sporting event", b"Published sync")
+        )
         Path(output_path).write_bytes(content)
         synced_bytes.append(content)
         return {"offset_seconds": 0, "framerate_scale_factor": 1}
@@ -1535,14 +1557,22 @@ def test_history_commit_acknowledgement_loss_keeps_committed_bytes_and_history(
 
 def test_second_publication_refreshes_cached_destination_ownership(manual_library):
     from app.database import TableMovies
+
     service, session, folder = manual_library
-    selected = service.manual_search_sports(61, 'en', arr_instance_id=1)[0]
+    selected = service.manual_search_sports(61, "en", arr_instance_id=1)[0]
     service.manual_download_sports(61, selected, arr_instance_id=1)
-    destination = folder / '1/event.en.srt'
+    destination = folder / "1/event.en.srt"
     published = destination.read_bytes()
-    session.execute(sa.insert(TableMovies).values(id=81, radarrId=81, tmdbId='81',
-        title='Other owner', path=str(folder / '1/event.mkv')))
-    selected = service.manual_search_sports(61, 'en', arr_instance_id=1)[0]
-    with pytest.raises(ValueError, match='ambiguous|recorded'):
+    session.execute(
+        sa.insert(TableMovies).values(
+            id=81,
+            radarrId=81,
+            tmdbId="81",
+            title="Other owner",
+            path=str(folder / "1/event.mkv"),
+        )
+    )
+    selected = service.manual_search_sports(61, "en", arr_instance_id=1)[0]
+    with pytest.raises(ValueError, match="ambiguous|recorded"):
         service.manual_download_sports(61, selected, arr_instance_id=1)
     assert destination.read_bytes() == published

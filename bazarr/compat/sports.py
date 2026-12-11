@@ -98,7 +98,13 @@ def resolve_for_request(
         return None
     if moviehash_match == "only" and not valid_moviehash(moviehash):
         return None
-    from app.database import database, select, TableArrInstances, TableSportsEvents, TableSportsFileIndex
+    from app.database import (
+        database,
+        select,
+        TableArrInstances,
+        TableSportsEvents,
+        TableSportsFileIndex,
+    )
     from sqlalchemy import and_, or_, not_, case
     from sportarr.identity import resolve_event_in_session
     from sportarr.subtitles import candidate_signature
@@ -107,40 +113,94 @@ def resolve_for_request(
     try:
         target = str(moviehash).strip().lower() if valid_moviehash(moviehash) else None
         filename = basename(query)
-        owners = database.execute(select(TableArrInstances).where(
-            TableArrInstances.kind == "sportarr", TableArrInstances.enabled == 1)
-            .execution_options(populate_existing=True)).scalars().all()
+        owners = (
+            database.execute(
+                select(TableArrInstances)
+                .where(
+                    TableArrInstances.kind == "sportarr", TableArrInstances.enabled == 1
+                )
+                .execution_options(populate_existing=True)
+            )
+            .scalars()
+            .all()
+        )
         if not owners:
             return None
-        current_owner = or_(*(and_(TableSportsEvents.arr_instance_id == owner.id,
-                                  TableSportsFileIndex.connection == connection_fingerprint(owner))
-                              for owner in owners))
-        current_index = and_(TableSportsFileIndex.event_id.is_not(None), current_owner,
-                             TableSportsFileIndex.file_id == TableSportsEvents.file_id,
-                             TableSportsFileIndex.original_path == TableSportsEvents.path,
-                             TableSportsFileIndex.scene_name.is_not_distinct_from(TableSportsEvents.sceneName))
-        incomplete = database.execute(select(TableSportsEvents.id).outerjoin(
-            TableSportsFileIndex, TableSportsEvents.id == TableSportsFileIndex.event_id).where(
+        current_owner = or_(
+            *(
+                and_(
+                    TableSportsEvents.arr_instance_id == owner.id,
+                    TableSportsFileIndex.connection == connection_fingerprint(owner),
+                )
+                for owner in owners
+            )
+        )
+        current_index = and_(
+            TableSportsFileIndex.event_id.is_not(None),
+            current_owner,
+            TableSportsFileIndex.file_id == TableSportsEvents.file_id,
+            TableSportsFileIndex.original_path == TableSportsEvents.path,
+            TableSportsFileIndex.scene_name.is_not_distinct_from(
+                TableSportsEvents.sceneName
+            ),
+        )
+        incomplete = database.execute(
+            select(TableSportsEvents.id)
+            .outerjoin(
+                TableSportsFileIndex,
+                TableSportsEvents.id == TableSportsFileIndex.event_id,
+            )
+            .where(
                 TableSportsEvents.arr_instance_id.in_([owner.id for owner in owners]),
-                or_(TableSportsFileIndex.event_id.is_(None), not_(current_index))).limit(1)).first()
+                or_(TableSportsFileIndex.event_id.is_(None), not_(current_index)),
+            )
+            .limit(1)
+        ).first()
         if incomplete:
             # Unknown hashes can outrank the apparent winner. Retry after the
             # background index completes, before provider work or cache creation.
             raise SportsIndexPending("Sports recording index is updating, retry")
-        name_match = or_(TableSportsFileIndex.original_name == filename,
-                         TableSportsFileIndex.mapped_name == filename,
-                         TableSportsFileIndex.release_name == filename) if filename else False
+        name_match = (
+            or_(
+                TableSportsFileIndex.original_name == filename,
+                TableSportsFileIndex.mapped_name == filename,
+                TableSportsFileIndex.release_name == filename,
+            )
+            if filename
+            else False
+        )
         hash_match = TableSportsFileIndex.moviehash == target if target else False
-        query_rows = select(TableSportsEvents.id, TableSportsEvents.arr_instance_id.label("owner_id"),
-                            TableSportsFileIndex.physical_path, TableSportsFileIndex.stamp,
-                            TableSportsFileIndex.moviehash).join(
-            TableSportsFileIndex, TableSportsEvents.id == TableSportsFileIndex.event_id).join(
-                TableArrInstances, TableSportsEvents.arr_instance_id == TableArrInstances.id).where(
-                    current_index, TableSportsFileIndex.stamp.is_not(None),
-                    hash_match if moviehash_match == "only" else or_(hash_match, name_match))
-        query_rows = query_rows.order_by(case((hash_match, 0), else_=1), case((name_match, 0), else_=1),
-                                        TableArrInstances.is_default.desc(), TableArrInstances.stable_key,
-                                        TableSportsEvents.id)
+        query_rows = (
+            select(
+                TableSportsEvents.id,
+                TableSportsEvents.arr_instance_id.label("owner_id"),
+                TableSportsFileIndex.physical_path,
+                TableSportsFileIndex.stamp,
+                TableSportsFileIndex.moviehash,
+            )
+            .join(
+                TableSportsFileIndex,
+                TableSportsEvents.id == TableSportsFileIndex.event_id,
+            )
+            .join(
+                TableArrInstances,
+                TableSportsEvents.arr_instance_id == TableArrInstances.id,
+            )
+            .where(
+                current_index,
+                TableSportsFileIndex.stamp.is_not(None),
+                hash_match
+                if moviehash_match == "only"
+                else or_(hash_match, name_match),
+            )
+        )
+        query_rows = query_rows.order_by(
+            case((hash_match, 0), else_=1),
+            case((name_match, 0), else_=1),
+            TableArrInstances.is_default.desc(),
+            TableArrInstances.stable_key,
+            TableSportsEvents.id,
+        )
         selected = None
         # Walk indexed candidates in priority order, stopping at the first
         # available recording. No whole-library disk walk or request hashing.
@@ -155,9 +215,15 @@ def resolve_for_request(
                 physical = os.path.realpath(candidate.mapped_path)
                 stamp = tuple(_file_stat(os.stat(candidate.mapped_path)))
             except OSError as exc:
-                raise SportsIndexPending("Sports recording became unavailable, retry after indexing") from exc
-            if physical != indexed.physical_path or list(stamp) != json.loads(indexed.stamp):
-                raise SportsIndexPending("Sports recording changed, retry after indexing")
+                raise SportsIndexPending(
+                    "Sports recording became unavailable, retry after indexing"
+                ) from exc
+            if physical != indexed.physical_path or list(stamp) != json.loads(
+                indexed.stamp
+            ):
+                raise SportsIndexPending(
+                    "Sports recording changed, retry after indexing"
+                )
             selected = indexed
             break
         if selected is None:
@@ -336,7 +402,9 @@ def validate_payload(payload):
         or candidate_signature(context, database) != sports["signature"]
     ):
         raise ValueError("Sports file identity changed")
-    SportsOutputNamespace(context, database, read_path=payload["path"]).validate(database)
+    SportsOutputNamespace(context, database, read_path=payload["path"]).validate(
+        database
+    )
     row = database.execute(
         select(TableSportsEvents)
         .where(

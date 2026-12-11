@@ -149,8 +149,17 @@ describe.each([
           return HttpResponse.json({ data, total: data.length });
         }),
         http.post(`/api/${kind}`, async ({ request }) => {
-          const form = await request.formData();
-          saveArr(form.getAll("id"), form.getAll("profileid"));
+          const contentType = request.headers.get("content-type") ?? "";
+          if (contentType.includes("application/json")) {
+            const body = (await request.json()) as {
+              id?: number[];
+              profileid?: Array<number | null>;
+            };
+            saveArr(body.id ?? [], body.profileid ?? []);
+          } else {
+            const form = await request.formData();
+            saveArr(form.getAll("id"), form.getAll("profileid"));
+          }
           return new HttpResponse(null, { status: 204 });
         }),
         http.patch(`/api/sources/${detailKind}/${id}`, async ({ request }) => {
@@ -220,9 +229,7 @@ describe.each([
         await screen.findByRole("button", { name: "Clear Profile" }),
       );
       await user.click(await screen.findByRole("button", { name: "Save" }));
-      await waitFor(() =>
-        expect(saveArr).toHaveBeenCalledWith([String(id)], ["null"]),
-      );
+      await waitFor(() => expect(saveArr).toHaveBeenCalledWith([id], [null]));
       await waitFor(() =>
         expect(saveSource).toHaveBeenCalledWith({ profile_id: null }),
       );

@@ -8,6 +8,7 @@ payload; sports implemented only the fallback, so the column could never be
 populated and the audio_exclude / audio_only_include profile rules were inert
 for every sports event.
 """
+
 import pytest
 import sqlalchemy as sa
 from test_sportarr_events import library as library
@@ -75,9 +76,11 @@ def test_empty_and_missing_metadata_are_survivable():
     assert audio_languages_from_metadata({"ffprobe": {}}, "/media/race.mkv") == []
 
 
-@pytest.mark.parametrize('indexer_owns_audio', [True, False])
-@pytest.mark.parametrize('changed_file', [False, True])
-def test_sync_does_not_clobber_what_the_indexer_derived(library, monkeypatch, indexer_owns_audio, changed_file):
+@pytest.mark.parametrize("indexer_owns_audio", [True, False])
+@pytest.mark.parametrize("changed_file", [False, True])
+def test_sync_does_not_clobber_what_the_indexer_derived(
+    library, monkeypatch, indexer_owns_audio, changed_file
+):
     """The parser can only ever offer '[]', because Sportarr sends nothing.
 
     Letting the sync write that back erased the ffprobe result, and because
@@ -89,22 +92,40 @@ def test_sync_does_not_clobber_what_the_indexer_derived(library, monkeypatch, in
     from test_sportarr_events import event, file, remote
 
     session, events = library
-    monkeypatch.setattr(settings.general, 'parse_embedded_audio_track', indexer_owns_audio)
+    monkeypatch.setattr(
+        settings.general, "parse_embedded_audio_track", indexer_owns_audio
+    )
     remote(monkeypatch, events, [event()])
     local_id = events.sync_events(51, 1)[0]
-    indexed = dict(audio_language="['English']", ffprobe_cache=b'ffprobe result',
-                   subtitles="[['en', '/sports/part-9.en.srt']]", missing_subtitles="['hu']",
-                   failedAttempts="['previous attempt']")
-    session.execute(sa.update(TableSportsEvents).where(TableSportsEvents.id == local_id).values(**indexed))
-    remote(monkeypatch, events, [event([file(languages=[], size=100001 if changed_file else 100000)])])
+    indexed = dict(
+        audio_language="['English']",
+        ffprobe_cache=b"ffprobe result",
+        subtitles="[['en', '/sports/part-9.en.srt']]",
+        missing_subtitles="['hu']",
+        failedAttempts="['previous attempt']",
+    )
+    session.execute(
+        sa.update(TableSportsEvents)
+        .where(TableSportsEvents.id == local_id)
+        .values(**indexed)
+    )
+    remote(
+        monkeypatch,
+        events,
+        [event([file(languages=[], size=100001 if changed_file else 100000)])],
+    )
     assert events.sync_events(51, 1) == [local_id]
     current = session.get(TableSportsEvents, local_id, populate_existing=True)
     if indexer_owns_audio and not changed_file:
         assert {name: getattr(current, name) for name in indexed} == indexed
     else:
-        assert current.audio_language == '[]'
+        assert current.audio_language == "[]"
         assert current.ffprobe_cache is None
-        assert (current.subtitles, current.missing_subtitles, current.failedAttempts) == ('[]', '[]', '[]')
+        assert (
+            current.subtitles,
+            current.missing_subtitles,
+            current.failedAttempts,
+        ) == ("[]", "[]", "[]")
 
 
 def test_indexer_writes_audio_language_before_computing_missing():
@@ -119,24 +140,26 @@ def test_indexer_writes_audio_language_before_computing_missing():
     run stays wanted instead of being committed with an empty missing list.
     """
     import inspect
+    import re
 
     from subtitles.indexer import sports
 
-    source = inspect.getsource(sports.store_subtitles_sports)
-    audio_at = source.index("row.audio_language = str(audio_languages_from_metadata")
-    missing_at = source.index("missing_subtitles_text = str(_missing(")
+    source = re.sub(r"\s+", " ", inspect.getsource(sports.store_subtitles_sports))
+    audio_at = source.index("row.audio_language = str( audio_languages_from_metadata")
+    missing_at = source.index("missing_subtitles_text = str( _missing(")
     assert audio_at < missing_at
 
 
 @pytest.mark.parametrize("flag", [True, False])
 def test_metadata_is_parsed_when_either_embedded_feature_is_on(flag):
     import inspect
+    import re
 
     from subtitles.indexer import sports
 
-    source = inspect.getsource(sports.store_subtitles_sports)
+    source = re.sub(r"\s+", " ", inspect.getsource(sports.store_subtitles_sports))
     assert (
-        "if settings.general.use_embedded_subs or settings.general.parse_embedded_audio_track:"
+        "settings.general.use_embedded_subs or settings.general.parse_embedded_audio_track"
         in source
     )
 
@@ -156,27 +179,74 @@ def audio_catalogue(schema_session, monkeypatch, languages_loaded):
     from types import ModuleType
 
     from app.config import settings
-    from app.database import (TableArrInstances, TableMovies,
-                              TableSportsEvents, TableSportsLeagues)
+    from app.database import (
+        TableArrInstances,
+        TableMovies,
+        TableSportsEvents,
+        TableSportsLeagues,
+    )
 
     languages_loaded.append(
         {"code3": "eus", "code2": "eu", "name": "Basque", "code3b": "eus"}
     )
 
-    schema_session.add(TableArrInstances(id=42, kind="sportarr", stable_key="sportarr-1",
-                                         name="Sportarr", enabled=1, port=1867, api_key="k"))
+    schema_session.add(
+        TableArrInstances(
+            id=42,
+            kind="sportarr",
+            stable_key="sportarr-1",
+            name="Sportarr",
+            enabled=1,
+            port=1867,
+            api_key="k",
+        )
+    )
     schema_session.flush()
-    schema_session.add(TableSportsLeagues(id=51, arr_instance_id=42, sportarrLeagueId=7,
-                                          title="Formula 1", path="/remote/sports"))
+    schema_session.add(
+        TableSportsLeagues(
+            id=51,
+            arr_instance_id=42,
+            sportarrLeagueId=7,
+            title="Formula 1",
+            path="/remote/sports",
+        )
+    )
     schema_session.flush()
-    schema_session.add(TableSportsEvents(
-        id=61, arr_instance_id=42, league_id=51, sportarrEventId=9, file_id=71,
-        path="/remote/sports/race.mkv", title="Race", audio_language="['Basque']"))
-    schema_session.add(TableArrInstances(id=2, kind="radarr", stable_key="radarr-1",
-                                         name="Radarr", enabled=1, port=7878, api_key="r"))
+    schema_session.add(
+        TableSportsEvents(
+            id=61,
+            arr_instance_id=42,
+            league_id=51,
+            sportarrEventId=9,
+            file_id=71,
+            path="/remote/sports/race.mkv",
+            title="Race",
+            audio_language="['Basque']",
+        )
+    )
+    schema_session.add(
+        TableArrInstances(
+            id=2,
+            kind="radarr",
+            stable_key="radarr-1",
+            name="Radarr",
+            enabled=1,
+            port=7878,
+            api_key="r",
+        )
+    )
     schema_session.flush()
-    schema_session.add(TableMovies(id=1, arr_instance_id=2, radarrId=1, tmdbId="1",
-                                   title="Film", path="/m.mkv", audio_language="['English']"))
+    schema_session.add(
+        TableMovies(
+            id=1,
+            arr_instance_id=2,
+            radarrId=1,
+            tmdbId="1",
+            title="Film",
+            path="/m.mkv",
+            audio_language="['English']",
+        )
+    )
     schema_session.commit()
 
     root = Path(__file__).resolve().parents[2] / "bazarr/api"

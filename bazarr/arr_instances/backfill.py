@@ -13,6 +13,7 @@ stamped onto the surviving instance, and never stamped onto an instance
 rebuilt from the stored scalar settings, which describe the deleted server.
 Runs at startup after migrations.
 """
+
 import logging
 
 from sqlalchemy import func, inspect, select, text
@@ -39,10 +40,17 @@ logger = logging.getLogger(__name__)
 
 # Tables whose rows are owned by a Sonarr / Radarr instance.
 _SONARR_TABLES = (
-    TableShows, TableEpisodes, TableHistory, TableBlacklist, TableShowsRootfolder,
+    TableShows,
+    TableEpisodes,
+    TableHistory,
+    TableBlacklist,
+    TableShowsRootfolder,
 )
 _RADARR_TABLES = (
-    TableMovies, TableHistoryMovie, TableBlacklistMovie, TableMoviesRootfolder,
+    TableMovies,
+    TableHistoryMovie,
+    TableBlacklistMovie,
+    TableMoviesRootfolder,
 )
 
 # The upstream-id column of every stamped table whose unique index scopes its
@@ -74,8 +82,10 @@ def _has_retired_ids(session):
     existing = inspect(session.connection()).get_table_names()
     if TableArrInstanceRetiredIds.__tablename__ not in existing:
         return False
-    return session.execute(
-        select(TableArrInstanceRetiredIds.id).limit(1)).first() is not None
+    return (
+        session.execute(select(TableArrInstanceRetiredIds.id).limit(1)).first()
+        is not None
+    )
 
 
 def _has_ownerless_rows(session, tables):
@@ -89,8 +99,14 @@ def _has_ownerless_rows(session, tables):
     # identity map and breaks the bulk stamp below. A scalar existence check is
     # also cheaper.
     for model in tables:
-        if session.execute(select(model.arr_instance_id)
-                           .where(model.arr_instance_id.is_(None)).limit(1)).first() is not None:
+        if (
+            session.execute(
+                select(model.arr_instance_id)
+                .where(model.arr_instance_id.is_(None))
+                .limit(1)
+            ).first()
+            is not None
+        ):
             return True
     return False
 
@@ -102,15 +118,16 @@ def _count_ownerless_rows(session, tables):
     total = 0
     for model in tables:
         total += session.execute(
-            select(func.count()).select_from(model)
-            .where(model.arr_instance_id.is_(None))).scalar_one()
+            select(func.count())
+            .select_from(model)
+            .where(model.arr_instance_id.is_(None))
+        ).scalar_one()
     return total
 
 
 def _stamp_ownerless(session, table, instance_id, where, params=None):
     result = session.execute(
-        text(f"UPDATE {table} "
-             f"SET arr_instance_id = :iid WHERE {where}"),
+        text(f"UPDATE {table} SET arr_instance_id = :iid WHERE {where}"),
         {"iid": instance_id, **(params or {})},
     )
     return result.rowcount or 0
@@ -128,29 +145,42 @@ def _stamp_null_group(session, table, column, instance_id):
     # rootfolder tables), where nothing can collide, so those rows keep one
     # shared statement.
     stamped = 0
-    paths = session.execute(text(
-        f'SELECT DISTINCT "path" FROM {table} '
-        'WHERE arr_instance_id IS NULL '
-        f'AND "{column}" IS NULL '
-        'ORDER BY "path"')).scalars().all()
+    paths = (
+        session.execute(
+            text(
+                f'SELECT DISTINCT "path" FROM {table} '
+                "WHERE arr_instance_id IS NULL "
+                f'AND "{column}" IS NULL '
+                'ORDER BY "path"'
+            )
+        )
+        .scalars()
+        .all()
+    )
     for path in paths:
         if path is None:
-            where = (f'arr_instance_id IS NULL AND "{column}" IS NULL '
-                     'AND "path" IS NULL')
+            where = f'arr_instance_id IS NULL AND "{column}" IS NULL AND "path" IS NULL'
         else:
-            where = (f'arr_instance_id IS NULL AND "{column}" IS NULL '
-                     'AND "path" = :path')
+            where = f'arr_instance_id IS NULL AND "{column}" IS NULL AND "path" = :path'
         try:
             with atomic(session):
                 stamped += _stamp_ownerless(
-                    session, table, instance_id, where,
-                    None if path is None else {"path": path})
+                    session,
+                    table,
+                    instance_id,
+                    where,
+                    None if path is None else {"path": path},
+                )
         except IntegrityError:
             logger.info(
                 "Quarantined an ownerless %s row (%s = NULL, path = %s): a "
                 "unique index covers it with a row instance id=%s already "
                 "owns, so the row stays ownerless",
-                table, column, path, instance_id)
+                table,
+                column,
+                path,
+                instance_id,
+            )
     return stamped
 
 
@@ -163,8 +193,9 @@ def _stamp_table(session, model, instance_id):
     table = model.__tablename__
     try:
         with atomic(session):
-            return _stamp_ownerless(session, table, instance_id,
-                                    "arr_instance_id IS NULL")
+            return _stamp_ownerless(
+                session, table, instance_id, "arr_instance_id IS NULL"
+            )
     except IntegrityError:
         column = _UPSTREAM_ID_COLUMNS.get(model)
         if column is None:
@@ -173,10 +204,17 @@ def _stamp_table(session, model, instance_id):
             # surface as it always did.
             raise
     stamped = 0
-    values = session.execute(text(
-        f'SELECT DISTINCT "{column}" FROM {table} '
-        'WHERE arr_instance_id IS NULL '
-        f'ORDER BY "{column}"')).scalars().all()
+    values = (
+        session.execute(
+            text(
+                f'SELECT DISTINCT "{column}" FROM {table} '
+                "WHERE arr_instance_id IS NULL "
+                f'ORDER BY "{column}"'
+            )
+        )
+        .scalars()
+        .all()
+    )
     for value in values:
         # Every retry keeps the ownerless filter: a retry matching only the
         # group's upstream id would also update rows other owners already
@@ -191,13 +229,18 @@ def _stamp_table(session, model, instance_id):
         try:
             with atomic(session):
                 stamped += _stamp_ownerless(
-                    session, table, instance_id, where, {"upstream": value})
+                    session, table, instance_id, where, {"upstream": value}
+                )
         except IntegrityError:
             logger.info(
                 "Quarantined an ownerless %s row (%s = %s): a unique index "
                 "covers it with a row instance id=%s already owns, so the row "
                 "stays ownerless",
-                table, column, value, instance_id)
+                table,
+                column,
+                value,
+                instance_id,
+            )
     return stamped
 
 
@@ -251,16 +294,29 @@ def _backfill_kind(session, repo, kind, scalar, use_flag, tables, has_retired_id
                         "Quarantined %s ownerless %s row(s): an instance has been "
                         "deleted, so they stay ownerless rather than being stamped "
                         "onto instance id=%s",
-                        orphaned, kind, owner.id)
-                return {"created": False, "reason": "instance already exists",
-                        "stamped": 0, "quarantined": orphaned}
+                        orphaned,
+                        kind,
+                        owner.id,
+                    )
+                return {
+                    "created": False,
+                    "reason": "instance already exists",
+                    "stamped": 0,
+                    "quarantined": orphaned,
+                }
             stamped = _stamp_null_rows(session, tables, owner.id)
             if stamped:
                 logger.info(
                     "Resumed %s backfill: stamped %s orphaned rows onto instance id=%s",
-                    kind, stamped, owner.id)
-            return {"created": False, "reason": "instance already exists",
-                    "stamped": stamped}
+                    kind,
+                    stamped,
+                    owner.id,
+                )
+            return {
+                "created": False,
+                "reason": "instance already exists",
+                "stamped": stamped,
+            }
         return {"created": False, "reason": "instance already exists"}
     if not use_flag and not _has_ownerless_rows(session, tables):
         return {"created": False, "reason": "nothing to own"}
@@ -277,9 +333,14 @@ def _backfill_kind(session, repo, kind, scalar, use_flag, tables, has_retired_id
             "settings: the deployment has a retired instance id on record, so "
             "the settings may describe a deleted server; %s ownerless row(s) "
             "stay ownerless",
-            kind, orphaned)
-        return {"created": False, "reason": "deployment has a retired instance id",
-                "quarantined": orphaned}
+            kind,
+            orphaned,
+        )
+        return {
+            "created": False,
+            "reason": "deployment has a retired instance id",
+            "quarantined": orphaned,
+        }
 
     instance = repo.create(
         kind,
@@ -298,7 +359,9 @@ def _backfill_kind(session, repo, kind, scalar, use_flag, tables, has_retired_id
     stamped = _stamp_null_rows(session, tables, instance.id)
     logger.info(
         "Backfilled default %s instance (id=%s); stamped %s existing rows",
-        kind, instance.id, stamped,
+        kind,
+        instance.id,
+        stamped,
     )
     return {"created": True, "instance_id": instance.id, "stamped": stamped}
 
@@ -312,9 +375,21 @@ def backfill_default_instances(session, settings, repo=None):
     has_retired_ids = _has_retired_ids(session)
     return {
         "sonarr": _backfill_kind(
-            session, repo, "sonarr", settings.sonarr,
-            bool(settings.general.use_sonarr), _SONARR_TABLES, has_retired_ids),
+            session,
+            repo,
+            "sonarr",
+            settings.sonarr,
+            bool(settings.general.use_sonarr),
+            _SONARR_TABLES,
+            has_retired_ids,
+        ),
         "radarr": _backfill_kind(
-            session, repo, "radarr", settings.radarr,
-            bool(settings.general.use_radarr), _RADARR_TABLES, has_retired_ids),
+            session,
+            repo,
+            "radarr",
+            settings.radarr,
+            bool(settings.general.use_radarr),
+            _RADARR_TABLES,
+            has_retired_ids,
+        ),
     }

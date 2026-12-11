@@ -5,6 +5,7 @@ Every flow here runs on SQLite and on PostgreSQL (the latter when BAZARR_PG_TEST
 keys are generated for the test. GitHub is stubbed per origin, so each case fails exactly the origins it
 names: the ref advertisement, raw and the Pages mirror.
 """
+
 import hashlib
 import json
 
@@ -39,10 +40,15 @@ def _provider(version="1.0.0"):
 
 
 def pointer_bytes(commit, history, published_at=STAMP, channel="main"):
-    return json.dumps({
-        "channel": channel, "commit": commit, "catalog_sha256": "0" * 64,
-        "published_at": published_at, "history": history,
-    }).encode("utf-8")
+    return json.dumps(
+        {
+            "channel": channel,
+            "commit": commit,
+            "catalog_sha256": "0" * 64,
+            "published_at": published_at,
+            "history": history,
+        }
+    ).encode("utf-8")
 
 
 class MirrorWorld(SignedWorld):
@@ -80,20 +86,26 @@ class MirrorWorld(SignedWorld):
             self.requests.append(url)
             if self.pages_status is not None:
                 return self._refusal(self.pages_status, {})
-            channel, _, rest = url[len(PAGES):].partition("/")
+            channel, _, rest = url[len(PAGES) :].partition("/")
             if rest == "current":
                 content = self.pointers.get(channel)
             else:
                 commit, _, path = rest.partition("/")
                 content = self.pages.get((commit, path))
             return FeedResponse(b"", 404) if content is None else FeedResponse(content)
-        if url.endswith("/info/refs?service=git-upload-pack") and self.advert_status is not None:
+        if (
+            url.endswith("/info/refs?service=git-upload-pack")
+            and self.advert_status is not None
+        ):
             if self.advert_refusals is None or self.advert_refusals > 0:
                 if self.advert_refusals is not None:
                     self.advert_refusals -= 1
                 self.requests.append(url)
                 return self._refusal(self.advert_status, self.advert_headers)
-        if url.startswith("https://raw.githubusercontent.com/") and self.raw_status is not None:
+        if (
+            url.startswith("https://raw.githubusercontent.com/")
+            and self.raw_status is not None
+        ):
             self.requests.append(url)
             return self._refusal(self.raw_status, self.raw_headers)
         return super()._get(url, timeout, **kwargs)
@@ -112,7 +124,9 @@ def _forget_origins():
 def world(hub_store, tmp_path, monkeypatch, service_kind):
     from provider_hub import catalog_feed
 
-    monkeypatch.setattr(catalog_feed, "counter_file", lambda: tmp_path / "plugins" / "feed-counter.json")
+    monkeypatch.setattr(
+        catalog_feed, "counter_file", lambda: tmp_path / "plugins" / "feed-counter.json"
+    )
     return MirrorWorld(monkeypatch)
 
 
@@ -133,7 +147,10 @@ def _official():
 
 
 def _versions():
-    return {entry["provider_id"]: entry["version"] for entry in _state()["catalog_entries"].values()}
+    return {
+        entry["provider_id"]: entry["version"]
+        for entry in _state()["catalog_entries"].values()
+    }
 
 
 def _latch(world):
@@ -162,7 +179,9 @@ def _github_down(world, pointer=None, *, status=503, raw=True):
 # --- GitHub refuses, the mirror serves a newer catalog ---------------------------------------------
 
 
-def test_a_refused_advertisement_is_replaced_by_the_mirror_pointer_and_the_mirror_serves_the_files(world):
+def test_a_refused_advertisement_is_replaced_by_the_mirror_pointer_and_the_mirror_serves_the_files(
+    world,
+):
     _latch(world)
     _publish_new(world)
     _github_down(world, pointer_bytes(NEW, [NEW, HEAD]))
@@ -173,15 +192,23 @@ def test_a_refused_advertisement_is_replaced_by_the_mirror_pointer_and_the_mirro
     assert source["last_error"] is None and source["resolved_commit"] == NEW
     assert _versions() == {PROVIDER: "2.0.0", SERVICE: "2.0.0"}
     assert source["last_origin"] == "pages"
-    assert source["last_failure"]["origin"] == "github" and source["last_failure"]["status"] == 503
-    assert source["last_failure"]["surface"] == "pointer" and source["last_failure"]["kind"] == "server_error"
+    assert (
+        source["last_failure"]["origin"] == "github"
+        and source["last_failure"]["status"] == 503
+    )
+    assert (
+        source["last_failure"]["surface"] == "pointer"
+        and source["last_failure"]["kind"] == "server_error"
+    )
     assert source["mirror_pointer"] == {"commit": NEW, "published_at": STAMP}
     # The channel's counter moved on the mirror's signed bytes, the way it does on raw's.
     assert _state()["catalog_feeds"]["main"]["signed_version"] == 101
     assert _state()["catalog_feeds"]["main"]["source_commit"] == NEW
 
 
-def test_raw_refusing_while_the_advertisement_answers_serves_the_files_from_the_mirror(world):
+def test_raw_refusing_while_the_advertisement_answers_serves_the_files_from_the_mirror(
+    world,
+):
     _latch(world)
     world.heads["main"] = world.heads["beta"] = NEW
     world.ancestors.add(HEAD)
@@ -192,7 +219,10 @@ def test_raw_refusing_while_the_advertisement_answers_serves_the_files_from_the_
 
     source = _official()
     assert source["last_error"] is None and _versions()[SERVICE] == "2.0.0"
-    assert source["last_origin"] == "pages" and source["last_failure"]["surface"] == "catalog"
+    assert (
+        source["last_origin"] == "pages"
+        and source["last_failure"]["surface"] == "catalog"
+    )
     # The head came from GitHub, so the mirror's pointer was never read.
     assert not any(url.endswith("/current") for url in world.pages_requests())
 
@@ -211,7 +241,10 @@ def test_what_the_transport_learnt_is_kept_with_the_state_and_survives_a_restart
     assert saved["retry_after"]["raw"]["until"] > 0
     transport.reset_state()
     transport.restore_state(saved)
-    assert transport.export_state()["retry_after"]["raw"]["until"] == saved["retry_after"]["raw"]["until"]
+    assert (
+        transport.export_state()["retry_after"]["raw"]["until"]
+        == saved["retry_after"]["raw"]["until"]
+    )
 
 
 def test_a_flipped_byte_from_the_mirror_is_refused_and_the_held_catalog_kept(world):
@@ -230,7 +263,9 @@ def test_a_flipped_byte_from_the_mirror_is_refused_and_the_held_catalog_kept(wor
     assert _state()["catalog_feeds"]["main"]["signed_version"] == 100
 
 
-def test_a_catalog_the_host_already_accepted_is_refused_when_the_mirror_serves_it_again(world):
+def test_a_catalog_the_host_already_accepted_is_refused_when_the_mirror_serves_it_again(
+    world,
+):
     _latch(world)
     _publish_new(world, version=99)
     _github_down(world, pointer_bytes(NEW, [NEW, HEAD]))
@@ -272,7 +307,9 @@ def test_a_404_from_the_mirror_after_raw_failed_is_not_a_missing_signed_file(wor
     source = _official()
     assert source["last_error"] and "only accepts a signed" not in source["last_error"]
     assert _versions() == {PROVIDER: "1.0.0", SERVICE: "1.0.0"}
-    assert source["catalog_signature"] == "verified" and source["resolved_commit"] == HEAD
+    assert (
+        source["catalog_signature"] == "verified" and source["resolved_commit"] == HEAD
+    )
     # Not even an attempt at the unsigned catalog at the new commit.
     assert world.fetched(f"{NEW}/catalog.json") == []
 
@@ -283,7 +320,9 @@ def test_only_the_primarys_404_means_there_is_no_signed_file(world):
     _refresh()
 
     source = _official()
-    assert source["catalog_signature"] == "unsigned (legacy)" and _versions() == {PROVIDER: "1.0.0"}
+    assert source["catalog_signature"] == "unsigned (legacy)" and _versions() == {
+        PROVIDER: "1.0.0"
+    }
     assert world.pages_requests() == []
 
 
@@ -328,7 +367,9 @@ def test_a_stored_commit_outside_the_pointers_history_is_refused(world):
     assert _versions() == {PROVIDER: "1.0.0", SERVICE: "1.0.0"}
 
 
-def test_a_pointer_listing_the_stored_commit_as_its_own_head_only_is_the_stored_commit(world):
+def test_a_pointer_listing_the_stored_commit_as_its_own_head_only_is_the_stored_commit(
+    world,
+):
     # history[0] is the pointer's own commit, so a history of [HEAD] is the unchanged head, not progress.
     _latch(world)
     _github_down(world, pointer_bytes(HEAD, [HEAD]))
@@ -348,8 +389,16 @@ def test_a_pointer_that_is_not_newer_than_the_last_one_accepted_is_refused(world
     _github_down(world, pointer_bytes(NEW, [NEW, HEAD]))
     _refresh()
     assert _official()["resolved_commit"] == NEW
-    _publish_new(world, commit=NEWER, version=102, plugins=[_plugin("3.0.0")], providers=[_provider("3.0.0")])
-    world.pointers["main"] = pointer_bytes(NEWER, [NEWER, NEW, HEAD], published_at=STAMP)
+    _publish_new(
+        world,
+        commit=NEWER,
+        version=102,
+        plugins=[_plugin("3.0.0")],
+        providers=[_provider("3.0.0")],
+    )
+    world.pointers["main"] = pointer_bytes(
+        NEWER, [NEWER, NEW, HEAD], published_at=STAMP
+    )
     from provider_hub import transport
 
     transport.reset_state()
@@ -358,23 +407,64 @@ def test_a_pointer_that_is_not_newer_than_the_last_one_accepted_is_refused(world
     assert "not newer" in _official()["last_error"]
     assert _versions() == {PROVIDER: "2.0.0", SERVICE: "2.0.0"}
 
-    world.pointers["main"] = pointer_bytes(NEWER, [NEWER, NEW, HEAD], published_at=LATER_STAMP)
+    world.pointers["main"] = pointer_bytes(
+        NEWER, [NEWER, NEW, HEAD], published_at=LATER_STAMP
+    )
     transport.reset_state()
     _refresh()
 
     assert _official()["last_error"] is None and _versions()[SERVICE] == "3.0.0"
-    assert _official()["mirror_pointer"] == {"commit": NEWER, "published_at": LATER_STAMP}
+    assert _official()["mirror_pointer"] == {
+        "commit": NEWER,
+        "published_at": LATER_STAMP,
+    }
 
 
-@pytest.mark.parametrize("document", [
-    b"not json", b"[]",
-    json.dumps({"channel": "beta", "commit": NEW, "published_at": STAMP, "history": [NEW]}).encode(),
-    json.dumps({"channel": "main", "commit": "x" * 40, "published_at": STAMP, "history": ["x" * 40]}).encode(),
-    json.dumps({"channel": "main", "commit": NEW, "published_at": "yesterday", "history": [NEW]}).encode(),
-    json.dumps({"channel": "main", "commit": NEW, "published_at": STAMP, "history": [HEAD, NEW]}).encode(),
-    json.dumps({"channel": "main", "commit": NEW, "published_at": STAMP, "history": [NEW, NEW]}).encode(),
-])
-def test_a_pointer_that_is_not_one_is_not_used_and_githubs_failure_is_shown(world, document):
+@pytest.mark.parametrize(
+    "document",
+    [
+        b"not json",
+        b"[]",
+        json.dumps(
+            {"channel": "beta", "commit": NEW, "published_at": STAMP, "history": [NEW]}
+        ).encode(),
+        json.dumps(
+            {
+                "channel": "main",
+                "commit": "x" * 40,
+                "published_at": STAMP,
+                "history": ["x" * 40],
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "channel": "main",
+                "commit": NEW,
+                "published_at": "yesterday",
+                "history": [NEW],
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "channel": "main",
+                "commit": NEW,
+                "published_at": STAMP,
+                "history": [HEAD, NEW],
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "channel": "main",
+                "commit": NEW,
+                "published_at": STAMP,
+                "history": [NEW, NEW],
+            }
+        ).encode(),
+    ],
+)
+def test_a_pointer_that_is_not_one_is_not_used_and_githubs_failure_is_shown(
+    world, document
+):
     _latch(world)
     _publish_new(world)
     _github_down(world, document, status=429)
@@ -383,15 +473,26 @@ def test_a_pointer_that_is_not_one_is_not_used_and_githubs_failure_is_shown(worl
     _refresh()
 
     source = _official()
-    assert "temporarily limited" in source["last_error"] and source["resolved_commit"] == HEAD
+    assert (
+        "temporarily limited" in source["last_error"]
+        and source["resolved_commit"] == HEAD
+    )
     assert _versions() == {PROVIDER: "1.0.0", SERVICE: "1.0.0"}
 
 
 # --- an install with no stored commit, and the order of preference ----------------------------------
 
 
-def test_with_nothing_stored_a_pointer_whose_catalog_verifies_is_accepted_and_recorded(world):
-    world.publish(commit=NEW, version=100, source_commit=NEW, plugins=[_plugin()], providers=[_provider()])
+def test_with_nothing_stored_a_pointer_whose_catalog_verifies_is_accepted_and_recorded(
+    world,
+):
+    world.publish(
+        commit=NEW,
+        version=100,
+        source_commit=NEW,
+        plugins=[_plugin()],
+        providers=[_provider()],
+    )
     world.mirror(NEW)
     _github_down(world, pointer_bytes(NEW, [NEW]))
 
@@ -404,8 +505,16 @@ def test_with_nothing_stored_a_pointer_whose_catalog_verifies_is_accepted_and_re
     assert _state()["catalog_feeds"]["main"]["signed_version"] == 100
 
 
-def test_with_nothing_stored_a_catalog_that_fails_its_signature_is_refused_and_the_install_stays_empty(world):
-    world.publish(commit=NEW, version=100, source_commit=NEW, plugins=[_plugin()], providers=[_provider()])
+def test_with_nothing_stored_a_catalog_that_fails_its_signature_is_refused_and_the_install_stays_empty(
+    world,
+):
+    world.publish(
+        commit=NEW,
+        version=100,
+        source_commit=NEW,
+        plugins=[_plugin()],
+        providers=[_provider()],
+    )
     key = (NEW, "signed/main/catalog.json")
     world.files[key] = world.files[key].replace(b"1.0.0", b"1.0.1")
     world.mirror(NEW)
@@ -414,9 +523,14 @@ def test_with_nothing_stored_a_catalog_that_fails_its_signature_is_refused_and_t
     _refresh()
 
     assert "bad signature" in _official()["last_error"]
-    assert _state()["catalog_entries"] == {} and _official().get("resolved_commit") is None
-    assert "catalog_feeds" not in _state() or "main" not in _state()["catalog_feeds"] or (
-        "signed_version" not in _state()["catalog_feeds"]["main"])
+    assert (
+        _state()["catalog_entries"] == {} and _official().get("resolved_commit") is None
+    )
+    assert (
+        "catalog_feeds" not in _state()
+        or "main" not in _state()["catalog_feeds"]
+        or ("signed_version" not in _state()["catalog_feeds"]["main"])
+    )
 
 
 def test_when_github_answers_the_mirror_is_never_asked(world):
@@ -451,7 +565,9 @@ def test_a_source_on_a_development_ref_never_reads_the_mirror(world):
 def test_a_community_source_never_reads_the_mirror(world):
     from provider_hub.service import add_catalog_source, refresh_catalog
 
-    add_catalog_source("Community", "https://github.com/someone/catalog/blob/main/catalog.json")
+    add_catalog_source(
+        "Community", "https://github.com/someone/catalog/blob/main/catalog.json"
+    )
     world.advert_status = 503
     world.pointers["main"] = pointer_bytes(NEW, [NEW])
     world.pages[(NEW, "catalog.json")] = b"{}"
@@ -464,10 +580,14 @@ def test_a_community_source_never_reads_the_mirror(world):
     assert "last_origin" not in _state()["catalog_sources"]["Community"]
 
 
-def test_with_the_setting_off_a_refused_advertisement_fails_as_it_always_did(world, monkeypatch):
+def test_with_the_setting_off_a_refused_advertisement_fails_as_it_always_did(
+    world, monkeypatch
+):
     from app.config import settings
 
-    monkeypatch.setattr(settings.general, "provider_hub_allow_fallback", False, raising=False)
+    monkeypatch.setattr(
+        settings.general, "provider_hub_allow_fallback", False, raising=False
+    )
     _latch(world)
     _publish_new(world)
     _github_down(world, pointer_bytes(NEW, [NEW, HEAD]), status=429)
@@ -476,17 +596,28 @@ def test_with_the_setting_off_a_refused_advertisement_fails_as_it_always_did(wor
     _refresh()
 
     source = _official()
-    assert "temporarily limited" in source["last_error"] and source["resolved_commit"] == HEAD
+    assert (
+        "temporarily limited" in source["last_error"]
+        and source["resolved_commit"] == HEAD
+    )
     assert world.pages_requests() == []
-    assert "last_origin" not in source and "last_failure" not in source and "mirror_pointer" not in source
+    assert (
+        "last_origin" not in source
+        and "last_failure" not in source
+        and "mirror_pointer" not in source
+    )
     assert "transport" not in _state()
     assert _versions() == {PROVIDER: "1.0.0", SERVICE: "1.0.0"}
 
 
-def test_with_the_setting_off_a_refused_raw_fails_and_the_mirror_is_not_asked(world, monkeypatch):
+def test_with_the_setting_off_a_refused_raw_fails_and_the_mirror_is_not_asked(
+    world, monkeypatch
+):
     from app.config import settings
 
-    monkeypatch.setattr(settings.general, "provider_hub_allow_fallback", False, raising=False)
+    monkeypatch.setattr(
+        settings.general, "provider_hub_allow_fallback", False, raising=False
+    )
     _latch(world)
     world.heads["main"] = world.heads["beta"] = NEW
     world.ancestors.add(HEAD)
@@ -502,14 +633,23 @@ def test_with_the_setting_off_a_refused_raw_fails_and_the_mirror_is_not_asked(wo
 def test_with_the_setting_off_a_healthy_refresh_matches_the_old_one(world, monkeypatch):
     from app.config import settings
 
-    monkeypatch.setattr(settings.general, "provider_hub_allow_fallback", False, raising=False)
+    monkeypatch.setattr(
+        settings.general, "provider_hub_allow_fallback", False, raising=False
+    )
     world.publish(version=100, plugins=[_plugin()], providers=[_provider()])
 
     _refresh()
 
     source = _official()
-    assert source["catalog_signature"] == "verified" and _versions() == {PROVIDER: "1.0.0", SERVICE: "1.0.0"}
-    assert "last_origin" not in source and "last_failure" not in source and "transport" not in _state()
+    assert source["catalog_signature"] == "verified" and _versions() == {
+        PROVIDER: "1.0.0",
+        SERVICE: "1.0.0",
+    }
+    assert (
+        "last_origin" not in source
+        and "last_failure" not in source
+        and "transport" not in _state()
+    )
 
 
 def test_a_build_with_no_root_never_reads_the_mirror(world, monkeypatch):
@@ -535,11 +675,16 @@ def _bundle_manifest(content=BUNDLE_FILE):
     sha = hashlib.sha256(content).hexdigest()
     manifest = _manifest(provider_id="mirrorbundle", version="1.0.0")
     digest = hashlib.sha256()
-    digest.update(b"provider.py\0" + str(len(content)).encode() + b"\0" + content + b"\0")
+    digest.update(
+        b"provider.py\0" + str(len(content)).encode() + b"\0" + content + b"\0"
+    )
     manifest["files"] = {name: sha for name in files}
     manifest["bundle_sha256"] = digest.hexdigest()
     manifest["source"] = {
-        "type": "github", "repo": "LavX/bazarr-provider-catalog", "ref": "main", "commit": BUNDLE_COMMIT,
+        "type": "github",
+        "repo": "LavX/bazarr-provider-catalog",
+        "ref": "main",
+        "commit": BUNDLE_COMMIT,
         "path": "providers/mirrorbundle",
     }
     return manifest
@@ -551,7 +696,9 @@ def bundle_env(tmp_path, monkeypatch):
 
     state_file = tmp_path / "bundle-hub" / "state.json"
     state_file.parent.mkdir()
-    state_file.write_text(json.dumps({"catalog_sources": {}, "installations": {}, "jobs": []}))
+    state_file.write_text(
+        json.dumps({"catalog_sources": {}, "installations": {}, "jobs": []})
+    )
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     monkeypatch.setenv("BAZARR_CATALOG_FLOOR", str(tmp_path / "no-floor"))
     served = {}
@@ -562,7 +709,7 @@ def bundle_env(tmp_path, monkeypatch):
         if url.startswith("https://raw.githubusercontent.com/"):
             return FeedResponse(b"", 503)
         if url.startswith(PAGES):
-            content = served.get(url[len(PAGES):])
+            content = served.get(url[len(PAGES) :])
             return FeedResponse(b"", 404) if content is None else FeedResponse(content)
         raise AssertionError(url)
 
@@ -581,7 +728,9 @@ def _fetch(service, manifest, channel="main"):
         service._BUNDLE_MIRROR_CHANNEL.reset(token)
 
 
-def test_a_bundle_is_read_from_the_mirror_when_raw_refuses_and_checked_against_its_pins(bundle_env):
+def test_a_bundle_is_read_from_the_mirror_when_raw_refuses_and_checked_against_its_pins(
+    bundle_env,
+):
     service, _served, calls = bundle_env
 
     path = _fetch(service, _bundle_manifest())
@@ -594,7 +743,9 @@ def test_a_flipped_byte_in_a_mirrored_bundle_file_is_refused(bundle_env):
     from provider_hub.bundle import BundleValidationError
 
     service, served, _calls = bundle_env
-    served[f"main/{BUNDLE_COMMIT}/providers/mirrorbundle/provider.py"] = b"class ExampleProvider: pass\n#"
+    served[f"main/{BUNDLE_COMMIT}/providers/mirrorbundle/provider.py"] = (
+        b"class ExampleProvider: pass\n#"
+    )
 
     with pytest.raises(BundleValidationError):
         _fetch(service, _bundle_manifest())
@@ -632,45 +783,86 @@ def test_a_foreign_repository_bundle_is_never_asked_of_the_mirror(bundle_env):
 
 
 def _state_with(tmp_path, monkeypatch, official=None):
-    source = {"id": "official", "name": "Official", "official": True, "url": "x", "dev_ref": None}
+    source = {
+        "id": "official",
+        "name": "Official",
+        "official": True,
+        "url": "x",
+        "dev_ref": None,
+    }
     source.update(official or {})
-    return {"catalog_sources": {"official": source, "community": {"id": "community", "name": "Community"}}}
+    return {
+        "catalog_sources": {
+            "official": source,
+            "community": {"id": "community", "name": "Community"},
+        }
+    }
 
 
-def test_only_the_official_source_on_its_default_branch_may_read_bundles_from_the_mirror(tmp_path, monkeypatch):
+def test_only_the_official_source_on_its_default_branch_may_read_bundles_from_the_mirror(
+    tmp_path, monkeypatch
+):
     from provider_hub.service import _bundle_mirror_channel
 
     state = _state_with(tmp_path, monkeypatch)
     assert _bundle_mirror_channel(state, "official") == "main"
     assert _bundle_mirror_channel(state, "community") is None
     assert _bundle_mirror_channel(state, None) is None
-    assert _bundle_mirror_channel(_state_with(tmp_path, monkeypatch, {"dev_ref": "beta"}), "official") is None
-    assert _bundle_mirror_channel(_state_with(tmp_path, monkeypatch, {"dev_ref": "feature-x"}), "official") is None
+    assert (
+        _bundle_mirror_channel(
+            _state_with(tmp_path, monkeypatch, {"dev_ref": "beta"}), "official"
+        )
+        is None
+    )
+    assert (
+        _bundle_mirror_channel(
+            _state_with(tmp_path, monkeypatch, {"dev_ref": "feature-x"}), "official"
+        )
+        is None
+    )
 
 
 def test_with_the_setting_off_no_bundle_may_read_the_mirror(tmp_path, monkeypatch):
     from app.config import settings
     from provider_hub.service import _bundle_mirror_channel
 
-    monkeypatch.setattr(settings.general, "provider_hub_allow_fallback", False, raising=False)
+    monkeypatch.setattr(
+        settings.general, "provider_hub_allow_fallback", False, raising=False
+    )
 
-    assert _bundle_mirror_channel(_state_with(tmp_path, monkeypatch), "official") is None
+    assert (
+        _bundle_mirror_channel(_state_with(tmp_path, monkeypatch), "official") is None
+    )
 
 
-def test_stage_install_sets_the_mirror_channel_for_the_bound_source_only(tmp_path, monkeypatch):
+def test_stage_install_sets_the_mirror_channel_for_the_bound_source_only(
+    tmp_path, monkeypatch
+):
     from provider_hub import service
 
     seen = []
-    state = {"catalog_sources": {"official": {"id": "official", "official": True, "dev_ref": None}}}
+    state = {
+        "catalog_sources": {
+            "official": {"id": "official", "official": True, "dev_ref": None}
+        }
+    }
     monkeypatch.setattr(service, "load_state", lambda: state)
-    monkeypatch.setattr(service, "_catalog_binding", lambda manifest, held, source_id=None: (source_id, True))
+    monkeypatch.setattr(
+        service,
+        "_catalog_binding",
+        lambda manifest, held, source_id=None: (source_id, True),
+    )
     monkeypatch.setattr(service, "_manifest_catalog_list", lambda *a, **k: "providers")
     monkeypatch.setattr(service, "_install_refusal", lambda *a, **k: None)
     monkeypatch.setattr(service, "_host_refusal", lambda *a, **k: None)
-    monkeypatch.setattr(service, "_refuse_a_release_that_breaks_dependents", lambda *a, **k: None)
     monkeypatch.setattr(
-        service, "_stage_validated",
-        lambda *a, **k: seen.append(service._BUNDLE_MIRROR_CHANNEL.get()) or {})
+        service, "_refuse_a_release_that_breaks_dependents", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        service,
+        "_stage_validated",
+        lambda *a, **k: seen.append(service._BUNDLE_MIRROR_CHANNEL.get()) or {},
+    )
     manifest = _provider()
 
     service.stage_install(manifest, source_id="official")
@@ -689,11 +881,19 @@ def _park_raw(seconds=600):
     from provider_hub import transport
 
     now = time.time()
-    transport.restore_state({"retry_after": {"raw": {"until": now + seconds, "at": now, "kind": "rate_limited"}}})
+    transport.restore_state(
+        {
+            "retry_after": {
+                "raw": {"until": now + seconds, "at": now, "kind": "rate_limited"}
+            }
+        }
+    )
     return now + seconds
 
 
-def test_a_parked_primary_does_not_stop_a_host_that_never_latched_from_reading_the_legacy_catalog(world):
+def test_a_parked_primary_does_not_stop_a_host_that_never_latched_from_reading_the_legacy_catalog(
+    world,
+):
     until = _park_raw()
     world.legacy(providers=[_provider()])
 
@@ -702,12 +902,19 @@ def test_a_parked_primary_does_not_stop_a_host_that_never_latched_from_reading_t
     # Nothing here was ever accepted as signed, so the signed file that cannot be asked for is as good as
     # missing: the legacy catalog is read exactly as it was before a root was embedded.
     source = _official()
-    assert source["last_error"] is None and source["catalog_signature"] == "unsigned (legacy)"
-    assert {entry["provider_id"] for entry in _state()["catalog_entries"].values()} == {PROVIDER}
+    assert (
+        source["last_error"] is None
+        and source["catalog_signature"] == "unsigned (legacy)"
+    )
+    assert {entry["provider_id"] for entry in _state()["catalog_entries"].values()} == {
+        PROVIDER
+    }
     assert until > 0
 
 
-def test_a_mirror_that_has_the_catalog_but_not_its_envelope_is_not_an_unsigned_catalog(world):
+def test_a_mirror_that_has_the_catalog_but_not_its_envelope_is_not_an_unsigned_catalog(
+    world,
+):
     world.publish(version=100, plugins=[_plugin()], providers=[_provider()])
     world.mirror(HEAD)
     del world.pages[(HEAD, "signed/main/catalog.json.sig")]
@@ -725,10 +932,18 @@ def test_a_mirror_that_has_the_catalog_but_not_its_envelope_is_not_an_unsigned_c
     assert world.fetched(f"{HEAD}/catalog.json") == []
 
 
-def test_a_signed_source_commit_outside_the_pointers_history_is_checked_against_the_branches(world):
+def test_a_signed_source_commit_outside_the_pointers_history_is_checked_against_the_branches(
+    world,
+):
     # The pointer is not signed, so its history is no proof that a commit is on main or beta.
     world.legacy(commit=OLD)
-    world.publish(commit=NEW, version=101, source_commit=OLD, plugins=[_plugin()], providers=[_provider()])
+    world.publish(
+        commit=NEW,
+        version=101,
+        source_commit=OLD,
+        plugins=[_plugin()],
+        providers=[_provider()],
+    )
     world.mirror(NEW)
     # The advertisement refuses the refresh once and answers the trust check that follows.
     _github_down(world, pointer_bytes(NEW, [NEW, OLD]), raw=False)
@@ -740,7 +955,9 @@ def test_a_signed_source_commit_outside_the_pointers_history_is_checked_against_
     assert _state()["catalog_entries"] == {}
 
 
-def test_a_pointer_for_the_stored_commit_with_an_older_stamp_never_lowers_the_floor(world):
+def test_a_pointer_for_the_stored_commit_with_an_older_stamp_never_lowers_the_floor(
+    world,
+):
     from provider_hub import transport
 
     _latch(world)
@@ -754,8 +971,16 @@ def test_a_pointer_for_the_stored_commit_with_an_older_stamp_never_lowers_the_fl
     _refresh()
     assert _official()["mirror_pointer"] == {"commit": NEW, "published_at": LATER_STAMP}
 
-    _publish_new(world, commit=NEWER, version=102, plugins=[_plugin("3.0.0")], providers=[_provider("3.0.0")])
-    world.pointers["main"] = pointer_bytes(NEWER, [NEWER, NEW, HEAD], published_at="2026-11-17T10:30:00Z")
+    _publish_new(
+        world,
+        commit=NEWER,
+        version=102,
+        plugins=[_plugin("3.0.0")],
+        providers=[_provider("3.0.0")],
+    )
+    world.pointers["main"] = pointer_bytes(
+        NEWER, [NEWER, NEW, HEAD], published_at="2026-11-17T10:30:00Z"
+    )
     transport.reset_state()
     _refresh()
 
@@ -769,9 +994,18 @@ def test_a_restriction_lifted_by_a_success_stays_lifted_after_a_restart(world):
     from provider_hub.state import mutate_state
 
     now = time.time()
-    mutate_state(lambda state: state.__setitem__("transport", {
-        "cooldowns": {}, "retry_after": {"raw": {"until": now - 5, "at": now - 100, "kind": "rate_limited"}},
-        "probes": {"raw": {"at": now - 100}}}))
+    mutate_state(
+        lambda state: state.__setitem__(
+            "transport",
+            {
+                "cooldowns": {},
+                "retry_after": {
+                    "raw": {"until": now - 5, "at": now - 100, "kind": "rate_limited"}
+                },
+                "probes": {"raw": {"at": now - 100}},
+            },
+        )
+    )
     world.publish(version=100, plugins=[_plugin()], providers=[_provider()])
 
     _refresh()
@@ -811,7 +1045,9 @@ def test_a_failed_advertisement_is_not_recorded_as_a_failure_of_raw(world):
     assert _official()["last_failure"]["origin"] == "github"
 
 
-def test_a_parked_primary_and_a_mirror_without_a_bundle_file_fail_with_that_state(bundle_env):
+def test_a_parked_primary_and_a_mirror_without_a_bundle_file_fail_with_that_state(
+    bundle_env,
+):
     from provider_hub import transport
 
     service, served, calls = bundle_env
@@ -833,16 +1069,22 @@ def test_a_bundle_path_the_origins_cannot_address_is_read_from_github_only(bundl
     token = service._BUNDLE_MIRROR_CHANNEL.set("main")
     try:
         with pytest.raises(requests.exceptions.HTTPError):
-            service._fetch_github_bundle_file(validate_manifest(_bundle_manifest()), "my file.py")
+            service._fetch_github_bundle_file(
+                validate_manifest(_bundle_manifest()), "my file.py"
+            )
     finally:
         service._BUNDLE_MIRROR_CHANNEL.reset(token)
 
-    assert calls and all(url.startswith("https://raw.githubusercontent.com/") for url in calls)
+    assert calls and all(
+        url.startswith("https://raw.githubusercontent.com/") for url in calls
+    )
 
 
 def test_a_failed_store_of_the_origin_record_does_not_fail_the_install(monkeypatch):
     from provider_hub import service
 
-    monkeypatch.setattr(service, "load_state", lambda: (_ for _ in ()).throw(RuntimeError("unreadable")))
+    monkeypatch.setattr(
+        service, "load_state", lambda: (_ for _ in ()).throw(RuntimeError("unreadable"))
+    )
 
     service._persist_transport()

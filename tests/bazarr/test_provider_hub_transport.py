@@ -1,5 +1,6 @@
 # coding=utf-8
 """Origins, failure classification and the failover rules of the catalog transport."""
+
 import ast
 import io
 import json
@@ -15,8 +16,15 @@ import requests
 from provider_hub import transport
 from provider_hub.bundle import BundleValidationError
 from provider_hub.transport import (
-    FailureKind, FetchKey, JobRoute, NoOriginAvailable, PagesOrigin, RawOrigin, TransportError,
-    classify_failure, fetch_with_fallback,
+    FailureKind,
+    FetchKey,
+    JobRoute,
+    NoOriginAvailable,
+    PagesOrigin,
+    RawOrigin,
+    TransportError,
+    classify_failure,
+    fetch_with_fallback,
 )
 
 EMPTY = {"cooldowns": {}, "retry_after": {}, "probes": {}}
@@ -62,27 +70,64 @@ def _http_error(status, headers=None, body=b""):
 # -- classification -----------------------------------------------------------
 
 TRIGGERS = [
-    ("429 with Retry-After", _http_error(429, {"retry-after": "60"}), FailureKind.RATE_LIMITED),
+    (
+        "429 with Retry-After",
+        _http_error(429, {"retry-after": "60"}),
+        FailureKind.RATE_LIMITED,
+    ),
     ("429 bare", _http_error(429), FailureKind.RATE_LIMITED),
-    ("403 remaining zero", _http_error(403, {"x-ratelimit-remaining": "0"}), FailureKind.RATE_LIMITED),
-    ("403 retry-after", _http_error(403, {"retry-after": "5"}), FailureKind.RATE_LIMITED),
-    ("403 secondary limit", _http_error(
-        403, {"x-ratelimit-remaining": "20"},
-        b'{"message":"You have exceeded a secondary rate limit. Wait."}'), FailureKind.RATE_LIMITED),
+    (
+        "403 remaining zero",
+        _http_error(403, {"x-ratelimit-remaining": "0"}),
+        FailureKind.RATE_LIMITED,
+    ),
+    (
+        "403 retry-after",
+        _http_error(403, {"retry-after": "5"}),
+        FailureKind.RATE_LIMITED,
+    ),
+    (
+        "403 secondary limit",
+        _http_error(
+            403,
+            {"x-ratelimit-remaining": "20"},
+            b'{"message":"You have exceeded a secondary rate limit. Wait."}',
+        ),
+        FailureKind.RATE_LIMITED,
+    ),
     ("408", _http_error(408), FailureKind.REQUEST_TIMEOUT),
     ("500", _http_error(500), FailureKind.SERVER_ERROR),
     ("502", _http_error(502), FailureKind.SERVER_ERROR),
     ("503", _http_error(503), FailureKind.SERVER_ERROR),
     ("504", _http_error(504), FailureKind.SERVER_ERROR),
     ("read timeout", requests.exceptions.ReadTimeout("slow"), FailureKind.TIMEOUT),
-    ("connect timeout", requests.exceptions.ConnectTimeout("slow"), FailureKind.TIMEOUT),
-    ("connection reset", requests.exceptions.ConnectionError(ConnectionResetError("reset")),
-     FailureKind.CONNECTION),
-    ("connection refused", requests.exceptions.ConnectionError(ConnectionRefusedError("refused")),
-     FailureKind.CONNECTION),
-    ("broken body", requests.exceptions.ChunkedEncodingError("cut"), FailureKind.CONNECTION),
-    ("transient dns", requests.exceptions.ConnectionError(
-        socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")), FailureKind.DNS),
+    (
+        "connect timeout",
+        requests.exceptions.ConnectTimeout("slow"),
+        FailureKind.TIMEOUT,
+    ),
+    (
+        "connection reset",
+        requests.exceptions.ConnectionError(ConnectionResetError("reset")),
+        FailureKind.CONNECTION,
+    ),
+    (
+        "connection refused",
+        requests.exceptions.ConnectionError(ConnectionRefusedError("refused")),
+        FailureKind.CONNECTION,
+    ),
+    (
+        "broken body",
+        requests.exceptions.ChunkedEncodingError("cut"),
+        FailureKind.CONNECTION,
+    ),
+    (
+        "transient dns",
+        requests.exceptions.ConnectionError(
+            socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+        ),
+        FailureKind.DNS,
+    ),
 ]
 
 NON_TRIGGERS = [
@@ -90,30 +135,58 @@ NON_TRIGGERS = [
     ("410", _http_error(410), FailureKind.GONE),
     ("plain 401", _http_error(401), FailureKind.UNAUTHORIZED),
     ("plain 403", _http_error(403), FailureKind.FORBIDDEN),
-    ("403 with quota left", _http_error(403, {"x-ratelimit-remaining": "20"}), FailureKind.FORBIDDEN),
+    (
+        "403 with quota left",
+        _http_error(403, {"x-ratelimit-remaining": "20"}),
+        FailureKind.FORBIDDEN,
+    ),
     ("other 4xx", _http_error(422), FailureKind.CLIENT_ERROR),
     ("tls", requests.exceptions.SSLError("bad certificate"), FailureKind.TLS),
-    ("tls wrapped as a connection error",
-     requests.exceptions.ConnectionError(ssl.SSLError("handshake")), FailureKind.TLS),
-    ("permanent dns", requests.exceptions.ConnectionError(
-        socket.gaierror(socket.EAI_NONAME, "Name or service not known")), FailureKind.NAME_NOT_FOUND),
-    ("redirect loop", requests.exceptions.TooManyRedirects("loop"), FailureKind.REDIRECT),
+    (
+        "tls wrapped as a connection error",
+        requests.exceptions.ConnectionError(ssl.SSLError("handshake")),
+        FailureKind.TLS,
+    ),
+    (
+        "permanent dns",
+        requests.exceptions.ConnectionError(
+            socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        ),
+        FailureKind.NAME_NOT_FOUND,
+    ),
+    (
+        "redirect loop",
+        requests.exceptions.TooManyRedirects("loop"),
+        FailureKind.REDIRECT,
+    ),
     ("malformed", json.JSONDecodeError("bad", "x", 0), FailureKind.MALFORMED),
-    ("bad value", ValueError("catalog payload must be an object"), FailureKind.MALFORMED),
-    ("oversized", TransportError(FailureKind.OVERSIZED, "too big"), FailureKind.OVERSIZED),
+    (
+        "bad value",
+        ValueError("catalog payload must be an object"),
+        FailureKind.MALFORMED,
+    ),
+    (
+        "oversized",
+        TransportError(FailureKind.OVERSIZED, "too big"),
+        FailureKind.OVERSIZED,
+    ),
     ("hash mismatch", BundleValidationError("hash mismatch"), FailureKind.INTEGRITY),
     ("something else", RuntimeError("boom"), FailureKind.UNKNOWN),
 ]
 
 
-@pytest.mark.parametrize("label, error, kind", TRIGGERS, ids=[row[0] for row in TRIGGERS])
+@pytest.mark.parametrize(
+    "label, error, kind", TRIGGERS, ids=[row[0] for row in TRIGGERS]
+)
 def test_trigger_failures_are_typed_and_may_fail_over(label, error, kind):
     failure = classify_failure(error, now=NOW)
     assert failure.kind is kind
     assert failure.trigger
 
 
-@pytest.mark.parametrize("label, error, kind", NON_TRIGGERS, ids=[row[0] for row in NON_TRIGGERS])
+@pytest.mark.parametrize(
+    "label, error, kind", NON_TRIGGERS, ids=[row[0] for row in NON_TRIGGERS]
+)
 def test_non_trigger_failures_are_typed_and_never_fail_over(label, error, kind):
     failure = classify_failure(error, now=NOW)
     assert failure.kind is kind
@@ -132,14 +205,28 @@ def test_tls_is_typed_before_the_connection_error_it_subclasses():
 
 
 def test_the_reset_time_follows_the_same_precedence_as_the_refresh_message():
-    both = _http_error(429, {"retry-after": "60", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1"})
+    both = _http_error(
+        429,
+        {"retry-after": "60", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1"},
+    )
     assert classify_failure(both, now=NOW).retry_at == NOW + 60
-    reset_only = _http_error(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(NOW) + 90)})
+    reset_only = _http_error(
+        403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(NOW) + 90)}
+    )
     assert classify_failure(reset_only, now=NOW).retry_at == int(NOW) + 90
-    assert classify_failure(_http_error(429, {"retry-after": "soon"}), now=NOW).retry_at is None
-    assert classify_failure(
-        _http_error(429, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "9" * 25}), now=NOW,
-    ).retry_at is None
+    assert (
+        classify_failure(_http_error(429, {"retry-after": "soon"}), now=NOW).retry_at
+        is None
+    )
+    assert (
+        classify_failure(
+            _http_error(
+                429, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "9" * 25}
+            ),
+            now=NOW,
+        ).retry_at
+        is None
+    )
 
 
 def test_the_refresh_message_follows_the_failure_type_not_its_text():
@@ -147,16 +234,21 @@ def test_the_refresh_message_follows_the_failure_type_not_its_text():
 
     # The wording says "rate limit", the status says 500: the status decides.
     response = _response(500)
-    error = requests.HTTPError("rate limit exceeded, temporarily limited", response=response)
+    error = requests.HTTPError(
+        "rate limit exceeded, temporarily limited", response=response
+    )
     assert _catalog_source_error_message(error) == (
-        "GitHub returned HTTP 500 while refreshing this catalog source.")
+        "GitHub returned HTTP 500 while refreshing this catalog source."
+    )
     # A certificate failure is a connection error underneath and keeps the
     # reachability wording it always had.
     assert "Could not reach GitHub" in _catalog_source_error_message(
-        requests.exceptions.SSLError("certificate verify failed"))
+        requests.exceptions.SSLError("certificate verify failed")
+    )
 
 
 # -- origins ------------------------------------------------------------------
+
 
 class _Streamed:
     """A response with a body read in chunks, like ``stream=True`` gives."""
@@ -172,7 +264,7 @@ class _Streamed:
     def iter_content(self, chunk_size=1):
         step = max(1, min(self._chunk, chunk_size))
         for start in range(0, len(self._body), step):
-            yield self._body[start:start + step]
+            yield self._body[start : start + step]
 
     def raise_for_status(self):
         self._response._content = getattr(self, "_content", self._response._content)
@@ -206,8 +298,11 @@ PAGES_URL = f"{transport.PAGES_BASE_URL}/v1/main/{'a' * 40}/catalog.json"
 def test_origins_build_their_own_urls():
     assert RawOrigin().url(KEY) == RAW_URL
     assert PagesOrigin().url(KEY) == PAGES_URL
-    assert PagesOrigin("https://mirror.example/catalog/").url(KEY).startswith(
-        "https://mirror.example/catalog/v1/main/")
+    assert (
+        PagesOrigin("https://mirror.example/catalog/")
+        .url(KEY)
+        .startswith("https://mirror.example/catalog/v1/main/")
+    )
 
 
 def test_a_fetch_returns_bytes_origin_and_etag_without_following_redirects(monkeypatch):
@@ -217,7 +312,7 @@ def test_a_fetch_returns_bytes_origin_and_etag_without_following_redirects(monke
     result = RawOrigin().fetch(KEY)
 
     assert (result.content, result.origin, result.etag) == (b'{"a": 1}', "raw", '"abc"')
-    (_url, kwargs), = net.calls
+    ((_url, kwargs),) = net.calls
     assert kwargs["allow_redirects"] is False
     assert kwargs["stream"] is True
 
@@ -232,14 +327,19 @@ def test_an_etag_is_sent_and_a_304_reports_not_modified(monkeypatch):
     assert net.calls[0][1]["headers"] == {"If-None-Match": '"abc"'}
 
 
-@pytest.mark.parametrize("location", [
-    "https://evil.example/catalog.json",
-    RAW_URL.replace("https://", "http://"),
-    RAW_URL + "?moved=1",
-    "/elsewhere",
-])
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://evil.example/catalog.json",
+        RAW_URL.replace("https://", "http://"),
+        RAW_URL + "?moved=1",
+        "/elsewhere",
+    ],
+)
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
-def test_no_redirect_is_followed_and_exactly_one_request_is_made(monkeypatch, status, location):
+def test_no_redirect_is_followed_and_exactly_one_request_is_made(
+    monkeypatch, status, location
+):
     net = _Net({RAW_URL: _Streamed(status, b"", {"Location": location})})
     monkeypatch.setattr(transport.requests, "get", net)
 
@@ -290,7 +390,8 @@ def test_an_oversized_declared_length_is_refused_before_reading(monkeypatch):
 def test_an_error_status_keeps_the_body_so_a_secondary_limit_is_recognised(monkeypatch):
     body = b'{"message":"You have exceeded a secondary rate limit. Wait."}'
     monkeypatch.setattr(
-        transport.requests, "get",
+        transport.requests,
+        "get",
         _Net({RAW_URL: _Streamed(403, body, {"x-ratelimit-remaining": "20"})}),
     )
 
@@ -301,7 +402,9 @@ def test_an_error_status_keeps_the_body_so_a_secondary_limit_is_recognised(monke
 
 
 def test_an_unexpected_success_class_status_is_not_served(monkeypatch):
-    monkeypatch.setattr(transport.requests, "get", _Net({RAW_URL: _Streamed(199, b"{}")}))
+    monkeypatch.setattr(
+        transport.requests, "get", _Net({RAW_URL: _Streamed(199, b"{}")})
+    )
 
     with pytest.raises(TransportError) as caught:
         RawOrigin().fetch(KEY)
@@ -310,6 +413,7 @@ def test_an_unexpected_success_class_status_is_not_served(monkeypatch):
 
 
 # -- failover -----------------------------------------------------------------
+
 
 class _Fake(_FakeOrigin):
     def __init__(self, name, outcomes):
@@ -327,15 +431,25 @@ class _Fake(_FakeOrigin):
         return transport.FetchResult(outcome, self.name)
 
 
-def _fetch(origins, *, surface="catalog", route=None, official=True, allow=True, now=NOW):
+def _fetch(
+    origins, *, surface="catalog", route=None, official=True, allow=True, now=NOW
+):
     return fetch_with_fallback(
-        origins, KEY, surface=surface, official=official, allow_fallback=allow,
-        route=route, clock=lambda: now, cancel_types=(_Stop,),
+        origins,
+        KEY,
+        surface=surface,
+        official=official,
+        allow_fallback=allow,
+        route=route,
+        clock=lambda: now,
+        cancel_types=(_Stop,),
     )
 
 
 @pytest.mark.parametrize("surface", ["catalog", "bundle"])
-@pytest.mark.parametrize("label, error, kind", TRIGGERS, ids=[row[0] for row in TRIGGERS])
+@pytest.mark.parametrize(
+    "label, error, kind", TRIGGERS, ids=[row[0] for row in TRIGGERS]
+)
 def test_a_trigger_on_the_primary_is_served_by_the_mirror(surface, label, error, kind):
     raw, pages = _Fake("raw", [error]), _Fake("pages", [b"mirror"])
 
@@ -346,8 +460,12 @@ def test_a_trigger_on_the_primary_is_served_by_the_mirror(surface, label, error,
 
 
 @pytest.mark.parametrize("surface", ["catalog", "bundle"])
-@pytest.mark.parametrize("label, error, kind", NON_TRIGGERS, ids=[row[0] for row in NON_TRIGGERS])
-def test_a_non_trigger_on_the_primary_raises_and_the_mirror_is_never_asked(surface, label, error, kind):
+@pytest.mark.parametrize(
+    "label, error, kind", NON_TRIGGERS, ids=[row[0] for row in NON_TRIGGERS]
+)
+def test_a_non_trigger_on_the_primary_raises_and_the_mirror_is_never_asked(
+    surface, label, error, kind
+):
     raw, pages = _Fake("raw", [error]), _Fake("pages", [b"mirror"])
 
     with pytest.raises(type(error)):
@@ -375,7 +493,10 @@ def test_a_user_source_never_leaves_the_primary_and_touches_no_state():
 
 
 def test_the_setting_off_is_a_plain_primary_fetch_that_touches_no_state():
-    raw, pages = _Fake("raw", [_http_error(429, {"retry-after": "60"})]), _Fake("pages", [b"mirror"])
+    raw, pages = (
+        _Fake("raw", [_http_error(429, {"retry-after": "60"})]),
+        _Fake("pages", [b"mirror"]),
+    )
 
     with pytest.raises(requests.HTTPError):
         _fetch([raw, pages], allow=False)
@@ -413,9 +534,12 @@ def test_a_lagging_mirror_404_reports_the_primarys_failure_not_a_missing_source(
         _fetch([raw, pages])
 
     assert caught.value is primary
-    assert "does not have this catalog source" not in _catalog_source_error_message(caught.value)
+    assert "does not have this catalog source" not in _catalog_source_error_message(
+        caught.value
+    )
     assert _catalog_source_error_message(caught.value) == (
-        "GitHub returned HTTP 503 while refreshing this catalog source.")
+        "GitHub returned HTTP 503 while refreshing this catalog source."
+    )
 
 
 def test_a_mirror_404_after_a_primary_404_is_not_masked():
@@ -430,14 +554,21 @@ def test_a_mirror_404_after_a_primary_404_is_not_masked():
 
 
 def test_a_mirror_that_cannot_address_the_key_is_skipped_without_a_failover_claim():
-    channel_less = FetchKey("LavX/bazarr-provider-catalog", "", "a" * 40, "catalog.json")
+    channel_less = FetchKey(
+        "LavX/bazarr-provider-catalog", "", "a" * 40, "catalog.json"
+    )
     primary = _http_error(503)
     route = JobRoute()
 
     with pytest.raises(requests.HTTPError) as caught:
         fetch_with_fallback(
-            [_Fake("raw", [primary]), PagesOrigin()], channel_less, surface="catalog", official=True,
-            route=route, clock=lambda: NOW)
+            [_Fake("raw", [primary]), PagesOrigin()],
+            channel_less,
+            surface="catalog",
+            official=True,
+            route=route,
+            clock=lambda: NOW,
+        )
 
     assert caught.value is primary
     assert route.sticky is None and route.failovers == 0
@@ -450,12 +581,20 @@ def test_a_primary_that_cannot_address_the_key_raises_at_once(monkeypatch):
     pages = _Fake("pages", [b"x"])
 
     with pytest.raises(TransportError):
-        fetch_with_fallback([RawOrigin(), pages], bad, surface="catalog", official=True, clock=lambda: NOW)
+        fetch_with_fallback(
+            [RawOrigin(), pages],
+            bad,
+            surface="catalog",
+            official=True,
+            clock=lambda: NOW,
+        )
 
     assert net.calls == [] and pages.calls == 0
 
 
-def test_the_mirror_repository_is_the_official_one_and_compared_without_case(monkeypatch):
+def test_the_mirror_repository_is_the_official_one_and_compared_without_case(
+    monkeypatch,
+):
     from provider_hub.state import OFFICIAL_CATALOG_REPO
 
     assert transport.OFFICIAL_REPO == OFFICIAL_CATALOG_REPO
@@ -547,12 +686,15 @@ def test_a_second_caller_waits_while_a_probe_is_fresh():
 
 
 def test_a_retry_after_far_in_the_future_is_capped():
-    raw = _Fake("raw", [_http_error(429, {"retry-after": str(10 ** 9)})])
+    raw = _Fake("raw", [_http_error(429, {"retry-after": str(10**9)})])
     pages = _Fake("pages", [b"mirror"])
 
     _fetch([raw, pages], now=NOW)
 
-    assert transport.export_state()["retry_after"]["raw"]["until"] == NOW + transport.MAX_COOLDOWN
+    assert (
+        transport.export_state()["retry_after"]["raw"]["until"]
+        == NOW + transport.MAX_COOLDOWN
+    )
 
 
 def test_cooldowns_are_per_surface():
@@ -576,10 +718,18 @@ def test_cooldowns_are_per_surface():
 
 def test_every_origin_parked_raises_instead_of_requesting():
     raw, pages = _Fake("raw", [b"x"]), _Fake("pages", [b"x"])
-    transport.restore_state({
-        "retry_after": {"raw": NOW + 100},
-        "cooldowns": {"pages:catalog": {"until": NOW + 100, "kind": "server_error", "status": 503}},
-    })
+    transport.restore_state(
+        {
+            "retry_after": {"raw": NOW + 100},
+            "cooldowns": {
+                "pages:catalog": {
+                    "until": NOW + 100,
+                    "kind": "server_error",
+                    "status": 503,
+                }
+            },
+        }
+    )
 
     with pytest.raises(NoOriginAvailable):
         _fetch([raw, pages], now=NOW)
@@ -589,17 +739,27 @@ def test_every_origin_parked_raises_instead_of_requesting():
 
 # -- state --------------------------------------------------------------------
 
+
 def test_restoring_keeps_the_later_expiry_per_key_and_never_shortens():
     # The process already knows some of these before the startup load.
     transport.record_failure(
-        "raw", "catalog", classify_failure(_http_error(429, {"retry-after": "900"}), now=NOW), NOW)
-    transport.record_failure("raw", "bundle", classify_failure(_http_error(503), now=NOW), NOW)
+        "raw",
+        "catalog",
+        classify_failure(_http_error(429, {"retry-after": "900"}), now=NOW),
+        NOW,
+    )
+    transport.record_failure(
+        "raw", "bundle", classify_failure(_http_error(503), now=NOW), NOW
+    )
     longer = {"until": NOW + 500, "kind": "rate_limited", "status": 429}
 
-    transport.restore_state({
-        "cooldowns": {"raw:bundle": longer, "pages:catalog": {"until": NOW + 50}},
-        "retry_after": {"raw": NOW + 100}, "probes": {"raw": NOW + 5},
-    })
+    transport.restore_state(
+        {
+            "cooldowns": {"raw:bundle": longer, "pages:catalog": {"until": NOW + 50}},
+            "retry_after": {"raw": NOW + 100},
+            "probes": {"raw": NOW + 5},
+        }
+    )
 
     record = transport.export_state()
     assert record["cooldowns"]["raw:bundle"]["until"] == NOW + 500
@@ -612,7 +772,12 @@ def test_restoring_is_a_startup_call_and_a_later_call_changes_nothing():
     transport.restore_state({"cooldowns": {"raw:catalog": {"until": NOW + 30}}})
     before = transport.export_state()
 
-    transport.restore_state({"cooldowns": {"raw:bundle": {"until": NOW + 99}}, "retry_after": {"raw": NOW + 9}})
+    transport.restore_state(
+        {
+            "cooldowns": {"raw:bundle": {"until": NOW + 99}},
+            "retry_after": {"raw": NOW + 9},
+        }
+    )
 
     assert transport.export_state() == before
     transport.reset_state()
@@ -620,10 +785,23 @@ def test_restoring_is_a_startup_call_and_a_later_call_changes_nothing():
     assert "raw:bundle" in transport.export_state()["cooldowns"]
 
 
-@pytest.mark.parametrize("saved", [
-    None, [], "x", {"cooldowns": "garbage", "retry_after": [], "probes": 3},
-    {"cooldowns": {"raw:catalog": {"until": "never"}, "raw:bundle": True, "x": None, "y": {"until": -5}}},
-])
+@pytest.mark.parametrize(
+    "saved",
+    [
+        None,
+        [],
+        "x",
+        {"cooldowns": "garbage", "retry_after": [], "probes": 3},
+        {
+            "cooldowns": {
+                "raw:catalog": {"until": "never"},
+                "raw:bundle": True,
+                "x": None,
+                "y": {"until": -5},
+            }
+        },
+    ],
+)
 def test_restoring_drops_anything_that_is_not_a_well_formed_entry(saved):
     transport.restore_state(saved)
     assert transport.export_state() == EMPTY
@@ -645,7 +823,10 @@ def test_a_cooldown_survives_a_save_and_a_fresh_start(tmp_path, monkeypatch):
     from provider_hub.state import load_state, mutate_state
 
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "state.json"))
-    raw, pages = _Fake("raw", [_http_error(429, {"retry-after": "120"})]), _Fake("pages", [b"mirror"])
+    raw, pages = (
+        _Fake("raw", [_http_error(429, {"retry-after": "120"})]),
+        _Fake("pages", [b"mirror"]),
+    )
     _fetch([raw, pages], now=NOW)
 
     mutate_state(lambda state: state.__setitem__("transport", transport.export_state()))
@@ -661,11 +842,18 @@ def test_a_cooldown_survives_a_save_and_a_fresh_start(tmp_path, monkeypatch):
 def test_repairs_and_clearings_land_in_the_one_record_every_caller_shares():
     # A clamp repair made while one caller reads is what the next caller, and
     # the next save, sees: there is no copy to lose it.
-    transport.restore_state({"cooldowns": {"raw:catalog": {"until": NOW + 10 ** 9, "at": NOW}}})
+    transport.restore_state(
+        {"cooldowns": {"raw:catalog": {"until": NOW + 10**9, "at": NOW}}}
+    )
     assert transport._admit("raw", "catalog", NOW) is None
-    assert transport.export_state()["cooldowns"]["raw:catalog"]["until"] == NOW + transport.MAX_COOLDOWN
+    assert (
+        transport.export_state()["cooldowns"]["raw:catalog"]["until"]
+        == NOW + transport.MAX_COOLDOWN
+    )
 
-    transport.record_success("raw", "catalog", transport.Admission(transport.current_generation()))
+    transport.record_success(
+        "raw", "catalog", transport.Admission(transport.current_generation())
+    )
     assert transport.export_state()["cooldowns"] == {}
 
 
@@ -673,22 +861,34 @@ def test_transport_never_takes_the_state_lock():
     source = Path(transport.__file__).read_text(encoding="utf-8")
     tree = ast.parse(source)
     imported = {
-        alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
     } | {
-        f"{node.module or ''}.{alias.name}" for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) for alias in node.names
+        f"{node.module or ''}.{alias.name}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
     }
-    assert not any(name.split(".")[-1] == "state" or ".state." in name for name in imported), imported
+    assert not any(
+        name.split(".")[-1] == "state" or ".state." in name for name in imported
+    ), imported
     names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} | {
         node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)
     }
     assert not names & {
-        "mutate_state", "mutate_state_checked", "load_state", "save_state", "state_write_lock",
+        "mutate_state",
+        "mutate_state_checked",
+        "load_state",
+        "save_state",
+        "state_write_lock",
         "_STATE_LOCK",
     }
 
 
 # -- clocks, ordering and probes ---------------------------------------------
+
 
 class _Ticker:
     """A clock the fetch itself moves forward."""
@@ -721,7 +921,9 @@ def test_a_slow_failure_is_recorded_from_the_clock_after_the_request():
     raw = _Slow("raw", ticker, 100, _http_error(429, {"retry-after": "60"}))
     pages = _Fake("pages", [b"mirror"])
 
-    fetch_with_fallback([raw, pages], KEY, surface="catalog", official=True, clock=ticker)
+    fetch_with_fallback(
+        [raw, pages], KEY, surface="catalog", official=True, clock=ticker
+    )
 
     entry = transport.export_state()["retry_after"]["raw"]
     assert (entry["until"], entry["at"]) == (NOW + 100 + 60, NOW + 100)
@@ -732,35 +934,59 @@ def test_a_cooldown_counts_from_when_the_request_failed():
     raw = _Slow("raw", ticker, 40, _http_error(503))
 
     fetch_with_fallback(
-        [raw, _Fake("pages", [b"mirror"])], KEY, surface="catalog", official=True,
-        clock=ticker)
+        [raw, _Fake("pages", [b"mirror"])],
+        KEY,
+        surface="catalog",
+        official=True,
+        clock=ticker,
+    )
 
-    assert transport.export_state()["cooldowns"]["raw:catalog"]["until"] == NOW + 40 + transport.DEFAULT_COOLDOWN
+    assert (
+        transport.export_state()["cooldowns"]["raw:catalog"]["until"]
+        == NOW + 40 + transport.DEFAULT_COOLDOWN
+    )
 
 
 def test_a_reset_that_passed_while_the_request_ran_is_not_remembered():
     ticker = _Ticker()
     reset = str(int(NOW) + 50)
-    raw = _Slow("raw", ticker, 100, _http_error(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}))
+    raw = _Slow(
+        "raw",
+        ticker,
+        100,
+        _http_error(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}),
+    )
 
     fetch_with_fallback(
-        [raw, _Fake("pages", [b"mirror"])], KEY, surface="catalog", official=True,
-        clock=ticker)
+        [raw, _Fake("pages", [b"mirror"])],
+        KEY,
+        surface="catalog",
+        official=True,
+        clock=ticker,
+    )
 
     section = transport.export_state()
     assert section["retry_after"] == {}
-    assert section["cooldowns"]["raw:catalog"]["until"] == NOW + 100 + transport.RATE_LIMIT_COOLDOWN
+    assert (
+        section["cooldowns"]["raw:catalog"]["until"]
+        == NOW + 100 + transport.RATE_LIMIT_COOLDOWN
+    )
 
 
 @pytest.mark.parametrize("reset", [-5, 0])
 def test_a_reset_that_is_not_in_the_future_uses_the_ordinary_rate_limit_cooldown(reset):
-    error = _http_error(429, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(NOW) + reset)})
+    error = _http_error(
+        429, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(NOW) + reset)}
+    )
 
     _fetch([_Fake("raw", [error]), _Fake("pages", [b"mirror"])])
 
     section = transport.export_state()
     assert section["retry_after"] == {}
-    assert section["cooldowns"]["raw:catalog"]["until"] == NOW + transport.RATE_LIMIT_COOLDOWN
+    assert (
+        section["cooldowns"]["raw:catalog"]["until"]
+        == NOW + transport.RATE_LIMIT_COOLDOWN
+    )
 
 
 class _Gate(_FakeOrigin):
@@ -790,17 +1016,27 @@ def test_a_late_success_does_not_erase_a_newer_overlapping_failure():
     outcome = []
 
     def slow_job():
-        outcome.append(fetch_with_fallback(
-            [gate, pages], KEY, surface="catalog", official=True, clock=ticker))
+        outcome.append(
+            fetch_with_fallback(
+                [gate, pages], KEY, surface="catalog", official=True, clock=ticker
+            )
+        )
 
     worker = threading.Thread(target=slow_job)
     worker.start()
     assert gate.entered.wait(10)
     ticker.advance(5)
     # A second job started later fails against the same origin and surface.
-    assert fetch_with_fallback(
-        [gate, pages], KEY, surface="catalog", official=True, clock=ticker,
-    ).origin == "pages"
+    assert (
+        fetch_with_fallback(
+            [gate, pages],
+            KEY,
+            surface="catalog",
+            official=True,
+            clock=ticker,
+        ).origin
+        == "pages"
+    )
     ticker.advance(5)
     gate.release.set()
     worker.join(10)
@@ -810,18 +1046,28 @@ def test_a_late_success_does_not_erase_a_newer_overlapping_failure():
 
 
 def test_a_success_clears_a_restriction_recorded_before_it_began():
-    transport.record_failure("raw", "catalog", classify_failure(_http_error(503), now=NOW), NOW)
+    transport.record_failure(
+        "raw", "catalog", classify_failure(_http_error(503), now=NOW), NOW
+    )
 
-    transport.record_success("raw", "catalog", transport.Admission(transport.current_generation()))
+    transport.record_success(
+        "raw", "catalog", transport.Admission(transport.current_generation())
+    )
 
     assert transport.export_state()["cooldowns"] == {}
 
 
 def test_a_plain_success_does_not_lift_the_reset_only_the_probe_may():
     transport.record_failure(
-        "raw", "bundle", classify_failure(_http_error(429, {"retry-after": "30"}), now=NOW), NOW)
+        "raw",
+        "bundle",
+        classify_failure(_http_error(429, {"retry-after": "30"}), now=NOW),
+        NOW,
+    )
 
-    transport.record_success("raw", "bundle", transport.Admission(transport.current_generation()))
+    transport.record_success(
+        "raw", "bundle", transport.Admission(transport.current_generation())
+    )
 
     assert "raw" in transport.export_state()["retry_after"]
 
@@ -829,7 +1075,11 @@ def test_a_plain_success_does_not_lift_the_reset_only_the_probe_may():
 def test_a_success_that_began_earlier_leaves_a_later_rate_limit_standing():
     admitted = transport.Admission(transport.current_generation())
     transport.record_failure(
-        "raw", "bundle", classify_failure(_http_error(429, {"retry-after": "30"}), now=NOW + 5), NOW + 5)
+        "raw",
+        "bundle",
+        classify_failure(_http_error(429, {"retry-after": "30"}), now=NOW + 5),
+        NOW + 5,
+    )
 
     transport.record_success("raw", "bundle", admitted)
 
@@ -845,7 +1095,9 @@ def test_only_one_of_many_concurrent_callers_probes_a_recovering_origin(monkeypa
         return real_until(value)
 
     monkeypatch.setattr(transport, "_until", slow_until)
-    transport.restore_state({"retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}}})
+    transport.restore_state(
+        {"retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}}}
+    )
     callers = 24
     start = threading.Barrier(callers)
     reservations = []
@@ -864,7 +1116,9 @@ def test_only_one_of_many_concurrent_callers_probes_a_recovering_origin(monkeypa
 
 
 def test_concurrent_jobs_send_one_probe_to_a_recovering_origin():
-    transport.restore_state({"retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}}})
+    transport.restore_state(
+        {"retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}}}
+    )
     inside = threading.Event()
     release = threading.Event()
     seen = []
@@ -903,7 +1157,9 @@ def test_concurrent_jobs_send_one_probe_to_a_recovering_origin():
     assert sorted(results) == ["pages"] * 7 + ["raw"]
 
 
-def _resolver_chain(errno_value, text="Failed to resolve 'raw.githubusercontent.com' (resolver)"):
+def _resolver_chain(
+    errno_value, text="Failed to resolve 'raw.githubusercontent.com' (resolver)"
+):
     """requests.ConnectionError > MaxRetryError > NameResolutionError > gaierror,
     nested the way requests and urllib3 build it."""
     from urllib3.exceptions import MaxRetryError, NameResolutionError
@@ -913,19 +1169,25 @@ def _resolver_chain(errno_value, text="Failed to resolve 'raw.githubusercontent.
         try:
             raise resolver
         except socket.gaierror as inner:
-            raise NameResolutionError("raw.githubusercontent.com", None, inner) from inner
+            raise NameResolutionError(
+                "raw.githubusercontent.com", None, inner
+            ) from inner
     except NameResolutionError as name_error:
         retry = MaxRetryError(None, RAW_URL, reason=name_error)
     return requests.exceptions.ConnectionError(retry)
 
 
 def test_real_urllib3_nesting_of_a_transient_resolver_failure_fails_over():
-    failure = classify_failure(_resolver_chain(socket.EAI_AGAIN, "Temporary failure in name resolution"))
+    failure = classify_failure(
+        _resolver_chain(socket.EAI_AGAIN, "Temporary failure in name resolution")
+    )
     assert failure.kind is FailureKind.DNS and failure.trigger
 
 
 def test_the_errno_decides_even_when_the_text_says_temporary():
-    failure = classify_failure(_resolver_chain(socket.EAI_NONAME, "Temporary failure, name not known"))
+    failure = classify_failure(
+        _resolver_chain(socket.EAI_NONAME, "Temporary failure, name not known")
+    )
     assert failure.kind is FailureKind.NAME_NOT_FOUND and not failure.trigger
 
 
@@ -942,29 +1204,44 @@ def test_text_is_only_a_fallback_when_there_is_no_gaierror():
             Exception.__init__(self, text)
 
     transient = requests.exceptions.ConnectionError(
-        MaxRetryError(None, RAW_URL, reason=Plain("Temporary failure in name resolution")))
+        MaxRetryError(
+            None, RAW_URL, reason=Plain("Temporary failure in name resolution")
+        )
+    )
     permanent = requests.exceptions.ConnectionError(
-        MaxRetryError(None, RAW_URL, reason=Plain("Name or service not known")))
+        MaxRetryError(None, RAW_URL, reason=Plain("Name or service not known"))
+    )
     assert classify_failure(transient).kind is FailureKind.DNS
     assert classify_failure(permanent).kind is FailureKind.NAME_NOT_FOUND
 
 
 def test_a_tls_eof_is_tls_and_never_fails_over():
-    failure = classify_failure(requests.exceptions.ConnectionError(ssl.SSLEOFError(8, "EOF occurred")))
+    failure = classify_failure(
+        requests.exceptions.ConnectionError(ssl.SSLEOFError(8, "EOF occurred"))
+    )
     assert failure.kind is FailureKind.TLS and not failure.trigger
 
 
 def test_a_503_retry_after_parks_the_surface_not_the_origin():
-    _fetch([_Fake("raw", [_http_error(503, {"retry-after": "1800"})]), _Fake("pages", [b"m"])])
+    _fetch(
+        [
+            _Fake("raw", [_http_error(503, {"retry-after": "1800"})]),
+            _Fake("pages", [b"m"]),
+        ]
+    )
 
     section = transport.export_state()
     assert section["retry_after"] == {}
-    assert section["cooldowns"]["raw:catalog"]["until"] == NOW + transport.DEFAULT_COOLDOWN
+    assert (
+        section["cooldowns"]["raw:catalog"]["until"] == NOW + transport.DEFAULT_COOLDOWN
+    )
 
 
 BAD_KEYS = [
     FetchKey("LavX/bazarr-provider-catalog", "main", "a" * 40, "../../etc/passwd"),
-    FetchKey("LavX/bazarr-provider-catalog", "main", "a" * 40, "providers/./x/provider.json"),
+    FetchKey(
+        "LavX/bazarr-provider-catalog", "main", "a" * 40, "providers/./x/provider.json"
+    ),
     FetchKey("LavX/bazarr-provider-catalog", "main", "a" * 40, "catalog.json?x=1"),
     FetchKey("LavX/bazarr-provider-catalog", "main", "a" * 40, "catalog.json#frag"),
     FetchKey("LavX/bazarr-provider-catalog", "main", "a" * 40, "%2e%2e/catalog.json"),
@@ -984,8 +1261,14 @@ BAD_KEYS = [
 ]
 
 
-@pytest.mark.parametrize("key", BAD_KEYS, ids=lambda key: f"{key.repo}|{key.channel}|{key.commit[:6]}|{key.path}")
-def test_a_key_that_is_not_a_catalog_file_is_refused_before_any_request(monkeypatch, key):
+@pytest.mark.parametrize(
+    "key",
+    BAD_KEYS,
+    ids=lambda key: f"{key.repo}|{key.channel}|{key.commit[:6]}|{key.path}",
+)
+def test_a_key_that_is_not_a_catalog_file_is_refused_before_any_request(
+    monkeypatch, key
+):
     net = _Net({})
     monkeypatch.setattr(transport.requests, "get", net)
 
@@ -997,21 +1280,35 @@ def test_a_key_that_is_not_a_catalog_file_is_refused_before_any_request(monkeypa
 
 
 def test_a_bundle_file_key_is_accepted():
-    key = FetchKey("LavX/bazarr-provider-catalog", "beta", "0123456789abcdef" * 2 + "01234567",
-                   "providers/opensubtitles_org/provider.json")
+    key = FetchKey(
+        "LavX/bazarr-provider-catalog",
+        "beta",
+        "0123456789abcdef" * 2 + "01234567",
+        "providers/opensubtitles_org/provider.json",
+    )
     assert RawOrigin().url(key).endswith("/providers/opensubtitles_org/provider.json")
-    assert PagesOrigin().url(key).endswith("/v1/beta/" + key.commit + "/providers/opensubtitles_org/provider.json")
+    assert (
+        PagesOrigin()
+        .url(key)
+        .endswith(
+            "/v1/beta/" + key.commit + "/providers/opensubtitles_org/provider.json"
+        )
+    )
 
 
 def test_the_mirror_needs_a_channel():
     with pytest.raises(TransportError):
-        PagesOrigin().url(FetchKey("LavX/bazarr-provider-catalog", "", "a" * 40, "catalog.json"))
+        PagesOrigin().url(
+            FetchKey("LavX/bazarr-provider-catalog", "", "a" * 40, "catalog.json")
+        )
 
 
 @pytest.mark.parametrize("kind", ["cooldowns", "retry_after"])
 def test_a_persisted_expiry_beyond_the_maximum_is_cut_back_and_then_expires(kind):
-    far = {"until": NOW + 10 ** 9, "at": NOW}
-    transport.restore_state({kind: {("raw:catalog" if kind == "cooldowns" else "raw"): far}})
+    far = {"until": NOW + 10**9, "at": NOW}
+    transport.restore_state(
+        {kind: {("raw:catalog" if kind == "cooldowns" else "raw"): far}}
+    )
     raw, pages = _Fake("raw", [b"raw"]), _Fake("pages", [b"mirror"])
 
     assert _fetch([raw, pages], now=NOW).origin == "pages"
@@ -1024,8 +1321,13 @@ def test_an_etag_is_only_sent_to_the_origin_that_issued_it():
     pages = _Fake("pages", [b"mirror"])
 
     fetch_with_fallback(
-        [raw, pages], KEY, surface="pointer", official=True,
-        etags={"raw": '"raw-tag"', "pages": '"pages-tag"'}, clock=lambda: NOW)
+        [raw, pages],
+        KEY,
+        surface="pointer",
+        official=True,
+        etags={"raw": '"raw-tag"', "pages": '"pages-tag"'},
+        clock=lambda: NOW,
+    )
 
     assert raw.etags == ['"raw-tag"']
     assert pages.etags == ['"pages-tag"']
@@ -1035,13 +1337,18 @@ def test_a_user_source_sends_the_primarys_etag_only():
     raw, pages = _Fake("raw", [b"raw"]), _Fake("pages", [b"mirror"])
 
     fetch_with_fallback(
-        [raw, pages], KEY, surface="pointer", official=False,
-        etags={"raw": '"raw-tag"', "pages": '"pages-tag"'})
+        [raw, pages],
+        KEY,
+        surface="pointer",
+        official=False,
+        etags={"raw": '"raw-tag"', "pages": '"pages-tag"'},
+    )
 
     assert raw.etags == ['"raw-tag"'] and pages.calls == 0
 
 
 # -- redirect bodies, TLS in error bodies, probes ------------------------------
+
 
 class _CountingRaw:
     """A raw body of ``total`` bytes served in chunks, counting what is read."""
@@ -1135,7 +1442,9 @@ def test_a_tls_error_while_reading_an_error_body_does_not_fail_over(monkeypatch)
     net = _Net({RAW_URL: Broken(503, b"")})
     monkeypatch.setattr(transport.requests, "get", net)
     pages = PagesOrigin()
-    monkeypatch.setattr(PagesOrigin, "fetch", lambda *a, **k: pytest.fail("the mirror was asked"))
+    monkeypatch.setattr(
+        PagesOrigin, "fetch", lambda *a, **k: pytest.fail("the mirror was asked")
+    )
 
     with pytest.raises(requests.exceptions.SSLError) as caught:
         _fetch([RawOrigin(), pages])
@@ -1168,7 +1477,9 @@ def test_a_304_without_an_etag_is_a_client_error(monkeypatch):
     assert classify_failure(caught.value).kind is FailureKind.CLIENT_ERROR
 
 
-def test_a_304_through_the_fallback_is_served_for_the_origin_that_issued_the_etag(monkeypatch):
+def test_a_304_through_the_fallback_is_served_for_the_origin_that_issued_the_etag(
+    monkeypatch,
+):
     seen = []
 
     def get(url, **kwargs):
@@ -1178,20 +1489,34 @@ def test_a_304_through_the_fallback_is_served_for_the_origin_that_issued_the_eta
     monkeypatch.setattr(transport.requests, "get", get)
 
     result = fetch_with_fallback(
-        [RawOrigin(), PagesOrigin()], KEY, surface="pointer", official=True,
-        etags={"raw": '"r"'}, clock=lambda: NOW)
+        [RawOrigin(), PagesOrigin()],
+        KEY,
+        surface="pointer",
+        official=True,
+        etags={"raw": '"r"'},
+        clock=lambda: NOW,
+    )
 
     assert result.not_modified and result.origin == "raw" and result.etag == '"r"'
     assert seen == [{"If-None-Match": '"r"'}]
 
 
 def test_a_304_for_an_origin_that_sent_no_etag_does_not_fail_over(monkeypatch):
-    monkeypatch.setattr(transport.requests, "get", lambda url, **kw: _Streamed(304, b""))
-    monkeypatch.setattr(PagesOrigin, "fetch", lambda *a, **k: pytest.fail("the mirror was asked"))
+    monkeypatch.setattr(
+        transport.requests, "get", lambda url, **kw: _Streamed(304, b"")
+    )
+    monkeypatch.setattr(
+        PagesOrigin, "fetch", lambda *a, **k: pytest.fail("the mirror was asked")
+    )
 
     with pytest.raises(TransportError) as caught:
-        fetch_with_fallback([RawOrigin(), PagesOrigin()], KEY, surface="pointer", official=True,
-                            clock=lambda: NOW)
+        fetch_with_fallback(
+            [RawOrigin(), PagesOrigin()],
+            KEY,
+            surface="pointer",
+            official=True,
+            clock=lambda: NOW,
+        )
 
     assert caught.value.kind is FailureKind.CLIENT_ERROR
 
@@ -1207,26 +1532,33 @@ def test_every_origin_parked_is_an_unavailable_failure_that_is_not_a_trigger():
 
 
 def test_a_probe_mark_from_the_future_is_not_a_probe_in_flight():
-    transport.restore_state({
-        "retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}}, "probes": {"raw": NOW + 500},
-    })
+    transport.restore_state(
+        {
+            "retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}},
+            "probes": {"raw": NOW + 500},
+        }
+    )
     raw, pages = _Fake("raw", [b"raw"]), _Fake("pages", [b"mirror"])
 
     assert _fetch([raw, pages], now=NOW).origin == "raw"
 
 
 def test_a_probe_mark_older_than_the_window_is_stale():
-    transport.restore_state({
-        "retry_after": {"raw": {"until": NOW - 100, "at": NOW - 200}},
-        "probes": {"raw": NOW - transport.PROBE_WINDOW - 1},
-    })
+    transport.restore_state(
+        {
+            "retry_after": {"raw": {"until": NOW - 100, "at": NOW - 200}},
+            "probes": {"raw": NOW - transport.PROBE_WINDOW - 1},
+        }
+    )
     raw, pages = _Fake("raw", [b"raw"]), _Fake("pages", [b"mirror"])
 
     assert _fetch([raw, pages], now=NOW).origin == "raw"
 
 
 def test_a_probe_that_ends_in_a_non_trigger_failure_releases_the_reservation():
-    transport.restore_state({"retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}}})
+    transport.restore_state(
+        {"retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}}}
+    )
     raw = _Fake("raw", [_http_error(404), b"raw"])
     pages = _Fake("pages", [b"mirror"])
 
@@ -1241,7 +1573,9 @@ def test_a_probe_that_ends_in_a_non_trigger_failure_releases_the_reservation():
 def test_an_error_chain_is_not_followed_through_a_suppressed_context():
     try:
         try:
-            raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+            raise socket.gaierror(
+                socket.EAI_AGAIN, "Temporary failure in name resolution"
+            )
         except socket.gaierror:
             raise RuntimeError("something else entirely") from None
     except RuntimeError as error:
@@ -1271,34 +1605,52 @@ def test_the_refresh_messages_are_the_ones_users_have_always_seen(monkeypatch):
     monkeypatch.setattr(time, "time", lambda: 1789228800)
     unreachable = (
         "Could not reach GitHub while refreshing this catalog source. "
-        "Check network or DNS and try again.")
+        "Check network or DNS and try again."
+    )
     assert message(requests.exceptions.ReadTimeout("x")) == unreachable
     assert message(requests.exceptions.SSLError("x")) == unreachable
     # Exceptions that are not requests' own used to show their raw text. They
     # are now typed, so a body cut mid-transfer and the builtin timeout and
     # connection errors get the reachability wording.
-    assert message(requests.exceptions.ChunkedEncodingError("Connection broken")) == unreachable
+    assert (
+        message(requests.exceptions.ChunkedEncodingError("Connection broken"))
+        == unreachable
+    )
     assert message(TimeoutError("x")) == unreachable
     assert message(ConnectionResetError("x")) == unreachable
     assert message(_resolver_chain(socket.EAI_NONAME)) == unreachable
     assert message(_http_error(429, {"retry-after": "60"})) == (
         "GitHub temporarily limited catalog requests. Retry after 2026-09-12 16:01:00 UTC. "
-        "Your cached catalog is unchanged.")
+        "Your cached catalog is unchanged."
+    )
     assert message(_http_error(429)) == (
         "GitHub temporarily limited catalog requests. GitHub did not provide a reset time. "
-        "Retry later. Your cached catalog is unchanged.")
+        "Retry later. Your cached catalog is unchanged."
+    )
     assert message(_http_error(403)) == (
-        "GitHub denied access to this catalog source. Check the repository URL and access permissions.")
+        "GitHub denied access to this catalog source. Check the repository URL and access permissions."
+    )
     does_not_have = (
         "GitHub does not have this catalog source. Check the repository URL and that its "
-        "catalog file exists.")
+        "catalog file exists."
+    )
     assert message(_http_error(404)) == does_not_have
     assert message(_http_error(401)) == does_not_have
-    assert message(_http_error(410)) == "GitHub returned HTTP 410 while refreshing this catalog source."
-    assert message(_http_error(503)) == "GitHub returned HTTP 503 while refreshing this catalog source."
+    assert (
+        message(_http_error(410))
+        == "GitHub returned HTTP 410 while refreshing this catalog source."
+    )
+    assert (
+        message(_http_error(503))
+        == "GitHub returned HTTP 503 while refreshing this catalog source."
+    )
     assert message(requests.HTTPError("no response")) == (
-        "GitHub returned an error while refreshing this catalog source.")
-    assert message(ValueError("catalog payload must be an object")) == "catalog payload must be an object"
+        "GitHub returned an error while refreshing this catalog source."
+    )
+    assert (
+        message(ValueError("catalog payload must be an object"))
+        == "catalog payload must be an object"
+    )
 
 
 def test_a_certificate_verification_error_is_tls_not_a_malformed_payload():
@@ -1309,7 +1661,9 @@ def test_a_certificate_verification_error_is_tls_not_a_malformed_payload():
 
 
 def test_a_future_recording_time_is_cut_back_to_now():
-    transport.restore_state({"cooldowns": {"raw:catalog": {"until": NOW + 30, "at": NOW + 10 ** 6}}})
+    transport.restore_state(
+        {"cooldowns": {"raw:catalog": {"until": NOW + 30, "at": NOW + 10**6}}}
+    )
 
     assert transport._admit("raw", "catalog", NOW) is None
 
@@ -1343,15 +1697,22 @@ def test_a_success_admitted_earlier_keeps_a_rate_limit_recorded_in_the_same_seco
     outcome = []
 
     def first_job():
-        outcome.append(fetch_with_fallback(
-            [held, pages], KEY, surface="catalog", official=True, clock=lambda: NOW))
+        outcome.append(
+            fetch_with_fallback(
+                [held, pages], KEY, surface="catalog", official=True, clock=lambda: NOW
+            )
+        )
 
     worker = threading.Thread(target=first_job)
     worker.start()
     assert held.entered.wait(10)
     # Admitted after the first job, it meets a rate limit and records it.
-    assert fetch_with_fallback(
-        [held, pages], KEY, surface="catalog", official=True, clock=lambda: NOW).origin == "pages"
+    assert (
+        fetch_with_fallback(
+            [held, pages], KEY, surface="catalog", official=True, clock=lambda: NOW
+        ).origin
+        == "pages"
+    )
     held.release.set()
     worker.join(10)
 
@@ -1360,7 +1721,9 @@ def test_a_success_admitted_earlier_keeps_a_rate_limit_recorded_in_the_same_seco
 
 
 def _probe_pair():
-    transport.restore_state({"retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}}})
+    transport.restore_state(
+        {"retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}}}
+    )
     first = transport._admit("raw", "catalog", NOW)
     # The first probe never reports back; its mark goes stale and a second
     # caller takes the reservation over.
@@ -1389,7 +1752,12 @@ def test_a_stale_probe_failing_does_not_retire_the_reset_the_new_probe_is_testin
     first, second = _probe_pair()
 
     transport.record_failure(
-        "raw", "catalog", classify_failure(_http_error(503), now=NOW + 100), NOW + 100, first)
+        "raw",
+        "catalog",
+        classify_failure(_http_error(503), now=NOW + 100),
+        NOW + 100,
+        first,
+    )
 
     record = transport.export_state()
     assert "raw" in record["retry_after"]
@@ -1411,14 +1779,20 @@ def test_a_stale_probe_succeeding_changes_nothing_and_the_new_holder_completes_t
     transport.record_success("raw", "catalog", second)
     record = transport.export_state()
     assert record["retry_after"] == {} and record["probes"] == {}
-    assert transport._admit("raw", "catalog", NOW + transport.PROBE_WINDOW + 3) is not None
+    assert (
+        transport._admit("raw", "catalog", NOW + transport.PROBE_WINDOW + 3) is not None
+    )
 
 
 def test_a_probe_that_fails_releases_its_reservation_whatever_the_failure():
-    transport.restore_state({"retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}}})
+    transport.restore_state(
+        {"retry_after": {"raw": {"until": NOW - 1, "at": NOW - 100}}}
+    )
     probe = transport._admit("raw", "catalog", NOW)
 
-    transport.record_failure("raw", "catalog", classify_failure(_http_error(503), now=NOW), NOW, probe)
+    transport.record_failure(
+        "raw", "catalog", classify_failure(_http_error(503), now=NOW), NOW, probe
+    )
 
     record = transport.export_state()
     assert record["probes"] == {} and record["retry_after"] == {}
@@ -1427,7 +1801,9 @@ def test_a_probe_that_fails_releases_its_reservation_whatever_the_failure():
 
 @pytest.mark.parametrize("status", [201, 204, 206])
 def test_only_a_200_is_a_whole_document(monkeypatch, status):
-    monkeypatch.setattr(transport.requests, "get", _Net({RAW_URL: _Streamed(status, b"{}")}))
+    monkeypatch.setattr(
+        transport.requests, "get", _Net({RAW_URL: _Streamed(status, b"{}")})
+    )
 
     with pytest.raises(TransportError) as caught:
         RawOrigin().fetch(KEY)
@@ -1445,7 +1821,11 @@ def test_the_mirror_refuses_a_key_for_another_repository(monkeypatch):
 
     assert classify_failure(caught.value).kind is FailureKind.MALFORMED
     assert net.calls == []
-    assert RawOrigin().url(other).startswith("https://raw.githubusercontent.com/someone/else/")
+    assert (
+        RawOrigin()
+        .url(other)
+        .startswith("https://raw.githubusercontent.com/someone/else/")
+    )
 
 
 def test_a_sibling_fetch_that_failed_over_keeps_this_one_off_the_primary():
@@ -1464,16 +1844,32 @@ def test_a_sibling_fetch_that_failed_over_keeps_this_one_off_the_primary():
         return NOW
 
     def b_job():
-        outcome.append(fetch_with_fallback(
-            [raw, pages], KEY, surface="bundle", official=True, route=route, clock=b_clock))
+        outcome.append(
+            fetch_with_fallback(
+                [raw, pages],
+                KEY,
+                surface="bundle",
+                official=True,
+                route=route,
+                clock=b_clock,
+            )
+        )
 
     worker = threading.Thread(target=b_job)
     worker.start()
     assert before_admission.wait(10)
 
-    assert fetch_with_fallback(
-        [raw, pages], KEY, surface="catalog", official=True, route=route, clock=lambda: NOW,
-    ).origin == "pages"
+    assert (
+        fetch_with_fallback(
+            [raw, pages],
+            KEY,
+            surface="catalog",
+            official=True,
+            route=route,
+            clock=lambda: NOW,
+        ).origin
+        == "pages"
+    )
     assert route.sticky == "pages"
     go.set()
     worker.join(10)
@@ -1503,7 +1899,10 @@ STAMP = "2026-11-17T10:00:00Z"
 
 def _pointer_document(**overrides):
     document = {
-        "channel": "main", "commit": AHEAD, "catalog_sha256": "0" * 64, "published_at": STAMP,
+        "channel": "main",
+        "commit": AHEAD,
+        "catalog_sha256": "0" * 64,
+        "published_at": STAMP,
         "history": [AHEAD, STORED],
     }
     document.update(overrides)
@@ -1513,22 +1912,32 @@ def _pointer_document(**overrides):
 def test_a_pointer_is_parsed_into_its_commit_stamp_and_history():
     pointer = transport.parse_pointer(_pointer_document(), "main")
 
-    assert pointer.commit == AHEAD and pointer.published_at == STAMP and pointer.history == (AHEAD, STORED)
+    assert (
+        pointer.commit == AHEAD
+        and pointer.published_at == STAMP
+        and pointer.history == (AHEAD, STORED)
+    )
 
 
-@pytest.mark.parametrize("document", [
-    b"\xff", b"{", b"[]", b"null",
-    _pointer_document(channel="beta"),
-    _pointer_document(commit="A" * 40, history=["A" * 40]),
-    _pointer_document(commit="b" * 39, history=["b" * 39]),
-    _pointer_document(published_at="2026-11-17"),
-    _pointer_document(published_at=7),
-    _pointer_document(history=[]),
-    _pointer_document(history=[STORED, AHEAD]),
-    _pointer_document(history=[AHEAD, AHEAD]),
-    _pointer_document(history=[AHEAD, 7]),
-    _pointer_document(history=[AHEAD] + [f"{n:040x}" for n in range(1, 70)]),
-])
+@pytest.mark.parametrize(
+    "document",
+    [
+        b"\xff",
+        b"{",
+        b"[]",
+        b"null",
+        _pointer_document(channel="beta"),
+        _pointer_document(commit="A" * 40, history=["A" * 40]),
+        _pointer_document(commit="b" * 39, history=["b" * 39]),
+        _pointer_document(published_at="2026-11-17"),
+        _pointer_document(published_at=7),
+        _pointer_document(history=[]),
+        _pointer_document(history=[STORED, AHEAD]),
+        _pointer_document(history=[AHEAD, AHEAD]),
+        _pointer_document(history=[AHEAD, 7]),
+        _pointer_document(history=[AHEAD] + [f"{n:040x}" for n in range(1, 70)]),
+    ],
+)
 def test_a_pointer_that_breaks_the_shape_is_malformed(document):
     with pytest.raises(TransportError) as caught:
         transport.parse_pointer(document, "main")
@@ -1542,24 +1951,35 @@ def _pointer(commit=AHEAD, history=(AHEAD, STORED), published_at=STAMP):
 
 def test_a_pointer_strictly_ahead_of_the_stored_commit_advances():
     assert transport.check_pointer_advance(_pointer(), STORED, None) is False
-    assert transport.check_pointer_advance(_pointer(), STORED, "2026-11-17T09:59:59Z") is False
+    assert (
+        transport.check_pointer_advance(_pointer(), STORED, "2026-11-17T09:59:59Z")
+        is False
+    )
 
 
 def test_a_pointer_at_the_stored_commit_is_unchanged_whatever_its_stamp():
-    assert transport.check_pointer_advance(_pointer(AHEAD, (AHEAD,)), AHEAD, STAMP) is True
+    assert (
+        transport.check_pointer_advance(_pointer(AHEAD, (AHEAD,)), AHEAD, STAMP) is True
+    )
 
 
-@pytest.mark.parametrize("stored, accepted", [
-    ("c" * 40, None),
-    ("d" * 40, STAMP),
-    (STORED, STAMP),
-    (STORED, "2026-11-17T10:00:01Z"),
-])
+@pytest.mark.parametrize(
+    "stored, accepted",
+    [
+        ("c" * 40, None),
+        ("d" * 40, STAMP),
+        (STORED, STAMP),
+        (STORED, "2026-11-17T10:00:01Z"),
+    ],
+)
 def test_a_pointer_that_cannot_prove_progress_is_refused(stored, accepted):
     with pytest.raises(TransportError) as caught:
         transport.check_pointer_advance(_pointer(), stored, accepted)
 
-    assert caught.value.kind is FailureKind.INTEGRITY and not classify_failure(caught.value).trigger
+    assert (
+        caught.value.kind is FailureKind.INTEGRITY
+        and not classify_failure(caught.value).trigger
+    )
 
 
 def test_with_no_stored_commit_only_the_stamp_is_judged():
@@ -1594,7 +2014,9 @@ def test_a_failing_pointer_parks_the_mirror_for_that_surface_only(monkeypatch):
     monkeypatch.setattr(transport.requests, "get", get)
 
     with pytest.raises(requests.HTTPError):
-        transport.fetch_pointer("main", clock=lambda: NOW, observer=lambda *args: told.append(args))
+        transport.fetch_pointer(
+            "main", clock=lambda: NOW, observer=lambda *args: told.append(args)
+        )
     with pytest.raises(NoOriginAvailable):
         transport.fetch_pointer("main", clock=lambda: NOW + 1)
 
@@ -1604,7 +2026,9 @@ def test_a_failing_pointer_parks_the_mirror_for_that_surface_only(monkeypatch):
 
 
 def test_a_pointer_that_is_not_valid_does_not_park_the_mirror(monkeypatch):
-    monkeypatch.setattr(transport.requests, "get", lambda url, **kwargs: _Streamed(200, b"{}"))
+    monkeypatch.setattr(
+        transport.requests, "get", lambda url, **kwargs: _Streamed(200, b"{}")
+    )
 
     with pytest.raises(TransportError):
         transport.fetch_pointer("main", clock=lambda: NOW)
@@ -1622,13 +2046,23 @@ def test_the_observer_hears_each_trigger_failure_that_moves_a_fetch_on():
     raw, pages = _Fake("raw", [_http_error(503)]), _Fake("pages", [b"mirror"])
 
     result = fetch_with_fallback(
-        [raw, pages], KEY, surface="catalog", official=True, clock=lambda: NOW,
-        observer=lambda origin, surface, failure: told.append((origin, surface, failure.kind)))
+        [raw, pages],
+        KEY,
+        surface="catalog",
+        official=True,
+        clock=lambda: NOW,
+        observer=lambda origin, surface, failure: told.append(
+            (origin, surface, failure.kind)
+        ),
+    )
 
-    assert result.origin == "pages" and told == [("raw", "catalog", FailureKind.SERVER_ERROR)]
+    assert result.origin == "pages" and told == [
+        ("raw", "catalog", FailureKind.SERVER_ERROR)
+    ]
 
 
 # -- a parked primary and a mirror that has no such file -----------------------------
+
 
 def test_a_parked_primary_and_a_mirror_404_report_the_primarys_state_and_do_not_ask_it():
     transport.restore_state({"retry_after": {"raw": {"until": NOW + 300, "at": NOW}}})
@@ -1638,26 +2072,52 @@ def test_a_parked_primary_and_a_mirror_404_report_the_primarys_state_and_do_not_
         _fetch([raw, pages])
 
     assert raw.calls == 0
-    assert caught.value.failure.kind is FailureKind.RATE_LIMITED and caught.value.failure.retry_at == NOW + 300
-    assert "not answering requests right now" in str(caught.value) and "allows requests again" in str(caught.value)
+    assert (
+        caught.value.failure.kind is FailureKind.RATE_LIMITED
+        and caught.value.failure.retry_at == NOW + 300
+    )
+    assert "not answering requests right now" in str(
+        caught.value
+    ) and "allows requests again" in str(caught.value)
     # The refusal carries the reset time, and is not a trigger or a missing file.
     failure = classify_failure(caught.value)
-    assert failure.kind is FailureKind.UNAVAILABLE and failure.retry_at == NOW + 300 and not failure.trigger
+    assert (
+        failure.kind is FailureKind.UNAVAILABLE
+        and failure.retry_at == NOW + 300
+        and not failure.trigger
+    )
 
 
 def test_a_cooldown_of_the_surface_is_what_a_parked_primary_reports():
-    transport.restore_state({"cooldowns": {"raw:catalog": {"until": NOW + 50, "kind": "server_error", "status": 503}}})
+    transport.restore_state(
+        {
+            "cooldowns": {
+                "raw:catalog": {
+                    "until": NOW + 50,
+                    "kind": "server_error",
+                    "status": 503,
+                }
+            }
+        }
+    )
     raw, pages = _Fake("raw", [b"never"]), _Fake("pages", [_http_error(404)])
 
     with pytest.raises(NoOriginAvailable) as caught:
         _fetch([raw, pages])
 
-    assert caught.value.failure.kind is FailureKind.SERVER_ERROR and caught.value.failure.status == 503
+    assert (
+        caught.value.failure.kind is FailureKind.SERVER_ERROR
+        and caught.value.failure.status == 503
+    )
     assert transport.parked_failure("raw", "bundle", NOW) is None
     assert transport.parked_failure("raw", "catalog", NOW + 60) is None
 
 
 def test_a_path_the_origins_cannot_address_is_known_in_advance():
     assert transport.key_is_addressable(KEY)
-    assert not transport.key_is_addressable(FetchKey(KEY.repo, "main", KEY.commit, "my file.py"))
-    assert not transport.key_is_addressable(FetchKey(KEY.repo, "main", KEY.commit, ".hidden/x.py"))
+    assert not transport.key_is_addressable(
+        FetchKey(KEY.repo, "main", KEY.commit, "my file.py")
+    )
+    assert not transport.key_is_addressable(
+        FetchKey(KEY.repo, "main", KEY.commit, ".hidden/x.py")
+    )

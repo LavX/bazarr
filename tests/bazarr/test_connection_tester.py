@@ -14,6 +14,7 @@ Covers:
   query parameter on these routes is the target arr's key and is forwarded to
   the host being probed.
 """
+
 import logging
 import socket
 from unittest.mock import patch, MagicMock
@@ -29,17 +30,22 @@ def _addr(ip):
 
 # === _resolve_and_validate_constrained ===
 
-@pytest.mark.parametrize("ip", [
-    "127.0.0.1",       # IPv4 loopback
-    "::1",             # IPv6 loopback
-    "169.254.1.1",     # IPv4 link-local
-    "fe80::1",         # IPv6 link-local
-    "10.0.0.5",        # private LAN
-    "192.168.1.10",    # private LAN
-    "8.8.8.8",         # public
-])
+
+@pytest.mark.parametrize(
+    "ip",
+    [
+        "127.0.0.1",  # IPv4 loopback
+        "::1",  # IPv6 loopback
+        "169.254.1.1",  # IPv4 link-local
+        "fe80::1",  # IPv6 link-local
+        "10.0.0.5",  # private LAN
+        "192.168.1.10",  # private LAN
+        "8.8.8.8",  # public
+    ],
+)
 def test_relaxed_validator_accepts(monkeypatch, ip):
     from app.ui import _resolve_and_validate_constrained
+
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr(ip)])
     resolved_ips, hostname, parsed = _resolve_and_validate_constrained(
         "http://example.test:8989/"
@@ -48,14 +54,18 @@ def test_relaxed_validator_accepts(monkeypatch, ip):
     assert hostname == "example.test"
 
 
-@pytest.mark.parametrize("ip", [
-    "224.0.0.1",        # IPv4 multicast
-    "ff02::1",          # IPv6 multicast (link-local all-nodes)
-    "0.0.0.0",          # IPv4 unspecified
-    "::",               # IPv6 unspecified
-])
+@pytest.mark.parametrize(
+    "ip",
+    [
+        "224.0.0.1",  # IPv4 multicast
+        "ff02::1",  # IPv6 multicast (link-local all-nodes)
+        "0.0.0.0",  # IPv4 unspecified
+        "::",  # IPv6 unspecified
+    ],
+)
 def test_relaxed_validator_rejects(monkeypatch, ip):
     from app.ui import _resolve_and_validate_constrained
+
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr(ip)])
     with pytest.raises(ValueError):
         _resolve_and_validate_constrained("http://example.test/")
@@ -64,8 +74,10 @@ def test_relaxed_validator_rejects(monkeypatch, ip):
 def test_relaxed_validator_picks_first_usable_in_dual_stack(monkeypatch):
     """Multicast first, public second: validator skips multicast and keeps public."""
     from app.ui import _resolve_and_validate_constrained
+
     monkeypatch.setattr(
-        socket, "getaddrinfo",
+        socket,
+        "getaddrinfo",
         lambda *a, **kw: [_addr("224.0.0.1"), _addr("8.8.8.8")],
     )
     resolved_ips, _, _ = _resolve_and_validate_constrained("http://example.test/")
@@ -76,8 +88,10 @@ def test_relaxed_validator_returns_all_safe_addresses(monkeypatch):
     """Dual-stack hostname: both addresses returned in DNS order so the
     caller can fall back if the first one refuses connection."""
     from app.ui import _resolve_and_validate_constrained
+
     monkeypatch.setattr(
-        socket, "getaddrinfo",
+        socket,
+        "getaddrinfo",
         lambda *a, **kw: [_addr("::1"), _addr("127.0.0.1")],
     )
     resolved_ips, _, _ = _resolve_and_validate_constrained("http://localhost/")
@@ -86,8 +100,10 @@ def test_relaxed_validator_returns_all_safe_addresses(monkeypatch):
 
 def test_relaxed_validator_dedupes_repeated_addresses(monkeypatch):
     from app.ui import _resolve_and_validate_constrained
+
     monkeypatch.setattr(
-        socket, "getaddrinfo",
+        socket,
+        "getaddrinfo",
         lambda *a, **kw: [
             _addr("127.0.0.1"),
             _addr("127.0.0.1"),  # SOCK_STREAM + SOCK_DGRAM both return the same IP
@@ -100,6 +116,7 @@ def test_relaxed_validator_dedupes_repeated_addresses(monkeypatch):
 
 def test_relaxed_validator_no_addrs(monkeypatch):
     from app.ui import _resolve_and_validate_constrained
+
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [])
     with pytest.raises(ValueError):
         _resolve_and_validate_constrained("http://example.test/")
@@ -107,37 +124,47 @@ def test_relaxed_validator_no_addrs(monkeypatch):
 
 def test_relaxed_validator_missing_host():
     from app.ui import _resolve_and_validate_constrained
+
     with pytest.raises(ValueError):
         _resolve_and_validate_constrained("http:///somepath")
 
 
 # === _validate_test_base_url ===
 
-@pytest.mark.parametrize("url", [
-    "http://127.0.0.1:8989",
-    "https://radarr.example.com",
-    "https://example.com:7878/radarr",
-    "http://[::1]:8989",
-    "http://[fe80::1]:8989",
-])
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:8989",
+        "https://radarr.example.com",
+        "https://example.com:7878/radarr",
+        "http://[::1]:8989",
+        "http://[fe80::1]:8989",
+    ],
+)
 def test_base_url_validator_accepts(url):
     from app.ui import _validate_test_base_url
+
     parsed = _validate_test_base_url(url)
     assert parsed.scheme in ("http", "https")
 
 
-@pytest.mark.parametrize("url,reason", [
-    ("ftp://nope/", "protocol"),
-    ("file:///etc/passwd", "protocol"),
-    ("http:///nopath", "host"),
-    ("http://x.test/?evil=1", "query"),
-    ("http://x.test/#frag", "fragment"),
-    ("http://x.test/sonarr/../admin", "relative"),
-    ("http://x.test:notaport", "invalid port or URL"),
-    ("http://[::1", "invalid port or URL"),
-])
+@pytest.mark.parametrize(
+    "url,reason",
+    [
+        ("ftp://nope/", "protocol"),
+        ("file:///etc/passwd", "protocol"),
+        ("http:///nopath", "host"),
+        ("http://x.test/?evil=1", "query"),
+        ("http://x.test/#frag", "fragment"),
+        ("http://x.test/sonarr/../admin", "relative"),
+        ("http://x.test:notaport", "invalid port or URL"),
+        ("http://[::1", "invalid port or URL"),
+    ],
+)
 def test_base_url_validator_rejects(url, reason):
     from app.ui import _validate_test_base_url
+
     with pytest.raises(ValueError, match=reason):
         _validate_test_base_url(url)
 
@@ -150,6 +177,7 @@ def _build_app():
     @check_login bypassed via session injection. Returns the test client."""
     from flask import Flask
     from app.ui import ui_bp
+
     app = Flask(__name__)
     app.secret_key = "test-secret"
     app.register_blueprint(ui_bp)
@@ -220,8 +248,7 @@ def test_proxy_service_succeeds_against_localhost(monkeypatch):
     """The headline reproduction from issue #92: localhost connection
     test must succeed after the fix."""
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("127.0.0.1")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("127.0.0.1")])
     fake_response = MagicMock()
     fake_response.status_code = 200
     fake_response.json.return_value = {"version": "4.0.0.0"}
@@ -244,8 +271,7 @@ def test_proxy_service_succeeds_against_localhost(monkeypatch):
 def test_proxy_service_falls_back_to_v3(monkeypatch):
     """Legacy path 404 -> v3 path tried -> success."""
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("10.0.0.5")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("10.0.0.5")])
     legacy_resp = MagicMock(status_code=404)
     v3_resp = MagicMock(status_code=200)
     v3_resp.json.return_value = {"version": "5.1.0"}
@@ -267,8 +293,7 @@ def test_proxy_service_falls_back_to_v3(monkeypatch):
 def test_proxy_service_returns_401_without_falling_back(monkeypatch):
     """401 is a final answer (bad apikey), do NOT try v3."""
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("127.0.0.1")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("127.0.0.1")])
     resp = MagicMock(status_code=401)
     with patch("app.ui.requests.get", return_value=resp) as fake_get:
         app = _build_app()
@@ -286,9 +311,7 @@ def test_proxy_service_rejects_url_with_query(monkeypatch):
     app = _build_app()
     client = app.test_client()
     _login(client)
-    r = client.get(
-        "/test/sonarr?url=http://x.test/sonarr%3Fevil%3D1&apikey=k"
-    )
+    r = client.get("/test/sonarr?url=http://x.test/sonarr%3Fevil%3D1&apikey=k")
     body = r.get_json()
     assert body["status"] is False
     assert "Request blocked" in body["error"]
@@ -298,12 +321,13 @@ def test_proxy_service_honors_verify_ssl_setting(monkeypatch):
     """verify=False is no longer hardcoded; the per-service verify_ssl
     setting flows through via get_ssl_verify."""
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("8.8.8.8")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("8.8.8.8")])
     resp = MagicMock(status_code=200)
     resp.json.return_value = {"version": "4.0.0.0"}
-    with patch("app.ui.requests.get", return_value=resp) as fake_get, \
-         patch("app.ui.get_ssl_verify", return_value=False) as fake_verify:
+    with (
+        patch("app.ui.requests.get", return_value=resp) as fake_get,
+        patch("app.ui.get_ssl_verify", return_value=False) as fake_verify,
+    ):
         app = _build_app()
         client = app.test_client()
         _login(client)
@@ -312,15 +336,19 @@ def test_proxy_service_honors_verify_ssl_setting(monkeypatch):
         fake_verify.assert_called_with("sonarr")
 
 
-def test_proxy_service_falls_back_to_next_resolved_ip_on_connection_refused(monkeypatch):
+def test_proxy_service_falls_back_to_next_resolved_ip_on_connection_refused(
+    monkeypatch,
+):
     """Dual-stack hostname where the first address refuses connection.
     The second address must be tried automatically. This is the
     'localhost resolves to ::1 first, only 127.0.0.1 listens' case
     seen on every dual-stack Linux box."""
     import requests
+
     monkeypatch.setattr("app.config.settings.auth.type", None)
     monkeypatch.setattr(
-        socket, "getaddrinfo",
+        socket,
+        "getaddrinfo",
         lambda *a, **kw: [_addr("::1"), _addr("127.0.0.1")],
     )
     refused = requests.ConnectionError("ECONNREFUSED on ::1")
@@ -346,9 +374,11 @@ def test_proxy_service_falls_back_to_next_resolved_ip_on_connection_refused(monk
 
 def test_proxy_service_returns_connection_error_when_no_ip_reachable(monkeypatch):
     import requests
+
     monkeypatch.setattr("app.config.settings.auth.type", None)
     monkeypatch.setattr(
-        socket, "getaddrinfo",
+        socket,
+        "getaddrinfo",
         lambda *a, **kw: [_addr("::1"), _addr("127.0.0.1")],
     )
     refused = requests.ConnectionError("nothing listens here")
@@ -367,6 +397,7 @@ def test_format_host_header_brackets_ipv6():
     bracketed. urlparse(...).hostname strips brackets, so the helper
     has to put them back."""
     from app.ui import _format_host_header
+
     # IPv6 with non-default port
     assert _format_host_header("::1", 8989, "http") == "[::1]:8989"
     # IPv6 with default HTTP port -> port omitted, brackets kept
@@ -376,11 +407,18 @@ def test_format_host_header_brackets_ipv6():
     # IPv4 unchanged
     assert _format_host_header("127.0.0.1", 8989, "http") == "127.0.0.1:8989"
     # Hostname unchanged
-    assert _format_host_header("sonarr.example.com", 443, "https") == "sonarr.example.com"
+    assert (
+        _format_host_header("sonarr.example.com", 443, "https") == "sonarr.example.com"
+    )
     # Hostname with non-default https port
-    assert _format_host_header("sonarr.example.com", 8443, "https") == "sonarr.example.com:8443"
+    assert (
+        _format_host_header("sonarr.example.com", 8443, "https")
+        == "sonarr.example.com:8443"
+    )
     # original_port=None -> omitted
-    assert _format_host_header("sonarr.example.com", None, "http") == "sonarr.example.com"
+    assert (
+        _format_host_header("sonarr.example.com", None, "http") == "sonarr.example.com"
+    )
 
 
 def test_proxy_service_brackets_ipv6_in_host_header(monkeypatch):
@@ -389,8 +427,7 @@ def test_proxy_service_brackets_ipv6_in_host_header(monkeypatch):
     return 400 because Host: ::1:8989 is ambiguous (which colon is the
     port separator?)."""
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("::1")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("::1")])
     resp = MagicMock(status_code=200)
     resp.json.return_value = {"version": "4.0.0.0"}
     with patch("app.ui.requests.get", return_value=resp) as fake_get:
@@ -415,8 +452,7 @@ def test_proxy_service_pins_to_resolved_ip_for_http(monkeypatch):
     hostname validation does not run for HTTP, so pinning is the only
     DNS-rebinding mitigation available."""
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("203.0.113.42")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("203.0.113.42")])
     resp = MagicMock(status_code=200)
     resp.json.return_value = {"version": "4.0.0.0"}
     with patch("app.ui.requests.get", return_value=resp) as fake_get:
@@ -437,12 +473,13 @@ def test_proxy_service_does_not_pin_for_https_with_verify(monkeypatch):
     hostname. The hostname must be preserved in the URL so urllib3
     sets SNI correctly and the cert validates."""
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("203.0.113.42")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("203.0.113.42")])
     resp = MagicMock(status_code=200)
     resp.json.return_value = {"version": "4.0.0.0"}
-    with patch("app.ui.requests.get", return_value=resp) as fake_get, \
-         patch("app.ui.get_ssl_verify", return_value=True):
+    with (
+        patch("app.ui.requests.get", return_value=resp) as fake_get,
+        patch("app.ui.get_ssl_verify", return_value=True),
+    ):
         app = _build_app()
         client = app.test_client()
         _login(client)
@@ -463,12 +500,13 @@ def test_proxy_service_pins_for_https_when_verify_disabled(monkeypatch):
     validation explicitly disabled, the only DNS-rebinding mitigation
     left is IP pinning, so we DO pin in that case."""
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("203.0.113.42")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("203.0.113.42")])
     resp = MagicMock(status_code=200)
     resp.json.return_value = {"version": "4.0.0.0"}
-    with patch("app.ui.requests.get", return_value=resp) as fake_get, \
-         patch("app.ui.get_ssl_verify", return_value=False):
+    with (
+        patch("app.ui.requests.get", return_value=resp) as fake_get,
+        patch("app.ui.get_ssl_verify", return_value=False),
+    ):
         app = _build_app()
         client = app.test_client()
         _login(client)
@@ -555,8 +593,7 @@ def test_proxy_service_never_forwards_bazarrs_own_key(monkeypatch):
     key for the missing one: the outbound request goes out with no credential.
     """
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("127.0.0.1")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("127.0.0.1")])
     resp = MagicMock(status_code=200)
     resp.json.return_value = {"version": "1.0"}
     with patch("app.ui.requests.get", return_value=resp) as fake_get:
@@ -601,8 +638,7 @@ def test_legacy_proxy_accepts_the_header_and_forwards_only_the_query(monkeypatch
     private-LAN address.
     """
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("10.0.0.5")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("10.0.0.5")])
     resp = MagicMock(status_code=200)
     resp.json.return_value = {"version": "4.0.0.0"}
     with patch("app.ui.requests.get", return_value=resp) as fake_get:
@@ -618,35 +654,44 @@ def test_legacy_proxy_accepts_the_header_and_forwards_only_the_query(monkeypatch
 
 # === what the legacy proxy is willing to echo back ===
 
-@pytest.mark.parametrize("payload", [
-    {"version": "4.0.0.0"},
-    {"version": "5.14.0.9383"},
-    {"version": "v3.0.10-beta.1+build5"},
-    {"version": "  4.0.0.0  "},
-])
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"version": "4.0.0.0"},
+        {"version": "5.14.0.9383"},
+        {"version": "v3.0.10-beta.1+build5"},
+        {"version": "  4.0.0.0  "},
+    ],
+)
 def test_handshake_version_accepts_real_versions(payload):
     from app.ui import _handshake_version
+
     assert _handshake_version(payload) == payload["version"].strip()
 
 
-@pytest.mark.parametrize("payload", [
-    {},                                        # no version field at all
-    {"version": None},                         # present but null
-    {"version": ""},
-    {"version": "   "},
-    {"version": 4},                            # not a string
-    {"version": {"nested": "object"}},
-    {"version": ["4.0.0.0"]},
-    {"version": "<script>alert(1)</script>"},  # markup
-    {"version": '4.0.0.0"><img src=x>'},       # quote break-out
-    {"version": "4.0.0.0\n\nInjected: yes"},   # control characters
-    {"version": "x" * 65},                     # longer than a version can be
-    "not a mapping at all",
-    ["not", "a", "mapping"],
-    None,
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},  # no version field at all
+        {"version": None},  # present but null
+        {"version": ""},
+        {"version": "   "},
+        {"version": 4},  # not a string
+        {"version": {"nested": "object"}},
+        {"version": ["4.0.0.0"]},
+        {"version": "<script>alert(1)</script>"},  # markup
+        {"version": '4.0.0.0"><img src=x>'},  # quote break-out
+        {"version": "4.0.0.0\n\nInjected: yes"},  # control characters
+        {"version": "x" * 65},  # longer than a version can be
+        "not a mapping at all",
+        ["not", "a", "mapping"],
+        None,
+    ],
+)
 def test_handshake_version_refuses_everything_else(payload):
     from app.ui import _handshake_version
+
     assert _handshake_version(payload) is None
 
 
@@ -661,8 +706,7 @@ def test_service_proxy_does_not_echo_a_hostile_version(monkeypatch):
     v3 probe.
     """
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("10.0.0.5")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("10.0.0.5")])
     hostile = MagicMock(status_code=200)
     hostile.json.return_value = {"version": "<script>alert(1)</script>"}
     with patch("app.ui.requests.get", return_value=hostile) as fake_get:
@@ -686,8 +730,7 @@ def test_service_proxy_does_not_echo_a_hostile_version(monkeypatch):
 def test_service_proxy_recovers_when_only_the_second_path_is_the_handshake(monkeypatch):
     """A junk 200 on the legacy path must not cost the user a working test."""
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("10.0.0.5")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("10.0.0.5")])
     junk = MagicMock(status_code=200)
     junk.json.return_value = {"service": "something else"}
     good = MagicMock(status_code=200)
@@ -708,8 +751,7 @@ def test_service_proxy_keeps_the_whisper_404_shape(monkeypatch):
     path. Pin that, because the hint is the only thing a WhisperAI user sees.
     """
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("10.0.0.5")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("10.0.0.5")])
     missing = MagicMock(status_code=404)
     missing.json.return_value = {"detail": "Not Found"}
     with patch("app.ui.requests.get", return_value=missing):
@@ -731,8 +773,7 @@ def test_legacy_proxy_does_not_echo_a_hostile_version(monkeypatch):
     upstream status code and no content from the far end.
     """
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("10.0.0.5")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("10.0.0.5")])
     resp = MagicMock(status_code=200)
     resp.json.return_value = {"version": "<script>alert(1)</script>"}
     with patch("app.ui.requests.get", return_value=resp):
@@ -750,8 +791,7 @@ def test_legacy_proxy_does_not_echo_a_hostile_version(monkeypatch):
 def test_legacy_proxy_keeps_the_success_shape(monkeypatch):
     """status, version and code are what the settings page reads. Keep them."""
     monkeypatch.setattr("app.config.settings.auth.type", None)
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **kw: [_addr("10.0.0.5")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("10.0.0.5")])
     resp = MagicMock(status_code=200)
     resp.json.return_value = {"version": "4.0.10.2544"}
     with patch("app.ui.requests.get", return_value=resp):
@@ -765,6 +805,7 @@ def test_legacy_proxy_keeps_the_success_shape(monkeypatch):
 
 # === refusals and failures report fixed text, never the exception's ===
 
+
 def _unresolvable(*a, **kw):
     raise socket.gaierror(socket.EAI_NONAME, "Name or service not known: nowhere.test")
 
@@ -773,64 +814,121 @@ def _no_dns(*a, **kw):
     pytest.fail("the target should be refused before any lookup")
 
 
-@pytest.mark.parametrize("url,resolver,expected", [
-    ("ftp://x.test", _no_dns, "Request blocked: unsupported protocol"),
-    ("http://x.test/sonarr?evil=1", _no_dns,
-     "Request blocked: query strings and fragments are not allowed in url"),
-    ("http://nowhere.test:8989", _unresolvable, "Request blocked: hostname could not be resolved"),
-    ("http://x.test:caller-typed", _no_dns, "Request blocked: invalid port or URL"),
-    ("http://[::1", _no_dns, "Request blocked: invalid port or URL"),
-    ("http://x.test:8989", lambda *a, **kw: [_addr("224.0.0.1")],
-     "Request blocked: No usable address resolved (multicast and unspecified are not valid TCP targets)"),
-])
-def test_proxy_service_refuses_with_a_fixed_reason(monkeypatch, url, resolver, expected):
+@pytest.mark.parametrize(
+    "url,resolver,expected",
+    [
+        ("ftp://x.test", _no_dns, "Request blocked: unsupported protocol"),
+        (
+            "http://x.test/sonarr?evil=1",
+            _no_dns,
+            "Request blocked: query strings and fragments are not allowed in url",
+        ),
+        (
+            "http://nowhere.test:8989",
+            _unresolvable,
+            "Request blocked: hostname could not be resolved",
+        ),
+        ("http://x.test:caller-typed", _no_dns, "Request blocked: invalid port or URL"),
+        ("http://[::1", _no_dns, "Request blocked: invalid port or URL"),
+        (
+            "http://x.test:8989",
+            lambda *a, **kw: [_addr("224.0.0.1")],
+            "Request blocked: No usable address resolved (multicast and unspecified are not valid TCP targets)",
+        ),
+    ],
+)
+def test_proxy_service_refuses_with_a_fixed_reason(
+    monkeypatch, url, resolver, expected
+):
     monkeypatch.setattr("app.config.settings.auth.type", None)
     monkeypatch.setattr(socket, "getaddrinfo", resolver)
     app = _build_app()
     client = app.test_client()
     _login(client)
-    body = client.get("/test/sonarr", query_string={"url": url, "apikey": "k"}).get_json()
+    body = client.get(
+        "/test/sonarr", query_string={"url": url, "apikey": "k"}
+    ).get_json()
     assert body == {"status": False, "error": expected, "code": 0}
 
 
-@pytest.mark.parametrize("path,resolver,expected", [
-    ("/test/http/sonarr.lan:8989/api", lambda *a, **kw: [_addr("127.0.0.1")],
-     "Request blocked: All resolved addresses are link-local or loopback"),
-    ("/test/http/nowhere.test:8989/api", _unresolvable, "Request blocked: hostname could not be resolved"),
-    ("/test/http/sonarr.lan:caller-typed/api", _no_dns, "Request blocked: invalid port or URL"),
-])
-def test_legacy_proxy_refuses_with_a_fixed_reason(monkeypatch, path, resolver, expected):
+@pytest.mark.parametrize(
+    "path,resolver,expected",
+    [
+        (
+            "/test/http/sonarr.lan:8989/api",
+            lambda *a, **kw: [_addr("127.0.0.1")],
+            "Request blocked: All resolved addresses are link-local or loopback",
+        ),
+        (
+            "/test/http/nowhere.test:8989/api",
+            _unresolvable,
+            "Request blocked: hostname could not be resolved",
+        ),
+        (
+            "/test/http/sonarr.lan:caller-typed/api",
+            _no_dns,
+            "Request blocked: invalid port or URL",
+        ),
+    ],
+)
+def test_legacy_proxy_refuses_with_a_fixed_reason(
+    monkeypatch, path, resolver, expected
+):
     monkeypatch.setattr("app.config.settings.auth.type", None)
     monkeypatch.setattr(socket, "getaddrinfo", resolver)
     app = _build_app()
     client = app.test_client()
     _login(client)
-    assert client.get(path).get_json() == {"status": False, "error": expected, "code": 0}
+    assert client.get(path).get_json() == {
+        "status": False,
+        "error": expected,
+        "code": 0,
+    }
 
 
 def _failures():
     import requests
+
     return [
-        (requests.ConnectionError("refused http://10.0.0.5:8989/api/system/status LEAK"),
-         "Cannot connect: connection refused or host unreachable"),
-        (requests.exceptions.SSLError("certificate verify failed LEAK"), "Cannot connect: TLS handshake failed"),
+        (
+            requests.ConnectionError(
+                "refused http://10.0.0.5:8989/api/system/status LEAK"
+            ),
+            "Cannot connect: connection refused or host unreachable",
+        ),
+        (
+            requests.exceptions.SSLError("certificate verify failed LEAK"),
+            "Cannot connect: TLS handshake failed",
+        ),
         (requests.ConnectTimeout("connect timeout LEAK"), "Cannot connect: timed out"),
         (requests.ReadTimeout("read timeout LEAK"), "Cannot connect: timed out"),
-        (requests.exceptions.InvalidHeader("bad header LEAK"), "Cannot connect: request failed"),
+        (
+            requests.exceptions.InvalidHeader("bad header LEAK"),
+            "Cannot connect: request failed",
+        ),
     ]
 
 
 def _logged_probe_failure(caplog, error):
     """The failed probe's exception is kept for the log, where the reply drops it."""
-    return any(record.levelno == logging.DEBUG and record.exc_info and record.exc_info[1] is error
-               for record in caplog.records)
+    return any(
+        record.levelno == logging.DEBUG
+        and record.exc_info
+        and record.exc_info[1] is error
+        for record in caplog.records
+    )
 
 
 @pytest.mark.parametrize("error,expected", _failures())
-def test_proxy_service_reports_a_failed_probe_without_its_text(monkeypatch, caplog, error, expected):
+def test_proxy_service_reports_a_failed_probe_without_its_text(
+    monkeypatch, caplog, error, expected
+):
     monkeypatch.setattr("app.config.settings.auth.type", None)
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("10.0.0.5")])
-    with patch("app.ui.requests.get", side_effect=error), caplog.at_level(logging.DEBUG):
+    with (
+        patch("app.ui.requests.get", side_effect=error),
+        caplog.at_level(logging.DEBUG),
+    ):
         app = _build_app()
         client = app.test_client()
         _login(client)
@@ -841,13 +939,18 @@ def test_proxy_service_reports_a_failed_probe_without_its_text(monkeypatch, capl
 
 
 @pytest.mark.parametrize("error,expected", _failures())
-def test_legacy_proxy_reports_a_failed_probe_without_the_probed_url(monkeypatch, caplog, error, expected):
+def test_legacy_proxy_reports_a_failed_probe_without_the_probed_url(
+    monkeypatch, caplog, error, expected
+):
     """The probed URL carries the target's key in its query string, and the
     exception text names that URL."""
     monkeypatch.setattr("app.config.settings.auth.type", None)
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("10.0.0.5")])
     error.args = (f"{error.args[0]} http://10.0.0.5:8989/api?apikey=target-arr-key",)
-    with patch("app.ui.requests.get", side_effect=error), caplog.at_level(logging.DEBUG):
+    with (
+        patch("app.ui.requests.get", side_effect=error),
+        caplog.at_level(logging.DEBUG),
+    ):
         app = _build_app()
         client = app.test_client()
         _login(client)

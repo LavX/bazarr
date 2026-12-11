@@ -44,13 +44,17 @@ def tree_hashes(base: Path) -> dict[str, str]:
     for path in sorted(base.rglob("*")):
         if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
             continue
-        hashes[path.relative_to(base).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+        hashes[path.relative_to(base).as_posix()] = hashlib.sha256(
+            path.read_bytes()
+        ).hexdigest()
     return hashes
 
 
 def read_version(source_package: Path) -> str:
     namespace: dict[str, object] = {}
-    for line in (source_package / "__init__.py").read_text(encoding="utf-8").splitlines():
+    for line in (
+        (source_package / "__init__.py").read_text(encoding="utf-8").splitlines()
+    ):
         if line.startswith("__version__"):
             exec(line, namespace)  # a literal assignment in our own file
     return str(namespace["__version__"])
@@ -58,7 +62,13 @@ def read_version(source_package: Path) -> str:
 
 def _git(source: Path, *args: str) -> str | None:
     try:
-        out = subprocess.run(["git", "-C", str(source), *args], capture_output=True, text=True, check=True)
+        out = subprocess.run(
+            ["git", *args],
+            cwd=source,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
     except (OSError, subprocess.CalledProcessError):
         return None
     return out.stdout.strip()
@@ -88,7 +98,15 @@ def committed_files(source: Path) -> dict[str, bytes]:
     prefix = f"src/{PACKAGE}/"
     try:
         out = subprocess.run(
-            ["git", "-C", str(source), "archive", "--format=tar", "HEAD", f"src/{PACKAGE}"],
+            [
+                "git",
+                "archive",
+                "--format=tar",
+                "HEAD",
+                "--",
+                f"src/{PACKAGE}",
+            ],
+            cwd=source,
             capture_output=True,
             check=True,
         )
@@ -102,9 +120,15 @@ def committed_files(source: Path) -> dict[str, bytes]:
             if not member.isfile():
                 if member.isdir():
                     continue
-                sys.exit(f"{member.name} in the SDK commit is not a regular file or folder")
-            relative = member.name[len(prefix):]
-            if relative.startswith("/") or ".." in relative.split("/") or "__pycache__" in relative.split("/"):
+                sys.exit(
+                    f"{member.name} in the SDK commit is not a regular file or folder"
+                )
+            relative = member.name[len(prefix) :]
+            if (
+                relative.startswith("/")
+                or ".." in relative.split("/")
+                or "__pycache__" in relative.split("/")
+            ):
                 sys.exit(f"{member.name} is not a safe path")
             handle = archive.extractfile(member)
             assert handle is not None
@@ -117,7 +141,9 @@ def vendor(source: Path) -> None:
     if commit is None:
         sys.exit(f"{source} is not a git checkout")
     if git_dirty(source):
-        sys.exit(f"{source} has uncommitted, untracked or ignored files; clean it so the manifest names real source")
+        sys.exit(
+            f"{source} has uncommitted, untracked or ignored files; clean it so the manifest names real source"
+        )
     files = committed_files(source)
     if not files:
         sys.exit(f"{PACKAGE} has no files at the commit of {source}")
@@ -136,7 +162,9 @@ def vendor(source: Path) -> None:
         "source_commit": commit,
         "files": tree_hashes(target),
     }
-    MANIFEST.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    MANIFEST.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     print(f"vendored {PACKAGE} {version} ({len(manifest['files'])} files)")
 
 
@@ -156,10 +184,15 @@ def check(source: Path | None) -> list[str]:
         elif actual[name] != expected[name]:
             problems.append(f"{name} differs from the manifest")
     if source is not None:
-        from_source = {name: hashlib.sha256(content).hexdigest() for name, content in committed_files(source).items()}
+        from_source = {
+            name: hashlib.sha256(content).hexdigest()
+            for name, content in committed_files(source).items()
+        }
         commit = git_commit(source)
         if commit != manifest.get("source_commit"):
-            problems.append(f"the SDK source is at {commit}, the manifest names {manifest.get('source_commit')}")
+            problems.append(
+                f"the SDK source is at {commit}, the manifest names {manifest.get('source_commit')}"
+            )
         problems.extend(
             f"{name} differs from the SDK source at {source}"
             for name in sorted(set(actual) | set(from_source))
@@ -169,16 +202,24 @@ def check(source: Path | None) -> list[str]:
         host_file = RUNTIME / name
         copy = DIST / PACKAGE / "_protocol" / name
         if not host_file.is_file():
-            problems.append(f"the host copy runtime/{name} is missing, so _protocol/{name} cannot be checked")
+            problems.append(
+                f"the host copy runtime/{name} is missing, so _protocol/{name} cannot be checked"
+            )
         elif not copy.is_file() or copy.read_bytes() != host_file.read_bytes():
-            problems.append(f"_protocol/{name} differs from the host copy runtime/{name}")
+            problems.append(
+                f"_protocol/{name} differs from the host copy runtime/{name}"
+            )
     return problems
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--source", type=Path, help="a checkout of the SDK repository")
-    parser.add_argument("--check", action="store_true", help="verify instead of copying")
+    parser.add_argument(
+        "--check", action="store_true", help="verify instead of copying"
+    )
     args = parser.parse_args(argv)
     if args.check:
         problems = check(args.source)

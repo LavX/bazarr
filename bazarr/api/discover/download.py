@@ -10,25 +10,35 @@ from flask_restx import Namespace, Resource
 from werkzeug.exceptions import Unauthorized
 
 from app.config import settings
-from discover.download import (ExpiredResultError, ResultAuthority, UnauthorizedResultError, classify_failure,
-                               enqueue_download, fetch_ticket, preview_result)
+from discover.download import (
+    ExpiredResultError,
+    ResultAuthority,
+    UnauthorizedResultError,
+    classify_failure,
+    enqueue_download,
+    fetch_ticket,
+    preview_result,
+)
 from ..queued_job import queued_job_model, queued_job_response
 from ..utils import _safe_apikey_compare, authenticate
 
-api_ns_discover_download = Namespace("Discover", description="Exact subtitle attachments and preview")
+api_ns_discover_download = Namespace(
+    "Discover", description="Exact subtitle attachments and preview"
+)
 _SCOPE_SECRET = secrets.token_bytes(32)
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
-
 def _private_auth_errors(actual_method):
     """Keep the normal authentication rejection out of browser/proxy caches too."""
+
     @wraps(actual_method)
     def wrapper(*args, **kwargs):
         try:
             return actual_method(*args, **kwargs)
         except Unauthorized:
             return {"message": "Unauthorized"}, 401, _HEADERS
+
     return wrapper
 
 
@@ -46,17 +56,25 @@ def _scope(api_key):
     leaves the process, and is only ever read by hmac.compare_digest. A KDF
     would only add per-request cost.
     """
-    return hmac.new(_SCOPE_SECRET, str(api_key).encode("utf-8"), hashlib.sha256).digest()
+    return hmac.new(
+        _SCOPE_SECRET, str(api_key).encode("utf-8"), hashlib.sha256
+    ).digest()
 
 
 def _authority():
     expected = settings.auth.apikey
     # Preserve the existing valid-header, valid-query, valid-form fallback.
-    presented = (request.headers.get("X-API-KEY"), request.args.get("apikey"), request.form.get("apikey"))
+    presented = (
+        request.headers.get("X-API-KEY"),
+        request.args.get("apikey"),
+        request.form.get("apikey"),
+    )
     if not any(_safe_apikey_compare(value, expected) for value in presented):
         raise UnauthorizedResultError("Authentication changed")
     captured = _scope(expected)
-    authority = ResultAuthority(captured, lambda: hmac.compare_digest(captured, _scope(settings.auth.apikey)))
+    authority = ResultAuthority(
+        captured, lambda: hmac.compare_digest(captured, _scope(settings.auth.apikey))
+    )
     if not authority.is_current():
         raise UnauthorizedResultError("Authentication changed")
     return authority
@@ -68,8 +86,15 @@ def _identity(source):
     return source.get("result_id"), source.get("search_id")
 
 
-_EXPIRED = ({"message": "This result has expired. Search again for this selection.",
-             "reason": "result_expired", "recoverable": True}, 410, _HEADERS)
+_EXPIRED = (
+    {
+        "message": "This result has expired. Search again for this selection.",
+        "reason": "result_expired",
+        "recoverable": True,
+    },
+    410,
+    _HEADERS,
+)
 _UNAUTHORIZED = ({"message": "Authentication changed. Sign in again."}, 401, _HEADERS)
 
 
@@ -86,9 +111,20 @@ def _preview():
         return _EXPIRED
     except Exception as error:
         failure = classify_failure(error)
-        logging.warning("Discover preview failed: reason=%s: %s", failure.reason, failure.detail or type(error).__name__)
-        return {"message": "The provider could not return a valid subtitle. Retry or choose another result.",
-                "reason": "preview_failed", "recoverable": True}, 502, _HEADERS
+        logging.warning(
+            "Discover preview failed: reason=%s: %s",
+            failure.reason,
+            failure.detail or type(error).__name__,
+        )
+        return (
+            {
+                "message": "The provider could not return a valid subtitle. Retry or choose another result.",
+                "reason": "preview_failed",
+                "recoverable": True,
+            },
+            502,
+            _HEADERS,
+        )
 
 
 def _enqueue():
@@ -109,9 +145,16 @@ def _enqueue():
         return _EXPIRED
     except Exception as error:
         failure = classify_failure(error)
-        logging.warning("Discover download could not be queued: reason=%s: %s", failure.reason,
-                        failure.detail or type(error).__name__)
-        return {"message": failure.message, "reason": failure.reason, "recoverable": True}, 503, _HEADERS
+        logging.warning(
+            "Discover download could not be queued: reason=%s: %s",
+            failure.reason,
+            failure.detail or type(error).__name__,
+        )
+        return (
+            {"message": failure.message, "reason": failure.reason, "recoverable": True},
+            503,
+            _HEADERS,
+        )
     return queued_job_response(job_id), 202, _HEADERS
 
 
@@ -128,10 +171,23 @@ def _ticket():
     except UnauthorizedResultError:
         return _UNAUTHORIZED
     except ExpiredResultError:
-        return {"message": "This download is no longer available. Download it again from the results.",
-                "reason": "ticket_expired", "recoverable": True}, 404, _HEADERS
-    response = send_file(BytesIO(content), mimetype="application/x-subrip", as_attachment=True,
-                         download_name=filename, etag=False, conditional=False)
+        return (
+            {
+                "message": "This download is no longer available. Download it again from the results.",
+                "reason": "ticket_expired",
+                "recoverable": True,
+            },
+            404,
+            _HEADERS,
+        )
+    response = send_file(
+        BytesIO(content),
+        mimetype="application/x-subrip",
+        as_attachment=True,
+        download_name=filename,
+        etag=False,
+        conditional=False,
+    )
     response.headers.update(_HEADERS)
     return response
 
@@ -144,7 +200,9 @@ class DiscoverDownload(Resource):
         """Fetch the file of a finished download job by its ticket (?job=<id>)."""
         return _ticket()
 
-    post_job_model = api_ns_discover_download.model('DiscoverDownloadQueued', queued_job_model)
+    post_job_model = api_ns_discover_download.model(
+        "DiscoverDownloadQueued", queued_job_model
+    )
 
     @_private_auth_errors
     @authenticate

@@ -6,6 +6,7 @@ flips flags). The admin channel is real: a harness builds a ``front.FrontServer`
 runtime put in the container's configuration, on loopback, and routes the runtime's HTTP connections to it, so the
 env contract, the admin secret and the token checks are exercised end to end.
 """
+
 import copy
 import http.client
 import http.server
@@ -48,7 +49,11 @@ from provider_hub.runtime.oci import (
     network_name,
     remove_plugin,
 )
-from provider_hub.runtime.testing.fake_docker import FakeDocker, digest_of, forbid_real_sockets
+from provider_hub.runtime.testing.fake_docker import (
+    FakeDocker,
+    digest_of,
+    forbid_real_sockets,
+)
 
 OWNER = "0123456789abcdef"
 PLUGIN = "flaresolverr"
@@ -104,7 +109,11 @@ class Stub:
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        threading.Thread(
+            target=self.server.serve_forever,
+            kwargs={"poll_interval": 0.05},
+            daemon=True,
+        ).start()
 
     def close(self):
         self.server.shutdown()
@@ -127,27 +136,47 @@ class Harness:
 
     def container_env(self):
         record = self.docker.container_named(FRONT_NAME)
-        return dict(item.split("=", 1) for item in record["Config"]["Env"]), record["Id"]
+        return dict(item.split("=", 1) for item in record["Config"]["Env"]), record[
+            "Id"
+        ]
 
     def boot(self):
         env, identity = self.container_env()
-        assert set(env) == {front_server.ENV_ADMIN_SHA256, front_server.ENV_UPSTREAM, front_server.ENV_PORT,
-                            front_server.ENV_ADMIN_PORT, front_server.ENV_ALLOW_NET, front_server.ENV_MAX_BODY, front_server.ENV_MAX_RESPONSE,
-                            front_server.ENV_UPSTREAM_TIMEOUT}
+        assert set(env) == {
+            front_server.ENV_ADMIN_SHA256,
+            front_server.ENV_UPSTREAM,
+            front_server.ENV_PORT,
+            front_server.ENV_ADMIN_PORT,
+            front_server.ENV_ALLOW_NET,
+            front_server.ENV_MAX_BODY,
+            front_server.ENV_MAX_RESPONSE,
+            front_server.ENV_UPSTREAM_TIMEOUT,
+        }
         # What a loopback test cannot keep: the real port, the daemon's alias and the network the front serves.
-        env = dict(env, **{front_server.ENV_PORT: "0", front_server.ENV_ADMIN_PORT: "0",
-                           front_server.ENV_UPSTREAM: "127.0.0.1:%d" % self.stub.port})
+        env = dict(
+            env,
+            **{
+                front_server.ENV_PORT: "0",
+                front_server.ENV_ADMIN_PORT: "0",
+                front_server.ENV_UPSTREAM: "127.0.0.1:%d" % self.stub.port,
+            },
+        )
         env.pop(front_server.ENV_ALLOW_NET)
         self.close_server()
         config = front_server.FrontConfig.from_env(env)
-        self.server = front_server.FrontServer(("127.0.0.1", 0), config, role=front_server.ROLE_PROXY)
-        self.admin = front_server.FrontServer(("127.0.0.1", 0), config, self.server.leases,
-                                              role=front_server.ROLE_ADMIN)
+        self.server = front_server.FrontServer(
+            ("127.0.0.1", 0), config, role=front_server.ROLE_PROXY
+        )
+        self.admin = front_server.FrontServer(
+            ("127.0.0.1", 0), config, self.server.leases, role=front_server.ROLE_ADMIN
+        )
         self.port = self.server.server_address[1]
         self.admin_port = self.admin.server_address[1]
         self.container = identity
         for server in (self.server, self.admin):
-            threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+            threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+            ).start()
 
     def connect(self, host, port, timeout):
         if self.down:
@@ -166,7 +195,12 @@ class Harness:
         url = lease_or_url.url() if hasattr(lease_or_url, "url") else lease_or_url
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         try:
-            connection.request("POST", urllib.parse.urlsplit(url).path, body, {"Content-Type": "application/json"})
+            connection.request(
+                "POST",
+                urllib.parse.urlsplit(url).path,
+                body,
+                {"Content-Type": "application/json"},
+            )
             return connection.getresponse().status
         finally:
             connection.close()
@@ -207,8 +241,12 @@ def make_front(docker, harness, runtimes, spec=None, **kwargs):
     kwargs.setdefault("poll_interval", 0.02)
     kwargs.setdefault("ready_interval", 0.001)
     kwargs.setdefault("sleep", lambda seconds: time.sleep(min(seconds, 0.005)))
-    runtime = FrontRuntime(spec or FrontSpec(plugin_id=PLUGIN, upstream_port=8191), client=docker.client(),
-                           owner_id=OWNER, **kwargs)
+    runtime = FrontRuntime(
+        spec or FrontSpec(plugin_id=PLUGIN, upstream_port=8191),
+        client=docker.client(),
+        owner_id=OWNER,
+        **kwargs,
+    )
     runtimes.append(runtime)
     return runtime
 
@@ -247,22 +285,25 @@ def create_body(docker):
 # ------------------------------------------------------------------ the spec
 
 
-@pytest.mark.parametrize("overrides", [
-    {"plugin_id": "Bad Id"},
-    {"upstream_port": 0},
-    {"upstream_port": 70000},
-    {"upstream_port": True},
-    {"upstream_host": "bad host"},
-    {"upstream_host": "-x"},
-    {"memory_bytes": 1},
-    {"memory_bytes": 1 << 40},
-    {"pids_limit": 1},
-    {"max_body_bytes": 0},
-    {"max_response_bytes": 1 << 40},
-    {"upstream_timeout": 0},
-    {"start_timeout": 0},
-    {"stop_timeout": -1},
-])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"plugin_id": "Bad Id"},
+        {"upstream_port": 0},
+        {"upstream_port": 70000},
+        {"upstream_port": True},
+        {"upstream_host": "bad host"},
+        {"upstream_host": "-x"},
+        {"memory_bytes": 1},
+        {"memory_bytes": 1 << 40},
+        {"pids_limit": 1},
+        {"max_body_bytes": 0},
+        {"max_response_bytes": 1 << 40},
+        {"upstream_timeout": 0},
+        {"start_timeout": 0},
+        {"stop_timeout": -1},
+    ],
+)
 def test_a_bad_spec_is_refused(overrides):
     values = {"plugin_id": PLUGIN, "upstream_port": 8191, **overrides}
 
@@ -275,7 +316,12 @@ def test_a_front_spec_follows_the_daemon_it_fronts():
 
     spec = FrontSpec.for_daemon(daemon, max_body_bytes=2048)
 
-    assert (spec.plugin_id, spec.upstream_port, spec.upstream_host, spec.max_body_bytes) == (PLUGIN, 8191, "daemon", 2048)
+    assert (
+        spec.plugin_id,
+        spec.upstream_port,
+        spec.upstream_host,
+        spec.max_body_bytes,
+    ) == (PLUGIN, 8191, "daemon", 2048)
 
 
 def test_the_names_are_per_install_and_per_plugin():
@@ -287,7 +333,9 @@ def test_the_names_are_per_install_and_per_plugin():
 # ------------------------------------------------------------------ what is built
 
 
-def test_the_front_is_created_hardened_from_bazarrs_own_image_and_never_pulled(docker, front):
+def test_the_front_is_created_hardened_from_bazarrs_own_image_and_never_pulled(
+    docker, front
+):
     body = create_body(docker)
     host = body["HostConfig"]
 
@@ -295,11 +343,16 @@ def test_the_front_is_created_hardened_from_bazarrs_own_image_and_never_pulled(d
     assert docker.calls("POST", "/images/create") == []
     assert body["Entrypoint"] == list(FRONT_ENTRYPOINT) and body["Cmd"] == []
     assert body["User"] == FRONT_USER == "65534:65534"
-    assert host["CapDrop"] == ["ALL"] and host["SecurityOpt"] == ["no-new-privileges:true"]
+    assert host["CapDrop"] == ["ALL"] and host["SecurityOpt"] == [
+        "no-new-privileges:true"
+    ]
     assert host["ReadonlyRootfs"] is True and host["Privileged"] is False
     assert host["PortBindings"] == {} and host["PublishAllPorts"] is False
     assert host["RestartPolicy"] == {"Name": "no"} and host["IpcMode"] == "private"
-    assert host["Memory"] == host["MemorySwap"] == 128 * 1024 * 1024 and host["PidsLimit"] == 128
+    assert (
+        host["Memory"] == host["MemorySwap"] == 128 * 1024 * 1024
+        and host["PidsLimit"] == 128
+    )
     assert not host.get("Binds") and not host.get("Devices") and not host.get("CapAdd")
     assert host["NetworkMode"] == NET_A
     assert list(body["NetworkingConfig"]["EndpointsConfig"]) == [NET_A]
@@ -311,65 +364,113 @@ def test_the_front_is_created_hardened_from_bazarrs_own_image_and_never_pulled(d
 def test_the_front_carries_this_installs_labels_and_the_front_role(docker, front):
     labels = front_record(docker)["Config"]["Labels"]
 
-    assert labels == {MANAGED_LABEL: "true", OWNER_LABEL: OWNER, PLUGIN_LABEL: PLUGIN, ROLE_LABEL: ROLE_FRONT,
-                      CREATOR_LABEL: SELF_ID}
+    assert labels == {
+        MANAGED_LABEL: "true",
+        OWNER_LABEL: OWNER,
+        PLUGIN_LABEL: PLUGIN,
+        ROLE_LABEL: ROLE_FRONT,
+        CREATOR_LABEL: SELF_ID,
+    }
 
 
-def test_the_environment_holds_the_digest_of_the_secret_and_the_limits_and_nothing_else(docker, front):
+def test_the_environment_holds_the_digest_of_the_secret_and_the_limits_and_nothing_else(
+    docker, front
+):
     env = dict(item.split("=", 1) for item in front_record(docker)["Config"]["Env"])
 
     assert env[front_server.ENV_UPSTREAM] == "daemon:8191"
     assert env[front_server.ENV_PORT] == str(FRONT_PORT)
-    assert env[front_server.ENV_ALLOW_NET] == "198.51.101.0/24"  # network A, the second one made
+    assert (
+        env[front_server.ENV_ALLOW_NET] == "198.51.101.0/24"
+    )  # network A, the second one made
     assert env[front_server.ENV_ADMIN_PORT] == str(FRONT_ADMIN_PORT)
-    assert env[front_server.ENV_ADMIN_SHA256] == front_server.hashlib.sha256(front._secret.encode()).hexdigest()
+    assert (
+        env[front_server.ENV_ADMIN_SHA256]
+        == front_server.hashlib.sha256(front._secret.encode()).hexdigest()
+    )
     assert front._secret not in "".join(env.values())
     assert len(env) == 8
 
 
-def test_the_image_config_volume_is_replaced_by_an_empty_read_only_mount(docker, harness, runtimes):
+def test_the_image_config_volume_is_replaced_by_an_empty_read_only_mount(
+    docker, harness, runtimes
+):
     docker.image_volumes = [{"Destination": "/config"}]
     runtime = make_front(docker, harness, runtimes)
 
     runtime.start()
 
     record = front_record(docker)
-    assert [(m["Type"], m["Destination"]) for m in record["Mounts"]] == [("tmpfs", "/config")]
+    assert [(m["Type"], m["Destination"]) for m in record["Mounts"]] == [
+        ("tmpfs", "/config")
+    ]
     assert record["HostConfig"]["Tmpfs"]["/config"].startswith("ro,")
     assert "size=1m" in record["HostConfig"]["Tmpfs"]["/config"]
 
 
-def test_the_two_networks_are_the_front_on_both_and_bazarr_on_the_front_one_only(docker, front):
+def test_the_two_networks_are_the_front_on_both_and_bazarr_on_the_front_one_only(
+    docker, front
+):
     net_a, net_b = network_of(docker, NET_A), network_of(docker, NET_B)
 
     assert net_a["Internal"] is True and net_b["Internal"] is False
     for net in (net_a, net_b):
-        assert net["Labels"][MANAGED_LABEL] == "true" and net["Labels"][OWNER_LABEL] == OWNER
-        assert net["Labels"][PLUGIN_LABEL] == PLUGIN and net["Labels"][CREATOR_LABEL] == SELF_ID
+        assert (
+            net["Labels"][MANAGED_LABEL] == "true"
+            and net["Labels"][OWNER_LABEL] == OWNER
+        )
+        assert (
+            net["Labels"][PLUGIN_LABEL] == PLUGIN
+            and net["Labels"][CREATOR_LABEL] == SELF_ID
+        )
     attached = front_record(docker)["NetworkSettings"]["Networks"]
     assert set(attached) == {NET_A, NET_B}
-    assert attached[NET_A]["NetworkID"] == net_a["Id"] and attached[NET_B]["NetworkID"] == net_b["Id"]
-    assert set(docker.containers[SELF_ID]["NetworkSettings"]["Networks"]) == {"bridge", NET_A}
+    assert (
+        attached[NET_A]["NetworkID"] == net_a["Id"]
+        and attached[NET_B]["NetworkID"] == net_b["Id"]
+    )
+    assert set(docker.containers[SELF_ID]["NetworkSettings"]["Networks"]) == {
+        "bridge",
+        NET_A,
+    }
     assert docker.calls("POST", "/networks/.*/connect")
 
 
-def test_a_front_with_a_daemon_leaves_the_daemon_on_its_private_network_alone(docker, harness, runtimes):
-    daemon = OciDaemonRuntime(flaresolverr_spec(PLUGIN, REPO, DIGEST), client=docker.client(), owner_id=OWNER,
-                              host_check=host_ok, poll_interval=0.02, ready_interval=0.001)
+def test_a_front_with_a_daemon_leaves_the_daemon_on_its_private_network_alone(
+    docker, harness, runtimes
+):
+    daemon = OciDaemonRuntime(
+        flaresolverr_spec(PLUGIN, REPO, DIGEST),
+        client=docker.client(),
+        owner_id=OWNER,
+        host_check=host_ok,
+        poll_interval=0.02,
+        ready_interval=0.001,
+    )
     runtimes.append(daemon)
     daemon.start()
     runtime = make_front(docker, harness, runtimes)
 
     runtime.start()
 
-    daemon_nets = set(docker.container_named(oci_module.container_name(OWNER, PLUGIN))["NetworkSettings"]["Networks"])
+    daemon_nets = set(
+        docker.container_named(oci_module.container_name(OWNER, PLUGIN))[
+            "NetworkSettings"
+        ]["Networks"]
+    )
     assert daemon_nets == {NET_B}
     assert set(front_record(docker)["NetworkSettings"]["Networks"]) == {NET_A, NET_B}
     assert NET_B not in docker.containers[SELF_ID]["NetworkSettings"]["Networks"]
     # The daemon can start again beside the front: the front is its own, so the member audit accepts it.
     daemon.close(0)
-    second = OciDaemonRuntime(flaresolverr_spec(PLUGIN, REPO, DIGEST), client=docker.client(), owner_id=OWNER,
-                              host_check=host_ok, poll_interval=0.02, ready_interval=0.001)
+    second = OciDaemonRuntime(
+        flaresolverr_spec(PLUGIN, REPO, DIGEST),
+        client=docker.client(),
+        owner_id=OWNER,
+        host_check=host_ok,
+        poll_interval=0.02,
+        ready_interval=0.001,
+    )
     runtimes.append(second)
     second.start()
     assert second.alive
@@ -378,7 +479,9 @@ def test_a_front_with_a_daemon_leaves_the_daemon_on_its_private_network_alone(do
 def test_no_port_is_published_and_nothing_is_mounted_from_the_host(docker, front):
     record = front_record(docker)
 
-    assert not record["HostConfig"]["PortBindings"] and not record["HostConfig"].get("Binds")
+    assert not record["HostConfig"]["PortBindings"] and not record["HostConfig"].get(
+        "Binds"
+    )
     assert all(mount["Type"] == "tmpfs" for mount in record["Mounts"])
     assert "ExposedPorts" not in create_body(docker)
 
@@ -390,13 +493,18 @@ def test_neither_the_admin_secret_nor_a_token_ever_reaches_docker(docker, front)
     lease = front.open_lease()
     second = front.open_lease()
 
-    seen = json.dumps(docker.requests, default=str) + json.dumps(docker.containers, default=str) \
+    seen = (
+        json.dumps(docker.requests, default=str)
+        + json.dumps(docker.containers, default=str)
         + json.dumps(docker.networks, default=str)
+    )
     assert front._secret not in seen
     assert lease.token not in seen and second.token not in seen
 
 
-def test_a_lease_gets_a_random_url_safe_token_and_the_front_takes_it(docker, harness, front):
+def test_a_lease_gets_a_random_url_safe_token_and_the_front_takes_it(
+    docker, harness, front
+):
     first, second = front.open_lease(), front.open_lease()
 
     assert first.token != second.token and len(first.token) == 43
@@ -406,7 +514,11 @@ def test_a_lease_gets_a_random_url_safe_token_and_the_front_takes_it(docker, har
     assert harness.stub.requests == [("/v1", b'{"cmd": "request.get"}')] * 2
     assert len(harness.server.leases) == 2
     host, port = front.address()
-    assert port == FRONT_PORT and host == harness.targets[-1][0] and harness.targets[-1][1] == FRONT_ADMIN_PORT
+    assert (
+        port == FRONT_PORT
+        and host == harness.targets[-1][0]
+        and harness.targets[-1][1] == FRONT_ADMIN_PORT
+    )
     assert host.startswith("198.51.101.")
     assert first.url() == "http://%s:%d/l/%s/v1" % (host, port, first.token)
 
@@ -416,7 +528,9 @@ def test_the_front_holds_digests_and_not_the_tokens(front, harness):
 
     assert lease.token.encode() not in b"".join(harness.server.leases._digests)
     assert lease.token not in repr(front.__dict__)
-    assert set(front._book.values()) == {front_server.hashlib.sha256(lease.token.encode()).hexdigest()}
+    assert set(front._book.values()) == {
+        front_server.hashlib.sha256(lease.token.encode()).hexdigest()
+    }
 
 
 def test_closing_a_lease_revokes_it_at_once_and_leaves_the_others(front, harness):
@@ -506,7 +620,9 @@ def test_a_front_that_lost_its_set_gets_it_again(front, harness):
 # ------------------------------------------------------------------ restart and removal
 
 
-def test_a_restart_gets_a_new_container_and_the_held_leases_are_pushed_again(docker, harness, front):
+def test_a_restart_gets_a_new_container_and_the_held_leases_are_pushed_again(
+    docker, harness, front
+):
     lease = front.open_lease()
     before = front_record(docker)["Id"]
     old_url = lease.url()
@@ -520,9 +636,14 @@ def test_a_restart_gets_a_new_container_and_the_held_leases_are_pushed_again(doc
 
     assert front.alive and front_record(docker)["Id"] != before
     assert harness.post(lease) == 200
-    assert lease.url().startswith("http://198.51.")  # network A was made again, with a new subnet
+    assert lease.url().startswith(
+        "http://198.51."
+    )  # network A was made again, with a new subnet
     assert old_url.split("/l/")[1] == lease.url().split("/l/")[1]
-    assert set(docker.containers[SELF_ID]["NetworkSettings"]["Networks"]) == {"bridge", NET_A}
+    assert set(docker.containers[SELF_ID]["NetworkSettings"]["Networks"]) == {
+        "bridge",
+        NET_A,
+    }
 
 
 def test_a_failed_start_can_be_retried(docker, harness, runtimes):
@@ -537,7 +658,9 @@ def test_a_failed_start_can_be_retried(docker, harness, runtimes):
     assert runtime.alive
 
 
-def test_cleanup_at_boot_removes_the_front_and_both_networks_even_with_bazarr_attached(docker, front):
+def test_cleanup_at_boot_removes_the_front_and_both_networks_even_with_bazarr_attached(
+    docker, front
+):
     report = cleanup_orphans(docker.client(), OWNER, self_id=SELF_ID)
 
     assert report.containers == 1 and report.networks == 2 and not report.errors
@@ -550,7 +673,9 @@ def test_uninstall_removes_the_front_and_its_network(docker, front):
     report = remove_plugin(docker.client(), OWNER, PLUGIN, self_id=SELF_ID)
 
     assert report.containers == 1 and report.networks == 2
-    assert front_record(docker) is None and docker.containers[SELF_ID]["NetworkSettings"]["Networks"].keys() == {"bridge"}
+    assert front_record(docker) is None and docker.containers[SELF_ID][
+        "NetworkSettings"
+    ]["Networks"].keys() == {"bridge"}
 
 
 def test_a_front_removed_from_outside_is_seen(docker, front):
@@ -561,12 +686,16 @@ def test_a_front_removed_from_outside_is_seen(docker, front):
 
 
 def test_a_front_that_stops_is_seen(docker, front):
-    docker.containers[front.container_id]["State"].update(Running=False, Status="exited")
+    docker.containers[front.container_id]["State"].update(
+        Running=False, Status="exited"
+    )
 
     assert wait_until(lambda: not front.alive)
 
 
-def test_a_front_the_admin_channel_cannot_reach_is_unhealthy_after_three_misses(front, harness):
+def test_a_front_the_admin_channel_cannot_reach_is_unhealthy_after_three_misses(
+    front, harness
+):
     harness.down = True
 
     assert wait_until(lambda: not front.alive)
@@ -576,14 +705,19 @@ def test_a_front_the_admin_channel_cannot_reach_is_unhealthy_after_three_misses(
 # ------------------------------------------------------------------ refusals at start
 
 
-def test_without_the_local_image_the_front_is_not_started_and_never_pulled(docker, harness, runtimes):
+def test_without_the_local_image_the_front_is_not_started_and_never_pulled(
+    docker, harness, runtimes
+):
     del docker.images[SELF_IMAGE]
     runtime = make_front(docker, harness, runtimes)
 
     with pytest.raises(OciError, match="never pulled"):
         runtime.start()
 
-    assert docker.calls("POST", "/images/create") == [] and docker.calls("POST", "/containers/create") == []
+    assert (
+        docker.calls("POST", "/images/create") == []
+        and docker.calls("POST", "/containers/create") == []
+    )
 
 
 def test_an_unknown_image_id_is_refused(docker, harness, runtimes):
@@ -594,9 +728,17 @@ def test_an_unknown_image_id_is_refused(docker, harness, runtimes):
         runtime.start()
 
 
-def test_a_host_that_cannot_run_managed_containers_is_refused(docker, harness, runtimes):
-    runtime = make_front(docker, harness, runtimes,
-                         host_check=lambda client: check_daemon_host(client, in_container=False, container_id=None))
+def test_a_host_that_cannot_run_managed_containers_is_refused(
+    docker, harness, runtimes
+):
+    runtime = make_front(
+        docker,
+        harness,
+        runtimes,
+        host_check=lambda client: check_daemon_host(
+            client, in_container=False, container_id=None
+        ),
+    )
 
     with pytest.raises(OciUnavailable):
         runtime.start()
@@ -606,11 +748,26 @@ def test_a_host_that_cannot_run_managed_containers_is_refused(docker, harness, r
 
 def test_a_stranger_on_the_front_network_stops_the_start(docker, harness, runtimes):
     client = docker.client()
-    client.create_network(NET_A, internal=True, labels={MANAGED_LABEL: "true", OWNER_LABEL: OWNER,
-                                                         PLUGIN_LABEL: PLUGIN, CREATOR_LABEL: SELF_ID})
-    client._call("POST", "/containers/create", query={"name": "stranger"}, body={
-        "Image": SELF_IMAGE, "HostConfig": {"NetworkMode": NET_A, "Memory": 1, "MemorySwap": 1},
-        "NetworkingConfig": {"EndpointsConfig": {NET_A: {}}}})
+    client.create_network(
+        NET_A,
+        internal=True,
+        labels={
+            MANAGED_LABEL: "true",
+            OWNER_LABEL: OWNER,
+            PLUGIN_LABEL: PLUGIN,
+            CREATOR_LABEL: SELF_ID,
+        },
+    )
+    client._call(
+        "POST",
+        "/containers/create",
+        query={"name": "stranger"},
+        body={
+            "Image": SELF_IMAGE,
+            "HostConfig": {"NetworkMode": NET_A, "Memory": 1, "MemorySwap": 1},
+            "NetworkingConfig": {"EndpointsConfig": {NET_A: {}}},
+        },
+    )
     runtime = make_front(docker, harness, runtimes)
 
     with pytest.raises(OciError, match="did not create"):
@@ -621,8 +778,15 @@ def test_a_stranger_on_the_front_network_stops_the_start(docker, harness, runtim
 
 def test_bazarr_on_the_daemons_network_stops_the_start(docker, harness, runtimes):
     client = docker.client()
-    net = client.create_network(NET_B, labels={MANAGED_LABEL: "true", OWNER_LABEL: OWNER, PLUGIN_LABEL: PLUGIN,
-                                                CREATOR_LABEL: SELF_ID})
+    net = client.create_network(
+        NET_B,
+        labels={
+            MANAGED_LABEL: "true",
+            OWNER_LABEL: OWNER,
+            PLUGIN_LABEL: PLUGIN,
+            CREATOR_LABEL: SELF_ID,
+        },
+    )
     client.connect_network(net, SELF_ID)
     runtime = make_front(docker, harness, runtimes)
 
@@ -630,14 +794,26 @@ def test_bazarr_on_the_daemons_network_stops_the_start(docker, harness, runtimes
         runtime.start()
 
 
-@pytest.mark.parametrize("name,labels,internal", [
-    (NET_A, {}, True),
-    (NET_A, {MANAGED_LABEL: "true", OWNER_LABEL: "f" * 16, PLUGIN_LABEL: PLUGIN}, True),
-    (NET_A, {MANAGED_LABEL: "true", OWNER_LABEL: OWNER, PLUGIN_LABEL: PLUGIN}, False),
-    (NET_B, {}, False),
-])
-def test_a_network_of_our_name_that_is_not_ours_or_not_internal_is_refused(docker, harness, runtimes, name, labels,
-                                                                           internal):
+@pytest.mark.parametrize(
+    "name,labels,internal",
+    [
+        (NET_A, {}, True),
+        (
+            NET_A,
+            {MANAGED_LABEL: "true", OWNER_LABEL: "f" * 16, PLUGIN_LABEL: PLUGIN},
+            True,
+        ),
+        (
+            NET_A,
+            {MANAGED_LABEL: "true", OWNER_LABEL: OWNER, PLUGIN_LABEL: PLUGIN},
+            False,
+        ),
+        (NET_B, {}, False),
+    ],
+)
+def test_a_network_of_our_name_that_is_not_ours_or_not_internal_is_refused(
+    docker, harness, runtimes, name, labels, internal
+):
     docker.client().create_network(name, labels=labels, internal=internal)
     runtime = make_front(docker, harness, runtimes)
 
@@ -647,15 +823,27 @@ def test_a_network_of_our_name_that_is_not_ours_or_not_internal_is_refused(docke
     assert front_record(docker) is None
 
 
-def test_a_container_of_the_front_name_that_is_not_ours_is_left_alone(docker, harness, runtimes):
-    docker.client()._call("POST", "/containers/create", query={"name": FRONT_NAME}, body={
-        "Image": SELF_IMAGE, "HostConfig": {"NetworkMode": "bridge", "Memory": 1, "MemorySwap": 1}})
+def test_a_container_of_the_front_name_that_is_not_ours_is_left_alone(
+    docker, harness, runtimes
+):
+    docker.client()._call(
+        "POST",
+        "/containers/create",
+        query={"name": FRONT_NAME},
+        body={
+            "Image": SELF_IMAGE,
+            "HostConfig": {"NetworkMode": "bridge", "Memory": 1, "MemorySwap": 1},
+        },
+    )
     runtime = make_front(docker, harness, runtimes)
 
     with pytest.raises(OciError, match="did not create"):
         runtime.start()
 
-    assert front_record(docker) is not None and front_record(docker)["Config"]["Labels"] == {}
+    assert (
+        front_record(docker) is not None
+        and front_record(docker)["Config"]["Labels"] == {}
+    )
 
 
 def test_a_stale_front_of_ours_is_replaced(docker, harness, runtimes):
@@ -670,20 +858,44 @@ def test_a_stale_front_of_ours_is_replaced(docker, harness, runtimes):
     assert front_record(docker)["Id"] != old and second.alive
 
 
-@pytest.mark.parametrize("change,message", [
-    (lambda view: view["Config"].update(User="0:0"), "another user"),
-    (lambda view: view["Config"].update(Entrypoint=["/entrypoint.sh"]), "another program"),
-    (lambda view: view["Config"].update(Cmd=["--debug"]), "command"),
-    (lambda view: view["Config"].update(Env=[]), "environment"),
-    (lambda view: view["HostConfig"].update(Tmpfs={}), "mounts differ"),
-    (lambda view: view["Mounts"].append({"Type": "volume", "Destination": "/config", "Name": "v"}), "besides"),
-    (lambda view: view["HostConfig"].update(PortBindings={"80/tcp": [{"HostPort": "80"}]}), "publishes"),
-    (lambda view: view["HostConfig"].update(CapDrop=[]), "capabilities"),
-    (lambda view: view["HostConfig"].update(ReadonlyRootfs=False), "root filesystem"),
-    (lambda view: view.update(Image="sha256:" + "0" * 64), "verified image"),
-    (lambda view: view["Config"]["Labels"].update({ROLE_LABEL: "daemon"}), "labels"),
-])
-def test_a_front_that_docker_built_differently_is_removed_before_it_starts(docker, harness, runtimes, change, message):
+@pytest.mark.parametrize(
+    "change,message",
+    [
+        (lambda view: view["Config"].update(User="0:0"), "another user"),
+        (
+            lambda view: view["Config"].update(Entrypoint=["/entrypoint.sh"]),
+            "another program",
+        ),
+        (lambda view: view["Config"].update(Cmd=["--debug"]), "command"),
+        (lambda view: view["Config"].update(Env=[]), "environment"),
+        (lambda view: view["HostConfig"].update(Tmpfs={}), "mounts differ"),
+        (
+            lambda view: view["Mounts"].append(
+                {"Type": "volume", "Destination": "/config", "Name": "v"}
+            ),
+            "besides",
+        ),
+        (
+            lambda view: view["HostConfig"].update(
+                PortBindings={"80/tcp": [{"HostPort": "80"}]}
+            ),
+            "publishes",
+        ),
+        (lambda view: view["HostConfig"].update(CapDrop=[]), "capabilities"),
+        (
+            lambda view: view["HostConfig"].update(ReadonlyRootfs=False),
+            "root filesystem",
+        ),
+        (lambda view: view.update(Image="sha256:" + "0" * 64), "verified image"),
+        (
+            lambda view: view["Config"]["Labels"].update({ROLE_LABEL: "daemon"}),
+            "labels",
+        ),
+    ],
+)
+def test_a_front_that_docker_built_differently_is_removed_before_it_starts(
+    docker, harness, runtimes, change, message
+):
     def mutate(view):
         if view["Name"] == "/" + FRONT_NAME:
             change(view)
@@ -699,7 +911,9 @@ def test_a_front_that_docker_built_differently_is_removed_before_it_starts(docke
     assert docker.calls("POST", "/containers/.*/start") == []
 
 
-def test_a_front_that_comes_up_on_the_wrong_networks_is_removed(docker, harness, runtimes):
+def test_a_front_that_comes_up_on_the_wrong_networks_is_removed(
+    docker, harness, runtimes
+):
     docker.attach_network_id = "f" * 64
     runtime = make_front(docker, harness, runtimes)
 
@@ -709,7 +923,9 @@ def test_a_front_that_comes_up_on_the_wrong_networks_is_removed(docker, harness,
     assert front_record(docker) is None
 
 
-def test_a_front_with_an_address_outside_its_network_is_refused(docker, harness, runtimes):
+def test_a_front_with_an_address_outside_its_network_is_refused(
+    docker, harness, runtimes
+):
     def mutate(view):
         if view["Name"] == "/" + FRONT_NAME and view["State"]["Running"]:
             for entry in view["NetworkSettings"]["Networks"].values():
@@ -757,7 +973,9 @@ def test_the_managed_tier_is_still_off_unless_switched_on():
 # ------------------------------------------------------------------ a revoke reaches the front whatever the runtime thinks
 
 
-def test_a_lease_closed_while_docker_reports_the_front_unhealthy_is_still_revoked(docker, harness, front):
+def test_a_lease_closed_while_docker_reports_the_front_unhealthy_is_still_revoked(
+    docker, harness, front
+):
     lease = front.open_lease()
     url = lease.url()
     assert harness.post(url) == 200
@@ -769,7 +987,9 @@ def test_a_lease_closed_while_docker_reports_the_front_unhealthy_is_still_revoke
     assert harness.post(url) == 401
 
 
-def test_a_lease_closed_while_the_docker_api_is_failing_is_still_revoked(docker, harness, front):
+def test_a_lease_closed_while_the_docker_api_is_failing_is_still_revoked(
+    docker, harness, front
+):
     lease = front.open_lease()
     url = lease.url()
     docker.deny.append(r"GET /containers/.*/json")
@@ -780,7 +1000,9 @@ def test_a_lease_closed_while_the_docker_api_is_failing_is_still_revoked(docker,
     assert harness.post(url) == 401
 
 
-def test_a_lease_closed_after_a_close_that_could_not_remove_the_front_is_still_revoked(docker, harness, front):
+def test_a_lease_closed_after_a_close_that_could_not_remove_the_front_is_still_revoked(
+    docker, harness, front
+):
     lease = front.open_lease()
     url = lease.url()
     docker.deny.append(r"DELETE /containers/")
@@ -792,7 +1014,9 @@ def test_a_lease_closed_after_a_close_that_could_not_remove_the_front_is_still_r
     assert harness.post(url) == 401
 
 
-def test_a_lease_closed_during_the_start_is_revoked_as_soon_as_the_front_is_up(docker, harness, front):
+def test_a_lease_closed_during_the_start_is_revoked_as_soon_as_the_front_is_up(
+    docker, harness, front
+):
     lease = front.open_lease()
     url = lease.url()
     front.close(0)
@@ -818,7 +1042,9 @@ def test_a_lease_closed_during_the_start_is_revoked_as_soon_as_the_front_is_up(d
     assert front.lease_count == 0
 
 
-def test_a_revoke_that_fails_ends_with_the_front_verifiably_gone_even_if_removal_needs_retries(docker, front, harness):
+def test_a_revoke_that_fails_ends_with_the_front_verifiably_gone_even_if_removal_needs_retries(
+    docker, front, harness
+):
     lease = front.open_lease()
     harness.down = True
     docker.fail.append((r"DELETE /containers/", 500, "busy"))
@@ -830,7 +1056,9 @@ def test_a_revoke_that_fails_ends_with_the_front_verifiably_gone_even_if_removal
     assert front.status()["state"] == "removed"
 
 
-def test_a_revoke_that_fails_and_cannot_remove_the_front_says_so(docker, front, harness):
+def test_a_revoke_that_fails_and_cannot_remove_the_front_says_so(
+    docker, front, harness
+):
     lease = front.open_lease()
     harness.down = True
     docker.deny.append(r"DELETE /containers/")
@@ -853,8 +1081,9 @@ def clean_scrubber():
     scrub.clear_secret_values()
 
 
-def test_the_admin_secret_and_every_token_are_registered_with_the_credential_scrubber(docker, harness, runtimes,
-                                                                                     clean_scrubber):
+def test_the_admin_secret_and_every_token_are_registered_with_the_credential_scrubber(
+    docker, harness, runtimes, clean_scrubber
+):
     runtime = make_front(docker, harness, runtimes)
     runtime.start()
     lease = runtime.open_lease()
@@ -865,7 +1094,9 @@ def test_the_admin_secret_and_every_token_are_registered_with_the_credential_scr
     assert lease.token not in masked and runtime._secret not in masked
 
 
-def test_a_global_http_debug_level_does_not_print_the_admin_secret(docker, harness, runtimes, monkeypatch, capsys):
+def test_a_global_http_debug_level_does_not_print_the_admin_secret(
+    docker, harness, runtimes, monkeypatch, capsys
+):
     monkeypatch.setattr(http.client.HTTPConnection, "debuglevel", 1)
     runtime = make_front(docker, harness, runtimes)
     runtime.start()
@@ -889,7 +1120,9 @@ def test_a_front_set_that_differs_with_the_same_count_is_pushed_again(front, har
     assert not harness.server.leases.allows("S" * 43)
 
 
-def test_a_front_docker_calls_unhealthy_still_gets_its_set_kept_right(docker, front, harness):
+def test_a_front_docker_calls_unhealthy_still_gets_its_set_kept_right(
+    docker, front, harness
+):
     lease = front.open_lease()
     docker.unhealthy = True
     assert wait_until(lambda: not front.alive)
@@ -903,7 +1136,11 @@ def test_a_front_docker_calls_unhealthy_still_gets_its_set_kept_right(docker, fr
 def test_the_health_check_opens_both_listeners(docker, front):
     test = front_record(docker)["Config"]["Healthcheck"]["Test"]
 
-    assert test[:3] == ["CMD", "python3", "-I"] and str(FRONT_PORT) in test[-1] and str(FRONT_ADMIN_PORT) in test[-1]
+    assert (
+        test[:3] == ["CMD", "python3", "-I"]
+        and str(FRONT_PORT) in test[-1]
+        and str(FRONT_ADMIN_PORT) in test[-1]
+    )
     assert FRONT_PORT != FRONT_ADMIN_PORT
 
 
@@ -912,27 +1149,36 @@ def test_the_front_script_path_is_the_one_the_images_layout_gives():
 
     from provider_hub.runtime.front_runtime import FRONT_SCRIPT
 
-    dockerfile = (Path(__file__).resolve().parents[2] / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (Path(__file__).resolve().parents[2] / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
     production = dockerfile.split("AS production", 1)[1]
-    assert "WORKDIR /app/bazarr\n" in production and "COPY bazarr ./bazarr\n" in production
+    assert (
+        "WORKDIR /app/bazarr\n" in production and "COPY bazarr ./bazarr\n" in production
+    )
     assert FRONT_SCRIPT == "/app/bazarr/bazarr/provider_hub/runtime/front.py"
 
 
 # ------------------------------------------------------------------ round two
 
 
-def test_registered_secrets_survive_a_database_refresh_and_a_closed_lease_is_released(docker, harness, runtimes,
-                                                                                     clean_scrubber, monkeypatch):
+def test_registered_secrets_survive_a_database_refresh_and_a_closed_lease_is_released(
+    docker, harness, runtimes, clean_scrubber, monkeypatch
+):
     runtime = make_front(docker, harness, runtimes)
     runtime.start()
     lease = runtime.open_lease()
     other = runtime.open_lease()
     url, secret, token = lease.url(), runtime._secret, lease.token
 
-    monkeypatch.setattr(clean_scrubber, "collect_database_secret_values", lambda session: set())
+    monkeypatch.setattr(
+        clean_scrubber, "collect_database_secret_values", lambda session: set()
+    )
     clean_scrubber.refresh_database_secret_values(object())
 
-    masked = clean_scrubber.scrub_text("POST %s failed, Bearer %s, again %s" % (url, secret, other.url()))
+    masked = clean_scrubber.scrub_text(
+        "POST %s failed, Bearer %s, again %s" % (url, secret, other.url())
+    )
     assert token not in masked and secret not in masked and other.token not in masked
     lease.close()
     held = clean_scrubber.registered_secret_values()
@@ -941,7 +1187,9 @@ def test_registered_secrets_survive_a_database_refresh_and_a_closed_lease_is_rel
     assert secret not in clean_scrubber.registered_secret_values()
 
 
-def test_a_token_that_never_reached_the_front_is_released_from_the_scrubber(front, harness, clean_scrubber):
+def test_a_token_that_never_reached_the_front_is_released_from_the_scrubber(
+    front, harness, clean_scrubber
+):
     harness.down = True
     before = set(clean_scrubber.registered_secret_values())
 
@@ -951,13 +1199,21 @@ def test_a_token_that_never_reached_the_front_is_released_from_the_scrubber(fron
     assert set(clean_scrubber.registered_secret_values()) == before
 
 
-def test_a_lease_url_is_masked_by_its_shape_even_for_a_token_nobody_registered(clean_scrubber):
-    masked = clean_scrubber.scrub_text("POST http://198.51.100.7:8080/l/%s/v1 HTTP/1.1" % ("q" * 43))
+def test_a_lease_url_is_masked_by_its_shape_even_for_a_token_nobody_registered(
+    clean_scrubber,
+):
+    masked = clean_scrubber.scrub_text(
+        "POST http://198.51.100.7:8080/l/%s/v1 HTTP/1.1" % ("q" * 43)
+    )
 
-    assert "q" * 43 not in masked and masked.startswith("POST http://198.51.100.7:8080/l/")
+    assert "q" * 43 not in masked and masked.startswith(
+        "POST http://198.51.100.7:8080/l/"
+    )
 
 
-def test_a_restart_after_a_close_that_could_not_remove_the_front_keeps_it_known(docker, harness, front):
+def test_a_restart_after_a_close_that_could_not_remove_the_front_keeps_it_known(
+    docker, harness, front
+):
     lease = front.open_lease()
     url = lease.url()
     docker.deny.append(r"DELETE /containers/")
@@ -990,7 +1246,9 @@ def test_a_front_that_comes_back_on_another_address_is_adopted(docker, front, ha
     lease = front.open_lease()
     old = front.address()[0]
 
-    docker.containers[front.container_id]["NetworkSettings"]["Networks"][NET_A]["IPAddress"] = "198.51.101.77"
+    docker.containers[front.container_id]["NetworkSettings"]["Networks"][NET_A][
+        "IPAddress"
+    ] = "198.51.101.77"
 
     assert wait_until(lambda: front._ip == "198.51.101.77")
     assert front.alive and front.address()[0] == "198.51.101.77" != old
@@ -1015,7 +1273,9 @@ def test_a_revoke_never_raises_when_docker_fails_as_well(docker, front, harness)
     assert lease.closed and front.lease_count == 0
 
 
-def test_a_failed_start_keeps_its_own_error_when_the_cleanup_fails_too(docker, harness, runtimes):
+def test_a_failed_start_keeps_its_own_error_when_the_cleanup_fails_too(
+    docker, harness, runtimes
+):
     runtime = make_front(docker, harness, runtimes)
     real = runtime._client.start_container
 
@@ -1030,16 +1290,37 @@ def test_a_failed_start_keeps_its_own_error_when_the_cleanup_fails_too(docker, h
     assert real is not None
 
 
-def test_only_bazarr_and_the_front_may_be_on_the_front_network(docker, harness, runtimes):
+def test_only_bazarr_and_the_front_may_be_on_the_front_network(
+    docker, harness, runtimes
+):
     client = docker.client()
-    client.create_network(NET_A, internal=True, labels={MANAGED_LABEL: "true", OWNER_LABEL: OWNER,
-                                                         PLUGIN_LABEL: PLUGIN, CREATOR_LABEL: SELF_ID})
+    client.create_network(
+        NET_A,
+        internal=True,
+        labels={
+            MANAGED_LABEL: "true",
+            OWNER_LABEL: OWNER,
+            PLUGIN_LABEL: PLUGIN,
+            CREATOR_LABEL: SELF_ID,
+        },
+    )
     # This install's own daemon container, but not the front: it must not share network A.
-    client._call("POST", "/containers/create", query={"name": "ours-but-a-daemon"}, body={
-        "Image": SELF_IMAGE, "Labels": {MANAGED_LABEL: "true", OWNER_LABEL: OWNER, PLUGIN_LABEL: PLUGIN,
-                                        ROLE_LABEL: "daemon"},
-        "HostConfig": {"NetworkMode": NET_A, "Memory": 1, "MemorySwap": 1},
-        "NetworkingConfig": {"EndpointsConfig": {NET_A: {}}}})
+    client._call(
+        "POST",
+        "/containers/create",
+        query={"name": "ours-but-a-daemon"},
+        body={
+            "Image": SELF_IMAGE,
+            "Labels": {
+                MANAGED_LABEL: "true",
+                OWNER_LABEL: OWNER,
+                PLUGIN_LABEL: PLUGIN,
+                ROLE_LABEL: "daemon",
+            },
+            "HostConfig": {"NetworkMode": NET_A, "Memory": 1, "MemorySwap": 1},
+            "NetworkingConfig": {"EndpointsConfig": {NET_A: {}}},
+        },
+    )
     runtime = make_front(docker, harness, runtimes)
 
     with pytest.raises(OciError, match="front network"):

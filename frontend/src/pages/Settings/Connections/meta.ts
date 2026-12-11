@@ -57,7 +57,16 @@ export function buildHostUrl(instance: ArrInstance) {
 }
 
 export function normalizeBaseUrl(value: string) {
-  const trimmed = value.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  const source = value.trim();
+  let start = 0;
+  while (start < source.length && source[start] === "/") {
+    start += 1;
+  }
+  let end = source.length;
+  while (end > start && source[end - 1] === "/") {
+    end -= 1;
+  }
+  const trimmed = source.slice(start, end);
   return trimmed ? `/${trimmed}` : "";
 }
 

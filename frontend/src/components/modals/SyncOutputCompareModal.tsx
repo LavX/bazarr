@@ -144,12 +144,19 @@ export default function SyncOutputCompareModal({
           return { ...variant, cues: [], error: message };
         }
       }),
-    ).then((items) => {
-      if (!cancelled) {
-        setLoaded(items);
-        setLoading(false);
-      }
-    });
+    )
+      .then((items) => {
+        if (!cancelled) {
+          setLoaded(items);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLoaded([]);
+          setLoading(false);
+        }
+      });
 
     return () => {
       cancelled = true;

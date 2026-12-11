@@ -22,7 +22,8 @@ def build_stamp_path():
     """
     return os.path.join(
         os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        'BUILD')
+        "BUILD",
+    )
 
 
 def read_build_stamp(path=None):
@@ -43,7 +44,7 @@ def read_build_stamp(path=None):
     except (OSError, UnicodeDecodeError):
         return {}
     for line in lines:
-        key, sep, value = line.partition('=')
+        key, sep, value = line.partition("=")
         if sep:
-            stamp[key.lower()] = value.replace('\n', '')
+            stamp[key.lower()] = value.replace("\n", "")
     return stamp

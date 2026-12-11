@@ -16,29 +16,30 @@ later increments once the legacy writers populate the columns. Each add is
 guarded by an existence check, so it no-ops on fresh installs that already have
 the columns from create_all().
 """
+
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = 'c8f2e1a4b560'
-down_revision = 'b7e1a9c4d230'
+revision = "c8f2e1a4b560"
+down_revision = "b7e1a9c4d230"
 branch_labels = None
 depends_on = None
 
 
 _ADDITIONS = [
-    ('table_shows', 'id'),
-    ('table_shows', 'arr_instance_id'),
-    ('table_episodes', 'id'),
-    ('table_episodes', 'arr_instance_id'),
-    ('table_episodes', 'series_id'),
-    ('table_movies', 'id'),
-    ('table_movies', 'arr_instance_id'),
+    ("table_shows", "id"),
+    ("table_shows", "arr_instance_id"),
+    ("table_episodes", "id"),
+    ("table_episodes", "arr_instance_id"),
+    ("table_episodes", "series_id"),
+    ("table_movies", "id"),
+    ("table_movies", "arr_instance_id"),
 ]
 
 
 def _columns(insp, table):
-    return {c['name'] for c in insp.get_columns(table)}
+    return {c["name"] for c in insp.get_columns(table)}
 
 
 def upgrade():

@@ -9,8 +9,20 @@ import time
 import requests
 import mimetypes
 
-from flask import (request, abort, render_template, Response, send_file, send_from_directory,
-                   stream_with_context, Blueprint, jsonify, redirect, make_response, current_app)
+from flask import (
+    request,
+    abort,
+    render_template,
+    Response,
+    send_file,
+    send_from_directory,
+    stream_with_context,
+    Blueprint,
+    jsonify,
+    redirect,
+    make_response,
+    current_app,
+)
 from functools import wraps
 from urllib.parse import unquote, urlparse
 
@@ -23,58 +35,103 @@ from utilities.central import get_log_file_path
 from utilities.security_guards import api_key_matches
 
 from .auth import is_session_authenticated
-from .config import SettingsFollowupError, settings, base_url, get_ssl_verify, save_settings
+from .config import (
+    SettingsFollowupError,
+    settings,
+    base_url,
+    get_ssl_verify,
+    save_settings,
+)
 from .database import database, System
 from .get_args import args
 from .host_allowlist import check_active, host_page, verify_approval_code
-from .host_policy import (APPROVAL_SEGMENT, effective_host, in_default_set, is_approvable_host,
-                          normalize_entries)
+from .host_policy import (
+    APPROVAL_SEGMENT,
+    effective_host,
+    in_default_set,
+    is_approvable_host,
+    normalize_entries,
+)
 from .logger import CoverStreamAborted
 
-frontend_build_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'frontend', 'build')
+frontend_build_path = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "frontend", "build"
+)
 
-ui_bp = Blueprint('ui', __name__,
-                  template_folder=frontend_build_path,
-                  static_folder=os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'frontend',
-                                             'build', 'assets'),
-                  static_url_path='/assets')
+ui_bp = Blueprint(
+    "ui",
+    __name__,
+    template_folder=frontend_build_path,
+    static_folder=os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+        "frontend",
+        "build",
+        "assets",
+    ),
+    static_url_path="/assets",
+)
 
-if os.path.exists(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'frontend', 'build',
-                               'images')):
-    static_directory = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'frontend', 'build',
-                                    'images')
+if os.path.exists(
+    os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+        "frontend",
+        "build",
+        "images",
+    )
+):
+    static_directory = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+        "frontend",
+        "build",
+        "images",
+    )
 else:
-    static_directory = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'frontend', 'public',
-                                    'images')
-static_bp = Blueprint('images', __name__, static_folder=static_directory, static_url_path='/images')
+    static_directory = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+        "frontend",
+        "public",
+        "images",
+    )
+static_bp = Blueprint(
+    "images", __name__, static_folder=static_directory, static_url_path="/images"
+)
 
 ui_bp.register_blueprint(static_bp)
 
-mimetypes.add_type('application/javascript', '.js')
-mimetypes.add_type('text/css', '.css')
-mimetypes.add_type('font/woff2', '.woff2')
-mimetypes.add_type('image/svg+xml', '.svg')
-mimetypes.add_type('image/png', '.png')
-mimetypes.add_type('image/x-icon', '.ico')
-mimetypes.add_type('application/manifest+json', '.webmanifest')
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("image/svg+xml", ".svg")
+mimetypes.add_type("image/png", ".png")
+mimetypes.add_type("image/x-icon", ".ico")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
-pwa_assets = ['registerSW.js', 'manifest.webmanifest', 'sw.js']
+pwa_assets = ["registerSW.js", "manifest.webmanifest", "sw.js"]
 
 
 def check_login(actual_method):
     @wraps(actual_method)
     def wrapper(*args, **kwargs):
-        if settings.auth.type == 'basic':
+        if settings.auth.type == "basic":
             auth = request.authorization
-            if not (auth and
-                    check_credentials(request.authorization.username, request.authorization.password, request)):
-                return ('Unauthorized', 401, {
-                    'WWW-Authenticate': 'Basic realm="Login Required"'
-                })
-        elif settings.auth.type == 'form':
+            if not (
+                auth
+                and check_credentials(
+                    request.authorization.username,
+                    request.authorization.password,
+                    request,
+                )
+            ):
+                return (
+                    "Unauthorized",
+                    401,
+                    {"WWW-Authenticate": 'Basic realm="Login Required"'},
+                )
+        elif settings.auth.type == "form":
             if not is_session_authenticated():
                 return abort(401)
         return actual_method(*args, **kwargs)
+
     return wrapper
 
 
@@ -94,11 +151,11 @@ def _require_proxy_api_key():
     in a query string also lands in browser history, access logs and Referer
     headers, which a header does not.
     """
-    if not api_key_matches(request.headers.get('X-API-KEY'), settings.auth.apikey):
+    if not api_key_matches(request.headers.get("X-API-KEY"), settings.auth.apikey):
         abort(401)
 
 
-_API_METHODS = ('GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'DELETE', 'PATCH')
+_API_METHODS = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "DELETE", "PATCH")
 
 
 def _non_catch_all_methods(adapter, methods):
@@ -108,21 +165,21 @@ def _non_catch_all_methods(adapter, methods):
             rule, _ = adapter.match(method=method, return_rule=True)
         except Exception:
             continue
-        if rule.endpoint not in ('ui.catch_all', 'ui.api_root_not_found'):
+        if rule.endpoint not in ("ui.catch_all", "ui.api_root_not_found"):
             matched.append(method)
     return matched
 
 
 def _api_method_not_allowed_response(allowed):
-    response = jsonify({'message': 'The method is not allowed for the requested URL.'})
+    response = jsonify({"message": "The method is not allowed for the requested URL."})
     response.status_code = 405
     response.allow.update(allowed)
     return response
 
 
-@ui_bp.route('/api', methods=list(_API_METHODS))
+@ui_bp.route("/api", methods=list(_API_METHODS))
 def api_root_not_found():
-    return jsonify({'message': 'Not Found'}), 404
+    return jsonify({"message": "Not Found"}), 404
 
 
 @ui_bp.app_errorhandler(405)
@@ -135,35 +192,42 @@ def handle_method_not_allowed(error):
                 rule, view_args = adapter.match(method=valid_method, return_rule=True)
             except Exception:
                 continue
-            if rule.endpoint != 'ui.catch_all':
-                if rule.endpoint.startswith('api.') and rule.endpoint not in ('api.doc', 'api.root'):
+            if rule.endpoint != "ui.catch_all":
+                if rule.endpoint.startswith("api.") and rule.endpoint not in (
+                    "api.doc",
+                    "api.root",
+                ):
                     allowed = _non_catch_all_methods(adapter, _API_METHODS)
                     if allowed:
                         return _api_method_not_allowed_response(allowed)
                 return error
-            subpath = view_args.get('path', '')
-            if subpath == 'api' or subpath.startswith('api/'):
+            subpath = view_args.get("path", "")
+            if subpath == "api" or subpath.startswith("api/"):
                 saw_api_catch_all = True
         if saw_api_catch_all:
             allowed = _non_catch_all_methods(adapter, _API_METHODS)
             if allowed:
                 return _api_method_not_allowed_response(allowed)
-            return jsonify({'message': 'Not Found'}), 404
+            response = jsonify({"message": "Not Found"})
+            response.status_code = 404
+            return response
     return error
 
 
-@ui_bp.route('/', defaults={'path': ''})
-@ui_bp.route('/<path:path>')
+@ui_bp.route("/", defaults={"path": ""})
+@ui_bp.route("/<path:path>")
 def catch_all(path):
-    if path == 'api' or path.startswith('api/'):
+    if path == "api" or path.startswith("api/"):
         adapter = current_app.create_url_adapter(request)
         if adapter is not None:
             allowed = _non_catch_all_methods(adapter, _API_METHODS)
             if allowed:
                 return _api_method_not_allowed_response(allowed)
-        return jsonify({'message': 'Not Found'}), 404
+        response = jsonify({"message": "Not Found"})
+        response.status_code = 404
+        return response
 
-    if path.startswith('login') and settings.auth.type not in ['basic', 'form']:
+    if path.startswith("login") and settings.auth.type not in ["basic", "form"]:
         # login page has been accessed when no authentication is enabled
         return redirect(base_url or "/", code=302)
 
@@ -171,7 +235,7 @@ def catch_all(path):
     # Uses the CodeQL-documented "GOOD" pattern from py/path-injection:
     # normpath(join(base, name)) + startswith(base). Pre-rejects absolute
     # paths because os.path.join(base, '/abs') would silently drop the base.
-    if path in pwa_assets or path.startswith('workbox-'):
+    if path in pwa_assets or path.startswith("workbox-"):
         if os.path.isabs(path):
             return abort(403)
         fullpath = os.path.normpath(os.path.join(frontend_build_path, path))
@@ -180,34 +244,43 @@ def catch_all(path):
         return send_file(fullpath)
 
     auth = True
-    if settings.auth.type == 'basic':
+    if settings.auth.type == "basic":
         auth = request.authorization
-        if not (auth and check_credentials(request.authorization.username, request.authorization.password, request,
-                                           log_success=False)):
-            return ('Unauthorized', 401, {
-                'WWW-Authenticate': 'Basic realm="Login Required"'
-            })
-    elif settings.auth.type == 'form':
+        if not (
+            auth
+            and check_credentials(
+                request.authorization.username,
+                request.authorization.password,
+                request,
+                log_success=False,
+            )
+        ):
+            return make_response(
+                "Unauthorized",
+                401,
+                {"WWW-Authenticate": 'Basic realm="Login Required"'},
+            )
+    elif settings.auth.type == "form":
         if not is_session_authenticated():
             auth = False
 
     try:
         updated = database.scalar(System.updated)
     except Exception:
-        updated = '0'
+        updated = "0"
 
     try:
         configured = database.scalar(System.configured)
     except Exception:
-        configured = '0'
+        configured = "0"
 
     inject = dict()
 
-    if not path.startswith('api/'):
+    if not path.startswith("api/"):
         inject["baseUrl"] = base_url
         inject["canUpdate"] = not args.no_update
-        inject["hasUpdate"] = updated != '0'
-        inject["isConfigured"] = configured != '0'
+        inject["hasUpdate"] = updated != "0"
+        inject["isConfigured"] = configured != "0"
 
         if auth:
             inject["apiKey"] = settings.auth.apikey
@@ -216,25 +289,27 @@ def catch_all(path):
     if not template_url.endswith("/"):
         template_url += "/"
 
-    page = make_response(render_template("index.html", BAZARR_SERVER_INJECT=inject, baseUrl=template_url))
-    if 'apiKey' in inject:
+    page = make_response(
+        render_template("index.html", BAZARR_SERVER_INJECT=inject, baseUrl=template_url)
+    )
+    if "apiKey" in inject:
         # The document carries the API key, so it is per signed-in browser and
         # must never be stored or replayed: a shared cache or the back button
         # would hand one visitor's key to the next, and a copy kept from before
         # a logout would still show it. The bundle files are separate routes and
         # keep their own caching.
-        page.headers['Cache-Control'] = 'no-store'
-        page.vary.add('Cookie')
+        page.headers["Cache-Control"] = "no-store"
+        page.vary.add("Cookie")
     return page
 
 
-@ui_bp.route('/' + FILE_LOG)
+@ui_bp.route("/" + FILE_LOG)
 @check_login
 def download_log():
     return send_file(get_log_file_path(), max_age=0, as_attachment=True)
 
 
-@ui_bp.route('/' + APPROVAL_SEGMENT, methods=['POST'])
+@ui_bp.route("/" + APPROVAL_SEGMENT, methods=["POST"])
 def approve_refused_host():
     """Allow a hostname through the request-host check with its console code.
 
@@ -254,42 +329,57 @@ def approve_refused_host():
     if not check_active(settings):
         return abort(404)
 
-    host = effective_host(request.form.get('host', ''))
-    code = (request.form.get('code') or '').strip()
+    host = effective_host(request.form.get("host", ""))
+    code = (request.form.get("code") or "").strip()
     address = request.remote_addr
 
     if _is_rate_limited(address):
-        return host_page(host, message='Too many attempts. Try again in 5 minutes.'), 429
+        return host_page(
+            host, message="Too many attempts. Try again in 5 minutes."
+        ), 429
 
     if not is_approvable_host(host):
         _record_failed_attempt(address)
-        return host_page(host, message='That hostname cannot be allowed.'), 403
+        return host_page(host, message="That hostname cannot be allowed."), 403
 
     if not code or not verify_approval_code(code):
         _record_failed_attempt(address)
-        return host_page(host, message='Wrong or missing approval code. Use the most recent '
-                                       'approval-code line printed to the console Bazarr+ runs '
-                                       'in; it never appears in bazarr.log.'), 403
+        return host_page(
+            host,
+            message="Wrong or missing approval code. Use the most recent "
+            "approval-code line printed to the console Bazarr+ runs "
+            "in; it never appears in bazarr.log.",
+        ), 403
 
-    existing = normalize_entries(getattr(settings.general, 'allowed_hosts', None))
+    existing = normalize_entries(getattr(settings.general, "allowed_hosts", None))
     if host in existing or in_default_set(host):
-        return redirect(base_url or '/', code=302)
+        return redirect(base_url or "/", code=302)
 
     try:
-        save_settings([('settings-general-allowed_hosts', existing + [host])])
+        save_settings([("settings-general-allowed_hosts", existing + [host])])
     except SettingsFollowupError:
         # The configuration is on disk and the live settings hold it; only the
         # work after the save failed. The hostname is allowed, which is what
         # the operator asked for, so the page carries on and the log carries
         # the rest.
-        logging.exception('BAZARR allowed host %s through the request-host check, but applying the '
-                          'settings save failed', host)
+        logging.exception(
+            "BAZARR allowed host %s through the request-host check, but applying the "
+            "settings save failed",
+            host,
+        )
     except Exception:
-        logging.exception('BAZARR could not allow host %s through the request-host check', host)
-        return host_page(host, message='The hostname could not be saved. Try again.'), 503
+        logging.exception(
+            "BAZARR could not allow host %s through the request-host check", host
+        )
+        return host_page(
+            host, message="The hostname could not be saved. Try again."
+        ), 503
 
-    logging.info('BAZARR allowed host %s through the request-host check with the approval code.', host)
-    return redirect(base_url or '/', code=302)
+    logging.info(
+        "BAZARR allowed host %s through the request-host check with the approval code.",
+        host,
+    )
+    return redirect(base_url or "/", code=302)
 
 
 def _instance_image_url(kind, url):
@@ -301,24 +391,39 @@ def _instance_image_url(kind, url):
     Returns (None, None) for an unknown/disabled instance.
     """
     from flask import request
-    arr_instance_id = request.args.get('arr_instance_id', type=int)
+
+    arr_instance_id = request.args.get("arr_instance_id", type=int)
     if arr_instance_id is None:
-        if kind == 'sonarr':
+        if kind == "sonarr":
             base = settings.sonarr.base_url
-            return f'{url_api_sonarr()}{url.lstrip(base)}?apikey={settings.sonarr.apikey}', get_ssl_verify('sonarr')
+            return (
+                f"{url_api_sonarr()}{url.lstrip(base)}?apikey={settings.sonarr.apikey}",
+                get_ssl_verify("sonarr"),
+            )
         base = settings.radarr.base_url
-        return f'{url_api_radarr()}{url.lstrip(base)}?apikey={settings.radarr.apikey}', get_ssl_verify('radarr')
+        return (
+            f"{url_api_radarr()}{url.lstrip(base)}?apikey={settings.radarr.apikey}",
+            get_ssl_verify("radarr"),
+        )
 
     from arr_instances.resolution import client_for_instance
     from app.database import database as _db
+
     client = client_for_instance(_db, arr_instance_id)
     if client is None or client.kind != kind:
         return None, None
     # Strip the instance's own base_url prefix from the stored path so it is not
     # duplicated; then fetch from the instance's /api/v3 cover endpoint.
-    inst_base = (getattr(client, '_base_url_raw', '') or '').strip('/')
-    path = url[len(inst_base):].lstrip('/') if inst_base and url.startswith(inst_base) else url
-    return f'{client.base_url()}/api/v3/{path}?apikey={client.api_key}', client.verify_ssl
+    inst_base = (getattr(client, "_base_url_raw", "") or "").strip("/")
+    path = (
+        url[len(inst_base) :].lstrip("/")
+        if inst_base and url.startswith(inst_base)
+        else url
+    )
+    return (
+        f"{client.base_url()}/api/v3/{path}?apikey={client.api_key}",
+        client.verify_ssl,
+    )
 
 
 # How long a browser may reuse a library cover without asking again. Cover art
@@ -332,10 +437,10 @@ def _instance_image_url(kind, url):
 # address to arrive under and only this window ends it. A
 # ``stale-while-revalidate`` leg on top would have stretched that to eight days.
 COVER_MAX_AGE = 86400
-COVER_CACHE_CONTROL = f'private, max-age={COVER_MAX_AGE}'
+COVER_CACHE_CONTROL = f"private, max-age={COVER_MAX_AGE}"
 # Relayed in both directions so the once-a-day revalidation can be answered with
 # an empty 304 instead of the image again.
-COVER_VALIDATORS = ('ETag', 'Last-Modified')
+COVER_VALIDATORS = ("ETag", "Last-Modified")
 
 
 def _proxy_cover(kind, url, rewrite=None):
@@ -349,39 +454,50 @@ def _proxy_cover(kind, url, rewrite=None):
     url = url.strip("/")
     url_image, verify = _instance_image_url(kind, url)
     if url_image is None:
-        return '', 404
+        return "", 404
     if rewrite:
         url_image = url_image.replace(*rewrite)
     headers = dict(HEADERS)
-    for header in ('If-None-Match', 'If-Modified-Since'):
+    for header in ("If-None-Match", "If-Modified-Since"):
         if request.headers.get(header):
             headers[header] = request.headers[header]
     try:
-        req = requests.get(url_image, stream=True, timeout=15, verify=verify, headers=headers)
+        req = requests.get(
+            url_image, stream=True, timeout=15, verify=verify, headers=headers
+        )
     except Exception:
-        return '', 404
+        return "", 404
 
-    passthrough = {name: req.headers[name] for name in COVER_VALIDATORS if name in req.headers}
+    passthrough = {
+        name: req.headers[name] for name in COVER_VALIDATORS if name in req.headers
+    }
     if req.status_code == 304:
         req.close()
-        return Response(status=304, headers={'Cache-Control': COVER_CACHE_CONTROL, **passthrough})
+        return Response(
+            status=304, headers={"Cache-Control": COVER_CACHE_CONTROL, **passthrough}
+        )
     if req.status_code != 200:
         req.close()
-        return '', 404
-    headers = {'Cache-Control': COVER_CACHE_CONTROL, **passthrough}
+        return "", 404
+    headers = {"Cache-Control": COVER_CACHE_CONTROL, **passthrough}
     # The length the arr declared, when the bytes relayed are the bytes it
     # counted: requests decodes a compressed body, and a chunked one ends where
     # its chunks do, whatever length came with it. Without it, a reverse proxy
     # that talks HTTP/1.0 to Bazarr, as nginx does by default, reads a dropped
     # connection as the end of a whole image.
-    length = req.headers.get('Content-Length', '')
-    if (req.headers.get('Content-Encoding', 'identity').strip().lower() == 'identity'
-            and 'Transfer-Encoding' not in req.headers
-            and length.isascii() and length.isdigit()):
-        headers['Content-Length'] = length
-    response = Response(stream_with_context(_relay_cover(req)),
-                        content_type=req.headers.get('content-type', 'application/octet-stream'),
-                        headers=headers)
+    length = req.headers.get("Content-Length", "")
+    if (
+        req.headers.get("Content-Encoding", "identity").strip().lower() == "identity"
+        and "Transfer-Encoding" not in req.headers
+        and length.isascii()
+        and length.isdigit()
+    ):
+        headers["Content-Length"] = length
+    response = Response(
+        stream_with_context(_relay_cover(req)),
+        content_type=req.headers.get("content-type", "application/octet-stream"),
+        headers=headers,
+    )
     # A HEAD answer has no body, so _relay_cover never starts and its finally
     # never runs. Closing on the response covers that path as well.
     response.call_on_close(req.close)
@@ -403,23 +519,25 @@ def _relay_cover(req):
     try:
         yield from req.iter_content(2048)
     except requests.exceptions.RequestException as error:
-        logging.debug('BAZARR cover transfer from the arr instance broke off: %s', error)
+        logging.debug(
+            "BAZARR cover transfer from the arr instance broke off: %s", error
+        )
         raise CoverStreamAborted(str(error)) from None
     finally:
         req.close()
 
 
-@ui_bp.route('/images/series/<path:url>', methods=['GET'])
+@ui_bp.route("/images/series/<path:url>", methods=["GET"])
 @check_login
 def series_images(url):
     # Sonarr stores the 250px poster; the UI wants the 500px one.
-    return _proxy_cover('sonarr', url, rewrite=('poster-250', 'poster-500'))
+    return _proxy_cover("sonarr", url, rewrite=("poster-250", "poster-500"))
 
 
-@ui_bp.route('/images/movies/<path:url>', methods=['GET'])
+@ui_bp.route("/images/movies/<path:url>", methods=["GET"])
 @check_login
 def movies_images(url):
-    return _proxy_cover('radarr', url)
+    return _proxy_cover("radarr", url)
 
 
 # --- Cinematic login backdrops (pre-auth) --------------------------------
@@ -435,18 +553,19 @@ def movies_images(url):
 # Discover, so the two surfaces that call TMDB can never drift apart. With no key
 # at all the endpoint returns an empty list and the login screen falls back to
 # its gradient.
-_TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/original'
-_TMDB_TRENDING_URL = 'https://api.themoviedb.org/3/trending/all/week'
+_TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/original"
+_TMDB_TRENDING_URL = "https://api.themoviedb.org/3/trending/all/week"
 # How many backdrops the login screen rotates through, and how long the TMDB
 # response is cached so repeated pre-auth hits don't hammer the API.
 _BACKDROP_SAMPLE_CAP = 12
 _BACKDROP_CACHE_TTL = 6 * 3600
-_backdrop_cache = {'at': 0.0, 'urls': []}
+_backdrop_cache = {"at": 0.0, "urls": []}
 
 
 def _tmdb_api_key():
     """Resolve the TMDB key: env override first, then the built-in default."""
     from app.tmdb import builtin_api_key
+
     return builtin_api_key()
 
 
@@ -460,19 +579,22 @@ def _fetch_tmdb_backdrops():
     if not key:
         return []
     try:
-        resp = requests.get(_TMDB_TRENDING_URL, params={'api_key': key},
-                            timeout=10, headers=HEADERS)
+        resp = requests.get(
+            _TMDB_TRENDING_URL, params={"api_key": key}, timeout=10, headers=HEADERS
+        )
         resp.raise_for_status()
-        results = resp.json().get('results', [])
+        results = resp.json().get("results", [])
     except Exception:
         return []
-    urls = [f'{_TMDB_IMAGE_BASE}{r["backdrop_path"]}'
-            for r in results
-            if isinstance(r, dict) and r.get('backdrop_path')]
+    urls = [
+        f"{_TMDB_IMAGE_BASE}{r['backdrop_path']}"
+        for r in results
+        if isinstance(r, dict) and r.get("backdrop_path")
+    ]
     return urls[:_BACKDROP_SAMPLE_CAP]
 
 
-@ui_bp.route('/system/backdrops', methods=['GET'])
+@ui_bp.route("/system/backdrops", methods=["GET"])
 def login_backdrops():
     """Trending TMDB backdrop URLs for the cinematic login screen.
 
@@ -483,17 +605,17 @@ def login_backdrops():
     back to a plain gradient.
     """
     now = time.monotonic()
-    cached = _backdrop_cache['urls']
-    if not cached or now - _backdrop_cache['at'] > _BACKDROP_CACHE_TTL:
+    cached = _backdrop_cache["urls"]
+    if not cached or now - _backdrop_cache["at"] > _BACKDROP_CACHE_TTL:
         fresh = _fetch_tmdb_backdrops()
         if fresh:
-            _backdrop_cache['urls'] = fresh
-            _backdrop_cache['at'] = now
+            _backdrop_cache["urls"] = fresh
+            _backdrop_cache["at"] = now
             cached = fresh
-    return {'backdrops': cached}
+    return {"backdrops": cached}
 
 
-@ui_bp.route('/system/backup/download/<path:filename>', methods=['GET'])
+@ui_bp.route("/system/backup/download/<path:filename>", methods=["GET"])
 @check_login
 def backup_download(filename):
     backup_folder = os.path.realpath(settings.backup.folder)
@@ -502,7 +624,7 @@ def backup_download(filename):
     # (e.g. /config/backup-evil) cannot pass, nor the folder itself; realpath
     # also defeats `..`/symlinks.
     if not fullpath.startswith(backup_folder + os.sep):
-        return '', 404
+        return "", 404
     return send_from_directory(backup_folder, filename, as_attachment=True, max_age=0)
 
 
@@ -515,16 +637,18 @@ def swaggerui_static_dir():
     """
     import flask_restx
 
-    return os.path.realpath(os.path.join(os.path.dirname(flask_restx.__file__), 'static'))
+    return os.path.realpath(
+        os.path.join(os.path.dirname(flask_restx.__file__), "static")
+    )
 
 
-@ui_bp.route('/api/swaggerui/static/<path:filename>', methods=['GET'])
+@ui_bp.route("/api/swaggerui/static/<path:filename>", methods=["GET"])
 def swaggerui_static(filename):
     basepath = swaggerui_static_dir()
     fullpath = os.path.realpath(os.path.join(basepath, filename))
     # Use startswith to prevent path traversal
     if not fullpath.startswith(basepath + os.sep):
-        return '', 404
+        return "", 404
     else:
         return send_file(fullpath)
 
@@ -533,14 +657,14 @@ def swaggerui_static(filename):
 # never the exception's own text: a resolver error or a malformed port quotes
 # back what the caller typed.
 _BLOCKED_REASONS = {
-    'protocol': 'unsupported protocol',
-    'host': 'missing host',
-    'query': 'query strings and fragments are not allowed in url',
-    'relative': 'relative path segments are not allowed in url',
-    'invalid_url': 'invalid port or URL',
-    'no_addresses': 'DNS resolution returned no results',
-    'loopback': 'All resolved addresses are link-local or loopback',
-    'no_usable_address': 'No usable address resolved (multicast and unspecified are not valid TCP targets)',
+    "protocol": "unsupported protocol",
+    "host": "missing host",
+    "query": "query strings and fragments are not allowed in url",
+    "relative": "relative path segments are not allowed in url",
+    "invalid_url": "invalid port or URL",
+    "no_addresses": "DNS resolution returned no results",
+    "loopback": "All resolved addresses are link-local or loopback",
+    "no_usable_address": "No usable address resolved (multicast and unspecified are not valid TCP targets)",
 }
 
 
@@ -557,10 +681,10 @@ def _blocked(error):
     if isinstance(error, _BlockedTarget):
         reason = _BLOCKED_REASONS[error.code]
     elif isinstance(error, socket.gaierror):
-        reason = 'hostname could not be resolved'
+        reason = "hostname could not be resolved"
     else:
-        reason = 'invalid port or URL'
-    return dict(status=False, error=f'Request blocked: {reason}', code=0)
+        reason = "invalid port or URL"
+    return dict(status=False, error=f"Request blocked: {reason}", code=0)
 
 
 def _probe_failure(error):
@@ -568,14 +692,14 @@ def _probe_failure(error):
     text names the probed URL, and on the legacy route that URL carries the
     target's API key in its query string, so only the log keeps the detail and
     the file formatter strips the key there."""
-    logging.debug('BAZARR connection test probe failed', exc_info=error)
+    logging.debug("BAZARR connection test probe failed", exc_info=error)
     if isinstance(error, requests.exceptions.SSLError):
-        return 'Cannot connect: TLS handshake failed'
+        return "Cannot connect: TLS handshake failed"
     if isinstance(error, requests.Timeout):
-        return 'Cannot connect: timed out'
+        return "Cannot connect: timed out"
     if isinstance(error, requests.ConnectionError):
-        return 'Cannot connect: connection refused or host unreachable'
-    return 'Cannot connect: request failed'
+        return "Cannot connect: connection refused or host unreachable"
+    return "Cannot connect: request failed"
 
 
 def _parse_target(url_str):
@@ -584,9 +708,9 @@ def _parse_target(url_str):
     refused with a fixed reason like every other invalid target."""
     try:
         parsed = urlparse(url_str)
-        port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
     except ValueError:
-        raise _BlockedTarget('invalid_url')
+        raise _BlockedTarget("invalid_url")
     return parsed, port
 
 
@@ -596,10 +720,10 @@ def _resolve_and_validate(url_str):
     parsed, port = _parse_target(url_str)
     hostname = parsed.hostname
     if not hostname:
-        raise _BlockedTarget('host')
+        raise _BlockedTarget("host")
     addrs = socket.getaddrinfo(hostname, port)
     if not addrs:
-        raise _BlockedTarget('no_addresses')
+        raise _BlockedTarget("no_addresses")
     # Find a safe (non-link-local, non-loopback) address to pin to.
     # Dual-stack hosts may resolve to both private LAN and link-local IPv6.
     safe_ip = None
@@ -609,7 +733,7 @@ def _resolve_and_validate(url_str):
             if safe_ip is None:
                 safe_ip = sockaddr[0]
     if safe_ip is None:
-        raise _BlockedTarget('loopback')
+        raise _BlockedTarget("loopback")
     return safe_ip, hostname, parsed
 
 
@@ -649,10 +773,10 @@ def _resolve_and_validate_constrained(url_str):
     parsed, port = _parse_target(url_str)
     hostname = parsed.hostname
     if not hostname:
-        raise _BlockedTarget('host')
+        raise _BlockedTarget("host")
     addrs = socket.getaddrinfo(hostname, port)
     if not addrs:
-        raise _BlockedTarget('no_addresses')
+        raise _BlockedTarget("no_addresses")
     seen = set()
     resolved_ips = []
     for _, _, _, _, sockaddr in addrs:
@@ -665,7 +789,7 @@ def _resolve_and_validate_constrained(url_str):
             continue
         resolved_ips.append(ip_str)
     if not resolved_ips:
-        raise _BlockedTarget('no_usable_address')
+        raise _BlockedTarget("no_usable_address")
     return resolved_ips, hostname, parsed
 
 
@@ -681,15 +805,21 @@ def _resolve_and_validate_constrained(url_str):
 #                           public Whisper instances over HTTPS still
 #                           validate certificates.
 _TEST_SERVICES = {
-    'sonarr':    {'paths': ('/api/system/status', '/api/v3/system/status'),
-                  'apikey_required': True,
-                  'has_verify_ssl_setting': True},
-    'radarr':    {'paths': ('/api/system/status', '/api/v3/system/status'),
-                  'apikey_required': True,
-                  'has_verify_ssl_setting': True},
-    'whisperai': {'paths': ('/status',),
-                  'apikey_required': False,
-                  'has_verify_ssl_setting': False},
+    "sonarr": {
+        "paths": ("/api/system/status", "/api/v3/system/status"),
+        "apikey_required": True,
+        "has_verify_ssl_setting": True,
+    },
+    "radarr": {
+        "paths": ("/api/system/status", "/api/v3/system/status"),
+        "apikey_required": True,
+        "has_verify_ssl_setting": True,
+    },
+    "whisperai": {
+        "paths": ("/status",),
+        "apikey_required": False,
+        "has_verify_ssl_setting": False,
+    },
 }
 
 
@@ -699,14 +829,14 @@ def _validate_test_base_url(base):
     request via .., query string, or fragment.
     """
     parsed, _ = _parse_target(base)
-    if parsed.scheme not in ('http', 'https'):
-        raise _BlockedTarget('protocol')
+    if parsed.scheme not in ("http", "https"):
+        raise _BlockedTarget("protocol")
     if not parsed.hostname:
-        raise _BlockedTarget('host')
+        raise _BlockedTarget("host")
     if parsed.query or parsed.fragment:
-        raise _BlockedTarget('query')
-    if '..' in (parsed.path or ''):
-        raise _BlockedTarget('relative')
+        raise _BlockedTarget("query")
+    if ".." in (parsed.path or ""):
+        raise _BlockedTarget("relative")
     return parsed
 
 
@@ -721,11 +851,11 @@ def _format_host_header(hostname, original_port, scheme):
     Port is included only when non-default for the scheme, matching the
     convention urllib3 follows when it generates Host headers itself.
     """
-    is_ipv6 = ':' in hostname
-    host = f'[{hostname}]' if is_ipv6 else hostname
-    default_port = 443 if scheme == 'https' else 80
+    is_ipv6 = ":" in hostname
+    host = f"[{hostname}]" if is_ipv6 else hostname
+    default_port = 443 if scheme == "https" else 80
     if original_port and original_port != default_port:
-        return f'{host}:{original_port}'
+        return f"{host}:{original_port}"
     return host
 
 
@@ -745,18 +875,19 @@ def _build_request_url(base_parsed, status_path, resolved_ip, hostname, pin):
     e.g. sonarr.example.com) would not match the IP, and TLS hostname
     validation would fail every legitimate test.
     """
-    base_path = (base_parsed.path or '').rstrip('/')
+    base_path = (base_parsed.path or "").rstrip("/")
     test_path = base_path + status_path
     test_url = base_parsed._replace(path=test_path).geturl()
     headers = dict(HEADERS)
     if not pin:
         return test_url, headers
     parsed = urlparse(test_url)
-    port = parsed.port or (443 if parsed.scheme == 'https' else 80)
-    pinned_netloc = (f'[{resolved_ip}]:{port}' if ':' in resolved_ip
-                     else f'{resolved_ip}:{port}')
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    pinned_netloc = (
+        f"[{resolved_ip}]:{port}" if ":" in resolved_ip else f"{resolved_ip}:{port}"
+    )
     pinned_url = parsed._replace(netloc=pinned_netloc).geturl()
-    headers['Host'] = _format_host_header(hostname, parsed.port, parsed.scheme)
+    headers["Host"] = _format_host_header(hostname, parsed.port, parsed.scheme)
     return pinned_url, headers
 
 
@@ -765,7 +896,7 @@ def _build_request_url(base_parsed, status_path, resolved_ip, hostname, pin):
 # everything it sends back is caller influenced. Bound what may be echoed to the
 # shape a version string can have instead of passing the response through.
 _VERSION_MAX_LENGTH = 64
-_VERSION_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]*')
+_VERSION_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 
 
 def _handshake_version(payload):
@@ -777,7 +908,7 @@ def _handshake_version(payload):
     """
     if not isinstance(payload, dict):
         return None
-    version = payload.get('version')
+    version = payload.get("version")
     if not isinstance(version, str):
         return None
     version = version.strip()
@@ -788,7 +919,7 @@ def _handshake_version(payload):
     return version
 
 
-@ui_bp.route('/test/<service>', methods=['GET'])
+@ui_bp.route("/test/<service>", methods=["GET"])
 @check_login
 def proxy_service(service):
     """Constrained connection tester for Sonarr/Radarr.
@@ -804,14 +935,14 @@ def proxy_service(service):
     """
     _require_proxy_api_key()
     if service not in _TEST_SERVICES:
-        return dict(status=False, error='unsupported service', code=0)
+        return dict(status=False, error="unsupported service", code=0)
     config = _TEST_SERVICES[service]
-    base = (request.args.get('url') or '').strip()
-    apikey = (request.args.get('apikey') or '').strip()
+    base = (request.args.get("url") or "").strip()
+    apikey = (request.args.get("apikey") or "").strip()
     if not base:
-        return dict(status=False, error='missing url', code=0)
-    if config['apikey_required'] and not apikey:
-        return dict(status=False, error='missing apikey', code=0)
+        return dict(status=False, error="missing url", code=0)
+    if config["apikey_required"] and not apikey:
+        return dict(status=False, error="missing apikey", code=0)
 
     try:
         base_parsed = _validate_test_base_url(base)
@@ -825,8 +956,7 @@ def proxy_service(service):
     except (ValueError, socket.gaierror) as e:
         return _blocked(e)
 
-    verify = (get_ssl_verify(service)
-              if config['has_verify_ssl_setting'] else True)
+    verify = get_ssl_verify(service) if config["has_verify_ssl_setting"] else True
     # Pin to a resolved IP only when TLS hostname validation is NOT
     # going to do the work for us. For HTTPS + verify=True, the cert's
     # SAN/CN check provides equivalent DNS-rebinding mitigation: an
@@ -834,7 +964,7 @@ def proxy_service(service):
     # hostname. Pinning in that case would replace the hostname with
     # the IP literal in the URL, SNI would be set to the IP, and a
     # legitimate cert installation would fail TLS validation.
-    pin_to_ip = not (base_parsed.scheme == 'https' and verify is True)
+    pin_to_ip = not (base_parsed.scheme == "https" and verify is True)
     # When pinning is off, dual-stack fallback is unnecessary: urllib3
     # already iterates DNS-resolved addresses internally during the
     # actual GET. Iterate only the first usable IP slot in that case;
@@ -855,16 +985,20 @@ def proxy_service(service):
             # Already proven a different IP is reachable; do not
             # cross-probe additional addresses.
             break
-        for status_path in config['paths']:
+        for status_path in config["paths"]:
             request_url, request_headers = _build_request_url(
                 base_parsed, status_path, resolved_ip, hostname, pin_to_ip
             )
             if apikey:
-                request_headers['X-Api-Key'] = apikey
+                request_headers["X-Api-Key"] = apikey
             try:
-                result = requests.get(request_url, allow_redirects=False,
-                                      verify=verify,
-                                      timeout=5, headers=request_headers)
+                result = requests.get(
+                    request_url,
+                    allow_redirects=False,
+                    verify=verify,
+                    timeout=5,
+                    headers=request_headers,
+                )
             except requests.ConnectionError as e:
                 last_connection_error = _probe_failure(e)
                 # Cannot reach this IP; try the next one. Skip the
@@ -883,20 +1017,22 @@ def proxy_service(service):
                     # Reached something that answers 200 but is not the
                     # handshake. Keep the existing behaviour of recording it and
                     # trying the remaining candidates rather than settling here.
-                    last_error = 'Error Occurred. Check your settings.'
+                    last_error = "Error Occurred. Check your settings."
                     continue
-                return jsonify(status=True, version=version,
-                               code=result.status_code)
+                return jsonify(status=True, version=version, code=result.status_code)
             elif result.status_code == 401:
-                return dict(status=False,
-                            error='Access Denied. Check API key.',
-                            code=result.status_code)
+                return dict(
+                    status=False,
+                    error="Access Denied. Check API key.",
+                    code=result.status_code,
+                )
             elif result.status_code == 404:
-                last_error = 'Cannot get version. Maybe unsupported legacy API call?'
+                last_error = "Cannot get version. Maybe unsupported legacy API call?"
                 continue
             elif 300 <= result.status_code <= 399:
-                return dict(status=False, error='Wrong URL Base.',
-                            code=result.status_code)
+                return dict(
+                    status=False, error="Wrong URL Base.", code=result.status_code
+                )
             else:
                 # result.raise_for_status() raises on 4xx/5xx
                 # rather than returning a value, so wrapping it in dict()
@@ -904,38 +1040,48 @@ def proxy_service(service):
                 # surface as 500 to the frontend. Return a structured
                 # error string instead so the UI can show the upstream
                 # status code on transient failures.
-                return dict(status=False,
-                            error=f'Upstream returned status {result.status_code}',
-                            code=result.status_code)
+                return dict(
+                    status=False,
+                    error=f"Upstream returned status {result.status_code}",
+                    code=result.status_code,
+                )
     if reachable_ip is None and last_connection_error is not None:
-        return dict(status=False,
-                    error=last_connection_error, code=0)
-    return dict(status=False,
-                error=last_error or 'Cannot reach Sonarr/Radarr at the configured URL.',
-                code=last_response_code)
+        return dict(status=False, error=last_connection_error, code=0)
+    return dict(
+        status=False,
+        error=last_error or "Cannot reach Sonarr/Radarr at the configured URL.",
+        code=last_response_code,
+    )
 
 
-@ui_bp.route('/test', methods=['GET'])
-@ui_bp.route('/test/<protocol>/<path:url>', methods=['GET'])
+@ui_bp.route("/test", methods=["GET"])
+@ui_bp.route("/test/<protocol>/<path:url>", methods=["GET"])
 @check_login
 def proxy(protocol, url):
     _require_proxy_api_key()
-    if protocol.lower() not in ['http', 'https']:
-        return dict(status=False, error='Unsupported protocol', code=0)
-    url = f'{protocol}://{unquote(url)}'
+    if protocol.lower() not in ["http", "https"]:
+        return dict(status=False, error="Unsupported protocol", code=0)
+    url = f"{protocol}://{unquote(url)}"
     try:
         resolved_ip, hostname, parsed = _resolve_and_validate(url)
     except (ValueError, socket.gaierror) as e:
         return _blocked(e)
     # Pin request to resolved IP to prevent DNS rebinding
-    port = parsed.port or (443 if parsed.scheme == 'https' else 80)
-    pinned_netloc = f'{resolved_ip}:{port}'
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    pinned_netloc = f"{resolved_ip}:{port}"
     pinned_url = parsed._replace(netloc=pinned_netloc).geturl()
     pinned_headers = dict(HEADERS)
-    pinned_headers['Host'] = hostname
+    pinned_headers["Host"] = hostname
     params = request.args
     try:
-        result = requests.get(pinned_url, params, allow_redirects=False, verify=False, timeout=5, headers=pinned_headers)
+        result = requests.get(
+            pinned_url,
+            params,
+            allow_redirects=False,
+            verify=False,  # NOSONAR - local arr probe connects by pinned IP to prevent DNS rebinding
+            timeout=5,
+            headers=pinned_headers,
+        )
     except Exception as e:
         return dict(status=False, error=_probe_failure(e))
     else:
@@ -945,17 +1091,29 @@ def proxy(protocol, url):
             except Exception:
                 version = None
             if version is None:
-                return dict(status=False, error='Error Occurred. Check your settings.', code=result.status_code)
+                return dict(
+                    status=False,
+                    error="Error Occurred. Check your settings.",
+                    code=result.status_code,
+                )
             # jsonify rather than a bare dict: the body is JSON, and saying so
             # at the return site keeps the content type out of the reader's
             # assumptions, Flask's and a static analyser's alike.
             return jsonify(status=True, version=version, code=result.status_code)
         elif result.status_code == 401:
-            return dict(status=False, error='Access Denied. Check API key.', code=result.status_code)
+            return dict(
+                status=False,
+                error="Access Denied. Check API key.",
+                code=result.status_code,
+            )
         elif result.status_code == 404:
-            return dict(status=False, error='Cannot get version. Maybe unsupported legacy API call?',
-                        code=result.status_code)
+            return dict(
+                status=False,
+                error="Cannot get version. Maybe unsupported legacy API call?",
+                code=result.status_code,
+            )
         elif 300 <= result.status_code <= 399:
-            return dict(status=False, error='Wrong URL Base.', code=result.status_code)
+            return dict(status=False, error="Wrong URL Base.", code=result.status_code)
         else:
-            return dict(status=False, error=result.raise_for_status(), code=result.status_code)
+            result.raise_for_status()
+            return dict(status=False, error=None, code=result.status_code)

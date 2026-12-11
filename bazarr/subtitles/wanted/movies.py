@@ -25,6 +25,7 @@ from subliminal_patch.score import MAX_SCORES
 
 from ..adaptive_searching import is_search_active, updateFailedAttempts
 from ..download import generate_subtitles
+from ..whisper import resolve_whisper_fallback, whisper_fallback_available_for
 from ..language_profiles import build_translate_from_map
 from ..tools.translate.failure_record import translation_recently_failed
 from .utils import (SOURCE_HISTORY_ACTIONS, _find_existing_subtitle_path, _provider_file_on_disk,
@@ -289,6 +290,12 @@ def _wanted_movie(movie, providers_list, job_id=None, translation_gate=True):
                          f"language: {language}")
 
     found_any = False
+    fallback_allowed = resolve_whisper_fallback(
+        'movie',
+        item_override=getattr(movie, 'whisper_fallback', None),
+        default_global=getattr(settings.general, 'use_whisper_fallback', False),
+        settings_obj=settings,
+    )
     for result in generate_subtitles(video_path,
                                      languages,
                                      audio_language,
@@ -298,7 +305,7 @@ def _wanted_movie(movie, providers_list, job_id=None, translation_gate=True):
                                      movie.profileId,
                                      check_if_still_required=True,
                                      job_id=job_id,
-                                     fallback_allowed=settings.general.use_whisper_fallback,
+                                     fallback_allowed=fallback_allowed,
                                      arr_instance_id=arr_instance_id):
 
         if result:
@@ -336,7 +343,8 @@ def wanted_download_subtitles_movie(radarr_id, job_id=None, arr_instance_id=None
                TableMovies.failedAttempts,
                TableMovies.title,
                TableMovies.profileId,
-               TableMovies.subtitles)
+               TableMovies.subtitles,
+               TableMovies.whisper_fallback)
         .where(TableMovies.radarrId == radarr_id),
         TableMovies.arr_instance_id, arr_instance_id)
     movie = database.execute(stmt).first()
@@ -355,7 +363,11 @@ def wanted_download_subtitles_movie(radarr_id, job_id=None, arr_instance_id=None
 
     providers_list = get_providers()
 
-    if providers_list:
+    if providers_list or whisper_fallback_available_for(
+        'movie',
+        item_override=getattr(movie, 'whisper_fallback', None),
+        settings_obj=settings,
+    ):
         _wanted_movie(movie, providers_list, job_id=job_id, translation_gate=translation_gate)
     else:
         logging.info("BAZARR All providers are throttled")
@@ -413,7 +425,8 @@ def wanted_search_missing_subtitles_movies(job_id=None, wait_for_completion=Fals
                TableMovies.arr_instance_id,
                TableMovies.tags,
                TableMovies.monitored,
-               TableMovies.title)
+               TableMovies.title,
+               TableMovies.whisper_fallback)
         .where(reduce(operator.and_, conditions))) \
         .all()
 
@@ -442,7 +455,11 @@ def wanted_search_missing_subtitles_movies(job_id=None, wait_for_completion=Fals
         activity.note_progress(observed, unit='item', value=i, total=count_movies)
 
         providers = get_providers()
-        if providers:
+        if providers or whisper_fallback_available_for(
+            'movie',
+            item_override=getattr(movie, 'whisper_fallback', None),
+            settings_obj=settings,
+        ):
             wanted_download_subtitles_movie(movie.radarrId, job_id=job_id,
                                             arr_instance_id=movie.arr_instance_id,
                                             translation_gate=translation_gate)
@@ -450,6 +467,15 @@ def wanted_search_missing_subtitles_movies(job_id=None, wait_for_completion=Fals
             # make sure to override the progress value updated by the subtitles synchronization
             jobs_queue.update_job_progress(job_id=job_id, progress_value=i, progress_max=count_movies)
         else:
+            if any(
+                whisper_fallback_available_for(
+                    'movie',
+                    item_override=getattr(rem, 'whisper_fallback', None),
+                    settings_obj=settings,
+                )
+                for rem in movies[i:]
+            ):
+                continue
             logging.info("BAZARR All providers are throttled")
             throttled = True
             break

@@ -1,5 +1,6 @@
 # coding=utf-8
 """Repairing a plugin's environment, and what a failed check leaves behind."""
+
 import contextlib
 import threading
 import time
@@ -49,7 +50,13 @@ def _active_row(bundle, python_path, **extra):
     import os
 
     # The bundle is kept where the hub keeps bundles; a path elsewhere is refused.
-    bundle = Path(os.environ["BAZARR_PROVIDER_HUB_STATE"]).parent / "bundles" / "examplehub" / "1.0.0" / "c"
+    bundle = (
+        Path(os.environ["BAZARR_PROVIDER_HUB_STATE"]).parent
+        / "bundles"
+        / "examplehub"
+        / "1.0.0"
+        / "c"
+    )
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "provider.py").write_bytes(b"class ExampleProvider: pass\n")
     row = {
@@ -92,21 +99,34 @@ def _patch_environment(monkeypatch):
     return built
 
 
-def test_repair_builds_a_new_environment_and_repoints_after_the_probe(hub, tmp_path, monkeypatch):
+def test_repair_builds_a_new_environment_and_repoints_after_the_probe(
+    hub, tmp_path, monkeypatch
+):
     from provider_hub.service import repair_installation_environment
 
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     old = _env(hub / "shared_envs" / "old")
     state = load_state()
-    state["installations"] = {"examplehub": _active_row(
-        bundle, old / "bin" / "python", needs_repair=True, last_error=env_registry.NEEDS_REPAIR_MESSAGE)}
+    state["installations"] = {
+        "examplehub": _active_row(
+            bundle,
+            old / "bin" / "python",
+            needs_repair=True,
+            last_error=env_registry.NEEDS_REPAIR_MESSAGE,
+        )
+    }
     save_state(state)
     built = _patch_environment(monkeypatch)
     probed = []
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker",
-                        lambda manifest, bundle_path, python_path: probed.append(python_path))
-    monkeypatch.setattr("provider_hub.registry.register_active_provider_classes", lambda installations=None: [])
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker",
+        lambda manifest, bundle_path, python_path: probed.append(python_path),
+    )
+    monkeypatch.setattr(
+        "provider_hub.registry.register_active_provider_classes",
+        lambda installations=None: [],
+    )
 
     repair_installation_environment("examplehub")
 
@@ -118,20 +138,29 @@ def test_repair_builds_a_new_environment_and_repoints_after_the_probe(hub, tmp_p
     assert "needs_repair" not in row
     assert row["last_error"] is None
     validated = validate_manifest(row["manifest"], built_in_provider_ids=set())
-    assert load_state()["plugin_envs"] == {environment_fingerprint(validated): {"path": str(new)}}
+    assert load_state()["plugin_envs"] == {
+        environment_fingerprint(validated): {"path": str(new)}
+    }
     # The old directory is not touched here; a cleanup removes it once nothing references it.
     assert old.exists()
     assert env_registry.cleanup_environments(hub) == [str(old)]
 
 
-def test_a_failed_repair_leaves_the_installation_and_removes_the_new_environment(hub, tmp_path, monkeypatch):
-    from provider_hub.service import ProviderHubInstallError, repair_installation_environment
+def test_a_failed_repair_leaves_the_installation_and_removes_the_new_environment(
+    hub, tmp_path, monkeypatch
+):
+    from provider_hub.service import (
+        ProviderHubInstallError,
+        repair_installation_environment,
+    )
 
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     old = _env(hub / "shared_envs" / "old")
     state = load_state()
-    state["installations"] = {"examplehub": _active_row(bundle, old / "bin" / "python", needs_repair=True)}
+    state["installations"] = {
+        "examplehub": _active_row(bundle, old / "bin" / "python", needs_repair=True)
+    }
     save_state(state)
     _patch_environment(monkeypatch)
 
@@ -153,7 +182,9 @@ def test_a_failed_repair_leaves_the_installation_and_removes_the_new_environment
         repair_installation_environment("missing")
 
 
-def test_a_failed_worker_check_at_use_time_flags_the_installation(hub, tmp_path, monkeypatch):
+def test_a_failed_worker_check_at_use_time_flags_the_installation(
+    hub, tmp_path, monkeypatch
+):
     from provider_hub.service import test_provider_connection
 
     bundle = tmp_path / "bundle"
@@ -173,7 +204,9 @@ def test_a_failed_worker_check_at_use_time_flags_the_installation(hub, tmp_path,
         def stop(self):
             pass
 
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda _manifest, _path: None)
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda _manifest, _path: None
+    )
     monkeypatch.setattr("provider_hub.service.ProviderWorkerClient", FailingClient)
 
     result = test_provider_connection("examplehub")
@@ -197,6 +230,7 @@ def test_a_stopped_install_leaves_files_another_install_is_using(hub):
     def other_install():
         with pin_scope():
             from provider_hub import venv
+
             venv._pin(shared)
             venv._pin(bundle)
             holding.set()
@@ -208,6 +242,7 @@ def test_a_stopped_install_leaves_files_another_install_is_using(hub):
     try:
         with pin_scope():
             from provider_hub import venv
+
             venv._pin(shared)
             venv._pin(mine)
             venv._pin(bundle)
@@ -243,7 +278,9 @@ def test_a_failed_install_removes_the_environment_it_built(hub, monkeypatch):
     from test_provider_hub import _FakeResponse
 
     content = b"class ExampleProvider: pass\n"
-    manifest = _manifest(file_payloads={"provider.py": content}, dependencies={"requirements": []})
+    manifest = _manifest(
+        file_payloads={"provider.py": content}, dependencies={"requirements": []}
+    )
 
     class Environment:
         def __init__(self, root):
@@ -255,7 +292,10 @@ def test_a_failed_install_removes_the_environment_it_built(hub, monkeypatch):
     def failing_probe(manifest, bundle_path, python_path):
         raise RuntimeError("worker would not start")
 
-    monkeypatch.setattr("provider_hub.service.requests.get", lambda url, timeout: _FakeResponse(content=content))
+    monkeypatch.setattr(
+        "provider_hub.service.requests.get",
+        lambda url, timeout: _FakeResponse(content=content),
+    )
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", Environment)
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", failing_probe)
 
@@ -270,7 +310,9 @@ def test_a_failed_install_keeps_a_recorded_environment_it_reused(hub, monkeypatc
     from test_provider_hub import _FakeResponse
 
     content = b"class ExampleProvider: pass\n"
-    manifest = _manifest(file_payloads={"provider.py": content}, dependencies={"requirements": []})
+    manifest = _manifest(
+        file_payloads={"provider.py": content}, dependencies={"requirements": []}
+    )
     recorded = _env(hub / "shared_envs" / "recorded")
     state = load_state()
     state["plugin_envs"] = {"fp": {"path": str(recorded)}}
@@ -286,7 +328,10 @@ def test_a_failed_install_keeps_a_recorded_environment_it_reused(hub, monkeypatc
     def failing_probe(manifest, bundle_path, python_path):
         raise RuntimeError("worker would not start")
 
-    monkeypatch.setattr("provider_hub.service.requests.get", lambda url, timeout: _FakeResponse(content=content))
+    monkeypatch.setattr(
+        "provider_hub.service.requests.get",
+        lambda url, timeout: _FakeResponse(content=content),
+    )
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", Environment)
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", failing_probe)
 
@@ -294,7 +339,9 @@ def test_a_failed_install_keeps_a_recorded_environment_it_reused(hub, monkeypatc
         stage_install(manifest)
 
     assert recorded.exists()
-    assert path_key(recorded) in {path_key(entry["path"]) for entry in load_state()["plugin_envs"].values()}
+    assert path_key(recorded) in {
+        path_key(entry["path"]) for entry in load_state()["plugin_envs"].values()
+    }
 
 
 def test_removing_the_last_installation_frees_its_environment(hub, tmp_path):
@@ -307,10 +354,18 @@ def test_removing_the_last_installation_frees_its_environment(hub, tmp_path):
     state = load_state()
     state["plugin_envs"] = {"fp": {"path": str(env)}, "other": {"path": str(other)}}
     state["installations"] = {
-        "examplehub": _active_row(bundle, env / "bin" / "python", state="removed", pending_restart=True),
-        "second": dict(_active_row(bundle, env / "bin" / "python"), provider_id="second"),
-        "third": dict(_active_row(bundle, other / "bin" / "python"), provider_id="third", state="removed",
-                      pending_restart=True),
+        "examplehub": _active_row(
+            bundle, env / "bin" / "python", state="removed", pending_restart=True
+        ),
+        "second": dict(
+            _active_row(bundle, env / "bin" / "python"), provider_id="second"
+        ),
+        "third": dict(
+            _active_row(bundle, other / "bin" / "python"),
+            provider_id="third",
+            state="removed",
+            pending_restart=True,
+        ),
     }
     save_state(state)
 
@@ -370,10 +425,15 @@ def test_repair_replaces_the_cached_worker_and_keeps_the_old_environment_until_i
     bundle.mkdir()
     old = _env(hub / "shared_envs" / "old")
     state = load_state()
-    state["installations"] = {"examplehub": _active_row(bundle, old / "bin" / "python", needs_repair=True)}
+    state["installations"] = {
+        "examplehub": _active_row(bundle, old / "bin" / "python", needs_repair=True)
+    }
     save_state(state)
     _patch_environment(monkeypatch)
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker",
+        lambda manifest, bundle_path, python_path: None,
+    )
     register_active_provider_classes(active_installations())
 
     pool = SZProviderPool(providers=["examplehub"], provider_configs={})
@@ -422,19 +482,25 @@ def test_repair_replaces_the_cached_worker_and_keeps_the_old_environment_until_i
     assert busy.stop_calls and all(count == 0 for count in busy.stop_calls)
 
 
-def test_a_stop_pressed_during_the_repair_probe_ends_the_repair_before_the_repoint(hub, tmp_path, monkeypatch):
+def test_a_stop_pressed_during_the_repair_probe_ends_the_repair_before_the_repoint(
+    hub, tmp_path, monkeypatch
+):
     from provider_hub.service import ProviderHubStopped, repair_installation_environment
 
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     old = _env(hub / "shared_envs" / "old")
     state = load_state()
-    state["installations"] = {"examplehub": _active_row(bundle, old / "bin" / "python", needs_repair=True)}
+    state["installations"] = {
+        "examplehub": _active_row(bundle, old / "bin" / "python", needs_repair=True)
+    }
     save_state(state)
     _patch_environment(monkeypatch)
     stop_requested = threading.Event()
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker",
-                        lambda manifest, bundle_path, python_path: stop_requested.set())
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker",
+        lambda manifest, bundle_path, python_path: stop_requested.set(),
+    )
 
     def checkpoint(message):
         if stop_requested.is_set():
@@ -450,12 +516,16 @@ def test_a_stop_pressed_during_the_repair_probe_ends_the_repair_before_the_repoi
     assert not (hub / "shared_envs" / "rebuilt").exists()
 
 
-def test_the_install_worker_check_runs_inside_the_remaining_install_budget(hub, monkeypatch):
+def test_the_install_worker_check_runs_inside_the_remaining_install_budget(
+    hub, monkeypatch
+):
     from provider_hub.service import stage_install
     from test_provider_hub import _FakeResponse
 
     content = b"class ExampleProvider: pass\n"
-    manifest = _manifest(file_payloads={"provider.py": content}, dependencies={"requirements": []})
+    manifest = _manifest(
+        file_payloads={"provider.py": content}, dependencies={"requirements": []}
+    )
     seen = []
 
     class Environment:
@@ -468,7 +538,10 @@ def test_the_install_worker_check_runs_inside_the_remaining_install_budget(hub, 
     def probe(manifest, bundle_path, python_path, timeout=10.0):
         seen.append(timeout)
 
-    monkeypatch.setattr("provider_hub.service.requests.get", lambda url, timeout: _FakeResponse(content=content))
+    monkeypatch.setattr(
+        "provider_hub.service.requests.get",
+        lambda url, timeout: _FakeResponse(content=content),
+    )
     monkeypatch.setattr("provider_hub.service.PluginEnvironment", Environment)
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", probe)
 
@@ -556,10 +629,15 @@ def test_a_retired_proxy_never_starts_its_worker_and_the_call_moves_to_the_curre
     old = _env(hub / "shared_envs" / "old")
     new = _env(hub / "shared_envs" / "new")
     pool, stale, new_class = _pool_with_classes(
-        hub_registry, old / "bin" / "python", new / "bin" / "python", new_search=["found"]
+        hub_registry,
+        old / "bin" / "python",
+        new / "bin" / "python",
+        new_search=["found"],
     )
     started = []
-    monkeypatch.setattr(registry, "ProviderWorkerClient", lambda *args, **kwargs: started.append(args))
+    monkeypatch.setattr(
+        registry, "ProviderWorkerClient", lambda *args, **kwargs: started.append(args)
+    )
     stale.manifest_json = "{}"
     type(stale).bundle_path = str(hub)
     type(stale).manifest_json = "{}"
@@ -573,7 +651,9 @@ def test_a_retired_proxy_never_starts_its_worker_and_the_call_moves_to_the_curre
     assert started == []
     assert stale.worker_client is None
     # The pool answers the same call from the current class.
-    assert pool._call_current("examplehub", stale, lambda current: current.list_subtitles(None, set())) == ["found"]
+    assert pool._call_current(
+        "examplehub", stale, lambda current: current.list_subtitles(None, set())
+    ) == ["found"]
     assert type(pool.initialized_providers["examplehub"]) is new_class
 
 
@@ -587,7 +667,9 @@ def test_an_admitted_call_holds_the_old_environment_until_it_ends(hub, hub_regis
     bundle.mkdir()
     state["installations"] = {"examplehub": _active_row(bundle, new / "bin" / "python")}
     save_state(state)
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
     stale.worker_client = _BusyWorker(old / "bin" / "python")
     stale.worker_client.owner = stale
 
@@ -601,14 +683,20 @@ def test_an_admitted_call_holds_the_old_environment_until_it_ends(hub, hub_regis
     # The last call of a retired proxy stops the worker it may have started, then frees the environment.
     for drain in drains:
         drain.join(10)
-    assert stale.worker_client.stop_calls and all(count == 0 for count in stale.worker_client.stop_calls)
+    assert stale.worker_client.stop_calls and all(
+        count == 0 for count in stale.worker_client.stop_calls
+    )
     assert env_registry.cleanup_environments(hub) == [str(old)]
 
 
-def test_a_pool_lookup_survives_the_instance_being_detached_around_it(hub, hub_registry):
+def test_a_pool_lookup_survives_the_instance_being_detached_around_it(
+    hub, hub_registry
+):
     old = _env(hub / "shared_envs" / "old")
     new = _env(hub / "shared_envs" / "new")
-    pool, stale, new_class = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, new_class = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
 
     class DetachesAfterAnswering(dict):
         def __init__(self, items, detach):
@@ -631,7 +719,9 @@ def test_a_pool_lookup_survives_the_instance_being_detached_around_it(hub, hub_r
             self._after(name)
             return answer
 
-    holder = DetachesAfterAnswering(pool.initialized_providers, lambda name: dict.pop(holder, name, None))
+    holder = DetachesAfterAnswering(
+        pool.initialized_providers, lambda name: dict.pop(holder, name, None)
+    )
     pool.initialized_providers = holder
 
     found = pool["examplehub"]
@@ -645,7 +735,9 @@ def test_a_pool_lookup_survives_the_instance_being_detached_around_it(hub, hub_r
     assert type(again) is new_class
 
 
-def test_a_connection_test_does_not_flag_an_installation_a_repair_has_moved(hub, tmp_path, monkeypatch):
+def test_a_connection_test_does_not_flag_an_installation_a_repair_has_moved(
+    hub, tmp_path, monkeypatch
+):
     from provider_hub.service import test_provider_connection
 
     bundle = tmp_path / "bundle"
@@ -664,7 +756,9 @@ def test_a_connection_test_does_not_flag_an_installation_a_repair_has_moved(hub,
         def request(self, op, payload=None, timeout=30):
             # A repair repoints the installation and a cleanup runs while the test is running.
             moved = load_state()
-            moved["installations"]["examplehub"]["python_path"] = str(new / "bin" / "python")
+            moved["installations"]["examplehub"]["python_path"] = str(
+                new / "bin" / "python"
+            )
             save_state(moved)
             cleaned.extend(env_registry.cleanup_environments(hub))
             raise RuntimeError("the old interpreter is gone")
@@ -672,7 +766,9 @@ def test_a_connection_test_does_not_flag_an_installation_a_repair_has_moved(hub,
         def stop(self):
             pass
 
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda _manifest, _path: None)
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda _manifest, _path: None
+    )
     monkeypatch.setattr("provider_hub.service.ProviderWorkerClient", RepairedMidTest)
 
     result = test_provider_connection("examplehub")
@@ -687,8 +783,13 @@ def test_a_connection_test_does_not_flag_an_installation_a_repair_has_moved(hub,
     assert env_registry.cleanup_environments(hub) == [str(old)]
 
 
-def test_a_repair_that_finds_the_installation_moved_discards_its_environment(hub, tmp_path, monkeypatch):
-    from provider_hub.service import ProviderHubInstallError, repair_installation_environment
+def test_a_repair_that_finds_the_installation_moved_discards_its_environment(
+    hub, tmp_path, monkeypatch
+):
+    from provider_hub.service import (
+        ProviderHubInstallError,
+        repair_installation_environment,
+    )
 
     bundle = tmp_path / "bundle"
     bundle.mkdir()
@@ -701,7 +802,9 @@ def test_a_repair_that_finds_the_installation_moved_discards_its_environment(hub
 
     def probe(manifest, bundle_path, python_path):
         moved = load_state()
-        moved["installations"]["examplehub"]["python_path"] = str(other / "bin" / "python")
+        moved["installations"]["examplehub"]["python_path"] = str(
+            other / "bin" / "python"
+        )
         save_state(moved)
 
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", probe)
@@ -709,7 +812,9 @@ def test_a_repair_that_finds_the_installation_moved_discards_its_environment(hub
     with pytest.raises(ProviderHubInstallError, match="changed"):
         repair_installation_environment("examplehub")
 
-    assert load_state()["installations"]["examplehub"]["python_path"] == str(other / "bin" / "python")
+    assert load_state()["installations"]["examplehub"]["python_path"] == str(
+        other / "bin" / "python"
+    )
     assert not (hub / "shared_envs" / "rebuilt").exists()
 
 
@@ -728,7 +833,9 @@ class _ScriptedWorkerClient:
             def __init__(self):
                 super().__init__(["python"], provider_id="examplehub")
                 self.sent = []
-                self.process = SimpleNamespace(stdin=self, stdout=object(), poll=lambda: None)
+                self.process = SimpleNamespace(
+                    stdin=self, stdout=object(), poll=lambda: None
+                )
 
             def start(self):
                 return False
@@ -740,10 +847,15 @@ class _ScriptedWorkerClient:
                 pass
 
             def _read_line_with_deadline(self, timeout):
-                return json.dumps({
-                    "abi": WORKER_ABI_VERSION, "id": self.sent[-1]["id"], "ok": True,
-                    "payload": {"candidates": []}, "events": [],
-                })
+                return json.dumps(
+                    {
+                        "abi": WORKER_ABI_VERSION,
+                        "id": self.sent[-1]["id"],
+                        "ok": True,
+                        "payload": {"candidates": []},
+                        "events": [],
+                    }
+                )
 
         return Scripted()
 
@@ -758,7 +870,9 @@ def _end_scripted_worker(worker, threads_before):
     """
     worker.process.returncode = 0
     for thread in threading.enumerate():
-        if thread not in threads_before and thread.name.startswith(("hub-drain-", "hub-release-when-gone")):
+        if thread not in threads_before and thread.name.startswith(
+            ("hub-drain-", "hub-release-when-gone")
+        ):
             thread.join(10)
             assert not thread.is_alive(), thread.name
 
@@ -814,7 +928,9 @@ def test_two_gated_requests_across_a_repair_both_reach_the_replacement(
     assert len(worker.sent) == 2
 
 
-def test_two_simultaneous_first_lookups_share_one_instance_through_a_repair(hub, hub_registry):
+def test_two_simultaneous_first_lookups_share_one_instance_through_a_repair(
+    hub, hub_registry
+):
     from provider_hub.registry import HubProxyProvider, retire_provider_instances
     from subliminal_patch.core import SZProviderPool
 
@@ -873,8 +989,14 @@ def test_two_simultaneous_first_lookups_share_one_instance_through_a_repair(hub,
 
     hub_registry.register("examplehub", NewClass)
     drains = retire_provider_instances("examplehub")
-    results = [pool._call_current("examplehub", found[label], lambda current: current.list_subtitles(None, set()))
-               for label in ("a", "b")]
+    results = [
+        pool._call_current(
+            "examplehub",
+            found[label],
+            lambda current: current.list_subtitles(None, set()),
+        )
+        for label in ("a", "b")
+    ]
     for drain in drains:
         drain.join(10)
 
@@ -902,7 +1024,9 @@ def test_a_pool_created_while_a_retirement_walks_the_pools_does_not_break_the_re
                 if not getattr(self, "spawned", False):
                     self.spawned = True
                     worker = threading.Thread(
-                        target=lambda: self.newcomers.append(SZProviderPool(providers=[], provider_configs={}))
+                        target=lambda: self.newcomers.append(
+                            SZProviderPool(providers=[], provider_configs={})
+                        )
                     )
                     worker.start()
                     worker.join(0.3)
@@ -912,7 +1036,9 @@ def test_a_pool_created_while_a_retirement_walks_the_pools_does_not_break_the_re
     monkeypatch.setattr(core, "_LIVE_POOLS", live)
     old = _env(hub / "shared_envs" / "old")
     new = _env(hub / "shared_envs" / "new")
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
 
     drains = retire_provider_instances("examplehub")
     for drain in drains:
@@ -924,7 +1050,9 @@ def test_a_pool_created_while_a_retirement_walks_the_pools_does_not_break_the_re
     assert stale._retired is True
 
 
-def test_a_failed_retirement_is_reported_and_the_old_environment_stays_in_place(hub, tmp_path, monkeypatch, hub_registry):
+def test_a_failed_retirement_is_reported_and_the_old_environment_stays_in_place(
+    hub, tmp_path, monkeypatch, hub_registry
+):
     from provider_hub.registry import RetirementIncomplete, retire_provider_instances
     from provider_hub.service import repair_installation_environment
     from provider_hub.registry import register_active_provider_classes
@@ -935,10 +1063,15 @@ def test_a_failed_retirement_is_reported_and_the_old_environment_stays_in_place(
     bundle.mkdir()
     old = _env(hub / "shared_envs" / "old")
     state = load_state()
-    state["installations"] = {"examplehub": _active_row(bundle, old / "bin" / "python", needs_repair=True)}
+    state["installations"] = {
+        "examplehub": _active_row(bundle, old / "bin" / "python", needs_repair=True)
+    }
     save_state(state)
     _patch_environment(monkeypatch)
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker",
+        lambda manifest, bundle_path, python_path: None,
+    )
     register_active_provider_classes(active_installations())
     pool = SZProviderPool(providers=["examplehub"], provider_configs={})
     pool["examplehub"]
@@ -953,7 +1086,9 @@ def test_a_failed_retirement_is_reported_and_the_old_environment_stays_in_place(
     repair_installation_environment("examplehub")
 
     # The repair went through, but a worker may still run from the old environment: it is not removable.
-    assert load_state()["installations"]["examplehub"]["python_path"].endswith("rebuilt/bin/python")
+    assert load_state()["installations"]["examplehub"]["python_path"].endswith(
+        "rebuilt/bin/python"
+    )
     assert old.exists()
     assert env_registry.cleanup_environments(hub) == []
     assert (old / "bin" / "python").exists()
@@ -1006,7 +1141,9 @@ def test_a_shutdown_request_never_starts_a_worker(monkeypatch):
     assert client.process is first
 
 
-def test_the_last_call_and_the_drain_stop_a_retired_worker_once(hub, hub_registry, monkeypatch):
+def test_the_last_call_and_the_drain_stop_a_retired_worker_once(
+    hub, hub_registry, monkeypatch
+):
     import sys
 
     from provider_hub.registry import retire_provider_instances
@@ -1019,14 +1156,20 @@ def test_the_last_call_and_the_drain_stop_a_retired_worker_once(hub, hub_registr
     bundle.mkdir()
     state["installations"] = {"examplehub": _active_row(bundle, new / "bin" / "python")}
     save_state(state)
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
     spawned = _counting_popen(monkeypatch)
     client = ProviderWorkerClient([str(old / "bin" / "python")])
     client.command = [sys.executable, "-c", WORKER_SCRIPT]
     stale.worker_client = client
     stops = []
     real_stop = client.stop
-    monkeypatch.setattr(client, "stop", lambda *args, **kwargs: stops.append(1) or real_stop(*args, **kwargs))
+    monkeypatch.setattr(
+        client,
+        "stop",
+        lambda *args, **kwargs: stops.append(1) or real_stop(*args, **kwargs),
+    )
 
     with stale._operation():
         client.request("health", {}, timeout=10)
@@ -1040,7 +1183,9 @@ def test_the_last_call_and_the_drain_stop_a_retired_worker_once(hub, hub_registr
     assert env_registry.cleanup_environments(hub) == [str(old)]
 
 
-def test_an_archive_selection_after_the_drain_deadline_still_runs_on_the_live_worker(hub, hub_registry, monkeypatch):
+def test_an_archive_selection_after_the_drain_deadline_still_runs_on_the_live_worker(
+    hub, hub_registry, monkeypatch
+):
     import sys
 
     from provider_hub import registry
@@ -1054,7 +1199,9 @@ def test_an_archive_selection_after_the_drain_deadline_still_runs_on_the_live_wo
     bundle.mkdir()
     state["installations"] = {"examplehub": _active_row(bundle, new / "bin" / "python")}
     save_state(state)
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
     # The expected time of a call is almost nothing, so the deadline passes at once.
     monkeypatch.setattr(registry, "_HOST_TIMEOUT_MARGIN_SECONDS", 0.05)
     monkeypatch.setattr(stale, "_request_timeout", lambda: 0.05)
@@ -1084,7 +1231,9 @@ def test_an_archive_selection_after_the_drain_deadline_still_runs_on_the_live_wo
     assert env_registry.cleanup_environments(hub) == [str(old)]
 
 
-def test_no_request_starts_a_worker_after_the_proxy_is_stopped(hub, hub_registry, monkeypatch):
+def test_no_request_starts_a_worker_after_the_proxy_is_stopped(
+    hub, hub_registry, monkeypatch
+):
     import sys
 
     from provider_hub.worker import ProviderWorkerClient, WorkerError
@@ -1092,7 +1241,9 @@ def test_no_request_starts_a_worker_after_the_proxy_is_stopped(hub, hub_registry
 
     old = _env(hub / "shared_envs" / "old")
     new = _env(hub / "shared_envs" / "new")
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
     spawned = _counting_popen(monkeypatch)
     client = ProviderWorkerClient([sys.executable, "-c", WORKER_SCRIPT])
     stale.worker_client = client
@@ -1143,7 +1294,9 @@ def test_a_failed_shutdown_still_ends_what_the_worker_started(tmp_path):
     from provider_hub.worker import ProviderWorkerClient
 
     pid_file = tmp_path / "child.pid"
-    client = ProviderWorkerClient([sys.executable, "-c", SURVIVOR_SCRIPT, str(pid_file)])
+    client = ProviderWorkerClient(
+        [sys.executable, "-c", SURVIVOR_SCRIPT, str(pid_file)]
+    )
     client.start()
     child = None
     try:
@@ -1170,7 +1323,9 @@ def test_a_failed_shutdown_still_ends_what_the_worker_started(tmp_path):
             os.kill(child, signal.SIGKILL)
 
 
-def test_the_environment_stays_pinned_while_the_workers_group_is_not_empty(hub, hub_registry, monkeypatch):
+def test_the_environment_stays_pinned_while_the_workers_group_is_not_empty(
+    hub, hub_registry, monkeypatch
+):
     import sys
 
     from provider_hub.registry import retire_provider_instances
@@ -1183,7 +1338,9 @@ def test_the_environment_stays_pinned_while_the_workers_group_is_not_empty(hub, 
     bundle.mkdir()
     state["installations"] = {"examplehub": _active_row(bundle, new / "bin" / "python")}
     save_state(state)
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
     interpreter = old / "bin" / "python"
     interpreter.write_text(f"#!{sys.executable}\n{WORKER_SCRIPT}", encoding="utf-8")
     interpreter.chmod(0o755)
@@ -1258,12 +1415,19 @@ def test_a_repair_that_lands_between_the_generation_check_and_the_cache_store_st
 
     monkeypatch.setattr(pool, "_install_provider", install)
     found = {}
-    constructor = threading.Thread(target=lambda: found.setdefault("provider", pool["examplehub"]), name="constructor")
+    constructor = threading.Thread(
+        target=lambda: found.setdefault("provider", pool["examplehub"]),
+        name="constructor",
+    )
     constructor.start()
     assert checked.wait(10)
 
     # The check passed; the repair now bumps the generation and walks the pools while the store is still to happen.
-    retiring = threading.Thread(target=lambda: found.setdefault("drains", retire_provider_instances("examplehub")))
+    retiring = threading.Thread(
+        target=lambda: found.setdefault(
+            "drains", retire_provider_instances("examplehub")
+        )
+    )
     retiring.start()
     time.sleep(0.3)
     proceed.set()
@@ -1286,7 +1450,11 @@ class _SurvivorsAfterStop:
 
         self.emptied = threading.Event()
         emptied = self.emptied
-        monkeypatch.setattr(ProviderWorkerClient, "group_gone", lambda client, ceiling=10.0: emptied.is_set())
+        monkeypatch.setattr(
+            ProviderWorkerClient,
+            "group_gone",
+            lambda client, ceiling=10.0: emptied.is_set(),
+        )
 
 
 def _exiting_interpreter(path):
@@ -1296,7 +1464,9 @@ def _exiting_interpreter(path):
     path.chmod(0o755)
 
 
-def test_a_failed_probe_keeps_the_environment_while_its_worker_left_survivors(hub, tmp_path, monkeypatch):
+def test_a_failed_probe_keeps_the_environment_while_its_worker_left_survivors(
+    hub, tmp_path, monkeypatch
+):
     from types import SimpleNamespace
 
     from provider_hub import service
@@ -1307,10 +1477,14 @@ def test_a_failed_probe_keeps_the_environment_while_its_worker_left_survivors(hu
     _exiting_interpreter(env / "bin" / "python")
     save_state(load_state())
     survivors = _SurvivorsAfterStop(monkeypatch)
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda _manifest, _path: None)
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda _manifest, _path: None
+    )
 
     with pytest.raises(Exception):
-        service._smoke_validate_worker(SimpleNamespace(raw={}), bundle, env / "bin" / "python")
+        service._smoke_validate_worker(
+            SimpleNamespace(raw={}), bundle, env / "bin" / "python"
+        )
     # The install that ran the probe gives the environment up, as a failed install does.
     assert env_registry.discard_if_unused(hub, env) is False
     assert env_registry.cleanup_environments(hub) == []
@@ -1325,7 +1499,9 @@ def test_a_failed_probe_keeps_the_environment_while_its_worker_left_survivors(hu
     assert removed == [str(env)]
 
 
-def test_a_failed_connection_test_keeps_the_environment_while_its_worker_left_survivors(hub, tmp_path, monkeypatch):
+def test_a_failed_connection_test_keeps_the_environment_while_its_worker_left_survivors(
+    hub, tmp_path, monkeypatch
+):
     from provider_hub import service
     from provider_hub.worker import ProviderWorkerClient
 
@@ -1338,13 +1514,17 @@ def test_a_failed_connection_test_keeps_the_environment_while_its_worker_left_su
     state["installations"] = {"examplehub": _active_row(bundle, old / "bin" / "python")}
     save_state(state)
     survivors = _SurvivorsAfterStop(monkeypatch)
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda _manifest, _path: None)
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda _manifest, _path: None
+    )
 
     class RepairedMidTest(ProviderWorkerClient):
         def request(self, *args, **kwargs):
             # A repair repoints the installation while the test is running.
             moved = load_state()
-            moved["installations"]["examplehub"]["python_path"] = str(new / "bin" / "python")
+            moved["installations"]["examplehub"]["python_path"] = str(
+                new / "bin" / "python"
+            )
             save_state(moved)
             return super().request(*args, **kwargs)
 
@@ -1377,7 +1557,9 @@ def test_every_pool_termination_keeps_the_environment_until_the_workers_survivor
     new = _env(hub / "shared_envs" / "new")
     bundle = hub / "bundle"
     bundle.mkdir()
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
     interpreter = old / "bin" / "python"
     interpreter.write_text(f"#!{sys.executable}\n{WORKER_SCRIPT}", encoding="utf-8")
     interpreter.chmod(0o755)
@@ -1409,7 +1591,9 @@ def test_every_pool_termination_keeps_the_environment_until_the_workers_survivor
     assert removed == [str(old)]
 
 
-def test_a_worker_the_idle_reaper_stopped_still_protects_its_environment_through_a_repair(hub, hub_registry, monkeypatch):
+def test_a_worker_the_idle_reaper_stopped_still_protects_its_environment_through_a_repair(
+    hub, hub_registry, monkeypatch
+):
     import sys
 
     from provider_hub.registry import retire_provider_instances
@@ -1419,7 +1603,9 @@ def test_a_worker_the_idle_reaper_stopped_still_protects_its_environment_through
     new = _env(hub / "shared_envs" / "new")
     bundle = hub / "bundle"
     bundle.mkdir()
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
     interpreter = old / "bin" / "python"
     interpreter.write_text(f"#!{sys.executable}\n{WORKER_SCRIPT}", encoding="utf-8")
     interpreter.chmod(0o755)
@@ -1450,7 +1636,9 @@ def test_a_worker_the_idle_reaper_stopped_still_protects_its_environment_through
     assert removed == [str(old)]
 
 
-def test_an_earlier_workers_survivors_still_hold_the_environment_after_a_respawn(hub, hub_registry, monkeypatch):
+def test_an_earlier_workers_survivors_still_hold_the_environment_after_a_respawn(
+    hub, hub_registry, monkeypatch
+):
     import os
     import sys
 
@@ -1462,7 +1650,9 @@ def test_an_earlier_workers_survivors_still_hold_the_environment_after_a_respawn
     new = _env(hub / "shared_envs" / "new")
     bundle = hub / "bundle"
     bundle.mkdir()
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
     interpreter = old / "bin" / "python"
     interpreter.write_text(f"#!{sys.executable}\n{WORKER_SCRIPT}", encoding="utf-8")
     interpreter.chmod(0o755)
@@ -1516,7 +1706,9 @@ def test_where_process_groups_cannot_be_checked_the_environment_stays_for_the_se
     new = _env(hub / "shared_envs" / "new")
     bundle = hub / "bundle"
     bundle.mkdir()
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
     interpreter = old / "bin" / "python"
     interpreter.write_text(f"#!{sys.executable}\n{WORKER_SCRIPT}", encoding="utf-8")
     interpreter.chmod(0o755)
@@ -1537,18 +1729,29 @@ def test_where_process_groups_cannot_be_checked_the_environment_stays_for_the_se
     assert env_registry.cleanup_environments(hub) == []
     assert env_registry.cleanup_environments(hub) == []
     assert (old / "bin" / "python").exists()
-    notes = [record for record in caplog.records if "cannot be checked on this platform" in record.getMessage()]
+    notes = [
+        record
+        for record in caplog.records
+        if "cannot be checked on this platform" in record.getMessage()
+    ]
     assert len(notes) == 1 and notes[0].levelname == "INFO"
 
 
-def test_a_client_that_never_started_a_worker_releases_its_hold_even_without_process_groups(monkeypatch):
+def test_a_client_that_never_started_a_worker_releases_its_hold_even_without_process_groups(
+    monkeypatch,
+):
     from provider_hub import worker as worker_module
     from provider_hub.worker import ProviderWorkerClient, release_when_gone
 
     monkeypatch.delattr(worker_module.os, "killpg", raising=False)
     released = []
 
-    assert release_when_gone(ProviderWorkerClient(["unused"]), lambda: released.append(1), "nothing") is True
+    assert (
+        release_when_gone(
+            ProviderWorkerClient(["unused"]), lambda: released.append(1), "nothing"
+        )
+        is True
+    )
     assert released == [1]
 
 
@@ -1618,11 +1821,15 @@ def test_a_leftover_process_is_checked_without_a_wait_of_its_own_between_pauses(
     from unittest import mock
 
     with mock.patch.object(worker_module, "_client_gone", spy):
-        worker_module._wait_until_gone(Survivor(), lambda: None, sleep=lambda seconds: None)
+        worker_module._wait_until_gone(
+            Survivor(), lambda: None, sleep=lambda seconds: None
+        )
     assert budgets and set(budgets) == {0.0}
 
 
-def test_two_simultaneous_first_calls_share_one_worker_client_through_a_retirement(hub, hub_registry, monkeypatch):
+def test_two_simultaneous_first_calls_share_one_worker_client_through_a_retirement(
+    hub, hub_registry, monkeypatch
+):
     import sys
 
     from provider_hub import registry
@@ -1633,7 +1840,9 @@ def test_two_simultaneous_first_calls_share_one_worker_client_through_a_retireme
     new = _env(hub / "shared_envs" / "new")
     bundle = hub / "bundle"
     bundle.mkdir()
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
     interpreter = old / "bin" / "python"
     interpreter.write_text(f"#!{sys.executable}\n{WORKER_SCRIPT}", encoding="utf-8")
     interpreter.chmod(0o755)
@@ -1662,7 +1871,9 @@ def test_two_simultaneous_first_calls_share_one_worker_client_through_a_retireme
             clients[label] = client
             client.request("search", {}, timeout=10)
 
-    threads = [threading.Thread(target=first_call, args=(label,)) for label in ("a", "b")]
+    threads = [
+        threading.Thread(target=first_call, args=(label,)) for label in ("a", "b")
+    ]
     threads[0].start()
     assert inside_creation.wait(10)
     threads[1].start()
@@ -1699,11 +1910,15 @@ def test_a_retired_proxy_creates_no_worker_client(hub, hub_registry, monkeypatch
 
     old = _env(hub / "shared_envs" / "old")
     new = _env(hub / "shared_envs" / "new")
-    pool, stale, _ = _pool_with_classes(hub_registry, old / "bin" / "python", new / "bin" / "python")
+    pool, stale, _ = _pool_with_classes(
+        hub_registry, old / "bin" / "python", new / "bin" / "python"
+    )
     type(stale).bundle_path = str(hub)
     type(stale).manifest_json = "{}"
     made = []
-    monkeypatch.setattr(registry, "ProviderWorkerClient", lambda *args, **kwargs: made.append(1))
+    monkeypatch.setattr(
+        registry, "ProviderWorkerClient", lambda *args, **kwargs: made.append(1)
+    )
     stale.retire()
 
     with pytest.raises(ProviderRetiredError):
@@ -1711,7 +1926,9 @@ def test_a_retired_proxy_creates_no_worker_client(hub, hub_registry, monkeypatch
     assert made == [] and stale.worker_client is None
 
 
-def test_cleanup_skips_an_environment_a_detached_process_still_uses_until_it_exits(hub, tmp_path):
+def test_cleanup_skips_an_environment_a_detached_process_still_uses_until_it_exits(
+    hub, tmp_path
+):
     import signal
     import subprocess
     import sys
@@ -1728,7 +1945,8 @@ def test_cleanup_skips_an_environment_a_detached_process_still_uses_until_it_exi
         "time.sleep(60)\n"
     )
     child = subprocess.Popen(
-        [sys.executable, "-c", script, str(env / "data.txt"), str(ready)], start_new_session=True
+        [sys.executable, "-c", script, str(env / "data.txt"), str(ready)],
+        start_new_session=True,
     )
     try:
         deadline = time.monotonic() + 10
@@ -1758,7 +1976,9 @@ def _bundle_with(hub, content=b"class ExampleProvider: pass\n"):
 
 
 @pytest.mark.parametrize("damage", ["changed", "symlinked"])
-def test_repair_runs_no_plugin_code_from_a_bundle_that_does_not_match_its_manifest(hub, tmp_path, monkeypatch, damage):
+def test_repair_runs_no_plugin_code_from_a_bundle_that_does_not_match_its_manifest(
+    hub, tmp_path, monkeypatch, damage
+):
     from provider_hub.service import repair_installation_environment
 
     old = _env(hub / "shared_envs" / "old")
@@ -1768,7 +1988,9 @@ def test_repair_runs_no_plugin_code_from_a_bundle_that_does_not_match_its_manife
     save_state(state)
     built = _patch_environment(monkeypatch)
     probed = []
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda *args: probed.append(args))
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker", lambda *args: probed.append(args)
+    )
     provider = bundle / "provider.py"
     if damage == "changed":
         provider.write_bytes(b"class ExampleProvider: ran_something_else = True\n")
@@ -1789,7 +2011,9 @@ def test_repair_runs_no_plugin_code_from_a_bundle_that_does_not_match_its_manife
 
 
 @pytest.mark.parametrize("damage", ["changed", "symlinked"])
-def test_boot_reconcile_runs_no_plugin_code_from_a_bundle_that_does_not_match_its_manifest(hub, tmp_path, damage):
+def test_boot_reconcile_runs_no_plugin_code_from_a_bundle_that_does_not_match_its_manifest(
+    hub, tmp_path, damage
+):
     from provider_hub.manifest import validate_manifest
     from provider_hub.service import _verify_bundle_for_run
 
@@ -1797,7 +2021,8 @@ def test_boot_reconcile_runs_no_plugin_code_from_a_bundle_that_does_not_match_it
     second = _env(hub / "envs" / "beta" / "1.0.0" / "fp2")
     for env in (first, second):
         (env / "pyvenv.cfg").write_text(
-            f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n", encoding="utf-8"
+            f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n",
+            encoding="utf-8",
         )
     bundle = _bundle_with(hub)
     rows = []
@@ -1822,17 +2047,23 @@ def test_boot_reconcile_runs_no_plugin_code_from_a_bundle_that_does_not_match_it
         return validate_manifest(row["manifest"], built_in_provider_ids=set())
 
     summary = env_registry.reconcile_environments(
-        validate=validate, probe=lambda *args: probed.append(args), verify_bundle=_verify_bundle_for_run
+        validate=validate,
+        probe=lambda *args: probed.append(args),
+        verify_bundle=_verify_bundle_for_run,
     )
 
     assert probed == []
     assert summary["repointed"] == []
     assert "beta" in summary["needs_repair"]
     assert load_state()["installations"]["beta"]["needs_repair"] is True
-    assert load_state()["installations"]["beta"]["python_path"] == str(second / "bin" / "python")
+    assert load_state()["installations"]["beta"]["python_path"] == str(
+        second / "bin" / "python"
+    )
 
 
-def test_a_pooled_worker_starts_only_from_a_bundle_that_matches_its_manifest(hub, hub_registry, monkeypatch):
+def test_a_pooled_worker_starts_only_from_a_bundle_that_matches_its_manifest(
+    hub, hub_registry, monkeypatch
+):
     from provider_hub.registry import register_active_provider_classes
     from provider_hub.state import active_installations
     from subliminal_patch.core import SZProviderPool
@@ -1847,7 +2078,9 @@ def test_a_pooled_worker_starts_only_from_a_bundle_that_matches_its_manifest(hub
     pool = SZProviderPool(providers=["examplehub"], provider_configs={})
     proxy = pool["examplehub"]
     # The code changes after the provider was registered and before its worker starts.
-    (bundle / "provider.py").write_bytes(b"class ExampleProvider: ran_something_else = True\n")
+    (bundle / "provider.py").write_bytes(
+        b"class ExampleProvider: ran_something_else = True\n"
+    )
 
     from provider_hub.worker import WorkerError
 
@@ -1858,26 +2091,38 @@ def test_a_pooled_worker_starts_only_from_a_bundle_that_matches_its_manifest(hub
     assert load_state()["installations"]["examplehub"]["needs_repair"] is True
 
 
-@pytest.mark.parametrize("how", ["run_by_the_venv_path", "venv_only_in_the_environment"])
-def test_cleanup_skips_an_environment_a_detached_venv_python_uses_even_with_nothing_open(hub, tmp_path, how):
+@pytest.mark.parametrize(
+    "how", ["run_by_the_venv_path", "venv_only_in_the_environment"]
+)
+def test_cleanup_skips_an_environment_a_detached_venv_python_uses_even_with_nothing_open(
+    hub, tmp_path, how
+):
     import os
     import signal
     import subprocess
     import sys
 
     env = hub / "shared_envs" / "orphan"
-    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)], check=True, capture_output=True)
+    subprocess.run(
+        [sys.executable, "-m", "venv", "--without-pip", str(env)],
+        check=True,
+        capture_output=True,
+    )
     save_state(load_state())
     ready = tmp_path / "ready"
     script = "import sys, time\nopen(sys.argv[1], 'w').write('up')\ntime.sleep(60)\n"
-    environment = {key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"}
+    environment = {
+        key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"
+    }
     if how == "run_by_the_venv_path":
         command = [str(env / "bin" / "python"), "-c", script, str(ready)]
     else:
         # The host interpreter, told about the environment only through the variable a venv sets.
         command = [os.path.realpath(sys.executable), "-c", script, str(ready)]
         environment["VIRTUAL_ENV"] = str(env)
-    child = subprocess.Popen(command, start_new_session=True, cwd=str(tmp_path), env=environment)
+    child = subprocess.Popen(
+        command, start_new_session=True, cwd=str(tmp_path), env=environment
+    )
     try:
         deadline = time.monotonic() + 15
         while not ready.exists() and time.monotonic() < deadline:
@@ -1897,27 +2142,39 @@ def test_cleanup_skips_an_environment_a_detached_venv_python_uses_even_with_noth
             child.wait(10)
 
 
-def test_a_restored_environment_does_not_clear_the_flag_of_a_bundle_that_fails_its_check(hub):
+def test_a_restored_environment_does_not_clear_the_flag_of_a_bundle_that_fails_its_check(
+    hub,
+):
     from provider_hub.manifest import validate_manifest
     from provider_hub.service import _verify_bundle_for_run
 
     env = _env(hub / "envs" / "alpha" / "1.0.0" / "fp1")
     (env / "pyvenv.cfg").write_text(
-        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n", encoding="utf-8"
+        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n",
+        encoding="utf-8",
     )
     bundle = _bundle_with(hub)
-    row = _active_row(bundle, env / "bin" / "python", needs_repair=True, last_error=env_registry.NEEDS_REPAIR_MESSAGE)
+    row = _active_row(
+        bundle,
+        env / "bin" / "python",
+        needs_repair=True,
+        last_error=env_registry.NEEDS_REPAIR_MESSAGE,
+    )
     state = load_state()
     state["installations"] = {"examplehub": row}
     save_state(state)
     # The environment is back, but the code under it was changed.
-    (bundle / "provider.py").write_bytes(b"class ExampleProvider: ran_something_else = True\n")
+    (bundle / "provider.py").write_bytes(
+        b"class ExampleProvider: ran_something_else = True\n"
+    )
 
     def validate(row, staged):
         return validate_manifest(row["manifest"], built_in_provider_ids=set())
 
     summary = env_registry.reconcile_environments(
-        validate=validate, probe=lambda *args: None, verify_bundle=_verify_bundle_for_run
+        validate=validate,
+        probe=lambda *args: None,
+        verify_bundle=_verify_bundle_for_run,
     )
 
     row = load_state()["installations"]["examplehub"]
@@ -1927,7 +2184,11 @@ def test_a_restored_environment_does_not_clear_the_flag_of_a_bundle_that_fails_i
 
     # With the bundle intact the same pass clears it.
     (bundle / "provider.py").write_bytes(b"class ExampleProvider: pass\n")
-    env_registry.reconcile_environments(validate=validate, probe=lambda *args: None, verify_bundle=_verify_bundle_for_run)
+    env_registry.reconcile_environments(
+        validate=validate,
+        probe=lambda *args: None,
+        verify_bundle=_verify_bundle_for_run,
+    )
     row = load_state()["installations"]["examplehub"]
     assert "needs_repair" not in row and row["last_error"] is None
 
@@ -1937,7 +2198,11 @@ def test_a_refused_environment_keeps_its_id_and_settings_through_startup_and_rep
 ):
     from provider_hub import registry
     from provider_hub.migration import RETIRED_BUILT_IN_PROVIDER_IDS
-    from provider_hub.registry import register_active_provider_classes, registration_incomplete, settings_cleanup_plan
+    from provider_hub.registry import (
+        register_active_provider_classes,
+        registration_incomplete,
+        settings_cleanup_plan,
+    )
     from provider_hub.service import repair_installation_environment
     from provider_hub.state import active_installations
 
@@ -1951,12 +2216,21 @@ def test_a_refused_environment_keeps_its_id_and_settings_through_startup_and_rep
     foreign = _env(tmp_path / "elsewhere" / "env")
     manifest = _manifest(provider_id=provider_id, dependencies={"requirements": []})
     row = _active_row(bundle, foreign / "bin" / "python")
-    row.update({"provider_id": provider_id, "active_path": str(bundle), "manifest": manifest, "trusted": True})
+    row.update(
+        {
+            "provider_id": provider_id,
+            "active_path": str(bundle),
+            "manifest": manifest,
+            "trusted": True,
+        }
+    )
     state = load_state()
     state["installations"] = {provider_id: row}
     save_state(state)
     ran = []
-    monkeypatch.setattr("provider_hub.worker.subprocess.Popen", lambda *a, **k: ran.append(a))
+    monkeypatch.setattr(
+        "provider_hub.worker.subprocess.Popen", lambda *a, **k: ran.append(a)
+    )
 
     # Boot: the refused interpreter is not run, the id is reported as incomplete, and the row is flagged.
     assert register_active_provider_classes(active_installations()) == []
@@ -1964,23 +2238,40 @@ def test_a_refused_environment_keeps_its_id_and_settings_through_startup_and_rep
     assert load_state()["installations"][provider_id]["needs_repair"] is True
     assert ran == []
     enabled, disabled, stale = settings_cleanup_plan(
-        hub_registry.names(), [provider_id, "gone_for_good"], [provider_id], RETIRED_BUILT_IN_PROVIDER_IDS,
-        lambda name: True, registration_incomplete(),
+        hub_registry.names(),
+        [provider_id, "gone_for_good"],
+        [provider_id],
+        RETIRED_BUILT_IN_PROVIDER_IDS,
+        lambda name: True,
+        registration_incomplete(),
     )
     assert enabled == [provider_id] and disabled == [provider_id]
     assert provider_id not in stale
     # When the failure set cannot be determined, nothing is dropped at all.
     assert settings_cleanup_plan(
-        hub_registry.names(), ["gone_for_good"], ["gone_for_good"], RETIRED_BUILT_IN_PROVIDER_IDS, lambda name: True, None
+        hub_registry.names(),
+        ["gone_for_good"],
+        ["gone_for_good"],
+        RETIRED_BUILT_IN_PROVIDER_IDS,
+        lambda name: True,
+        None,
     ) == (["gone_for_good"], ["gone_for_good"], [])
     # A retired id that did register, or is simply gone, is still cleaned up as before.
     assert settings_cleanup_plan(
-        hub_registry.names(), ["gone_for_good"], [], RETIRED_BUILT_IN_PROVIDER_IDS, lambda name: True, frozenset()
+        hub_registry.names(),
+        ["gone_for_good"],
+        [],
+        RETIRED_BUILT_IN_PROVIDER_IDS,
+        lambda name: True,
+        frozenset(),
     )[2] == sorted(RETIRED_BUILT_IN_PROVIDER_IDS - set(hub_registry.names()))
 
     # Repair afterwards builds a new environment and the provider registers again.
     _patch_environment(monkeypatch)
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker",
+        lambda manifest, bundle_path, python_path: None,
+    )
     repair_installation_environment(provider_id)
 
     assert registration_incomplete() == frozenset()
@@ -1989,7 +2280,9 @@ def test_a_refused_environment_keeps_its_id_and_settings_through_startup_and_rep
     registry._REGISTRATION_INCOMPLETE.clear()
 
 
-def test_a_restored_environment_built_for_another_architecture_does_not_clear_the_flag(hub, monkeypatch):
+def test_a_restored_environment_built_for_another_architecture_does_not_clear_the_flag(
+    hub, monkeypatch
+):
     import platform
 
     from provider_hub.manifest import validate_manifest
@@ -1998,7 +2291,8 @@ def test_a_restored_environment_built_for_another_architecture_does_not_clear_th
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     env = _env(hub / "envs" / "alpha" / "1.0.0" / "fp1")
     (env / "pyvenv.cfg").write_text(
-        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n", encoding="utf-8"
+        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n",
+        encoding="utf-8",
     )
     # An ELF executable for aarch64 (machine 183) where x86_64 is expected.
     header = bytearray(b"\x7fELF" + b"\x02\x01\x01" + b"\x00" * 9)
@@ -2008,7 +2302,10 @@ def test_a_restored_environment_built_for_another_architecture_does_not_clear_th
     state = load_state()
     state["installations"] = {
         "examplehub": _active_row(
-            bundle, env / "bin" / "python", needs_repair=True, last_error=env_registry.NEEDS_REPAIR_MESSAGE
+            bundle,
+            env / "bin" / "python",
+            needs_repair=True,
+            last_error=env_registry.NEEDS_REPAIR_MESSAGE,
         )
     }
     save_state(state)
@@ -2016,7 +2313,11 @@ def test_a_restored_environment_built_for_another_architecture_does_not_clear_th
     def validate(row, staged):
         return validate_manifest(row["manifest"], built_in_provider_ids=set())
 
-    env_registry.reconcile_environments(validate=validate, probe=lambda *args: None, verify_bundle=_verify_bundle_for_run)
+    env_registry.reconcile_environments(
+        validate=validate,
+        probe=lambda *args: None,
+        verify_bundle=_verify_bundle_for_run,
+    )
 
     row = load_state()["installations"]["examplehub"]
     assert row["needs_repair"] is True
@@ -2033,18 +2334,31 @@ def _lock_unavailable(monkeypatch):
     monkeypatch.setattr(env_registry, "environment_lock", unavailable)
 
 
-def test_an_install_is_not_recorded_when_the_environment_lock_cannot_be_taken(hub, monkeypatch):
+def test_an_install_is_not_recorded_when_the_environment_lock_cannot_be_taken(
+    hub, monkeypatch
+):
     from provider_hub.service import ProviderHubInstallError, stage_install_local
     from test_provider_hub import _provider_zip
 
     content = b"class LocalProvider: pass\n"
-    manifest = _manifest(provider_id="locallyinstalled", name="Locally Installed",
-                         provider_content=content, dependencies={"requirements": []})
-    package = _provider_zip(manifest, {"provider.py": content}, prefix="locallyinstalled/")
+    manifest = _manifest(
+        provider_id="locallyinstalled",
+        name="Locally Installed",
+        provider_content=content,
+        dependencies={"requirements": []},
+    )
+    package = _provider_zip(
+        manifest, {"provider.py": content}, prefix="locallyinstalled/"
+    )
     _patch_environment(monkeypatch)
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
-    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
-                        lambda provider_id, enabled: True)
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker",
+        lambda manifest, bundle_path, python_path: None,
+    )
+    monkeypatch.setattr(
+        "provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+        lambda provider_id, enabled: True,
+    )
     _lock_unavailable(monkeypatch)
 
     with pytest.raises(ProviderHubInstallError, match="lock"):
@@ -2054,18 +2368,31 @@ def test_an_install_is_not_recorded_when_the_environment_lock_cannot_be_taken(hu
     assert load_state()["plugin_envs"] == {}
 
 
-def test_a_repair_is_not_recorded_when_the_environment_lock_cannot_be_taken(hub, tmp_path, monkeypatch):
-    from provider_hub.service import ProviderHubInstallError, repair_installation_environment
+def test_a_repair_is_not_recorded_when_the_environment_lock_cannot_be_taken(
+    hub, tmp_path, monkeypatch
+):
+    from provider_hub.service import (
+        ProviderHubInstallError,
+        repair_installation_environment,
+    )
 
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     old = _env(hub / "shared_envs" / "old")
     state = load_state()
-    state["installations"] = {"examplehub": _active_row(bundle, old / "bin" / "python", needs_repair=True)}
+    state["installations"] = {
+        "examplehub": _active_row(bundle, old / "bin" / "python", needs_repair=True)
+    }
     save_state(state)
     _patch_environment(monkeypatch)
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
-    monkeypatch.setattr("provider_hub.registry.register_active_provider_classes", lambda installations=None: [])
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker",
+        lambda manifest, bundle_path, python_path: None,
+    )
+    monkeypatch.setattr(
+        "provider_hub.registry.register_active_provider_classes",
+        lambda installations=None: [],
+    )
     _lock_unavailable(monkeypatch)
 
     with pytest.raises(ProviderHubInstallError, match="lock"):
@@ -2077,7 +2404,9 @@ def test_a_repair_is_not_recorded_when_the_environment_lock_cannot_be_taken(hub,
     assert load_state()["plugin_envs"] == {}
 
 
-def test_a_cleanup_removes_nothing_when_the_environment_lock_cannot_be_taken(hub, monkeypatch):
+def test_a_cleanup_removes_nothing_when_the_environment_lock_cannot_be_taken(
+    hub, monkeypatch
+):
     unused = _env(hub / "shared_envs" / "unused")
     state = load_state()
     state["plugin_envs"] = {"fp": {"path": str(unused)}}
@@ -2091,21 +2420,35 @@ def test_a_cleanup_removes_nothing_when_the_environment_lock_cannot_be_taken(hub
     assert load_state()["plugin_envs"] == {"fp": {"path": str(unused)}}
 
 
-def test_a_repair_does_not_clear_the_reason_a_plugin_was_held_back(hub, tmp_path, monkeypatch):
+def test_a_repair_does_not_clear_the_reason_a_plugin_was_held_back(
+    hub, tmp_path, monkeypatch
+):
     from provider_hub.service import repair_installation_environment
 
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     old = _env(hub / "shared_envs" / "old")
     state = load_state()
-    state["installations"] = {"examplehub": _active_row(
-        bundle, old / "bin" / "python", needs_repair=True, last_error=env_registry.NEEDS_REPAIR_MESSAGE,
-        blocked=True, blocked_reason="It needs parent, which is not running.")}
+    state["installations"] = {
+        "examplehub": _active_row(
+            bundle,
+            old / "bin" / "python",
+            needs_repair=True,
+            last_error=env_registry.NEEDS_REPAIR_MESSAGE,
+            blocked=True,
+            blocked_reason="It needs parent, which is not running.",
+        )
+    }
     save_state(state)
     _patch_environment(monkeypatch)
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker",
-                        lambda manifest, bundle_path, python_path: None)
-    monkeypatch.setattr("provider_hub.registry.register_active_provider_classes", lambda installations=None: [])
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker",
+        lambda manifest, bundle_path, python_path: None,
+    )
+    monkeypatch.setattr(
+        "provider_hub.registry.register_active_provider_classes",
+        lambda installations=None: [],
+    )
 
     repair_installation_environment("examplehub")
 
@@ -2114,32 +2457,54 @@ def test_a_repair_does_not_clear_the_reason_a_plugin_was_held_back(hub, tmp_path
     assert row["last_error"] == "It needs parent, which is not running."
 
 
-def test_a_healthy_environment_clears_the_repair_flag_of_a_held_back_plugin_and_keeps_its_reason(hub):
+def test_a_healthy_environment_clears_the_repair_flag_of_a_held_back_plugin_and_keeps_its_reason(
+    hub,
+):
     from provider_hub.manifest import validate_manifest
     from provider_hub.service import _verify_bundle_for_run
 
     env = _env(hub / "envs" / "alpha" / "1.0.0" / "fp1")
     (env / "pyvenv.cfg").write_text(
-        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n", encoding="utf-8")
+        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n",
+        encoding="utf-8",
+    )
     bundle = _bundle_with(hub)
     reason = "It needs parent, which is not running."
     state = load_state()
-    state["installations"] = {"examplehub": _active_row(
-        bundle, env / "bin" / "python", needs_repair=True, last_error=reason, blocked=True, blocked_reason=reason)}
+    state["installations"] = {
+        "examplehub": _active_row(
+            bundle,
+            env / "bin" / "python",
+            needs_repair=True,
+            last_error=reason,
+            blocked=True,
+            blocked_reason=reason,
+        )
+    }
     save_state(state)
 
     env_registry.reconcile_environments(
-        validate=lambda row, staged: validate_manifest(row["manifest"], built_in_provider_ids=set()),
-        probe=lambda *args: None, verify_bundle=_verify_bundle_for_run)
+        validate=lambda row, staged: validate_manifest(
+            row["manifest"], built_in_provider_ids=set()
+        ),
+        probe=lambda *args: None,
+        verify_bundle=_verify_bundle_for_run,
+    )
 
     row = load_state()["installations"]["examplehub"]
-    assert "needs_repair" not in row and row["last_error"] == reason and row["blocked"] is True
+    assert (
+        "needs_repair" not in row
+        and row["last_error"] == reason
+        and row["blocked"] is True
+    )
 
 
 def _healthy_env_row(hub, **extra):
     env = _env(hub / "envs" / "alpha" / "1.0.0" / "fp1")
     (env / "pyvenv.cfg").write_text(
-        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n", encoding="utf-8")
+        f"home = /usr/bin\nversion = {sys.version_info.major}.{sys.version_info.minor}.0\n",
+        encoding="utf-8",
+    )
     bundle = _bundle_with(hub)
     return _active_row(bundle, env / "bin" / "python", needs_repair=True, **extra)
 
@@ -2149,12 +2514,20 @@ def _reconcile_once():
     from provider_hub.service import _verify_bundle_for_run
 
     return env_registry.reconcile_environments(
-        validate=lambda row, staged: validate_manifest(row["manifest"], built_in_provider_ids=set()),
-        probe=lambda *args: None, verify_bundle=_verify_bundle_for_run)
+        validate=lambda row, staged: validate_manifest(
+            row["manifest"], built_in_provider_ids=set()
+        ),
+        probe=lambda *args: None,
+        verify_bundle=_verify_bundle_for_run,
+    )
 
 
-@pytest.mark.parametrize("error", [None, "a download failed", env_registry.NEEDS_REPAIR_MESSAGE])
-def test_a_restored_environment_clears_the_flag_whatever_the_row_says_and_keeps_other_errors(hub, error):
+@pytest.mark.parametrize(
+    "error", [None, "a download failed", env_registry.NEEDS_REPAIR_MESSAGE]
+)
+def test_a_restored_environment_clears_the_flag_whatever_the_row_says_and_keeps_other_errors(
+    hub, error
+):
     state = load_state()
     state["installations"] = {"examplehub": _healthy_env_row(hub, last_error=error)}
     save_state(state)
@@ -2163,13 +2536,23 @@ def test_a_restored_environment_clears_the_flag_whatever_the_row_says_and_keeps_
 
     row = load_state()["installations"]["examplehub"]
     assert "needs_repair" not in row
-    assert row["last_error"] == (None if error == env_registry.NEEDS_REPAIR_MESSAGE else error)
+    assert row["last_error"] == (
+        None if error == env_registry.NEEDS_REPAIR_MESSAGE else error
+    )
 
 
-def test_a_restored_environment_clears_the_flag_of_a_switched_off_row_too(hub, monkeypatch):
-    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: [])
+def test_a_restored_environment_clears_the_flag_of_a_switched_off_row_too(
+    hub, monkeypatch
+):
+    monkeypatch.setattr(
+        "provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: []
+    )
     state = load_state()
-    state["installations"] = {"examplehub": _healthy_env_row(hub, last_error=env_registry.NEEDS_REPAIR_MESSAGE)}
+    state["installations"] = {
+        "examplehub": _healthy_env_row(
+            hub, last_error=env_registry.NEEDS_REPAIR_MESSAGE
+        )
+    }
     save_state(state)
 
     _reconcile_once()
@@ -2178,23 +2561,40 @@ def test_a_restored_environment_clears_the_flag_of_a_switched_off_row_too(hub, m
 
 
 @pytest.mark.parametrize("enabled,shown", [(["examplehub"], True), ([], False)])
-def test_a_repair_leaves_the_held_back_reason_only_on_a_row_that_is_on(hub, tmp_path, monkeypatch, enabled, shown):
+def test_a_repair_leaves_the_held_back_reason_only_on_a_row_that_is_on(
+    hub, tmp_path, monkeypatch, enabled, shown
+):
     from provider_hub.service import repair_installation_environment
 
-    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers", lambda: list(enabled))
+    monkeypatch.setattr(
+        "provider_hub.kinds.subtitle_provider.bazarr_enabled_providers",
+        lambda: list(enabled),
+    )
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     old = _env(hub / "shared_envs" / "old")
     reason = "It needs parent, which is not running."
     state = load_state()
-    state["installations"] = {"examplehub": _active_row(
-        bundle, old / "bin" / "python", needs_repair=True, last_error=env_registry.NEEDS_REPAIR_MESSAGE,
-        blocked=True, blocked_reason=reason)}
+    state["installations"] = {
+        "examplehub": _active_row(
+            bundle,
+            old / "bin" / "python",
+            needs_repair=True,
+            last_error=env_registry.NEEDS_REPAIR_MESSAGE,
+            blocked=True,
+            blocked_reason=reason,
+        )
+    }
     save_state(state)
     _patch_environment(monkeypatch)
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker",
-                        lambda manifest, bundle_path, python_path: None)
-    monkeypatch.setattr("provider_hub.registry.register_active_provider_classes", lambda installations=None: [])
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker",
+        lambda manifest, bundle_path, python_path: None,
+    )
+    monkeypatch.setattr(
+        "provider_hub.registry.register_active_provider_classes",
+        lambda installations=None: [],
+    )
 
     repair_installation_environment("examplehub")
 

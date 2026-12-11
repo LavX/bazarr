@@ -236,9 +236,13 @@ def test_signalrcore_reconnect_reruns_when_first_socket_closes_after_handshake()
 
     second.connect.side_effect = finish_handshake
     transport.create_client = MagicMock(side_effect=[first, second])
-    transport.negotiate = MagicMock(side_effect=lambda: negotiated_at.append(monotonic()))
+    transport.negotiate = MagicMock(
+        side_effect=lambda: negotiated_at.append(monotonic())
+    )
     results = []
-    worker = Thread(target=lambda: results.append(transport.handle_reconnect()), daemon=True)
+    worker = Thread(
+        target=lambda: results.append(transport.handle_reconnect()), daemon=True
+    )
     worker.start()
 
     try:
@@ -283,7 +287,9 @@ def _assert_reconnect_when_handshake_never_lands(fail_first_negotiation=False):
     if fail_first_negotiation:
         transport.negotiate.side_effect = [OSError("connection refused"), None, None]
     results = []
-    worker = Thread(target=lambda: results.append(transport.handle_reconnect()), daemon=True)
+    worker = Thread(
+        target=lambda: results.append(transport.handle_reconnect()), daemon=True
+    )
     worker.start()
 
     try:
@@ -346,9 +352,11 @@ def test_signalrcore_reconnect_releases_abandoned_socket_before_retry():
                         for line in request.split(b"\r\n")
                         if line.lower().startswith(b"sec-websocket-key:")
                     )
-                    accept = base64.b64encode(hashlib.sha1(
-                        key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-                    ).digest())
+                    accept = base64.b64encode(
+                        hashlib.sha1(
+                            key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                        ).digest()
+                    )
                     peer.sendall(
                         b"HTTP/1.1 101 Switching Protocols\r\n"
                         b"Upgrade: websocket\r\n"
@@ -393,7 +401,9 @@ def test_signalrcore_reconnect_releases_abandoned_socket_before_retry():
 
         transport.create_client = MagicMock(side_effect=create_client)
         server = Thread(target=serve, daemon=True)
-        worker = Thread(target=lambda: results.append(transport.handle_reconnect()), daemon=True)
+        worker = Thread(
+            target=lambda: results.append(transport.handle_reconnect()), daemon=True
+        )
         server.start()
         worker.start()
 
@@ -420,7 +430,9 @@ def test_signalrcore_reconnect_releases_abandoned_socket_before_retry():
             transport.manually_closing = True
             transport._bazarr_retry_wakeup.set()
             for client in clients:
-                client.on_message = client.on_close = client.on_error = lambda *args: None
+                client.on_message = client.on_close = client.on_error = lambda *args: (
+                    None
+                )
                 raw_socket = getattr(client, "sock", None)
                 if raw_socket is not None:
                     try:
@@ -541,7 +553,9 @@ def test_signalrcore_reconnect_retries_when_deferred_handshake_closes():
 
     recovered_client.connect.side_effect = finish_handshake
     transport.create_client.side_effect = [pending_client, recovered_client]
-    transport.negotiate = MagicMock(side_effect=[OSError("connection refused"), None, None])
+    transport.negotiate = MagicMock(
+        side_effect=[OSError("connection refused"), None, None]
+    )
     reconnect_thread = Thread(target=transport.handle_reconnect, daemon=True)
     reconnect_thread.start()
 
