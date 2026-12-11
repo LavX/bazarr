@@ -516,7 +516,7 @@ def whisper_gpu_cuda_spec(
         "shm_bytes": 512 * MIB,
         "read_only_rootfs": False,
         "tmpfs": (("/tmp", 512 * MIB),),
-        "start_timeout": 300.0,
+        "start_timeout": 600.0,
         "nvidia_gpu": True,
         "health": HealthSpec(
             test=(
@@ -551,7 +551,7 @@ def whisper_gpu_vulkan_spec(
         "shm_bytes": 256 * MIB,
         "read_only_rootfs": False,
         "tmpfs": (("/tmp", 512 * MIB),),
-        "start_timeout": 300.0,
+        "start_timeout": 600.0,
         "devices": ("/dev/dri",),
         "health": HealthSpec(
             test=(
@@ -1252,7 +1252,17 @@ class OciDaemonRuntime:
         except DockerNotFound:
             info = None
         if info is None or not _names_digest(info, spec):
+            logger.info(
+                "Pulling managed container image %s for plugin %s",
+                spec.reference,
+                spec.plugin_id,
+            )
             client.pull_image(spec.image, spec.index_digest, cancel=self._stop)
+            logger.info(
+                "Finished pulling managed container image %s for plugin %s",
+                spec.reference,
+                spec.plugin_id,
+            )
             try:
                 info = client.inspect_image(spec.reference)
             except DockerNotFound as error:

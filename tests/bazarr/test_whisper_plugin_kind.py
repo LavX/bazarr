@@ -610,12 +610,111 @@ def test_gpu_container_specs_audit_and_front_route_profile():
     assert fcfg.route_profile == "whisper_gpu"
 
 
-def test_managed_gpu_mode_leases_service_and_forwards_openai_endpoint(monkeypatch):
+def test_managed_gpu_mode_standalone_direct_lease_and_async_pull(monkeypatch):
     assert whisper_runtime._sanitize_config_patch(
         {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}
     ) == {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}
     with pytest.raises(ValueError):
         whisper_runtime._sanitize_config_patch({"gpu_service_id": "unknown_gpu"})
+
+    friendly = whisper_runtime._friendly_gpu_error(
+        RuntimeError(
+            'could not select device driver "nvidia" with capabilities: [[gpu]]'
+        ),
+        "whisper_gpu_cuda",
+    )
+    assert "NVIDIA Container Toolkit" in friendly
+    assert "Vulkan" in friendly
+
+    cuda_row = {
+        "provider_id": "whisper_gpu_cuda",
+        "kind": "service",
+        "state": "active",
+        "active_version": "0.9.0",
+        "enabled": True,
+        "manifest": {
+            "id": "whisper_gpu_cuda",
+            "kind": "service",
+            "runtime": {
+                "artifact": "oci",
+                "process": "daemon",
+                "image": "ghcr.io/speaches-ai/speaches",
+                "index_digest": "sha256:" + "1" * 64,
+            },
+        },
+        "config": {},
+    }
+    monkeypatch.setattr(
+        whisper_runtime, "_load_installations", lambda: {"whisper_gpu_cuda": cuda_row}
+    )
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_effective_config_and_secrets",
+        lambda inst: (whisper_runtime._default_config_for_installation(inst), {}),
+    )
+    monkeypatch.setattr(
+        whisper_runtime,
+        "whisper_gpu_services_status",
+        lambda: {
+            "managed_containers_available": True,
+            "managed_containers_reason": "",
+            "gpu_services": [
+                {
+                    "id": "whisper_gpu_cuda",
+                    "name": "Whisper GPU (NVIDIA CUDA)",
+                    "capability": "whisper_gpu_cuda.v1",
+                    "installed": True,
+                    "enabled": True,
+                    "active": True,
+                    "ready": True,
+                    "image_present": False,
+                    "prepare": whisper_runtime._default_prepare_entry(
+                        "whisper_gpu_cuda", False
+                    ),
+                    "version": "0.9.0",
+                }
+            ],
+        },
+    )
+    assert whisper_runtime.whisper_plugin_installed() is True
+    avail = whisper_runtime.whisper_availability()
+    assert avail["available"] is True
+    assert avail["transcriber_plugin_installed"] is False
+
+    prep_calls: list[str | None] = []
+
+    def fake_prepare(sid=None):
+        prep_calls.append(sid)
+        return {
+            "managed_containers_available": True,
+            "managed_containers_reason": "",
+            "gpu_services": [],
+            "selected": {
+                "id": "whisper_gpu_cuda",
+                "image_present": False,
+                "prepare": {
+                    "service_id": "whisper_gpu_cuda",
+                    "phase": "pulling",
+                    "image_present": False,
+                    "downloaded_bytes": 100,
+                    "total_bytes": 1000,
+                    "percent": 10,
+                    "layers_done": 1,
+                    "layers_total": 5,
+                    "message": "Pulling GPU image: 100 B / 1000 B (10%)",
+                    "error": "",
+                    "updated_at": 1.0,
+                },
+            },
+        }
+
+    monkeypatch.setattr(whisper_runtime, "prepare_whisper_gpu_service", fake_prepare)
+    pending_res = whisper_runtime.test_whisper_connection(
+        {"config": {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}}
+    )
+    assert pending_res["pending"] is True
+    assert pending_res["ok"] is False
+    assert prep_calls == ["whisper_gpu_cuda"]
 
     closed: list[bool] = []
 
@@ -631,38 +730,59 @@ def test_managed_gpu_mode_leases_service_and_forwards_openai_endpoint(monkeypatc
         def __exit__(self, *_exc):
             closed.append(True)
 
-    calls: list[tuple[str, dict, dict]] = []
+    monkeypatch.setattr(
+        whisper_runtime,
+        "get_whisper_gpu_status",
+        lambda sid=None: {
+            "managed_containers_available": True,
+            "managed_containers_reason": "",
+            "gpu_services": [],
+            "selected": {
+                "id": "whisper_gpu_cuda",
+                "image_present": True,
+                "prepare": whisper_runtime._default_prepare_entry(
+                    "whisper_gpu_cuda", True
+                ),
+            },
+        },
+    )
     monkeypatch.setattr(
         whisper_runtime, "_open_managed_gpu_lease", lambda _cfg: _FakeLease()
     )
     monkeypatch.setattr(
         whisper_runtime,
-        "_merge_draft_config_and_secrets",
-        lambda draft: (
+        "_direct_gpu_fetch_models",
+        lambda url, timeout: [
             {
-                **whisper_runtime.DEFAULT_WHISPER_CONFIG,
-                "api_mode": "managed_gpu",
-                "gpu_service_id": "whisper_gpu_cuda",
-                "model": "Systran/faster-whisper-large-v3",
-            },
-            {},
-        ),
+                "value": "Systran/faster-whisper-large-v3",
+                "label": "Systran/faster-whisper-large-v3",
+            }
+        ],
     )
-
-    def fake_call(op, params, **kwargs):
-        calls.append((op, params, kwargs))
-        return {"ok": True, "server": "OpenAI-compatible Audio API"}
-
-    monkeypatch.setattr(whisper_runtime, "call_transcriber", fake_call)
-
-    res = whisper_runtime.test_whisper_connection(
-        {"config": {"api_mode": "managed_gpu"}}
+    monkeypatch.setattr(
+        whisper_runtime, "_direct_probe_ffmpeg", lambda _p: "ffmpeg version 7.1"
     )
-    assert res["api_mode"] == "managed_gpu"
-    assert "whisper_gpu_cuda" in res["server"]
-    assert calls[-1][1]["config"]["api_mode"] == "openai_compatible"
-    assert (
-        calls[-1][1]["config"]["endpoint"] == "http://172.30.0.2:8080/l/secret-token/v1"
+    ok_res = whisper_runtime.test_whisper_connection(
+        {"config": {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}}
     )
-    assert calls[-1][2]["endpoint_hint"] == "http://172.30.0.2:8080/l/secret-token/v1"
+    assert ok_res["ok"] is True
+    assert ok_res["pending"] is False
+    assert ok_res["api_mode"] == "managed_gpu"
+    assert ok_res["models_count"] == 1
     assert closed == [True]
+
+    app = Flask(__name__)
+    api = Api(app)
+    api.add_namespace(api_ns_whisper, "/api")
+    monkeypatch.setattr("api.utils.settings.auth.apikey", "test-key")
+    client = app.test_client()
+    headers = {"X-API-KEY": "test-key"}
+    assert client.get("/api/whisper/gpu/status", headers=headers).status_code == 200
+    assert (
+        client.post(
+            "/api/whisper/gpu/prepare",
+            headers=headers,
+            json={"service_id": "whisper_gpu_cuda"},
+        ).status_code
+        == 200
+    )

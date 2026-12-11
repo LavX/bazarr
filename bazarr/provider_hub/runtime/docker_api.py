@@ -36,7 +36,7 @@ import time
 import urllib.parse
 
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from secret_store.scrub import scrub_text
 
@@ -268,8 +268,6 @@ def check_create_body(body: Mapping[str, Any]) -> None:
         raise DockerRefused("privileged containers are never created")
     for key in (
         "Binds",
-        "Devices",
-        "DeviceRequests",
         "CapAdd",
         "VolumesFrom",
         "Links",
@@ -283,6 +281,31 @@ def check_create_body(body: Mapping[str, Any]) -> None:
         if host.get(key):
             raise DockerRefused(
                 f"HostConfig.{key} is not allowed on a managed container"
+            )
+    if host.get("Devices"):
+        devices = host["Devices"]
+        allowed_gpu_nodes = {"/dev/dri", "/dev/kfd"}
+        if not isinstance(devices, list) or not all(
+            isinstance(entry, Mapping)
+            and str(entry.get("PathOnHost") or "") in allowed_gpu_nodes
+            and entry.get("PathOnHost") == entry.get("PathInContainer")
+            and str(entry.get("CgroupPermissions") or "rwm") == "rwm"
+            for entry in devices
+        ):
+            raise DockerRefused(
+                "HostConfig.Devices is not allowed on a managed container"
+            )
+    if host.get("DeviceRequests"):
+        reqs = host["DeviceRequests"]
+        if not isinstance(reqs, list) or not all(
+            isinstance(entry, Mapping)
+            and str(entry.get("Driver") or "") == "nvidia"
+            and entry.get("Capabilities") == [["gpu"]]
+            and set(entry).issubset({"Driver", "Count", "Capabilities"})
+            for entry in reqs
+        ):
+            raise DockerRefused(
+                "HostConfig.DeviceRequests is not allowed on a managed container"
             )
     for key in ("PidMode", "IpcMode", "UsernsMode", "UTSMode", "CgroupnsMode"):
         value = str(host.get(key) or "")
@@ -664,6 +687,7 @@ class DockerClient:
         deadline: float = 900.0,
         idle_timeout: float = 120.0,
         cancel: threading.Event | None = None,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         """Pull ``repository@digest``. Only a digest is accepted, never a tag.
 
@@ -709,6 +733,11 @@ class DockerClient:
                             event.get("errorDetail") or {}
                         ).get("message")
                         raise DockerApiError(_clean(detail) or "the image pull failed")
+                    if on_progress is not None and isinstance(event, dict):
+                        try:
+                            on_progress(event)
+                        except Exception:
+                            pass
             except (OSError, http.client.HTTPException) as error:
                 if cancel is not None and cancel.is_set():
                     raise DockerCancelled("the image pull was cancelled") from error

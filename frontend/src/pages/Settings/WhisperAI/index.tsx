@@ -19,6 +19,7 @@ import {
   LoadingOverlay,
   NumberInput,
   PasswordInput,
+  Progress,
   Select,
   Stack,
   Switch,
@@ -42,8 +43,10 @@ import { useAppTitle } from "@/apis/hooks/site";
 import {
   useDeleteWhisperModel,
   useDownloadWhisperModel,
+  usePrepareWhisperGpu,
   useSaveWhisperSettings,
   useTestWhisperConnection,
+  useWhisperGpuStatus,
   useWhisperModels,
   useWhisperSettings,
 } from "@/apis/hooks/whisper";
@@ -248,6 +251,7 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   const modelsMutation = useWhisperModels();
   const downloadMutation = useDownloadWhisperModel();
   const deleteMutation = useDeleteWhisperModel();
+  const prepareGpuMutation = usePrepareWhisperGpu();
 
   const [config, setConfig] = useState<WhisperConfig>(DEFAULT_CONFIG);
   const [apiKey, setApiKey] = useState("");
@@ -267,8 +271,10 @@ const SettingsWhisperAIView: FunctionComponent = () => {
     useState<WhisperModelOption[]>(REMOTE_PRESET_MODELS);
   const [testResult, setTestResult] = useState<WhisperTestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+  const [gpuPolling, setGpuPolling] = useState(false);
   const loadedLocalModelsRef = useRef(false);
   const loadedParakeetModelsRef = useRef(false);
+  const prevGpuPhaseRef = useRef<string>("idle");
 
   useEffect(() => {
     if (data && !dirty) {
@@ -285,7 +291,26 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   const isLocalMode = isLocalWhisperMode || isLocalParakeetMode;
   const isManagedGpuMode = config.api_mode === "managed_gpu";
   const isOpenAiMode = config.api_mode === "openai_compatible";
-  const gpuServices = useMemo(() => data?.gpu_services ?? [], [data]);
+  const transcriberInstalled = data?.transcriber_plugin_installed !== false;
+
+  const { data: liveGpuStatus } = useWhisperGpuStatus(
+    config.gpu_service_id || undefined,
+    Boolean(data?.installed && isManagedGpuMode),
+    gpuPolling,
+  );
+
+  const gpuServices = useMemo(
+    () => liveGpuStatus?.gpu_services ?? data?.gpu_services ?? [],
+    [data?.gpu_services, liveGpuStatus?.gpu_services],
+  );
+  const managedContainersAvailable =
+    liveGpuStatus?.managed_containers_available ??
+    data?.managed_containers_available;
+  const managedContainersReason =
+    liveGpuStatus?.managed_containers_reason ??
+    data?.managed_containers_reason ??
+    "";
+
   const activeGpuService = useMemo(
     () =>
       gpuServices.find(
@@ -297,6 +322,16 @@ const SettingsWhisperAIView: FunctionComponent = () => {
       ),
     [config.gpu_service_id, gpuServices],
   );
+  const activeGpuPrepare = activeGpuService?.prepare;
+  const activeGpuPhase = activeGpuPrepare?.phase ?? "idle";
+  const isGpuBusy =
+    activeGpuPhase === "pulling" ||
+    activeGpuPhase === "starting" ||
+    prepareGpuMutation.isPending;
+  const gpuImageMissing =
+    activeGpuService !== undefined &&
+    activeGpuService.image_present === false &&
+    activeGpuPhase !== "ready";
 
   const refreshLocalModels = useCallback(
     (targetMode: "local" | "local_parakeet" = "local") => {
@@ -322,25 +357,45 @@ const SettingsWhisperAIView: FunctionComponent = () => {
     if (
       data?.installed &&
       data?.active &&
+      transcriberInstalled &&
       isLocalWhisperMode &&
+      (dirty || data.config.api_mode === "local") &&
       !loadedLocalModelsRef.current
     ) {
       loadedLocalModelsRef.current = true;
       refreshLocalModels("local");
     }
-  }, [data?.active, data?.installed, isLocalWhisperMode, refreshLocalModels]);
+  }, [
+    data?.active,
+    data?.config.api_mode,
+    data?.installed,
+    dirty,
+    isLocalWhisperMode,
+    refreshLocalModels,
+    transcriberInstalled,
+  ]);
 
   useEffect(() => {
     if (
       data?.installed &&
       data?.active &&
+      transcriberInstalled &&
       isLocalParakeetMode &&
+      (dirty || data.config.api_mode === "local_parakeet") &&
       !loadedParakeetModelsRef.current
     ) {
       loadedParakeetModelsRef.current = true;
       refreshLocalModels("local_parakeet");
     }
-  }, [data?.active, data?.installed, isLocalParakeetMode, refreshLocalModels]);
+  }, [
+    data?.active,
+    data?.config.api_mode,
+    data?.installed,
+    dirty,
+    isLocalParakeetMode,
+    refreshLocalModels,
+    transcriberInstalled,
+  ]);
 
   const updateField = useCallback(
     <K extends keyof WhisperConfig>(key: K, value: WhisperConfig[K]) => {
@@ -438,6 +493,10 @@ const SettingsWhisperAIView: FunctionComponent = () => {
     setTestError(null);
     testMutation.mutate(buildDraftPayload(), {
       onSuccess: (result) => {
+        if (result.pending) {
+          setGpuPolling(true);
+          return;
+        }
         setTestResult(result);
       },
       onError: (error: unknown) => {
@@ -447,6 +506,40 @@ const SettingsWhisperAIView: FunctionComponent = () => {
       },
     });
   }, [buildDraftPayload, testMutation]);
+
+  const handlePrepareGpu = useCallback(() => {
+    if (!activeGpuService) {
+      return;
+    }
+    setTestResult(null);
+    setTestError(null);
+    setGpuPolling(true);
+    prepareGpuMutation.mutate(activeGpuService.id, {
+      onError: (error: unknown) => {
+        setGpuPolling(false);
+        setTestError(
+          extractErrorMessage(error, "Could not start GPU container setup."),
+        );
+      },
+    });
+  }, [activeGpuService, prepareGpuMutation]);
+
+  useEffect(() => {
+    const prev = prevGpuPhaseRef.current;
+    prevGpuPhaseRef.current = activeGpuPhase;
+    if (
+      (prev === "pulling" || prev === "starting") &&
+      activeGpuPhase === "ready"
+    ) {
+      setGpuPolling(false);
+      handleTest();
+    } else if (
+      (prev === "pulling" || prev === "starting") &&
+      activeGpuPhase === "error"
+    ) {
+      setGpuPolling(false);
+    }
+  }, [activeGpuPhase, handleTest]);
 
   const handleFetchRemoteModels = useCallback(() => {
     modelsMutation.mutate(buildDraftPayload(), {
@@ -780,6 +873,30 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                   : "Connect to a remote GPU server (NVIDIA CUDA via speaches:latest-cuda or whisper-asr-webservice:latest-gpu, AMD/Intel via whisper.cpp Vulkan/ROCm/OpenVINO, or cloud APIs like Groq/OpenAI)."}
           </Message>
 
+          {!transcriberInstalled && !isManagedGpuMode && (
+            <Alert color="blue" title="WhisperAI Plugin Needed for This Mode">
+              <Stack gap="xs">
+                <Text size="sm">
+                  You currently have a standalone GPU container plugin
+                  installed. Managed GPU Container mode works out of the box;
+                  install the WhisperAI plugin from Plugin Hub if you also want
+                  local CPU or external server modes.
+                </Text>
+                <Group>
+                  <Button
+                    size="xs"
+                    variant="default"
+                    component={Link}
+                    to="/plugin-hub?type=transcriber"
+                    leftSection={<FontAwesomeIcon icon={faPlug} />}
+                  >
+                    Open Plugin Hub
+                  </Button>
+                </Group>
+              </Stack>
+            </Alert>
+          )}
+
           {isManagedGpuMode && (
             <>
               <Group align="flex-end" gap="sm" wrap="nowrap">
@@ -793,20 +910,125 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                   }
                   allowDeselect={false}
                 />
-                <Button
-                  variant="default"
-                  leftSection={<FontAwesomeIcon icon={faVial} />}
-                  onClick={handleTest}
-                  loading={testMutation.isPending}
-                  disabled={!activeGpuService}
-                >
-                  Test GPU Container
-                </Button>
+                {gpuImageMissing || isGpuBusy ? (
+                  <Button
+                    variant="default"
+                    leftSection={<FontAwesomeIcon icon={faDownload} />}
+                    onClick={handlePrepareGpu}
+                    loading={isGpuBusy}
+                    disabled={!activeGpuService || isGpuBusy}
+                  >
+                    {activeGpuPhase === "pulling"
+                      ? "Pulling Image..."
+                      : activeGpuPhase === "starting"
+                        ? "Starting Container..."
+                        : "Pull & Start GPU Container"}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="default"
+                    leftSection={<FontAwesomeIcon icon={faVial} />}
+                    onClick={handleTest}
+                    loading={testMutation.isPending}
+                    disabled={!activeGpuService}
+                  >
+                    Test GPU Container
+                  </Button>
+                )}
               </Group>
               <Message>
                 Select NVIDIA CUDA (Speaches with Whisper Large-v3 and Parakeet
                 TDT v3) or AMD / Intel Vulkan (/dev/dri).
               </Message>
+
+              {activeGpuService && (
+                <Stack gap="xs">
+                  <Group gap="xs" align="center" wrap="wrap">
+                    <Text size="sm" fw={500}>
+                      {activeGpuService.name}
+                    </Text>
+                    {activeGpuService.version && (
+                      <Badge size="xs" variant="light" color="gray">
+                        v{activeGpuService.version}
+                      </Badge>
+                    )}
+                    <Badge
+                      size="xs"
+                      variant="light"
+                      color={
+                        activeGpuPhase === "ready"
+                          ? "green"
+                          : activeGpuPhase === "error"
+                            ? "red"
+                            : isGpuBusy
+                              ? "blue"
+                              : activeGpuService.image_present
+                                ? "teal"
+                                : "yellow"
+                      }
+                    >
+                      {activeGpuPhase === "ready"
+                        ? "Running and Ready"
+                        : activeGpuPhase === "pulling"
+                          ? "Pulling Image"
+                          : activeGpuPhase === "starting"
+                            ? "Starting Container"
+                            : activeGpuPhase === "error"
+                              ? "Setup Failed"
+                              : activeGpuService.image_present
+                                ? "Image Cached"
+                                : "Image Not Pulled"}
+                    </Badge>
+                  </Group>
+
+                  {isGpuBusy && (
+                    <Stack gap={4}>
+                      <Progress
+                        value={
+                          typeof activeGpuPrepare?.percent === "number" &&
+                          activeGpuPrepare.percent > 0
+                            ? activeGpuPrepare.percent
+                            : 100
+                        }
+                        animated
+                        striped
+                        color="blue"
+                        size="md"
+                      />
+                      <Group justify="space-between" gap="xs">
+                        <Text size="xs" c="dimmed">
+                          {activeGpuPrepare?.message ||
+                            "Pulling GPU container image (first-time download can take several minutes)..."}
+                        </Text>
+                        {activeGpuPrepare &&
+                          activeGpuPrepare.layers_total > 0 && (
+                            <Text size="xs" c="dimmed">
+                              Layers: {activeGpuPrepare.layers_done}/
+                              {activeGpuPrepare.layers_total}
+                            </Text>
+                          )}
+                      </Group>
+                    </Stack>
+                  )}
+
+                  {!isGpuBusy &&
+                    gpuImageMissing &&
+                    activeGpuPhase !== "error" && (
+                      <Text size="xs" c="dimmed">
+                        The container image has not been downloaded to Docker
+                        yet (~6 GB for NVIDIA CUDA, ~2 GB for Vulkan). Click
+                        Pull &amp; Start GPU Container once to download and
+                        start it with live progress.
+                      </Text>
+                    )}
+
+                  {activeGpuPhase === "error" && activeGpuPrepare?.error && (
+                    <Alert color="red" title="GPU Container Setup Failed">
+                      <Text size="sm">{activeGpuPrepare.error}</Text>
+                    </Alert>
+                  )}
+                </Stack>
+              )}
 
               {!activeGpuService && (
                 <Alert
@@ -818,9 +1040,9 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                       Install either Whisper GPU (NVIDIA CUDA) or Whisper GPU
                       (AMD / Intel Vulkan) from Plugin Hub to run managed GPU
                       transcription.
-                      {data?.managed_containers_available === false &&
-                      data?.managed_containers_reason
-                        ? ` Host status: ${data.managed_containers_reason}`
+                      {managedContainersAvailable === false &&
+                      managedContainersReason
+                        ? ` Host status: ${managedContainersReason}`
                         : ""}
                     </Text>
                     <Group>

@@ -553,6 +553,30 @@ describe("WhisperAI dynamic Settings route and page", () => {
   });
 
   it("supports Managed GPU Container mode with active CUDA service test", async () => {
+    const cudaSvc = {
+      id: "whisper_gpu_cuda",
+      name: "Whisper GPU (NVIDIA CUDA)",
+      capability: "whisper_gpu_cuda.v1",
+      installed: true,
+      enabled: true,
+      active: true,
+      ready: true,
+      image_present: true,
+      prepare: {
+        service_id: "whisper_gpu_cuda",
+        phase: "idle",
+        image_present: true,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        percent: 100,
+        layers_done: 0,
+        layers_total: 0,
+        message: "Container image is cached locally and ready to start.",
+        error: "",
+        updated_at: 0,
+      },
+      version: "0.9.0",
+    };
     server.use(
       http.get("/api/system/status", () =>
         HttpResponse.json({ data: { whisper_plugin_installed: true } }),
@@ -561,6 +585,7 @@ describe("WhisperAI dynamic Settings route and page", () => {
         HttpResponse.json({
           data: {
             installed: true,
+            transcriber_plugin_installed: true,
             active: true,
             enabled: true,
             configured: true,
@@ -570,18 +595,7 @@ describe("WhisperAI dynamic Settings route and page", () => {
             reason: "",
             managed_containers_available: true,
             managed_containers_reason: "",
-            gpu_services: [
-              {
-                id: "whisper_gpu_cuda",
-                name: "Whisper GPU (NVIDIA CUDA)",
-                capability: "whisper_gpu_cuda.v1",
-                installed: true,
-                enabled: true,
-                active: true,
-                ready: true,
-                version: "0.9.0",
-              },
-            ],
+            gpu_services: [cudaSvc],
             config: {
               ...BASE_CONFIG,
               api_mode: "managed_gpu",
@@ -594,10 +608,20 @@ describe("WhisperAI dynamic Settings route and page", () => {
           },
         }),
       ),
+      http.get("/api/whisper/gpu/status", () =>
+        HttpResponse.json({
+          data: {
+            managed_containers_available: true,
+            managed_containers_reason: "",
+            gpu_services: [cudaSvc],
+          },
+        }),
+      ),
       http.post("/api/whisper/test", () =>
         HttpResponse.json({
           data: {
             ok: true,
+            pending: false,
             api_mode: "managed_gpu",
             server: "Managed GPU Container (whisper_gpu_cuda)",
             version: "2 models listed",
@@ -622,5 +646,114 @@ describe("WhisperAI dynamic Settings route and page", () => {
     expect(
       await screen.findByText(/Managed GPU Container \(whisper_gpu_cuda\)/i),
     ).toBeVisible();
+  });
+
+  it("shows Pull & Start GPU Container with live progress bar when image is not pulled standalone", async () => {
+    let pulling = false;
+    const buildSvc = () => ({
+      id: "whisper_gpu_vulkan",
+      name: "Whisper GPU (AMD / Intel Vulkan)",
+      capability: "whisper_gpu_vulkan.v1",
+      installed: true,
+      enabled: true,
+      active: true,
+      ready: true,
+      image_present: false,
+      prepare: pulling
+        ? {
+            service_id: "whisper_gpu_vulkan",
+            phase: "pulling",
+            image_present: false,
+            downloaded_bytes: 900 * 1024 * 1024,
+            total_bytes: 2000 * 1024 * 1024,
+            percent: 45,
+            layers_done: 4,
+            layers_total: 9,
+            message: "Pulling GPU image: 900 MB / 1.95 GB (45%)",
+            error: "",
+            updated_at: 100,
+          }
+        : {
+            service_id: "whisper_gpu_vulkan",
+            phase: "idle",
+            image_present: false,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            percent: null,
+            layers_done: 0,
+            layers_total: 0,
+            message: "Container image has not been pulled yet.",
+            error: "",
+            updated_at: 0,
+          },
+      version: "0.9.0",
+    });
+
+    server.use(
+      http.get("/api/system/status", () =>
+        HttpResponse.json({ data: { whisper_plugin_installed: true } }),
+      ),
+      http.get("/api/whisper/settings", () =>
+        HttpResponse.json({
+          data: {
+            installed: true,
+            transcriber_plugin_installed: false,
+            active: true,
+            enabled: true,
+            configured: true,
+            available: true,
+            plugin_id: "whisper_gpu_vulkan",
+            version: "0.9.0",
+            reason: "",
+            managed_containers_available: true,
+            managed_containers_reason: "",
+            gpu_services: [buildSvc()],
+            config: {
+              ...BASE_CONFIG,
+              api_mode: "managed_gpu",
+              gpu_service_id: "whisper_gpu_vulkan",
+              model: "large-v3-turbo-q5_0",
+            },
+            api_key_configured: false,
+            use_whisper_fallback: false,
+            use_whisper_fallback_series: false,
+          },
+        }),
+      ),
+      http.get("/api/whisper/gpu/status", () =>
+        HttpResponse.json({
+          data: {
+            managed_containers_available: true,
+            managed_containers_reason: "",
+            gpu_services: [buildSvc()],
+          },
+        }),
+      ),
+      http.post("/api/whisper/gpu/prepare", () => {
+        pulling = true;
+        return HttpResponse.json({
+          data: {
+            managed_containers_available: true,
+            managed_containers_reason: "",
+            gpu_services: [buildSvc()],
+            selected: buildSvc(),
+          },
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<SettingsWhisperAIView />);
+
+    const pullBtn = await screen.findByRole("button", {
+      name: /Pull & Start GPU Container/i,
+    });
+    expect(pullBtn).toBeEnabled();
+    await user.click(pullBtn);
+
+    expect(
+      await screen.findByText(/Pulling GPU image: 900 MB \/ 1\.95 GB \(45%\)/i),
+    ).toBeVisible();
+    expect(screen.getByText(/Layers: 4\/9/i)).toBeVisible();
   });
 });

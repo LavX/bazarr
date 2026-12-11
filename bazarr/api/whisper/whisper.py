@@ -121,3 +121,32 @@ class WhisperModelDelete(Resource):
                 "field_errors": exc.field_errors,
             }, exc.status_code
         return {"data": result}
+
+
+@api_ns_whisper.route("/whisper/gpu/status")
+class WhisperGpuStatus(Resource):
+    @authenticate
+    def get(self):
+        service_id = request.args.get("service_id") or None
+        return {"data": whisper_runtime.get_whisper_gpu_status(service_id)}
+
+
+@api_ns_whisper.route("/whisper/gpu/prepare")
+class WhisperGpuPrepare(Resource):
+    @authenticate
+    def post(self):
+        payload = request.get_json(silent=True) or {}
+        if not isinstance(payload, dict):
+            return {"message": "Request body must be a JSON object."}, 400
+        service_id = str(payload.get("service_id") or "").strip() or None
+        try:
+            result = whisper_runtime.prepare_whisper_gpu_service(service_id)
+        except ValueError as exc:
+            return {"message": str(exc)}, 400
+        except whisper_runtime.WhisperRuntimeError as exc:
+            return {
+                "message": exc.message,
+                "code": exc.code,
+                "field_errors": exc.field_errors,
+            }, exc.status_code
+        return {"data": result}

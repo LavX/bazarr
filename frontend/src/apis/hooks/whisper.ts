@@ -72,3 +72,40 @@ export function useDeleteWhisperModel() {
     }) => api.whisper.deleteModel(model, draft),
   });
 }
+
+export function useWhisperGpuStatus(
+  serviceId: string | undefined,
+  enabled: boolean,
+  pollActive: boolean,
+) {
+  return useQuery({
+    queryKey: [QueryKeys.Whisper, "gpu-status", serviceId ?? ""],
+    queryFn: () => api.whisper.getGpuStatus(serviceId || undefined),
+    enabled,
+    refetchInterval: (query) => {
+      const svcs = query.state.data?.gpu_services ?? [];
+      const busy = svcs.some(
+        (s) =>
+          s.prepare?.phase === "pulling" || s.prepare?.phase === "starting",
+      );
+      return pollActive || busy ? 1500 : false;
+    },
+  });
+}
+
+export function usePrepareWhisperGpu() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (serviceId?: string) =>
+      api.whisper.prepareGpuService(serviceId),
+    onSuccess: (data, serviceId) => {
+      client.setQueryData(
+        [QueryKeys.Whisper, "gpu-status", serviceId ?? ""],
+        data,
+      );
+      void client.invalidateQueries({
+        queryKey: [QueryKeys.Whisper, "gpu-status"],
+      });
+    },
+  });
+}
