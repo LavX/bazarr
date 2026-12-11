@@ -52,10 +52,12 @@ export function useDownloadWhisperModel() {
     mutationFn: ({
       model,
       draft,
+      customModelName,
     }: {
       model: string;
       draft?: WhisperSavePayload;
-    }) => api.whisper.downloadModel(model, draft),
+      customModelName?: string;
+    }) => api.whisper.downloadModel(model, draft, customModelName),
   });
 }
 

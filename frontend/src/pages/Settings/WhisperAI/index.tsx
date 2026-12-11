@@ -61,6 +61,7 @@ const DEFAULT_CONFIG: WhisperConfig = {
   api_mode: "local",
   endpoint: "",
   model: "base",
+  custom_model_path: "",
   threads: 0,
   beam_size: 5,
   audio_format: "flac",
@@ -194,6 +195,8 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   const [config, setConfig] = useState<WhisperConfig>(DEFAULT_CONFIG);
   const [apiKey, setApiKey] = useState("");
   const [clearApiKey, setClearApiKey] = useState(false);
+  const [customModelUrl, setCustomModelUrl] = useState("");
+  const [customModelName, setCustomModelName] = useState("");
   const [useFallback, setUseFallback] = useState(false);
   const [useFallbackSeries, setUseFallbackSeries] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -263,6 +266,7 @@ const SettingsWhisperAIView: FunctionComponent = () => {
         api_mode: value as WhisperApiMode,
         model:
           value === "local" &&
+          !prev.model.startsWith("custom/") &&
           !LOCAL_MODEL_FALLBACKS.some((m) => m.value === prev.model)
             ? "base"
             : prev.model,
@@ -385,6 +389,75 @@ const SettingsWhisperAIView: FunctionComponent = () => {
       },
     );
   }, [buildDraftPayload, config.model, downloadMutation, refreshLocalModels]);
+
+  const handleDownloadCustomModel = useCallback(() => {
+    const url = customModelUrl.trim();
+    if (!url) {
+      return;
+    }
+    downloadMutation.mutate(
+      {
+        model: url,
+        draft: buildDraftPayload(),
+        customModelName: customModelName.trim() || undefined,
+      },
+      {
+        onSuccess: (res) => {
+          setCustomModelUrl("");
+          setCustomModelName("");
+          updateField("model", res.model);
+          notifications.show({
+            title: "Custom GGML Model Downloaded",
+            message: `Downloaded "${res.model}"${res.size_bytes ? ` (${formatModelSize(res.size_bytes)})` : ""}. Save settings to activate it.`,
+            color: "green",
+          });
+          refreshLocalModels();
+        },
+        onError: (error: unknown) => {
+          notifications.show({
+            title: "Custom Model Download Failed",
+            message: extractErrorMessage(
+              error,
+              "Could not download custom GGML model from that URL.",
+            ),
+            color: "red",
+          });
+        },
+      },
+    );
+  }, [
+    buildDraftPayload,
+    customModelName,
+    customModelUrl,
+    downloadMutation,
+    refreshLocalModels,
+    updateField,
+  ]);
+
+  const handleDownloadVadModel = useCallback(() => {
+    downloadMutation.mutate(
+      { model: "silero-vad", draft: buildDraftPayload() },
+      {
+        onSuccess: (res) => {
+          notifications.show({
+            title: "Silero VAD Ready",
+            message: `Downloaded Silero VAD model${res.size_bytes ? ` (${Math.round(res.size_bytes / 1024)} KB)` : ""}.`,
+            color: "green",
+          });
+        },
+        onError: (error: unknown) => {
+          notifications.show({
+            title: "Silero VAD Download Failed",
+            message: extractErrorMessage(
+              error,
+              "Could not download Silero VAD model.",
+            ),
+            color: "red",
+          });
+        },
+      },
+    );
+  }, [buildDraftPayload, downloadMutation]);
 
   const handleDeleteModel = useCallback(() => {
     const targetModel = config.model || "base";
@@ -743,12 +816,88 @@ const SettingsWhisperAIView: FunctionComponent = () => {
               </Message>
 
               <Switch
+                label="Enable Local Silero VAD"
+                checked={config.vad_filter}
+                onChange={(event) =>
+                  updateField("vad_filter", event.currentTarget.checked)
+                }
+              />
+              <Message>
+                Uses whisper.cpp native Silero Voice Activity Detection
+                (ggml-silero-v5.1.2.bin, ~885 KB, downloaded automatically on
+                first use) to skip music and silence and prevent repeated filler
+                subtitles.
+              </Message>
+              {config.vad_filter && (
+                <Group>
+                  <Button
+                    size="xs"
+                    variant="default"
+                    leftSection={<FontAwesomeIcon icon={faDownload} />}
+                    onClick={handleDownloadVadModel}
+                    loading={downloadMutation.isPending}
+                  >
+                    Pre-download Silero VAD (~885 KB)
+                  </Button>
+                </Group>
+              )}
+
+              <Switch
                 label="Enable Token-Level Timestamps"
                 checked={config.word_timestamps}
                 onChange={(event) =>
                   updateField("word_timestamps", event.currentTarget.checked)
                 }
               />
+
+              <Group align="flex-end" gap="sm" wrap="nowrap">
+                <TextInput
+                  style={{ flex: 2 }}
+                  label="Download Custom GGML Model URL (Optional)"
+                  placeholder="https://huggingface.co/.../resolve/main/ggml-distil-large-v3.bin"
+                  value={customModelUrl}
+                  onChange={(event) =>
+                    setCustomModelUrl(event.currentTarget.value)
+                  }
+                />
+                <TextInput
+                  style={{ flex: 1 }}
+                  label="Custom Name (Optional)"
+                  placeholder="distil-large-v3"
+                  value={customModelName}
+                  onChange={(event) =>
+                    setCustomModelName(event.currentTarget.value)
+                  }
+                />
+                <Button
+                  variant="default"
+                  leftSection={<FontAwesomeIcon icon={faDownload} />}
+                  onClick={handleDownloadCustomModel}
+                  loading={downloadMutation.isPending}
+                  disabled={!customModelUrl.trim().startsWith("https://")}
+                >
+                  Download Custom
+                </Button>
+              </Group>
+              <Message>
+                Download any whisper.cpp GGML .bin model (such as
+                Distil-Whisper, Kotoba-Whisper, or community language
+                fine-tunes) directly into Bazarr+&apos;s plugin folder.
+                Downloaded custom models appear in the Whisper Model list above.
+              </Message>
+
+              <TextInput
+                label="Custom Local GGML Model Path (Optional)"
+                placeholder="/path/to/ggml-custom-model.bin"
+                value={config.custom_model_path}
+                onChange={(event) =>
+                  updateField("custom_model_path", event.currentTarget.value)
+                }
+              />
+              <Message>
+                Optional path to an existing GGML .bin model file on disk. When
+                set, this overrides the Whisper Model selector above.
+              </Message>
             </>
           ) : (
             <>

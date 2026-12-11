@@ -36,6 +36,7 @@ DEFAULT_WHISPER_CONFIG: dict[str, Any] = {
     "api_mode": "local",
     "endpoint": "",
     "model": "base",
+    "custom_model_path": "",
     "threads": 0,
     "beam_size": 5,
     "audio_format": "flac",
@@ -310,6 +311,11 @@ def _sanitize_config_patch(raw: Mapping[str, Any]) -> dict[str, Any]:
         patch["endpoint"] = endpoint
     if "model" in raw:
         patch["model"] = str(raw["model"] or "").strip()
+    if "custom_model_path" in raw:
+        cpath = str(raw["custom_model_path"] or "").strip()
+        if "\x00" in cpath:
+            raise ValueError("custom_model_path contains invalid characters")
+        patch["custom_model_path"] = cpath
     if "threads" in raw:
         val = int(raw["threads"]) if raw["threads"] not in (None, "") else 0
         if val < 0 or val > 64:
@@ -546,6 +552,7 @@ def _worker_spec(
     ports: frozenset[int],
     *,
     include_media: bool = False,
+    extra_read_paths: Iterable[str | os.PathLike[str]] = (),
 ):
     from app.get_args import args
     from provider_hub.provider_roots import (
@@ -573,18 +580,26 @@ def _worker_spec(
     managed_binaries = config_dir / "managed" / "bin"
 
     extra_ro: list[Any] = [resolved.bundle, sdk_root, *PROVIDER_EXTRA_READ_PATHS]
+    custom_grants = [p for p in extra_read_paths if str(p).strip()]
     if include_media:
         extra_ro.append(managed_binaries)
         extra_ro.extend(
             provider_tree_grants(
-                [*program_folders(), *binary_folders(), *media_root_folders()],
+                [
+                    *program_folders(),
+                    *binary_folders(),
+                    *media_root_folders(),
+                    *custom_grants,
+                ],
                 shields,
             )
         )
     else:
         extra_ro.append(managed_binaries)
         extra_ro.extend(
-            provider_tree_grants([*program_folders(), *binary_folders()], shields)
+            provider_tree_grants(
+                [*program_folders(), *binary_folders(), *custom_grants], shields
+            )
         )
 
     policy = SandboxPolicy.for_interpreter(
@@ -709,8 +724,13 @@ def call_transcriber(
     if endpoint_hint:
         origins.append(endpoint_hint)
     cfg = params.get("config") or (params.get("request") or {}).get("config")
-    if isinstance(cfg, Mapping) and cfg.get("endpoint"):
-        origins.append(str(cfg["endpoint"]))
+    extra_read_paths: list[str] = []
+    if isinstance(cfg, Mapping):
+        if cfg.get("endpoint"):
+            origins.append(str(cfg["endpoint"]))
+        custom_path = str(cfg.get("custom_model_path") or "").strip()
+        if custom_path and Path(custom_path).is_file():
+            extra_read_paths.append(custom_path)
     ports = frozenset((DEFAULT_PORTS | _ports_of(origins)) - _reserved_ports())
 
     # Persistent data directory keeps downloaded GGML Whisper models across calls and restarts.
@@ -723,7 +743,12 @@ def call_transcriber(
     try:
         spawn = launcher_spawn(
             lambda: _worker_spec(
-                resolved, data_dir, temp_dir, ports, include_media=include_media
+                resolved,
+                data_dir,
+                temp_dir,
+                ports,
+                include_media=include_media,
+                extra_read_paths=extra_read_paths,
             ),
             require_sandbox=False,
         )
@@ -814,7 +839,7 @@ def test_whisper_connection(draft: Mapping[str, Any] | None = None) -> dict[str,
         secrets=secrets,
         endpoint_hint=str(config.get("endpoint") or ""),
         timeout=timeout + 10,
-        include_media=False,
+        include_media=bool(str(config.get("custom_model_path") or "").strip()),
     )
 
 
@@ -836,16 +861,22 @@ def list_whisper_models(draft: Mapping[str, Any] | None = None) -> list[dict[str
 def download_whisper_model(
     model: str, draft: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
-    """Download a GGML Whisper model into the plugin's persistent data directory."""
+    """Download a GGML Whisper model, Silero VAD, or custom HTTPS .bin into plugin data."""
     model_name = str(model or "").strip()
     if not model_name:
         raise ValueError("model is required")
     config, secrets = _merge_draft_config_and_secrets(draft)
+    if isinstance(draft, Mapping) and draft.get("custom_model_name"):
+        config = {
+            **config,
+            "custom_model_name": str(draft["custom_model_name"]).strip(),
+        }
     timeout = max(600, int(config.get("transcription_timeout_seconds") or 3600))
     result = call_transcriber(
         "download_model",
         {"model": model_name, "config": config},
         secrets=secrets,
+        endpoint_hint=model_name if model_name.startswith("https://") else None,
         timeout=timeout,
         include_media=False,
     )

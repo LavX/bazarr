@@ -32,6 +32,7 @@ const BASE_CONFIG = {
   api_mode: "local",
   endpoint: "",
   model: "base",
+  custom_model_path: "",
   threads: 0,
   beam_size: 5,
   audio_format: "flac",
@@ -277,6 +278,7 @@ describe("WhisperAI dynamic Settings route and page", () => {
           },
         }),
       ),
+      http.post("/api/whisper/models", () => HttpResponse.json({ data: [] })),
       http.post("/api/whisper/test", () =>
         HttpResponse.json({
           data: {
@@ -305,5 +307,151 @@ describe("WhisperAI dynamic Settings route and page", () => {
         /Connected to Whisper ASR Webservice \(1\.8\.0\)/i,
       ),
     ).toBeVisible();
+  });
+
+  it("supports local Silero VAD download, custom GGML URL download, and custom local path", async () => {
+    const downloadPayloads: Array<{
+      model: string;
+      custom_model_name?: string;
+    }> = [];
+    const savedBodies: Array<Record<string, unknown>> = [];
+    server.use(
+      http.get("/api/system/status", () =>
+        HttpResponse.json({ data: { whisper_plugin_installed: true } }),
+      ),
+      http.get("/api/whisper/settings", () =>
+        HttpResponse.json({
+          data: {
+            installed: true,
+            active: true,
+            enabled: true,
+            configured: true,
+            available: true,
+            plugin_id: "whisper",
+            version: "2.1.0",
+            reason: "",
+            config: BASE_CONFIG,
+            api_key_configured: false,
+            use_whisper_fallback: false,
+            use_whisper_fallback_series: false,
+          },
+        }),
+      ),
+      http.post("/api/whisper/models", () =>
+        HttpResponse.json({
+          data: [
+            {
+              value: "base",
+              label: "base (~148 MB) - Balanced default for CPU",
+              downloaded: true,
+              size_bytes: 148 * 1024 * 1024,
+            },
+            ...(downloadPayloads.some((p) => p.model.startsWith("https://"))
+              ? [
+                  {
+                    value: "custom/distil-large-v3",
+                    label: "Custom: distil-large-v3",
+                    downloaded: true,
+                    custom: true,
+                    size_bytes: 750 * 1024 * 1024,
+                  },
+                ]
+              : []),
+          ],
+        }),
+      ),
+      http.post("/api/whisper/models/download", async ({ request }) => {
+        const body = (await request.json()) as {
+          model: string;
+          custom_model_name?: string;
+        };
+        downloadPayloads.push(body);
+        if (body.model === "silero-vad") {
+          return HttpResponse.json({
+            data: { model: "silero-vad", downloaded: true, size_bytes: 885098 },
+          });
+        }
+        return HttpResponse.json({
+          data: {
+            model: "custom/distil-large-v3",
+            downloaded: true,
+            custom: true,
+            size_bytes: 750 * 1024 * 1024,
+          },
+        });
+      }),
+      http.post("/api/whisper/settings", async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        savedBodies.push(body);
+        return HttpResponse.json({
+          data: {
+            installed: true,
+            active: true,
+            enabled: true,
+            configured: true,
+            available: true,
+            plugin_id: "whisper",
+            version: "2.1.0",
+            reason: "",
+            config: {
+              ...BASE_CONFIG,
+              ...(body.config as Record<string, unknown>),
+            },
+            api_key_configured: false,
+            use_whisper_fallback: false,
+            use_whisper_fallback_series: false,
+          },
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<SettingsWhisperAIView />);
+
+    // Enable Local Silero VAD and pre-download the Silero VAD model
+    const vadSwitch = await screen.findByLabelText(/Enable Local Silero VAD/i);
+    await user.click(vadSwitch);
+    await user.click(
+      await screen.findByRole("button", { name: /Pre-download Silero VAD/i }),
+    );
+    await waitFor(() => {
+      expect(downloadPayloads).toContainEqual(
+        expect.objectContaining({ model: "silero-vad" }),
+      );
+    });
+
+    // Download a custom GGML model from an HTTPS URL
+    const urlInput = screen.getByLabelText(/Download Custom GGML Model URL/i);
+    await user.type(
+      urlInput,
+      "https://huggingface.co/distil-whisper/distil-large-v3-ggml/resolve/main/ggml-distil-large-v3.bin",
+    );
+    const nameInput = screen.getByLabelText(/Custom Name \(Optional\)/i);
+    await user.type(nameInput, "distil-large-v3");
+    await user.click(screen.getByRole("button", { name: /Download Custom/i }));
+    await waitFor(() => {
+      expect(downloadPayloads).toContainEqual(
+        expect.objectContaining({
+          model:
+            "https://huggingface.co/distil-whisper/distil-large-v3-ggml/resolve/main/ggml-distil-large-v3.bin",
+          custom_model_name: "distil-large-v3",
+        }),
+      );
+    });
+
+    // Set a direct local GGML path override and save
+    const pathInput = screen.getByLabelText(/Custom Local GGML Model Path/i);
+    await user.type(pathInput, "/models/ggml-custom.bin");
+    await user.click(screen.getByRole("button", { name: /^Save$/i }));
+    await waitFor(() => {
+      expect(savedBodies).toHaveLength(1);
+    });
+    expect(savedBodies[0]).toMatchObject({
+      config: expect.objectContaining({
+        vad_filter: true,
+        model: "custom/distil-large-v3",
+        custom_model_path: "/models/ggml-custom.bin",
+      }),
+    });
   });
 });

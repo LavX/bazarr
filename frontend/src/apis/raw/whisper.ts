@@ -7,6 +7,7 @@ export interface WhisperConfig {
   api_mode: WhisperApiMode;
   endpoint: string;
   model: string;
+  custom_model_path: string;
   threads: number;
   beam_size: number;
   audio_format: WhisperAudioFormat;
@@ -55,6 +56,7 @@ export interface WhisperTestResult {
   model_matched?: boolean;
   model_downloaded?: boolean;
   model_size_bytes?: number | null;
+  vad_downloaded?: boolean;
   cpu_count?: number;
   capabilities?: string[];
   message: string;
@@ -67,6 +69,7 @@ export interface WhisperModelOption {
   note?: string;
   recommended?: boolean;
   downloaded?: boolean;
+  custom?: boolean;
   size_bytes?: number | null;
 }
 
@@ -113,10 +116,21 @@ class WhisperApi extends BaseApi {
     return response.data.data;
   }
 
-  async downloadModel(model: string, draft?: WhisperSavePayload) {
+  async downloadModel(
+    model: string,
+    draft?: WhisperSavePayload,
+    customModelName?: string,
+  ) {
     const response = await this.postRaw<DataWrapper<WhisperModelActionResult>>(
       "/models/download",
-      { ...(draft ?? {}), model },
+      {
+        ...(draft ?? {}),
+        model,
+        ...(customModelName?.trim()
+          ? // eslint-disable-next-line camelcase -- backend API transport field name
+            { custom_model_name: customModelName.trim() }
+          : {}),
+      },
     );
     return response.data.data;
   }

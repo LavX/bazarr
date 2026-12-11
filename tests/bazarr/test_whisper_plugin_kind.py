@@ -380,6 +380,56 @@ def test_whisper_api_routes_settings_test_and_models(monkeypatch):
     assert resp.get_json()["data"][0]["value"] == "whisper-large-v3-turbo"
 
 
+def test_custom_model_path_and_custom_download_forwarding(monkeypatch):
+    sanitized = whisper_runtime._sanitize_config_patch(
+        {"custom_model_path": "  /models/ggml-distil-large-v3.bin  "}
+    )
+    assert sanitized["custom_model_path"] == "/models/ggml-distil-large-v3.bin"
+    with pytest.raises(ValueError):
+        whisper_runtime._sanitize_config_patch(
+            {"custom_model_path": "/models/bad\x00.bin"}
+        )
+
+    calls: list[tuple[str, dict, dict]] = []
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_merge_draft_config_and_secrets",
+        lambda draft: (
+            {
+                **whisper_runtime.DEFAULT_WHISPER_CONFIG,
+                **((draft or {}).get("config") or {}),
+            },
+            {},
+        ),
+    )
+
+    def fake_call(op, params, **kwargs):
+        calls.append((op, params, kwargs))
+        return {"ok": True, "model": "custom/distil-large-v3", "downloaded": True}
+
+    monkeypatch.setattr(whisper_runtime, "call_transcriber", fake_call)
+
+    whisper_runtime.test_whisper_connection(
+        {
+            "config": {
+                "api_mode": "local",
+                "custom_model_path": "/models/ggml-distil.bin",
+            }
+        }
+    )
+    assert calls[-1][0] == "test"
+    assert calls[-1][2]["include_media"] is True
+
+    url = "https://huggingface.co/distil-whisper/distil-large-v3-ggml/resolve/main/ggml-distil-large-v3.bin"
+    whisper_runtime.download_whisper_model(
+        url, {"custom_model_name": "distil-large-v3"}
+    )
+    assert calls[-1][0] == "download_model"
+    assert calls[-1][1]["model"] == url
+    assert calls[-1][1]["config"]["custom_model_name"] == "distil-large-v3"
+    assert calls[-1][2]["endpoint_hint"] == url
+
+
 @pytest.mark.skipif(
     not (WHISPER_CATALOG_DIR / "whisper.py").is_file(),
     reason="bazarr-plugin-catalog whisper plugin not present",
