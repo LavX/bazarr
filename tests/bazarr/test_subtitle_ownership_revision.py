@@ -344,3 +344,88 @@ def test_publication_waits_for_an_install_in_progress_instead_of_refusing(
         sa.event.remove(engine, "after_cursor_execute", pause_after_first_trigger)
     with Session(engine) as session:
         revision.verify_ownership_protection(session)
+
+
+def test_owner_rows_deleted_in_bulk_exception_leaves_sqlite_unmodified(revision_library):
+    from app.ownership_revision import owner_rows_deleted_in_bulk, ownership_revision
+
+    engine = revision_library
+    with engine.connect() as connection:
+        before = ownership_revision(connection)
+        with pytest.raises(RuntimeError, match="boom"):
+            with owner_rows_deleted_in_bulk(connection, {"table_movies": sa.text("SELECT 1")}):
+                raise RuntimeError("boom")
+        assert ownership_revision(connection) == before
+
+
+def test_owner_rows_deleted_in_bulk_pg_exception_and_aborted_tx_handling(monkeypatch):
+    from app import ownership_revision as revision
+
+    class _FakeResult:
+        def __init__(self, rowcount=1):
+            self.rowcount = rowcount
+
+    class _FakePgConnection:
+        def __init__(self, *, tx_status=2, invalidated=False, driver_kind="psycopg2"):
+            self.dialect = SimpleNamespace(name="postgresql")
+            self.invalidated = invalidated
+            self.statements = []
+            if driver_kind == "psycopg2":
+                driver = SimpleNamespace(get_transaction_status=lambda: tx_status)
+            else:
+                driver = SimpleNamespace(info=SimpleNamespace(transaction_status=tx_status))
+            self.connection = SimpleNamespace(driver_connection=driver)
+
+        def execute(self, stmt, *args, **kwargs):
+            sql = str(stmt)
+            self.statements.append(sql)
+            return _FakeResult(rowcount=1)
+
+    monkeypatch.setattr(revision, "_tracked", lambda conn, doomed: ["table_movies"])
+    doomed = {"table_movies": [1]}
+
+    # 1. Clean exit: bumps revision and re-enables trigger.
+    ok_conn = _FakePgConnection(tx_status=2)
+    with revision.owner_rows_deleted_in_bulk(ok_conn, doomed):
+        pass
+    assert any("UPDATE subtitle_ownership_revision" in s for s in ok_conn.statements)
+    assert any('ENABLE TRIGGER ownership_revision' in s for s in ok_conn.statements)
+
+    # 2. Non-aborted Python exception: skips revision bump, still re-enables trigger.
+    py_err_conn = _FakePgConnection(tx_status=2)
+    with pytest.raises(ValueError, match="caller python error"):
+        with revision.owner_rows_deleted_in_bulk(py_err_conn, doomed):
+            raise ValueError("caller python error")
+    assert not any("UPDATE subtitle_ownership_revision" in s for s in py_err_conn.statements)
+    assert any('ENABLE TRIGGER ownership_revision' in s for s in py_err_conn.statements)
+
+    # 3. Aborted PostgreSQL transaction (INERROR = 3): skips both bump and ENABLE TRIGGER
+    #    so InFailedSqlTransaction never masks the original exception.
+    for kind in ("psycopg2", "psycopg3"):
+        aborted_conn = _FakePgConnection(tx_status=3, driver_kind=kind)
+        with pytest.raises(RuntimeError, match="original sql error"):
+            with revision.owner_rows_deleted_in_bulk(aborted_conn, doomed):
+                raise RuntimeError("original sql error")
+        assert not any("UPDATE subtitle_ownership_revision" in s for s in aborted_conn.statements)
+        assert not any('ENABLE TRIGGER ownership_revision' in s for s in aborted_conn.statements)
+
+
+def test_sports_publication_exception_unwinds_and_cleans_up(manual_library, monkeypatch):  # noqa: F811
+    from subtitles.cache import subtitle_cache
+    from subtitles.tools.subsync_engines import subtitle_write_locks
+
+    service, session, folder = manual_library
+    bound = subtitle_cache.get(
+        service.manual_search_sports(61, "en", arr_instance_id=1)[0]["subtitle"]
+    )
+    destination = folder / "1/event.en.srt"
+
+    with pytest.raises(RuntimeError, match="write failed"):
+        with subtitle_write_locks(bound.context.mapped_path, str(destination)):
+            with service.sports_publication(bound):
+                raise RuntimeError("write failed")
+
+    # Publication lock and session must be clean after exception unwind.
+    with subtitle_write_locks(bound.context.mapped_path, str(destination)):
+        with service.sports_publication(bound) as publication:
+            assert publication is not None

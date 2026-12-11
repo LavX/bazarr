@@ -250,7 +250,10 @@ def sports_publication(candidate, cancel=None, *, outcome=None):
         ),
         outcome=outcome,
     ) as publication:
-        yield publication
+        try:
+            yield publication
+        finally:
+            pass
 
 
 @contextmanager

@@ -157,6 +157,31 @@ def _tracked(connection, tables):
     return [name for name in OWNER_TABLES if name in found]
 
 
+_PG_TRANSACTION_STATUS_INERROR = 3
+
+
+def _pg_transaction_aborted(connection):
+    """Return True when a PostgreSQL connection is in an aborted transaction (INERROR)."""
+    if getattr(connection, 'invalidated', False):
+        return True
+    raw = getattr(connection, 'connection', None)
+    driver = (
+        getattr(raw, 'driver_connection', None)
+        or getattr(raw, 'dbapi_connection', None)
+        or raw
+    )
+    if driver is None:
+        return False
+    get_status = getattr(driver, 'get_transaction_status', None)
+    if callable(get_status):
+        return get_status() == _PG_TRANSACTION_STATUS_INERROR
+    info = getattr(driver, 'info', None)
+    status = getattr(info, 'transaction_status', None)
+    if status is not None:
+        return getattr(status, 'value', status) == _PG_TRANSACTION_STATUS_INERROR
+    return False
+
+
 @contextmanager
 def owner_rows_deleted_in_bulk(connection, doomed):
     """Delete many owner rows under one ownership revision.
@@ -193,17 +218,22 @@ def owner_rows_deleted_in_bulk(connection, doomed):
         connection.execute(text(f'ALTER TABLE "{name}" DISABLE TRIGGER ownership_revision'))
         connection.execute(delete(_CHANGES).where(
             _CHANGES.c.table_name == name, _CHANGES.c.row_id.in_(doomed[name])))
-    yield
-    if not tables:
-        return
-    if connection.execute(text(
-            "UPDATE subtitle_ownership_revision SET revision = revision + 1 WHERE id = 1")).rowcount != 1:
-        raise ValueError('Subtitle ownership revision missing')
-    connection.execute(text(
-        "INSERT INTO subtitle_ownership_changes VALUES ('*', 0, (SELECT revision FROM subtitle_ownership_revision WHERE id = 1)) "
-        "ON CONFLICT (table_name, row_id) DO UPDATE SET revision = EXCLUDED.revision"))
-    for name in tables:
-        connection.execute(text(f'ALTER TABLE "{name}" ENABLE TRIGGER ownership_revision'))
+    try:
+        yield
+    except BaseException:
+        raise
+    else:
+        if tables:
+            if connection.execute(text(
+                    "UPDATE subtitle_ownership_revision SET revision = revision + 1 WHERE id = 1")).rowcount != 1:
+                raise ValueError('Subtitle ownership revision missing')
+            connection.execute(text(
+                "INSERT INTO subtitle_ownership_changes VALUES ('*', 0, (SELECT revision FROM subtitle_ownership_revision WHERE id = 1)) "
+                "ON CONFLICT (table_name, row_id) DO UPDATE SET revision = EXCLUDED.revision"))
+    finally:
+        if tables and not _pg_transaction_aborted(connection):
+            for name in tables:
+                connection.execute(text(f'ALTER TABLE "{name}" ENABLE TRIGGER ownership_revision'))
 
 
 def metadata_created(metadata, connection, **kwargs):
