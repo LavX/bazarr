@@ -917,7 +917,7 @@ class WorkflowExportTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     self.gh_log.read_text(),
-                    "fake-token api repos/LavX/bazarr/releases/tags/v2.7.0\n",
+                    "fake-token api -- repos/LavX/bazarr/releases/tags/v2.7.0\n",
                 )
                 self.assertEqual(
                     list((self.runner_temp / "store-exports").iterdir()), []

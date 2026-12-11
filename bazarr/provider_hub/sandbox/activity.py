@@ -173,9 +173,9 @@ def start_worker(create, command, *, group=None):
             _register(path, host=[pid, created])
             launcher = [
                 sys.executable,
-                "-I",
-                "-S",
-                "-B",
+                "-ISB",
+                "-c",
+                _WINDOWS_WORKER_BOOTSTRAP,
                 str(Path(__file__).resolve()),
                 name,
                 str(pid),
@@ -356,6 +356,16 @@ def _sanitize_windows_command(command):
     return sanitized
 
 
+_WINDOWS_WORKER_BOOTSTRAP = (
+    "import importlib.util, sys\n"
+    "spec = importlib.util.spec_from_file_location('_bazarr_activity', sys.argv[1])\n"
+    "mod = importlib.util.module_from_spec(spec)\n"
+    "spec.loader.exec_module(mod)\n"
+    "raise SystemExit(mod._run_windows_worker("
+    "sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5:]))\n"
+)
+
+
 def _run_windows_worker(name, pid, expected, command):
     _attach_windows_job(name)
     created, running = _windows_process(pid)
@@ -367,11 +377,3 @@ def _run_windows_worker(name, pid, expected, command):
     if sanitized is None:
         return 1
     return subprocess.call(sanitized, stdin=0, stdout=1, stderr=2)
-
-
-if __name__ == "__main__":
-    raise SystemExit(
-        _run_windows_worker(
-            sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4:]
-        )
-    )

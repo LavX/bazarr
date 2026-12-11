@@ -48,12 +48,8 @@ def _verify_password(pw, stored_hash):
         )
         return hmac.compare_digest(actual, expected)
     else:
-        return hmac.compare_digest(
-            hashlib.md5(
-                f"{pw}".encode("utf-8")
-            ).hexdigest(),  # NOSONAR - legacy MD5 check for one-time migration to PBKDF2
-            stored_hash,
-        )
+        legacy_digest = hashlib.md5(f"{pw}".encode("utf-8")).hexdigest()  # NOSONAR
+        return hmac.compare_digest(legacy_digest, stored_hash)
 
 
 def upgrade_password_hash(pw, expected_hash=None):

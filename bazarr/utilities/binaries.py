@@ -35,19 +35,19 @@ class BinaryNotFound(Exception):
 
 
 _TRUSTED_BINARY_HOST_MAP = {
-    "github.com": "github.com",
-    "raw.githubusercontent.com": "raw.githubusercontent.com",
-    "objects.githubusercontent.com": "objects.githubusercontent.com",
-    "release-assets.githubusercontent.com": "release-assets.githubusercontent.com",
-    "github-releases.githubusercontent.com": "github-releases.githubusercontent.com",
+    "github.com": "https://github.com/",
+    "raw.githubusercontent.com": "https://raw.githubusercontent.com/",
+    "objects.githubusercontent.com": "https://objects.githubusercontent.com/",
+    "release-assets.githubusercontent.com": "https://release-assets.githubusercontent.com/",
+    "github-releases.githubusercontent.com": "https://github-releases.githubusercontent.com/",
 }
 _TRUSTED_BINARY_HOSTS = frozenset(_TRUSTED_BINARY_HOST_MAP)
 _REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
 _MAX_DOWNLOAD_REDIRECTS = 5
 
 
-def validate_binary_url(url):
-    """Validate that a binary download URL uses HTTPS on a trusted GitHub host."""
+def _parse_trusted_binary_url(url):
+    """Validate and split a binary download URL into (trusted_host, safe_path, query)."""
     if not isinstance(url, str) or not url.strip():
         raise ValueError("Binary download URL must be a non-empty string")
     cleaned = url.strip()
@@ -58,6 +58,10 @@ def validate_binary_url(url):
         )
     if parsed.username or parsed.password:
         raise ValueError("Binary download URL must not contain embedded credentials")
+    if parsed.port not in (None, 443):
+        raise ValueError(
+            f"Binary download URL must use standard HTTPS port (got {parsed.port})"
+        )
     hostname = (parsed.hostname or "").rstrip(".").lower()
     if not hostname:
         raise ValueError("Binary download URL must include a valid hostname")
@@ -69,27 +73,54 @@ def validate_binary_url(url):
         raise ValueError(
             f"Binary download URL must not target an IP address ({hostname})"
         )
-    trusted_host = _TRUSTED_BINARY_HOST_MAP.get(hostname)
-    if trusted_host is None:
+    if hostname not in _TRUSTED_BINARY_HOST_MAP:
         raise ValueError(
             f"Binary download URL host {hostname!r} is not a trusted GitHub host"
         )
-    netloc = f"{trusted_host}:{parsed.port}" if parsed.port else trusted_host
-    return urllib.parse.urlunsplit(("https", netloc, parsed.path, parsed.query, ""))
+    segments = [seg for seg in parsed.path.lstrip("/").split("/") if seg]
+    if any(seg in (".", "..") for seg in segments):
+        raise ValueError("Binary download URL path must not contain traversal segments")
+    safe_path = "/".join(urllib.parse.quote(seg, safe="-._~%") for seg in segments)
+    return hostname, safe_path, parsed.query
+
+
+def _build_trusted_binary_url(hostname, safe_path, query):
+    if hostname == "github.com":
+        base = "https://github.com/"
+    elif hostname == "raw.githubusercontent.com":
+        base = "https://raw.githubusercontent.com/"
+    elif hostname == "objects.githubusercontent.com":
+        base = "https://objects.githubusercontent.com/"
+    elif hostname == "release-assets.githubusercontent.com":
+        base = "https://release-assets.githubusercontent.com/"
+    elif hostname == "github-releases.githubusercontent.com":
+        base = "https://github-releases.githubusercontent.com/"
+    else:
+        raise ValueError(
+            f"Binary download URL host {hostname!r} is not a trusted GitHub host"
+        )
+    return f"{base}{safe_path}?{query}" if query else f"{base}{safe_path}"
+
+
+def validate_binary_url(url):
+    """Validate that a binary download URL uses HTTPS on a trusted GitHub host."""
+    hostname, safe_path, query = _parse_trusted_binary_url(url)
+    return _build_trusted_binary_url(hostname, safe_path, query)
 
 
 def _download_trusted_binary(url, timeout=120):
     """Download a binary while validating the initial URL and every redirect hop."""
-    current_url = validate_binary_url(url)
+    hostname, safe_path, query = _parse_trusted_binary_url(url)
     for _ in range(_MAX_DOWNLOAD_REDIRECTS + 1):
-        response = requests.get(current_url, allow_redirects=False, timeout=timeout)
+        target_url = _build_trusted_binary_url(hostname, safe_path, query)
+        response = requests.get(target_url, allow_redirects=False, timeout=timeout)
         if getattr(response, "status_code", None) in _REDIRECT_STATUS_CODES:
             headers = getattr(response, "headers", None) or {}
             location = headers.get("location") or headers.get("Location")
             if not location:
                 raise ValueError("Binary download redirect missing Location header")
-            current_url = validate_binary_url(
-                urllib.parse.urljoin(current_url, location)
+            hostname, safe_path, query = _parse_trusted_binary_url(
+                urllib.parse.urljoin(target_url, location)
             )
             continue
         if callable(getattr(response, "raise_for_status", None)):
