@@ -163,7 +163,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                                            languages={language},
                                                                            pool_instance=pool,
                                                                            min_score=int(min_score),
-                                                                           hearing_impaired=hi_required,
+                                                                           hearing_impaired=hi_required,  # pyright: ignore[reportArgumentType]
                                                                            use_original_format=original_format in (1, "1", "True", True),
                                                                            use_provider_priority=settings.general.use_provider_priority,
                                                                            fallback_allowed=fallback_allowed,
