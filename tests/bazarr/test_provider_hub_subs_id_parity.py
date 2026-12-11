@@ -33,6 +33,8 @@ REWRITES = [
      "karagarga:https://forum.karagarga.in/viewtopic.php?t=1"),
     ("subtitulamostv", "https://www.subtitulamos.tv/subtitles/31/download", None,
      "subtitulamostv:https://www.subtitulamos.tv/subtitles/31/download"),
+    ("autotranslate", "file:/media/movie.en.srt:hu", None, "autotranslate:file:/media/movie.en.srt:hu"),
+    ("autotranslate", "embedded:/media/movie.mkv:0:hu", None, "autotranslate:embedded:/media/movie.mkv:0:hu"),
     # The plugin id repeats the provider and ends in the language.
     ("betaseries", "12345", "en", "betaseries:betaseries-12345-eng"),
     ("titulky", "98001", "cs", "titulky:titulky-98001-ces"),
@@ -76,12 +78,12 @@ def test_the_old_row_stops_suppressing_and_the_rewritten_row_suppresses(provider
 
 def test_the_table_covers_exactly_the_migrated_built_ins():
     assert set(LEGACY_ID_CLASS) == set(MIGRATED_BUILT_IN_PROVIDER_IDS)
-    assert len(LEGACY_ID_CLASS) == 56
+    assert len(LEGACY_ID_CLASS) == 57
 
 
 def test_the_audit_tally_holds():
     classes = list(LEGACY_ID_CLASS.values())
-    assert classes.count(PREFIX) == 5
+    assert classes.count(PREFIX) == 6
     assert classes.count(DERIVED) == 11
     assert classes.count(DERIVED) + classes.count(DERIVABLE) == 41
     assert classes.count(LOST) == 10

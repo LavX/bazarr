@@ -11,6 +11,7 @@ MIGRATED_BUILT_IN_PROVIDER_IDS = frozenset({
     "animesubinfo",
     "animetosho",
     "assrt",
+    "autotranslate",
     "avistaz",
     "betaseries",
     "bsplayer",
@@ -101,6 +102,7 @@ OFFICIAL_CATALOG_PROVIDER_IDS = frozenset({
     "animetosho",
     "animetosho_xyz",
     "assrt",
+    "autotranslate",
     "avistaz",
     "betaseries",
     "bollynook",
@@ -208,3 +210,68 @@ def validation_built_in_provider_ids(
     if can_shadow_built_in_provider(provider_id, trusted):
         provider_ids.discard(str(provider_id or ""))
     return provider_ids
+
+
+def _csv_from_setting(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return ",".join(part.strip() for part in value.split(",") if part.strip())
+    if isinstance(value, (list, tuple)):
+        return ",".join(str(item).strip() for item in value if str(item).strip())
+    return str(value).strip()
+
+
+def migrate_autotranslate_settings(state: dict, settings_obj=None) -> bool:
+    """Copy ``settings.autotranslate.*`` into the plugin's config idempotently.
+
+    Only keys absent from ``installation["config"]`` are populated so any setting
+    already stored on the plugin installation is preserved across restarts.
+    Returns True when ``state`` was modified.
+    """
+    installations = state.get("installations") if isinstance(state, dict) else None
+    if not isinstance(installations, dict):
+        return False
+    row = installations.get("autotranslate")
+    if not isinstance(row, dict):
+        return False
+
+    if settings_obj is None:
+        from app.config import settings as settings_obj
+
+    section = settings_obj.get("autotranslate") if hasattr(settings_obj, "get") else getattr(
+        settings_obj, "autotranslate", None
+    )
+    if section is None:
+        return False
+
+    def read_field(name: str, default):
+        if hasattr(section, "get"):
+            val = section.get(name)
+            return default if val is None else val
+        val = getattr(section, name, None)
+        return default if val is None else val
+
+    desired = {
+        "source_priority": str(read_field("source_priority", "external_first") or "external_first"),
+        "preferred_source_languages": _csv_from_setting(read_field("preferred_source_languages", ["en"])),
+        "allow_any_source_language": bool(read_field("allow_any_source_language", True)),
+        "verify_source_language": bool(read_field("verify_source_language", True)),
+        "hi_fallback": bool(read_field("hi_fallback", True)),
+        "included_codecs": _csv_from_setting(read_field("included_codecs", [])),
+        "timeout": int(read_field("timeout", 600) or 600),
+    }
+
+    config = row.get("config")
+    if not isinstance(config, dict):
+        config = {}
+        row["config"] = config
+        changed = True
+    else:
+        changed = False
+
+    for key, value in desired.items():
+        if key not in config:
+            config[key] = value
+            changed = True
+    return changed

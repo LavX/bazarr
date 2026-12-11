@@ -730,3 +730,269 @@ def test_legacy_translation_adapters_dispatch_to_actual_service_methods(tmp_path
     )
     assert rt_out == (["Szia", "Világ"], "Lingarr", None, None)
     assert runtime_captured["lines"] == ["Szia", "Világ"]
+
+
+# --------------------------------------------------------------------------- host.translation.v1 RPC & migration
+
+
+def test_host_translation_handler_availability_discover_and_translate(tmp_path, monkeypatch):
+    import base64
+    import threading
+    import pytest
+    from provider_hub import capabilities
+
+    video_path = tmp_path / "Show.S01E02.mkv"
+    video_path.write_bytes(b"video")
+    srt_path = _write_srt(tmp_path / "Show.S01E02.en.srt", ENGLISH_SRT)
+
+    trust_state = {"trusted": True}
+    monkeypatch.setattr(capabilities, "live_trust", lambda pid: pid == "autotranslate" and trust_state["trusted"])
+
+    installation = SimpleNamespace(
+        provider_id="autotranslate",
+        manifest={"host_translation": True},
+        trusted=True,
+    )
+    handler = capabilities.host_call_handlers(installation)[capabilities.HOST_TRANSLATION]
+
+    # 1. availability
+    monkeypatch.setattr(
+        availability,
+        "translation_available",
+        lambda: availability.TranslationAvailability(True, ""),
+    )
+    assert handler({"op": "availability"}, 15.0, threading.Event()) == {
+        "available": True,
+        "reason": None,
+    }
+
+    monkeypatch.setattr(
+        availability,
+        "translation_available",
+        lambda: availability.TranslationAvailability(False, "No translator is configured"),
+    )
+    assert handler({"op": "availability"}, 15.0, threading.Event()) == {
+        "available": False,
+        "reason": "No translator is configured",
+    }
+
+    # 2. discover_sources
+    discovered = handler(
+        {
+            "op": "discover_sources",
+            "video_path": str(video_path),
+            "target_language": {"alpha3": "hun", "hi": False, "forced": False},
+            "source_priority": "external_first",
+            "preferred_source_languages": ["en"],
+            "allow_any_source_language": True,
+            "verify_source_language": True,
+            "hi_fallback": True,
+            "included_codecs": [],
+            "ffprobe_path": "/nonexistent-ffprobe",
+        },
+        20.0,
+        threading.Event(),
+    )
+    assert len(discovered["candidates"]) == 1
+    candidate_desc = discovered["candidates"][0]
+    assert candidate_desc["kind"] == "external"
+    assert candidate_desc["video_path"] == str(video_path)
+    assert candidate_desc["source_path"] == str(srt_path)
+    assert candidate_desc["effective_lang"] == "en"
+    assert candidate_desc["display_name"] == "Show.S01E02.en.srt"
+
+    # 3. translate_candidate (verifies Episode reconstruction, timeout clamping, and base64 payload)
+    captured_call = {}
+
+    def fake_translate(candidate, video, target_lang, **kwargs):
+        from subliminal.video import Episode as SubEpisode
+
+        captured_call["candidate"] = candidate
+        captured_call["video"] = video
+        captured_call["is_episode"] = isinstance(video, SubEpisode)
+        captured_call["target_lang"] = target_lang
+        captured_call["kwargs"] = kwargs
+        return HUNGARIAN_SRT.encode("utf-8"), "OpenRouter"
+
+    monkeypatch.setattr(
+        "subtitles.tools.translate.provider_support.translate_candidate_to_bytes",
+        fake_translate,
+    )
+    translated = handler(
+        {
+            "op": "translate_candidate",
+            "candidate": candidate_desc,
+            "video": {
+                "kind": "episode",
+                "original_path": str(video_path),
+                "title": "Pilot",
+                "series": "The Test Show",
+                "year": 2024,
+                "season": 1,
+                "episode": 2,
+                "imdb_id": "tt111",
+                "series_imdb_id": "tt000",
+                "tmdb_id": 42,
+                "tvdb_id": 99,
+            },
+            "target_language": {"alpha3": "hun", "hi": False, "forced": False},
+            "preferred_source_languages": ["en"],
+            "allow_any_source_language": True,
+            "verify_source_language": True,
+            "ffmpeg_path": "/usr/bin/ffmpeg",
+            "timeout": 900,
+        },
+        12.5,
+        threading.Event(),
+    )
+    assert captured_call["is_episode"] is True
+    assert captured_call["video"].series == "The Test Show"
+    assert captured_call["video"].season == 1
+    assert captured_call["video"].episode == 2
+    assert captured_call["video"].series_imdb_id == "tt000"
+    assert captured_call["kwargs"]["ffmpeg_path"] == "/usr/bin/ffmpeg"
+    assert captured_call["kwargs"]["timeout"] == 12.5
+    assert translated["engine_name"] == "OpenRouter"
+    assert base64.b64decode(translated["srt_b64"]) == HUNGARIAN_SRT.encode("utf-8")
+
+    # 4. outcome is None -> {"empty": True}
+    monkeypatch.setattr(
+        "subtitles.tools.translate.provider_support.translate_candidate_to_bytes",
+        lambda *a, **kw: None,
+    )
+    empty_res = handler(
+        {
+            "op": "translate_candidate",
+            "candidate": candidate_desc,
+            "video": {"original_path": str(video_path)},
+            "target_language": {"alpha3": "hun", "hi": False, "forced": False},
+        },
+        10.0,
+        threading.Event(),
+    )
+    assert empty_res == {"empty": True}
+
+    # 5. Mid-session trust withdrawal denies subsequent calls
+    trust_state["trusted"] = False
+    with pytest.raises(capabilities.HostTranslationCallError) as exc_info:
+        handler({"op": "availability"}, 10.0, threading.Event())
+    assert exc_info.value.code == "denied"
+
+
+def test_host_translation_handler_rejects_invalid_paths_and_inputs(tmp_path, monkeypatch):
+    import threading
+    import pytest
+    from provider_hub import capabilities
+
+    monkeypatch.setattr(capabilities, "live_trust", lambda pid: pid == "autotranslate")
+    installation = SimpleNamespace(
+        provider_id="autotranslate",
+        manifest={"requires": ["host.translation.v1"]},
+        trusted=True,
+    )
+    handler = capabilities.host_call_handlers(installation)[capabilities.HOST_TRANSLATION]
+
+    existing_video = tmp_path / "movie.mkv"
+    existing_video.write_bytes(b"video")
+
+    # Missing/nonexistent/directory video_path rejected
+    for bad_path in ("", "/does/not/exist/video.mkv", str(tmp_path), "bad\x00path.mkv", None, 123):
+        with pytest.raises(capabilities.HostTranslationCallError) as exc_info:
+            handler(
+                {
+                    "op": "discover_sources",
+                    "video_path": bad_path,
+                    "target_language": {"alpha3": "hun"},
+                },
+                10.0,
+                threading.Event(),
+            )
+        assert exc_info.value.code == "invalid"
+
+    # Invalid target_language rejected
+    with pytest.raises(capabilities.HostTranslationCallError) as exc_info:
+        handler(
+            {
+                "op": "discover_sources",
+                "video_path": str(existing_video),
+                "target_language": {"alpha3": "zzz"},
+            },
+            10.0,
+            threading.Event(),
+        )
+    assert exc_info.value.code == "invalid"
+
+    # Nonexistent candidate source_path rejected on translate_candidate
+    with pytest.raises(capabilities.HostTranslationCallError) as exc_info:
+        handler(
+            {
+                "op": "translate_candidate",
+                "candidate": {
+                    "kind": "external",
+                    "video_path": str(existing_video),
+                    "source_path": str(tmp_path / "missing.en.srt"),
+                },
+                "target_language": {"alpha3": "hun"},
+            },
+            10.0,
+            threading.Event(),
+        )
+    assert exc_info.value.code == "invalid"
+
+    # Unsupported op rejected
+    with pytest.raises(capabilities.HostTranslationCallError) as exc_info:
+        handler({"op": "unknown_op"}, 10.0, threading.Event())
+    assert exc_info.value.code == "unsupported"
+
+
+def test_autotranslate_migration_allowlist_and_settings_idempotency():
+    from provider_hub.migration import (
+        MIGRATED_BUILT_IN_PROVIDER_IDS,
+        OFFICIAL_CATALOG_PROVIDER_IDS,
+        can_shadow_built_in_provider,
+        migrate_autotranslate_settings,
+    )
+
+    assert "autotranslate" in MIGRATED_BUILT_IN_PROVIDER_IDS
+    assert "autotranslate" in OFFICIAL_CATALOG_PROVIDER_IDS
+    assert can_shadow_built_in_provider("autotranslate", trusted=True) is True
+    assert can_shadow_built_in_provider("autotranslate", trusted=False) is False
+
+    state = {
+        "installations": {
+            "autotranslate": {
+                "provider_id": "autotranslate",
+                "state": "active",
+                "config": {},
+            }
+        }
+    }
+    legacy_settings = {
+        "autotranslate": {
+            "source_priority": "embedded_first",
+            "preferred_source_languages": ["es", "en"],
+            "allow_any_source_language": False,
+            "verify_source_language": False,
+            "hi_fallback": False,
+            "included_codecs": ["subrip", "ass"],
+            "timeout": 900,
+        }
+    }
+
+    assert migrate_autotranslate_settings(state, legacy_settings) is True
+    expected_config = {
+        "source_priority": "embedded_first",
+        "preferred_source_languages": "es,en",
+        "allow_any_source_language": False,
+        "verify_source_language": False,
+        "hi_fallback": False,
+        "included_codecs": "subrip,ass",
+        "timeout": 900,
+    }
+    assert state["installations"]["autotranslate"]["config"] == expected_config
+
+    # Re-running migration is idempotent and preserves existing plugin config overrides
+    state["installations"]["autotranslate"]["config"]["timeout"] = 1200
+    legacy_settings["autotranslate"]["timeout"] = 300
+    assert migrate_autotranslate_settings(state, legacy_settings) is False
+    assert state["installations"]["autotranslate"]["config"]["timeout"] == 1200

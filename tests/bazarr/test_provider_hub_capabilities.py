@@ -417,6 +417,12 @@ class CaptchaProvider:
             except bazarr_host.HostCallError as error:
                 return [{"code": error.code, "message": str(error)}]
             return [{"code": "none"}]
+        if mode == "raw_echo_size":
+            try:
+                answer = bazarr_host.call(config["capability"], config.get("payload", {}))
+            except bazarr_host.HostCallError as error:
+                return [{"code": error.code, "message": str(error)}]
+            return [{"keys": sorted(answer.keys()), "size": len(answer.get("srt_b64", ""))}]
         if mode == "bulk":
             return [{"blob": "y" * config["size"]}]
         if mode == "many":
@@ -883,3 +889,183 @@ class TestSpawnGrant:
         captured = self._proxy(monkeypatch, False, {"anti_captcha": True})
         assert captured["host_calls"] == {}
         assert json.loads(captured["env"]["BAZARR_HOST_CALLS"]) == []
+
+
+class TestHostTranslationCapability:
+    def test_declarations_and_eligibility_require_trust_and_declaration(self):
+        assert capabilities.declared_capabilities({"requires": ["host.translation.v1"]}) == ("host.translation.v1",)
+        assert capabilities.declared_capabilities({"host_translation": True}) == ("host.translation.v1",)
+
+        trusted_autotranslate = SimpleNamespace(
+            provider_id="autotranslate", manifest={"host_translation": True}, trusted=True
+        )
+        untrusted_autotranslate = SimpleNamespace(
+            provider_id="autotranslate", manifest={"host_translation": True}, trusted=False
+        )
+        trusted_undeclared = SimpleNamespace(
+            provider_id="autotranslate", manifest={}, trusted=True
+        )
+
+        assert capabilities._eligible(capabilities.HOST_TRANSLATION, trusted_autotranslate) is True
+        assert capabilities._eligible(capabilities.HOST_TRANSLATION, untrusted_autotranslate) is False
+        assert capabilities._eligible(capabilities.HOST_TRANSLATION, trusted_undeclared) is False
+
+        assert list(capabilities.host_call_handlers(trusted_autotranslate)) == ["host.translation.v1"]
+        assert capabilities.host_call_handlers(untrusted_autotranslate) == {}
+        assert capabilities.host_call_handlers(trusted_undeclared) == {}
+
+    def test_resolve_reflects_translation_availability(self, monkeypatch):
+        from subtitles.tools.translate import availability
+
+        trusted = SimpleNamespace(provider_id="autotranslate", manifest={"host_translation": True}, trusted=True)
+        untrusted = SimpleNamespace(provider_id="autotranslate", manifest={"host_translation": True}, trusted=False)
+
+        monkeypatch.setattr(
+            availability,
+            "translation_available",
+            lambda: availability.TranslationAvailability(True, ""),
+        )
+        ready = capabilities.resolve(capabilities.HOST_TRANSLATION, trusted)
+        assert (ready.ready, ready.source) == (True, capabilities.SOURCE_HOST)
+
+        monkeypatch.setattr(
+            availability,
+            "translation_available",
+            lambda: availability.TranslationAvailability(False, "No translator is configured"),
+        )
+        not_ready = capabilities.resolve(capabilities.HOST_TRANSLATION, trusted)
+        assert not_ready.ready is False
+        assert not_ready.source == capabilities.SOURCE_NONE
+        assert "No translator" in not_ready.reason
+
+        denied = capabilities.resolve(capabilities.HOST_TRANSLATION, untrusted)
+        assert denied.ready is False
+        assert "trusted" in denied.reason
+
+    def test_worker_transports_large_translation_reply_while_capping_captcha(self, worker):
+        # 256 KB SRT produces ~340 KB base64 payload, well over the 32 KB captcha and 64 KB call limits.
+        large_srt_b64 = "Q" * (256 * 1024)
+        client = worker({
+            "host.translation.v1": lambda payload, timeout, cancelled: {
+                "srt_b64": large_srt_b64,
+                "engine_name": "OpenRouter",
+            },
+            "host.captcha.v1": lambda payload, timeout, cancelled: {
+                "response": "t" * (64 * 1024),
+            },
+        })
+
+        trans_result = _search(
+            client,
+            {"mode": "raw_echo_size", "capability": "host.translation.v1", "payload": {"op": "availability"}},
+            timeout=30,
+        )
+        assert trans_result.payload["candidates"] == [{"keys": ["engine_name", "srt_b64"], "size": 256 * 1024}]
+
+        captcha_result = _search(
+            client,
+            {"mode": "raw", "capability": "host.captcha.v1", "payload": {}},
+            timeout=20,
+        )
+        assert captcha_result.payload["candidates"][0]["code"] == "failed"
+
+    def test_worker_rejects_translation_reply_above_16_mb_cap(self, worker):
+        oversized_srt_b64 = "Q" * (16 * 1024 * 1024 + 1024)
+        client = worker({
+            "host.translation.v1": lambda payload, timeout, cancelled: {
+                "srt_b64": oversized_srt_b64,
+                "engine_name": "OpenRouter",
+            },
+        })
+        result = _search(
+            client,
+            {"mode": "raw_echo_size", "capability": "host.translation.v1", "payload": {"op": "availability"}},
+            timeout=30,
+        )
+        assert result.payload["candidates"][0]["code"] == "failed"
+
+    def test_end_to_end_pipe_round_trip_with_real_host_translation_handler(self, tmp_path, monkeypatch):
+        from subtitles.tools.translate import availability
+
+        video_path = tmp_path / "Feature.2026.mkv"
+        video_path.write_bytes(b"video")
+        srt_path = tmp_path / "Feature.2026.en.srt"
+        srt_path.write_text(
+            "1\n00:00:01,000 --> 00:00:02,000\nHello world, this is a real test dialogue line.\n",
+            encoding="utf-8",
+        )
+        large_translated_srt = (
+            "1\n00:00:01,000 --> 00:00:02,000\n" + ("Hosszú magyar szöveg " * 4000) + "\n"
+        ).encode("utf-8")
+        assert len(large_translated_srt) > 64 * 1024
+
+        monkeypatch.setattr(capabilities, "live_trust", lambda pid: pid == "autotranslate")
+        monkeypatch.setattr(
+            availability,
+            "translation_available",
+            lambda: availability.TranslationAvailability(True, ""),
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.translate.provider_support.translate_candidate_to_bytes",
+            lambda *a, **kw: (large_translated_srt, "OpenRouter"),
+        )
+
+        installation = SimpleNamespace(
+            provider_id="autotranslate",
+            manifest={"host_translation": True},
+            trusted=True,
+        )
+        handlers = capabilities.host_call_handlers(installation)
+        bundle = tmp_path / "autotranslate_bundle"
+        bundle.mkdir()
+        (bundle / "provider.py").write_text(
+            '''
+import base64
+import bazarr_host
+
+class AutoTranslateRoundTripProvider:
+    def search(self, video, languages, config):
+        avail = bazarr_host.call("host.translation.v1", {"op": "availability"})
+        if not avail.get("available"):
+            return []
+        discovered = bazarr_host.call("host.translation.v1", {
+            "op": "discover_sources",
+            "video_path": video["original_path"],
+            "target_language": {"alpha3": "hun", "hi": False, "forced": False},
+            "ffprobe_path": "/nonexistent-ffprobe",
+        })
+        cand = discovered["candidates"][0]
+        translated = bazarr_host.call("host.translation.v1", {
+            "op": "translate_candidate",
+            "candidate": cand,
+            "video": {"kind": "movie", "original_path": video["original_path"], "title": "Feature"},
+            "target_language": {"alpha3": "hun", "hi": False, "forced": False},
+            "timeout": 120,
+        })
+        raw = base64.b64decode(translated["srt_b64"])
+        return [{"engine": translated["engine_name"], "size": len(raw)}]
+''',
+            encoding="utf-8",
+        )
+        runner = Path(__file__).parents[2] / "bazarr/provider_hub/worker_runner.py"
+        client = ProviderWorkerClient(
+            worker_command(sys.executable, runner),
+            cwd=bundle,
+            env={
+                "BAZARR_PROVIDER_HUB_BUNDLE": str(bundle),
+                "BAZARR_PROVIDER_HUB_MANIFEST": json.dumps(
+                    {"entry_module": "provider", "entry_class": "AutoTranslateRoundTripProvider"}
+                ),
+                "BAZARR_HOST_CALLS": json.dumps(sorted(handlers)),
+            },
+            host_calls=handlers,
+        )
+        try:
+            res = client.request(
+                "search",
+                {"video": {"original_path": str(video_path)}, "languages": [], "config": {}},
+                timeout=30,
+            )
+            assert res.payload["candidates"] == [{"engine": "OpenRouter", "size": len(large_translated_srt)}]
+        finally:
+            client.stop()
